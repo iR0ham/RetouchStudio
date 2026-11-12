@@ -1,0 +1,173 @@
+# Merge gate for `main`.
+#
+# Three independent checks, named so they can be required by branch protection:
+#   - StudioCore Boundary       the module stays Foundation-only and its tests
+#                               link no Apple UI/image framework
+#   - Platform-neutral Conformance
+#                               canonical fixtures, render-plan order and the
+#                               read-only golden-corpus lock, with no Apple SDK
+#   - macOS Integration         the established macOS suites that link the app
+#
+# The conformance gate is not the corpus harness: `Tests/run-corpus.sh` renders
+# images and is deliberately not run here. Nothing in this workflow writes to
+# the golden corpus; the conformance job asserts the tree is unchanged.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - main
+      - v1-macos-delivery
+      - m5-cross-platform-core
+      - 'ci/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  studioscore-boundary:
+    name: StudioCore Boundary
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Record toolchain
+        run: |
+          set -euo pipefail
+          uname -m
+          swiftc --version
+          xcode-select -p
+          ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX*.sdk
+
+      # The script scans Sources/StudioCore for imports and platform types,
+      # builds the module on its own, compiles Tests/StudioCoreTests.swift with
+      # no -framework flags, checks `otool -L` on the resulting binary and runs
+      # it. It exits non-zero on any violation, so pipefail is what makes the
+      # tee'd log a gate rather than a report.
+      - name: Run StudioCore boundary gate
+        run: |
+          set -o pipefail
+          ./Tests/run-studiocore.sh 2>&1 | tee "$RUNNER_TEMP/studioscore-boundary.log"
+
+      - name: Assert the gate compiled and ran its tests
+        run: |
+          set -euo pipefail
+          grep -qE 'StudioCore: [0-9]+ checks passed' "$RUNNER_TEMP/studioscore-boundary.log"
+
+      - name: Upload gate log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studioscore-boundary-log
+          path: ${{ runner.temp }}/studioscore-boundary.log
+          if-no-files-found: ignore
+
+  platform-conformance:
+    name: Platform-neutral Conformance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      # python3 and cc come from the pinned runner image; the step names the
+      # requirement instead of relying on whichever version happens to be there.
+      - name: Record toolchain
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; print(sys.version); assert sys.version_info >= (3, 10), sys.version'
+          cc --version
+
+      - name: Run conformance gate
+        run: |
+          set -o pipefail
+          ./Tests/Conformance/run-conformance.sh 2>&1 | tee "$RUNNER_TEMP/conformance.log"
+
+      - name: Assert the conformance verdicts
+        run: |
+          set -euo pipefail
+          grep -qx 'R1 conformance: PASS' "$RUNNER_TEMP/conformance.log"
+          grep -qx 'studioscore abi=1 status_count=20 error_codes=20' "$RUNNER_TEMP/conformance.log"
+
+      - name: Assert the golden corpus is unchanged
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --porcelain
+            echo "the conformance gate modified tracked files" >&2
+            exit 1
+          fi
+
+      - name: Upload gate log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-log
+          path: ${{ runner.temp }}/conformance.log
+          if-no-files-found: ignore
+
+  macos-integration:
+    name: macOS Integration
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Record toolchain
+        run: |
+          set -euo pipefail
+          uname -m
+          swiftc --version
+          xcode-select -p
+
+      # Job A reports the boundary as its own required check; running it here as
+      # well means this job fails on a broken module before it spends time on
+      # the app suites.
+      - name: Run StudioCore gate
+        run: |
+          set -o pipefail
+          ./Tests/run-studiocore.sh 2>&1 | tee -a "$RUNNER_TEMP/macos-integration.log"
+
+      # ./Tests/run.sh builds StudioCore and runs EngineTests, ModelTests,
+      # RuntimeProcessTests and RuntimeV2Tests against the real app sources.
+      # It uses the established swiftc harness because this project has no
+      # Xcode project or SwiftPM test runner.
+      - name: Run engine, model and runtime suites
+        env:
+          RETOUCH_ARCH: arm64
+        run: |
+          set -o pipefail
+          ./Tests/run.sh 2>&1 | tee -a "$RUNNER_TEMP/macos-integration.log"
+
+      # A suite that stopped being wired into run.sh would otherwise be a silent
+      # skip. Each suite prints its own verdict line.
+      - name: Assert every suite reported a verdict
+        run: |
+          set -euo pipefail
+          for verdict in \
+            'StudioCore: [0-9]+ checks passed' \
+            'ENGINE TESTS: PASS' \
+            'MODEL TESTS: PASS' \
+            'RUNTIME PROCESS TESTS: PASS' \
+            'RUNTIME V2 TESTS: PASS'; do
+            grep -qE "$verdict" "$RUNNER_TEMP/macos-integration.log"
+            echo "found: $verdict"
+          done
+
+      - name: Upload suite log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-integration-log
+          path: ${{ runner.temp }}/macos-integration.log
+          if-no-files-found: ignore
