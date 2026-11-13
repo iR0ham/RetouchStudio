@@ -59,6 +59,31 @@ RETOUCH_ARCH=arm64 ./Tests/run.sh
 The conformance gate needs `python3` (3.10 or newer, standard library only)
 and a C11 compiler. The other two need macOS with Command Line Tools.
 
+## Action runtimes and versions
+
+Audited on 2026-11-13 against the CI job logs and each action's published
+`action.yml`. The only deprecation warning in the logs was
+`actions/checkout@v4` being forced from Node.js 20 to Node.js 24.
+
+| Action | Version | Runtime | Where |
+|---|---|---|---|
+| `actions/checkout` | `v7` | `node24` | `ci.yml`, prepared release workflow |
+| `actions/upload-artifact` | `v7` | `node24` | `ci.yml`, prepared release workflow |
+| `actions/download-artifact` | `v8` | `node24` | prepared release workflow |
+| `compnerd/gha-setup-swift` | `v0.5.1` | composite (no Node runtime) | prepared Windows jobs |
+
+Node 24 actions require Actions Runner 2.327.1 or newer; GitHub-hosted runners
+meet that. The setup action now uses its supported `swift-version` and
+`swift-build` inputs; the deprecated `branch` and `tag` aliases are gone. The
+prepared Windows jobs request the Swift 6.4.1 Windows toolchain (the same
+language release family as the macOS Command Line Tools in use).
+
+No workflow uses the deprecated `set-output` or `save-state` commands, and no
+third-party action in the repository uses a Node.js 20 runtime. The runner
+labels in use (`macos-15`, `ubuntu-24.04`, `windows-2025`) are current
+GitHub-hosted labels; the Windows job remains **NOT VERIFIED** until it is
+installed and run.
+
 ## Windows portability (prepared, not in the workflow)
 
 `Tests/run-studiocore-windows.ps1` is the Windows equivalent of
@@ -75,11 +100,12 @@ The job intended for the workflow is:
     name: Windows StudioCore Portability
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
-      - uses: compnerd/gha-setup-swift@v0.3.0
+      - uses: actions/checkout@v7
+      - uses: compnerd/gha-setup-swift@v0.5.1
         with:
-          branch: swift-6.1-release
-          tag: swift-6.1-release
+          swift-version: swift-6.4.1-release
+          swift-build: 6.4.1-RELEASE
+          build_arch: amd64
       - shell: pwsh
         run: ./Tests/run-studiocore-windows.ps1
 ```
