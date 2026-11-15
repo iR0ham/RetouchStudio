@@ -23,6 +23,11 @@ public partial class MainWindow : Window
 
     private readonly EditorViewModel _vm = new();
 
+    // The export or batch in flight, so closing the window can cancel it and
+    // let it unwind (deleting its sibling temp) before the process exits.
+    private Task? _runningWork;
+    private bool _closingAfterWork;
+
     // The crop overlay remembers the frame being dragged until Apply. The
     // preview underneath is rendered without a crop while the overlay is open.
     private CropValue _pendingCrop = new(0, 0, 1, 1);
@@ -136,11 +141,34 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
     {
+        // A close during an export is deferred once: the work is cancelled and
+        // awaited, so its temp is removed and its destination is either whole
+        // or absent. The second pass closes even if the encode outlasts the
+        // wait; that residue is the documented limit.
+        if (!_closingAfterWork && (_vm.IsExportRunning || _vm.IsBatchRunning))
+        {
+            e.Cancel = true;
+            _closingAfterWork = true;
+            _ = CancelWorkAndCloseAsync();
+            return;
+        }
         _vm.FlushCommit();
         if (!_vm.CanClose())
         {
             e.Cancel = true;
+            _closingAfterWork = false;
         }
+    }
+
+    private async Task CancelWorkAndCloseAsync()
+    {
+        _vm.CancelExport();
+        _vm.CancelBatch();
+        if (_runningWork is { } work)
+        {
+            await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(20)));
+        }
+        await Dispatcher.InvokeAsync(Close);
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -619,9 +647,11 @@ public partial class MainWindow : Window
         {
             return;
         }
+        var work = _vm.ExportAsync(dialog.FileName);
+        _runningWork = work;
         try
         {
-            await _vm.ExportAsync(dialog.FileName);
+            await work;
         }
         catch (OperationCanceledException)
         {
@@ -631,6 +661,13 @@ public partial class MainWindow : Window
         catch (Exception error)
         {
             Report("The photo could not be exported", error);
+        }
+        finally
+        {
+            if (ReferenceEquals(_runningWork, work))
+            {
+                _runningWork = null;
+            }
         }
     }
 
@@ -660,9 +697,11 @@ public partial class MainWindow : Window
         {
             return;
         }
+        var work = _vm.BatchExportAsync(photos.FileNames, folder.FolderName);
+        _runningWork = work;
         try
         {
-            var results = await _vm.BatchExportAsync(photos.FileNames, folder.FolderName);
+            var results = await work;
             var failed = results.Where(item => item.Error is not null).ToList();
             if (failed.Count > 0)
             {
@@ -676,6 +715,13 @@ public partial class MainWindow : Window
         catch (Exception error)
         {
             Report("The photos could not be exported", error);
+        }
+        finally
+        {
+            if (ReferenceEquals(_runningWork, work))
+            {
+                _runningWork = null;
+            }
         }
     }
 
