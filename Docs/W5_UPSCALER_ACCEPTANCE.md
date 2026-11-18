@@ -192,9 +192,9 @@ The real `upscale.4x` capability, through the worker socket, against the
 adopted production store **`swin2sr-x4` 1.0.0** (the same record reports
 `capability: "upscale.4x supported"`). Eight fixtures from the owner's private
 portrait set, referred to by label only — no path, file name or derived pixel
-is in this repository. Six are 2268×4032 and two are 3213×5712 cropped to
+is in this repository. Seven are 2268×4032 and one is 3213×5712 cropped to
 3212×5712 (crop to a multiple of 4); all are 8-bit, three-channel, no alpha,
-EXIF orientation 1, Display P3. 138 tiles in total; every tile ran on `mps`;
+EXIF orientation 1, Display P3. 129 tiles in total; every tile ran on `mps`;
 every output was exactly the reference size; every sidecar named model
 version 1.0.0; every succeeded job folder held only its published pair.
 
@@ -242,7 +242,7 @@ Protocol, fixed before the run and not tuned after it:
   (+1.08…+2.45 dB), with no tie and no loss.
 - **SSIM:** the model is higher on every image — model 0.842856–0.949544,
   control 0.796489–0.891057; the arithmetic means over the table are
-  0.884822 and 0.836256.
+  0.884823 and 0.836256.
 
 ### 10.4 Determinism
 
@@ -251,8 +251,8 @@ One fixture was run twice at seed 20261118 (records `determinism-1`,
 seam band **33.11 / 33.11 dB**, bicubic control **31.40 / 31.40 dB** — spread
 **0.00 dB** on every metric. Job time was 64.0 s and 90.2 s (wall 67.53 s and
 91.21 s): timing on this laptop is load-dependent and is not a benchmark,
-while quality reproduced. The corpus run's first image (same dimensions, same
-seed) records 33.32 dB PSNR, 31.40 dB control and 33.12 dB seam; the 0.01 dB
+while quality reproduced. The corpus image with the same dimensions and seed
+(C1) records 33.32 dB PSNR, 31.40 dB control and 33.12 dB seam; the 0.01 dB
 seam difference is a band diagnostic only, and no threshold depends on it.
 
 ### 10.5 Evidence tier
