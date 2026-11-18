@@ -114,10 +114,10 @@ error `message`; a `capabilityId` that is not a capability of that job kind
 carries `{capabilityId, kind}` and no `state`; and the engine's refusal of a
 mask job whose runtime package cannot be imported carries
 `{capabilityId, state: "blocked", package, reason}`. A host must not assume a
-`reason` member is always present. The macOS host names the capability for `upscale` (W5-4) and
-still submits the older job types by kind alone, so those take the unchanged
-path; the refusal is the contract for hosts that name capabilities (the Windows
-adapter requires the id).
+`reason` member is always present. The macOS host names the capability for
+`upscale` (W5-4) and still submits the older job types by kind alone, so those
+take the unchanged path; the refusal is the contract for hosts that name
+capabilities (the Windows adapter requires the id).
 
 `job.submit` also accepts an optional `requestedCapability`, which is a record
 name and not a gate. The helper writes it into the §3.6 provenance of the
