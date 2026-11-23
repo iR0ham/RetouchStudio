@@ -80,18 +80,26 @@ struct CompareCanvas: View {
         .onDisappear { events.stop() }
         // A hidden twin keeps the pill's natural size current even while no
         // toast is showing; the visible pill is fitted to whatever width the
-        // placement can spare.
+        // placement can spare. It stays pre-measured for the whole life of a
+        // document, because gating it on the pill actually being up would hand
+        // the first toast frame the 200 pt fallback width — the truncation this
+        // twin exists to prevent. Only an empty stage measures nothing: without
+        // a photo the pill cannot be placed and `showsToast` is already false
+        // (CompareCanvas.swift:198-200), so the twin could only ever be dead
+        // layout work.
         .overlay(alignment: .topLeading) {
-            statusPill
-                .fixedSize()
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: ToastSizeKey.self, value: proxy.size)
-                    }
-                )
-                .hidden()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            if model.hasImage || model.isBusy {
+                statusPill
+                    .fixedSize()
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: ToastSizeKey.self, value: proxy.size)
+                        }
+                    )
+                    .hidden()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .overlay { statusOverlay }
         .animation(Motion.smooth, value: model.status)
