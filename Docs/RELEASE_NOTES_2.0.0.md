@@ -277,6 +277,7 @@ uploaded, in either language, in either direction.
   measured above what that machine has.
 - One catalogued model, SAM 2.1 tiny, is listed but not downloadable today because the runtime
   package that loads it is missing; weights already on disk are verified and used.
+- The Windows interface is English only today; the Persian interface belongs to the Mac app.
 - The consent sheet names the licences; it does not link to the licence evidence behind them.
 - On Windows the installer is unsigned, so Windows warns about it before the first run, and the
   package carries fewer third-party notices than the macOS app does. The Windows interface is English
@@ -304,6 +305,7 @@ uploaded, in either language, in either direction.
   اندازه‌گیری شده است.
 - یک مدل در فهرست — SAM 2.1 tiny — امروز قابل دانلود نیست، چون بستهٔ زمان‌اجرای بارگذاری آن موجود
   نیست؛ اگر وزن‌هایش از پیش روی دیسک باشند، بررسی و استفاده می‌شوند.
+- رابط ویندوز امروز انگلیسی است؛ رابط فارسی مخصوص اپ مک است.
 - برگهٔ رضایت نام مجوزها را می‌نویسد، ولی به مدرک پشت آن مجوز پیوند نمی‌دهد.
 - روی ویندوز فایل نصب امضا ندارد، پس ویندوز پیش از نخستین اجرا دربارهٔ آن هشدار می‌دهد، و بستهٔ ویندوز
   کمتر از اپ مک یادداشت‌های اشخاص ثالث را همراه دارد. رابط ویندوز امروز انگلیسی است و رابط فارسی مخصوص
