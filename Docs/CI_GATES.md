@@ -998,3 +998,70 @@ and `ci.yml` is outside this task's file scope.
   `ci.yml:212`, plus `Tests/run.sh:41-42` and `:61-71`. The follow-up now also
   has to cover the M3, MASK QUALITY and ABI verdict counts, which already has
   its own task.
+
+### Correction to the loop-count survey above — dated addendum, 2026-11-28
+
+Re-measured after commit `e735f27`. The survey sentence in the last bullet, and
+the range citation in the first bullet, were wrong; nothing else in the section
+changes. The first-pass text is kept verbatim above as the record of that pass,
+and the corrected measurements are below.
+
+| revision | assertion step | derived-count read | loop opening | pattern lines | derived | hardcoded literals | `done` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `44647b0` | `:160-177` | none | `:163` | `:164-173` | **0** | **10** | `:176` |
+| `5aac9c3a` | `:179-208` | `:182` | `:183` | `:184-195` | **1** (`:184`) | **11** (`:185-195`) | `:198` |
+| `fd2ce021` | `:192-225` | `:195` | `:196` | `:197-212` | 1 (`:197`) | 15 (`:198-212`) | `:215` |
+| `3b34087` = this head | `:209-243` | `:212` | `:213` | `:214-230` | 1 (`:214`) | 16 (`:215-230`) | `:233` |
+
+`3b34087` and this head give the same row because neither commit on this branch
+touches `ci.yml` (measured: `git diff --name-only 3b34087..HEAD` lists only
+`.github/workflows/release.yml`, `Docs/RELEASING.md`, `Docs/CI_GATES.md`). The
+scan is reproducible: walk the file once, record the `- name: Assert every …`
+line that precedes `for verdict in \`, take the **first** line whose first field
+is `done` after it, and count lines in between that begin (after indentation)
+with `'` or `"`; a double-quoted line is the derived one. Line ranges alone
+over-count by two, because the loop body is a `grep -qE "$verdict"` line and an
+`echo "found: $verdict"` line.
+
+Four corrections, each naming the sentence it supersedes:
+
+- "`44647b0` → `:163` (nine patterns, terminator `:173`)" → **ten** pattern
+  lines, `:164-173`, and `:173` is the last pattern (the one carrying `; do`),
+  not a terminator; the loop's `done` is `:176`. `44647b0` had no derived count
+  at all: `:164` is the literal `'Ran 163 tests'`, which is why the read column
+  is "none" and why the hardcoded column is all ten.
+- "`5aac9c3a` → `:183` (fourteen patterns, `done` at `:198`)" → **twelve**
+  pattern lines, `:184-195`. The `done` at `:198` was correct.
+- "The `179-207` range could not be matched to any revision available here" is
+  withdrawn. `ci.yml:179-207` **is** the `Assert every suite reported a verdict`
+  step at `5aac9c3a` (that step runs `:179-208`, and the wording inside it ends
+  at the `echo "no transfer test reported NOT run"` on `:207`), its derived
+  worker pattern is `:184` and its eleven hardcoded literals are `:185-195`. So
+  **CI-VERDICT-SINGLE-SOURCE-2 was accurate against the revision it was written
+  from**, exactly like the older prose at `:69-75` ("greps twelve patterns … the
+  other **eleven** (`ci.yml:185-195`)"), which agrees with row two of the table.
+  That finding is anchor drift on landing, not a false claim.
+- "`Docs/CI_GATES.md:116-121`" is too narrow a range for the clause the bullet
+  quotes from it: the "holds **sixteen** patterns" sentence is at `:109-111`,
+  while `:116-117` is where the quoted `Tests/run.sh:41-42`, `:61-70` range
+  lives; both sit in one dated note spanning `:100-121`, which is the range that
+  should have been cited. The substance of the bullet is unaffected.
+
+Two clarifications that are not errors but are easy to misread:
+
+- "its current anchors are `ci.yml:213-230`" spans the loop keyword plus the
+  list; the pattern list itself is `:214-230` and `:213` is `for verdict in \`.
+  Likewise "the derived worker count at `ci.yml:212`" is the
+  `expected_worker_tests=$(tr -d '[:space:]' < Tests/expected-worker-tests.txt)`
+  read, while the derived *pattern* using it is `:214`.
+- The "sixteen patterns" statement in the `:100-121` note was correct **at
+  `fd2ce021`**, which is the revision that note declares it re-measured; the
+  seventeenth pattern (`'UPDATE NETWORK TESTS: PASS \(83 checks\)'`, at
+  `:230` here) is the update-network tier the same note predicted.
+
+Unchanged by this correction: `Tests/run.sh` is 71 lines and runs two boundary
+gates (`:41-42`) plus eleven suites (`:61-71`); `ci.yml` is 615 lines at this
+head against 597 at `fd2ce021`; the release-gate fixtures run in the
+`Platform-neutral Conformance` job on `ubuntu-24.04` (`ci.yml:66`), invoked at
+`ci.yml:121` by the step at `ci.yml:118` and asserted by the literal at
+`ci.yml:126`; and the CI result for this branch remains **NOT RUN**.
