@@ -56,6 +56,23 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // so the printed total is this value + 1.
 let checksBeforeInvariant = 82
 
+// F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
+// unbounded, so "the detached task never signals" was not a test failure — it
+// was a wall-clock event. Measured by the acceptance round at `3181d93` as
+// control K-B (factory bypass in `UpdateVerification.swift`): 35 check lines,
+// no verdict line at all, and the run only ended when the harness SIGTERMed it
+// (`RUN_RC=143`), with the sample dominated by `_dispatch_semaphore_wait_slow`
+// (2355 frames). A hang and a slow machine were indistinguishable from outside.
+//
+// The deadline is not a tuning knob: 60 s is more than two orders of magnitude
+// above the slowest legitimate call in this file. The only throttled route is
+// `server.serveData("/big.zip", …, delayMicroseconds: 100)` (`:716` at this
+// revision), which serves 4096 bytes with `usleep(100)` per byte — about 0.41 s
+// of intended stall plus loopback overhead — and the whole suite completes in
+// ~1 s (measured 2026-11-28 on this checkout: `RUN_SECONDS=1`). Nothing a
+// correct run does can approach 60 s, so a trip here always means a real hang.
+let runBlockingDeadline: TimeInterval = 60
+
 func runBlocking<T>(_ body: @escaping () async throws -> T) -> Result<T, Error> {
     let semaphore = DispatchSemaphore(value: 0)
     let box = ResultBox<T>()
@@ -66,7 +83,20 @@ func runBlocking<T>(_ body: @escaping () async throws -> T) -> Result<T, Error> 
         catch { box.result = .failure(error) }
         semaphore.signal()
     }
-    semaphore.wait()
+    if semaphore.wait(timeout: .now() + runBlockingDeadline) == .timedOut {
+        // Deliberately not an assertion call: firing one would move the pinned
+        // total `checksBeforeInvariant` protects, and those sites are reserved
+        // for real assertions. The hang is reported as its own failure verdict
+        // and `exit(1)`, which is what `Tests/run.sh` propagates and what leaves
+        // no PASS literal for `ci.yml:230` to find.
+        print("  ✗ runBlocking: the detached update work never signalled within "
+              + "\(Int(runBlockingDeadline))s — hang guard, not a policy result")
+        print("\n" + String(repeating: "-", count: 60))
+        print("UPDATE NETWORK TESTS: FAIL (hang guard after \(checks) checks)")
+        server.stop()
+        try? FileManager.default.removeItem(at: workRoot)
+        exit(1)
+    }
     return box.result!
 }
 
@@ -240,7 +270,7 @@ final class UpdateFixtureServer: @unchecked Sendable {
         let route = routes[path]
         lock.unlock()
         guard let route else {
-            var header = "HTTP/1.1 404 Error\r\nContent-Length: 7\r\nConnection: close\r\n\r\n"
+            let header = "HTTP/1.1 404 Error\r\nContent-Length: 7\r\nConnection: close\r\n\r\n"
             writeAll(client, Data(header.utf8))
             writeAll(client, Data("missing".utf8))
             return
