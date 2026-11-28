@@ -347,7 +347,26 @@ group).
   `build.sh:221` (`codesign --verify --deep --strict`) plus `build.sh:224`
   (`./Tools/validate-bundle.sh … || exit 1`), the same two calls appearing on the
   acceptance branch at `:241` and `:249`, all of which run while the bundle is
-  being built, before anyone launches it. Inside the product,
+  being built, before anyone launches it.
+  *(Dated correction 2026-11-28, re-measured at the merge target `fd2ce021`;
+  this passage was written while `main` was `5aac9c3a` and its present tense is
+  now false — the original claims and citations are kept as the historical
+  record. Existence: `git cat-file -e fd2ce021:Tools/worker-integrity.py`,
+  `...:Tools/validate-m3-fixture.py` and
+  `...:Sources/RetouchStudio/Core/PackagedUpscaleSelfTest.swift` all succeed —
+  all three now exist on `main`; they were absent at `5aac9c3a`, where only
+  `Tools/validate-bundle.sh` existed, which is what the sentence recorded at
+  the time. Anchors: `build.sh` is **not** one identical blob at the two
+  revisions (`5aac9c3a:build.sh` is `4761fce8…`, `fd2ce021:build.sh` is
+  `1adc54b1…`, +31/−2 from the merged M3 work), and at `fd2ce021` the
+  `codesign --verify --deep --strict` call is `build.sh:241` while
+  `./Tools/validate-bundle.sh … || exit 1` is `build.sh:249`; `:221` there is a
+  blank line and `:224` is `if [ -d "$APP_BUNDLE/Contents/Resources/Worker" ];
+  then`. So `:221`/`:224` held only for `5aac9c3a`, and the "on the acceptance
+  branch" contrast is void after the merge — `main` itself now carries
+  `:241`/`:249`. The separate `PackagedUpscaleSelfTest.swift:436-441` citation
+  below was also re-checked and is correct at `fd2ce021`.)*
+  Inside the product,
   `PackagedUpscaleSelfTest.swift:436-441` gates the loaded model only through
   `AIRuntimeValidation.functional(...)`; that file contains no `codesign`,
   `SecCode` or `csops` reference, so the integrity gap is specifically at

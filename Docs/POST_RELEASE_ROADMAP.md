@@ -270,7 +270,15 @@ in §2.
   steps are `m3-packaged-acceptance.yml:138-139` and `:196-197` at `fd2ce021`
   (re-measured); the file has meanwhile run exactly once, as the dispatch that
   stopped before inference, so its codesign steps have themselves never
-  executed.)* What is absent is any check inside the launched
+  executed.)* *(Second dated correction 2026-11-28, re-measured at the merge
+  target `fd2ce021`: the `build.sh:221` anchor in the sentence above was true
+  while `main` was `5aac9c3a` and is stale now — `build.sh` differs between the
+  two revisions (`5aac9c3a:build.sh` is `4761fce8…`, `fd2ce021:build.sh` is
+  `1adc54b1…`), and at `fd2ce021` the codesign verify is `build.sh:241` with
+  the `./Tools/validate-bundle.sh … || exit 1` call (now passing a third
+  `"$WORKER_POLICY"` argument) at `build.sh:249`; `fd2ce021:build.sh:221` is a
+  blank line. The "unmerged M3 head" framing is likewise void: the M3 work has
+  merged, so these are `main` anchors.)* What is absent is any check inside the launched
   application, which is the only place that can see a bundle modified after it left
   the build machine.
   **Deferred by decision, not oversight — 2.1, not 2.0.0.** Under ad-hoc signing
