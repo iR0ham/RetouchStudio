@@ -215,3 +215,78 @@ zip unpack with a wrong-version refusal. All pass on arm64 and x86_64.
   Gatekeeper evaluates the new bundle on first launch exactly as it does a
   fresh download. Signing is documented in `Docs/RELEASING.md`.
 - Delta updates are not supported; every update is a full zip.
+
+## Addendum 2026-11-28 — the redirect policy, and what the Swift tier now tests
+
+Append-only entry; nothing above this line is rewritten. The "Not verified"
+bullet's statement that the network path was covered "by code review only, not
+by an automated test" recorded the truth at its writing date and is superseded
+on coverage below — the end-to-end item itself stays NOT VERIFIED because no
+real feed was involved.
+
+**Severity bound first.** The shipping build configures no feed
+(`Resources/Info.plist` carries no `RSUpdateFeed*`/`RSUpdateRedirect*` key,
+pinned by a test now), and `release.yml` mints no manifest, so none of this code
+runs in a user's session: it was untested code that was not yet reachable, not
+an active vulnerability. The manifest itself needed no change — the Ed25519
+descriptor already covers `url=`, so a substituted download URL has never been
+possible, and tamper invalidity is asserted at `Tests/EngineTests.swift`
+(`[U]`).
+
+**What became tested.** `Tests/UpdateNetworkTests.swift` (registered in
+`Tests/run.sh`, verdict pinned in `.github/workflows/ci.yml`:
+`UPDATE NETWORK TESTS: PASS (77 checks)`) drives the real
+`URLSession`/delegate/download path against a loopback fixture server, the same
+method `Tests/ModelStoreTests.swift` uses: on-policy relative redirect followed
+and promoted byte-exact; cross-host hop refused; configured-host acceptance of
+the identical topology (the on/off pair); the three-hop budget proven by server
+request counts, including a cycle; scheme-downgrade refusal; unsafe-path and
+credential-bearing `Location` refusal; signed-query redaction (the refusal names
+host + wire path, never the query); `tooLarge` cancellation with nothing
+promoted; non-200 refusal including a Location-less 302 not masquerading as
+content; mid-body transport failure; stale `.part` reclaimed by the next
+attempt; and the digest-mismatch case proving no bytes reach the destination
+until `UpdateFileCheck.verify` passes. Every clause was additionally proven
+falsifiable by controlled mutation (each weakened individually → named RED)
+before the green run.
+
+**Host binding decision (implemented fail-closed).** Of the three candidates —
+bind to the feed host, a config allow-list, or document the old scheme-only
+gate — the shipped policy is anchor + optional list: a redirect may land only on
+the artifact URL's own host (the one host the signature already names, so the
+binding adds no new trust), plus any host in `RSUpdateRedirectHosts` (array) /
+`RSUpdateRedirectHost` (single) for a CDN the owner fronts the release with.
+An absent, malformed, or wrongly-typed plist entry admits nothing;
+`normalizeHost` drops anything that is not a bare host. Hops are counted by the
+client (`maxRedirectHops = 3`, mirroring `ModelDownloadTransfer`), each hop is
+re-admitted against the full rules, and the decision function
+(`UpdateRedirectPolicy.decision`) is pure and separate from the delegate so
+every clause is testable — all four choices mirror the model downloader, which
+was materially stricter than the old update gate. `allowLocalHTTP` is the
+loopback-only test seam; production call sites never pass it, exactly like
+`ModelStore.allowLocalHTTP`. A scheme downgrade deliberately keeps its own
+`redirectedToInsecureURL` error with the full URL (the operator needs to see
+which mirror downgraded); bounding that text like the model path's is disclosed
+remaining work, not a regression.
+
+**Presentation.** URL-bearing failure text reaches only labels (the About
+panel's status line, the Model Manager verdict), is never logged or persisted,
+and is now bidi-safe: `BidiSafe.sanitize` removes every explicit directional
+control from the remote string (defeating an embedded RLO reorder or an early
+PDI closing the isolation), and Persian wraps the run in one FSI…PDI pair via
+`BidiSafe.untrusted`, the same convention as `Digits.pixelSize`. Applied at
+`InfoViews.updateStatus` (`.failed` and `.incompatible`) and the
+`ModelManagerView` verdict line; the composed-line shape is asserted headlessly
+under `AppLanguage.languageOverride`.
+
+**Activating this in production would require, in order (owner-authorized
+steps; none taken):** 1) a release-signing run to mint a manifest and per-artifact
+Ed25519 signatures over `UpdatePolicy.descriptor` with the private half of
+`UpdateSignature.releasePublicKey` — today that procedure exists only as prose in
+this document, and no CI workflow performs it; 2) hosting the manifest + zips +
+MSI/DMG artifacts at HTTPS URLs matching what the manifest signs;
+3) configuring `RSUpdateFeedURL`(/`RSUpdateFeedURLs`) — and, if a CDN is used,
+the matching `RSUpdateRedirectHosts` — in the built app's `Info.plist`;
+4) only after that, re-running this suite plus a live-app acceptance pass, which
+would let the first bullet of "Not verified / not implemented" be closed by
+evidence rather than prose.
