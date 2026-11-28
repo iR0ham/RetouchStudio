@@ -43,6 +43,16 @@
 #                  `sha256sum` treats a trailing CR (added 2026-11-28; the
 #                  guard and the message assertion landed the same day).
 #
+# Both ends of the P11 coupling are pinned (SEC-HYGIENE round 4, SHOULD-FIX-2,
+# dated 2026-11-28): the extracted gate body must still carry the guard's own message,
+# and the CR fixture must still assert it. Measured falsification before this change,
+# at `dc13655` (log /private/tmp/rs-227-logs/r4-05-falsc.log): deleting ONLY the
+# expected-message argument of the P11 case left the matrix printing
+# `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0 while the guard was still in
+# the shipped gate, so the assertion could be severed without any check noticing.
+# The run count is deliberately unchanged at 17, so the verdict literal and
+# `.github/workflows/ci.yml` stay byte-identical with this commit.
+#
 # A negative control IS inherent here: the same fixtures under the plain
 # `sha256sum -c` form passed with rc 0 (measured before the gate existed;
 # see Docs/CI_GATES.md). If this script ever reports fewer runs than this
@@ -78,6 +88,13 @@ grep -q 'set -euo pipefail' "$WORK/gate.sh" || { echo "gate body extraction fail
 grep -q 'sha256sum -c --strict' "$WORK/gate.sh" || { echo "gate body extraction failed (strict verify)" >&2; exit 1; }
 grep -q 'is_uploaded_manifest' "$WORK/gate.sh" || { echo "gate body extraction failed (allow-list)" >&2; exit 1; }
 [ "$(wc -l < "$WORK/gate.sh")" -ge 40 ] || { echo "gate body suspiciously short" >&2; exit 1; }
+# CR-guard pins (SHOULD-FIX-2). The full shipped message is required, not just a
+# fragment, so rewording the refusal is a red mutation rather than a silent pass, and
+# the emptiness test stops the shared variable from being narrowed to "" — which would
+# make both this pin and the P11 expectation match everything.
+CR_GUARD_MESSAGE='contains CR bytes; refusing'
+[ -n "$CR_GUARD_MESSAGE" ] || { echo "CR guard message is empty" >&2; exit 1; }
+grep -qF "$CR_GUARD_MESSAGE" "$WORK/gate.sh" || { echo "gate body extraction failed (CR guard)" >&2; exit 1; }
 
 ARM_M=RetouchStudio-1.0.0-arm64.dmg.sha256
 X86_M=RetouchStudio-1.0.0-x86_64.dmg.sha256
@@ -130,6 +147,19 @@ run_case() { # <name> <dir> <zero|nonzero> [expected-substring]
     echo "BAD $name: output lacks '$msg'"; echo "$out"; BAD=$((BAD+1)); return
   fi
   echo "ok  $name (rc=$rc${msg:+, message matched})"
+}
+
+# run_guard_case is the CR fixture's harness: an expected message is MANDATORY, so the
+# case can never degrade into a bare exit-code check. A missing or empty third argument
+# is tallied as a BAD run, which keeps the run count at 17 and turns the verdict red
+# instead of silently shrinking what is asserted.
+run_guard_case() { # <name> <dir> <expected-message>
+  local name="$1" dir="$2" msg="${3:-}"
+  if [ -z "$msg" ]; then
+    RUNS=$((RUNS + 1)); BAD=$((BAD+1))
+    echo "BAD $name: the CR fixture must assert the gate's own refusal message"; return
+  fi
+  run_case "$name" "$dir" nonzero "$msg"
 }
 
 # P0 legitimacy
@@ -197,8 +227,11 @@ c="$WORK/none"; mkdir -p "$c/artifacts"
 printf 'payload\n' > "$c/artifacts/$ARM_P"
 run_case no-manifests "$c" nonzero "contains no *.sha256 manifest"
 
-# P11 CRLF manifest carrying a deliberately WRONG digest, now asserted against
-# the gate's own message. Two independent refusals cover this input: the CR
+# P11 CRLF manifest carrying a deliberately WRONG digest, asserted against the gate's
+# own refusal message through run_guard_case, so the message is required rather than
+# optional here (SHOULD-FIX-2, 2026-11-28: the shared CR_GUARD_MESSAGE is also pinned
+# against the extracted gate body above, which makes guard-removal and assertion-removal
+# two independently red mutations). Two refusals cover this input: the CR
 # guard refuses any manifest containing a CR byte before a verifier is reached
 # (so the direction of the digest no longer matters, and no platform's CR
 # handling is part of the expectation), and the wrong digest would be refused
@@ -211,7 +244,7 @@ c="$WORK/crlf-wrong"; mkcase "$c"
     0*) wrong="1${h#?}" ;;
     *)  wrong="0${h#?}" ;;
   esac; printf '%s  %s\r\n' "$wrong" "$ARM_P" > "$ARM_M"; } )
-run_case crlf-manifest-wrong-digest "$c" nonzero "contains CR bytes"
+run_guard_case crlf-manifest-wrong-digest "$c" "$CR_GUARD_MESSAGE"
 
 if [ "$BAD" -ne 0 ]; then
   printf 'release gate fixtures: FAIL (%s runs, %s bad)\n' "$RUNS" "$BAD"
