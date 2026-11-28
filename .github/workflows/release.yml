@@ -196,43 +196,103 @@ jobs:
         run: |
           set -euo pipefail
           cd artifacts
-          # Fail-closed gate (2026-11-28). Plain `sha256sum -c` is NOT a gate:
-          # an empty manifest exits 0 silently, and an improperly formatted
-          # line only prints a WARNING and still exits 0. `--strict` raises
-          # the malformed-line case to a failure but leaves the empty case
-          # passing. Three independent properties therefore run here:
-          #   1. at least one *.sha256 manifest exists, and each manifest
-          #      carries at least one parseable "<64-hex>  <name>" record;
-          #   2. every record then validates with `sha256sum -c --strict`;
-          #   3. every file downloaded into this directory is named by some
-          #      manifest, so an unlisted artifact can never publish.
+          # Fail-closed gate (2026-11-28; hardened the same day after review
+          # proved the first form still opened on smuggled and misparsed
+          # records). Plain `sha256sum -c` is NOT a gate: an empty manifest
+          # exits 0 silently, and an improperly formatted line only prints a
+          # WARNING and still exits 0. `--strict` raises the malformed-line
+          # case to a failure but leaves the empty case passing. Properties:
+          #   1. at least one *.sha256 manifest exists; every *.sha256 entry
+          #      is a regular file whose name is one of the manifests this
+          #      workflow actually uploads (the allow-list below — a payload
+          #      that ships its own self-authored *.sha256 is an unlisted
+          #      artifact, not a manifest); each manifest carries at least
+          #      one record shaped exactly "<64-lowercase-hex>  <name>";
+          #   2. every manifest then validates with `sha256sum -c --strict`;
+          #   3. every entry in this directory except the allow-listed
+          #      manifests, dotfiles included, is a regular file named by
+          #      some record, so an unlisted artifact can never publish;
+          #   4. both mandatory macOS manifests are present, so a release
+          #      missing one architecture cannot publish (Windows is not
+          #      enforced: windows-app is skipped while WINDOWS_APP_READY is
+          #      unset, and its absence must not block a macOS release);
+          #   5. directory entries are refused: nothing under artifacts/ is
+          #      publishable as a nested path here.
           # Per-manifest loop semantics and abort-on-first-failure under
-          # `set -euo pipefail` are preserved from the previous form. The
-          # tools/make-dmg.sh .abs companion never reaches this directory
-          # (its suffix keeps it out of every upload glob), and if it ever
-          # did, property 3 would refuse it rather than publish it unchecked.
-          shopt -s nullglob
+          # `set -euo pipefail` are preserved from the previous form.
+          # Honesty bounds, dated 2026-11-28: `gh release create artifacts/*`
+          # itself skips dotfiles, so a smuggled dotfile could never have
+          # reached the release; the gate still refuses one so the published
+          # inventory and the checked inventory are the same set. Record
+          # names are compared as the remainder of the line after the digest
+          # and separator because a checksum name may legally contain
+          # whitespace — `$2` truncates it at the first space and measured a
+          # false refusal of a legal record. Only lowercase hex is accepted:
+          # every generator emits lowercase (make-dmg.sh via /usr/bin/shasum,
+          # package-windows.ps1 ToLowerInvariant, build-windows.ps1 asserts
+          # byte-equality of the record), and GNU tolerance of uppercase is
+          # unverified here, so uppercase is refused rather than trusted.
+          # `tr -d '\r'` normalizes only the layer-1/3 reads; a CRLF manifest
+          # still reaches `sha256sum -c --strict` verbatim, whose CRLF
+          # handling is unverified here but fail-closed in the worst case (it
+          # would look up a file named with a trailing CR and not find it).
+          # The tools/make-dmg.sh .abs companion never reaches this directory
+          # (its suffix keeps it out of every upload glob above).
+          shopt -s nullglob dotglob
+          # Keep these four patterns in sync with the upload globs in this
+          # file (arm64 :60-61, x86_64 :90-91, windows zip+msi :159-162).
+          is_uploaded_manifest() {
+            case "$1" in
+              RetouchStudio-*-arm64.dmg.sha256 | \
+              RetouchStudio-*-x86_64.dmg.sha256 | \
+              RetouchStudio-*-windows-x64.zip.sha256 | \
+              RetouchStudio-*-windows-x64.msi.sha256) return 0 ;;
+            esac
+            return 1
+          }
           manifests=(*.sha256)
           if [[ ${#manifests[@]} -eq 0 ]]; then
             echo "release: artifacts/ contains no *.sha256 manifest; refusing to publish unchecked artifacts" >&2
             exit 1
           fi
+          have_arm64=0
+          have_x86_64=0
           for manifest in "${manifests[@]}"; do
+            if [[ ! -f "$manifest" ]]; then
+              echo "release: $manifest is not a regular file; refusing" >&2
+              exit 1
+            fi
+            if ! is_uploaded_manifest "$manifest"; then
+              echo "release: $manifest is not one of the manifests this release uploads; treating it as an unlisted artifact" >&2
+              exit 1
+            fi
+            case "$manifest" in
+              RetouchStudio-*-arm64.dmg.sha256) have_arm64=1 ;;
+              RetouchStudio-*-x86_64.dmg.sha256) have_x86_64=1 ;;
+            esac
             if ! tr -d '\r' < "$manifest" | awk \
-              '$1 ~ /^[0-9a-fA-F]{64}$/ && NF >= 2 { ok = 1 } END { exit !ok }'; then
-              echo "release: $manifest holds zero valid checksum records (empty or corrupt)" >&2
+              '$0 ~ /^[0-9a-f]{64}  [^ ]/ { ok = 1 } END { exit !ok }'; then
+              echo "release: $manifest holds zero valid checksum records (empty, corrupt, or not in generator format)" >&2
               exit 1
             fi
             sha256sum -c --strict "$manifest"
           done
+          if [[ $have_arm64 -eq 0 || $have_x86_64 -eq 0 ]]; then
+            echo "release: a mandatory macOS manifest (arm64 or x86_64) is absent; refusing to publish a partial release" >&2
+            exit 1
+          fi
           for file in *; do
-            if [[ "$file" == *.sha256 ]]; then
+            if [[ -d "$file" ]]; then
+              echo "release: $file/ is a directory; nested paths are not publishable here" >&2
+              exit 1
+            fi
+            if is_uploaded_manifest "$file"; then
               continue
             fi
             recorded=0
             for manifest in "${manifests[@]}"; do
               if tr -d '\r' < "$manifest" | awk -v want="$file" \
-                '$1 ~ /^[0-9a-fA-F]{64}$/ && $2 == want { ok = 1 } END { exit !ok }'; then
+                '$0 ~ /^[0-9a-f]{64}  [^ ]/ && substr($0, 67) == want { ok = 1 } END { exit !ok }'; then
                 recorded=1
                 break
               fi
