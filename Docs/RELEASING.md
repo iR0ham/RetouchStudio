@@ -129,6 +129,13 @@ gh release create v1.0.0 \
 
 Attach a runtime archive only when an approved `AIRuntime.Package` points at that exact file; an archive without that entry cannot be installed by the app. Each DMG holds the app next to an `Applications` symlink, so installing is one drag. The two per-architecture DMGs and their `.sha256` sidecars are the only macOS artifacts the workflow produces: `Tools/make-dmg.sh` writes `<name>.dmg` and `<name>.dmg.sha256`, and `.github/workflows/release.yml` builds one per architecture (`RETOUCH_ARCH: arm64`, then `RETOUCH_ARCH: x86_64`) beside the Windows zip and MSI. A universal archive is a different, manual thing. The default `./build.sh release` is already universal — `build.sh` runs the self-test natively and again through the Intel slice — and `make-dmg.sh` names its output from `lipo -archs`, so a hand-run universal build yields `<name>-universal.dmg`. What gets *published* is the `ditto` zip above, and `gh release create` lists it explicitly: v1.0.0 carries `RetouchStudio-1.0.0-universal.zip` with its `.sha256` because that release predates `.github/workflows/` entirely (no such directory exists at tag `v1.0.0`, commit `d4e7d58`), so every asset on that page came from this checklist. The consequence for release notes: the two architecture images may be promised unconditionally, a universal archive only for a release whose manual step was actually run. `ditto` preserves the code signature and resource forks; avoid `zip` from the command line for the app bundle.
 
+Before running the tag step above, read **§6.1 of this file** — "What the publish
+gate proves — and what it cannot" — which states what a green checksum gate does
+and does not prove and what is still unexecuted. *(Dated 2026-11-28: pointers in
+these documents are written file-qualified because `§6.1` is not unique:
+`Docs/RELEASE_2.0.0_UPSCALER_GATE.md:250`, `Docs/AI_RUNTIME.md:198`,
+`Docs/AI_11_ARCHITECTURE.md:202` and others each number a different section 6.1.)*
+
 ### 6.1 What the publish gate proves — and what it cannot (dated 2026-11-28)
 
 `.github/workflows/release.yml` has a step named `Verify every checksum before
@@ -140,33 +147,71 @@ uploaded at `:55-62`, `:85-92` and `:154-163`.
 **The gate proves self-consistency, not artifact authenticity.** Every payload
 it validates and every manifest that names it were produced by the same
 workflow run, so a green gate cannot certify that a bytes-to-record match
-descends from reviewed source. **The trust boundary is write access to the
-release asset store:** anyone able to place a payload and an allow-listed
-manifest side by side passes every layer, because the digest in the record and
-the bytes it describes come from the same hand. The gate's value is catching
+descends from reviewed source. **The trust boundary is write access to this run's
+uploaded workflow artifacts, or to the code that produces them:** anyone able to
+place a payload and an allow-listed manifest side by side passes every layer,
+because the digest in the record and the bytes it describes come from the same
+hand. *(Dated correction 2026-11-28: this sentence originally read "write access
+to the release asset store", which is the wrong noun — no layer of this step
+reads a GitHub Release. The same sentence in `.github/workflows/release.yml` and
+`Docs/CI_GATES.md` was corrected the same day so all three agree.)* The gate's value is catching
 **generator and integration accidents** before publication — wrong or missing
 checksums, truncated or CRLF-mangled records, a stale payload next to a fresh
 manifest, a partial architecture matrix — not adversarial containment.
 
-What it does guarantee, layer by layer (anchors as committed on this branch;
-`release.yml` is 347 lines here):
+A second limit follows from where the step sits: it is **pre-publish only**. It
+runs before the `Publish` step's `gh release create` (`release.yml:385`), and
+nothing after publication re-checks anything, so the gate cannot detect an asset
+added, replaced or removed on the release page afterwards. That window is
+reachable with the same `contents: write` permission the publish job itself
+declares (`release.yml:185`); this workflow never exercises it, and no gate here
+would notice.
 
-- at least one `*.sha256` exists (`manifests=(*.sha256)` at `:280`, refusal at
-  `:282`);
-- every `*.sha256` is a regular file (refusal at `:289`) and is named by one of
-  the four uploaded-manifest patterns (`is_uploaded_manifest` `:271-279`,
-  patterns `:273-276`, refusal at `:293`) — a payload that ships its own
+What it does guarantee, layer by layer. *(Dated anchor reconciliation
+2026-11-28: this list was first written against `release.yml` as it landed on this
+branch — 347 lines, gate step `:195-319`. The CR guard commit added 29 lines and
+a comment-only pass added 11 more, so the file is 387 lines and the step is
+`:195-371`. Every `:NNN` below is re-measured at that state. The earlier numbers
+were accurate at the revision they named; they are superseded here rather than
+deleted, because they were anchor drift on landing and not false claims.)*
+
+- at least one `*.sha256` exists (`manifests=(*.sha256)` at `:305`, refusal at
+  `:307`);
+- every `*.sha256` passes the `-f` test (`:313`, refusal at `:314`) — and `-f`
+  **follows symlinks**, so what is enforced is "a regular file or a symlink to
+  one", not "a regular file" — and its name is one of the four uploaded-manifest
+  patterns (`is_uploaded_manifest` `:296-304`, patterns `:298-301`, refusal at
+  `:318`) — a payload that ships its own
   self-authored `*.sha256` is an unlisted artifact, not a manifest;
 - each manifest holds at least one record shaped exactly
-  `<64-lowercase-hex>  <name>` (`:300-301`, refusal at `:302`);
-- each manifest then validates under `sha256sum -c --strict` (`:305`), which is
+  `<64-lowercase-hex>  <name>` (`:325-326`, refusal at `:327`);
+- a manifest containing a CR byte anywhere is refused by the gate itself, before
+  any verifier is reached (read `:340`, test `:341`, message `:342`);
+- each manifest then validates under `sha256sum -c --strict` (`:345`), which is
   what turns a malformed line into a failure instead of a warning;
 - every non-manifest entry in the directory, dotfiles included (`dotglob` at
-  `:268`), is a regular file named by some record (sweep refusal at `:328`), so
+  `:293`), is named by some record and is not a directory (sweep loop `:351`,
+  remainder comparison `:361-362`, refusal at `:368`), so
   an unlisted artifact can never publish;
-- both mandatory macOS architecture manifests exist (guard `:307`, refusal at
-  `:308`);
-- directory entries are refused (message at `:313`).
+- both mandatory macOS architecture manifests exist (guard `:347`, refusal at
+  `:348`);
+- directory entries are refused (message at `:353`).
+
+Two residues in that list are stated because they were measured, not because the
+gate intends to allow them (probes run 2026-11-28 on macOS 27.2 arm64, the
+verbatim step body, `sha256sum (Darwin) 1.0`): a **symlinked payload** passes —
+with two legitimate records and both `.dmg` files replaced by links to targets
+outside `artifacts/`, the gate exits 0 and prints `OK` for both, because the sweep
+tests `-d` only; and a **manifest that is itself a symlink** passes the `-f` test
+for the same reason. Neither is a digest bypass: the linked bytes are the bytes the
+record hashes, so the gate's self-consistency claim still holds, and
+`Tools/make-dmg.sh` refuses to write through a symlinked output path. A `-L`
+refusal was deliberately **not** added in this round: it cannot be shown harmless
+to every legitimate generator without knowing how
+`actions/download-artifact@v8` with `merge-multiple: true` represents a symlinked
+artifact member, which is not observable from this checkout. The residue is
+documented instead, and is the item to revisit if the artifact action ever starts
+producing links.
 
 Operational consequence: a macOS release that is missing either architecture
 manifest cannot publish, while Windows absence does not block one —
@@ -174,22 +219,54 @@ manifest cannot publish, while Windows absence does not block one —
 `true` (`:125`) and the publish job accepts that dependency as `skipped`
 (`:178-179`).
 
-Limits, stated as the step's own honesty comments state them (`:223-267`): the
+Limits, stated as the step's own honesty comments state them (the comment block
+is `:199-292` at this head; `:223-267` was the same block before the CR guard
+moved it): the
 GNU semantics the gate leans on are not exercised on macOS, so
 `Tools/test-release-gate.sh` runs the verbatim step body on ubuntu-24.04 too
 (`Docs/CI_GATES.md`); `gh release create "$GITHUB_REF_NAME" artifacts/*`
-(`:345`) never expands a dotfile, so a dotfile would be excluded from the
+(`release.yml:385`, previously cited here as `:345`) never expands a dotfile, so a dotfile would be excluded from the
 published set rather than published unchecked — the dotfile refusal keeps the
-checked inventory equal to the present inventory; `tr -d '\r'` normalizes only
-the record-shape and sweep reads, so a CRLF manifest still reaches
-`sha256sum -c --strict` verbatim; and the `Tools/make-dmg.sh` `.abs` companion
+checked inventory equal to the present inventory; and the `Tools/make-dmg.sh`
+`.abs` companion
 never enters this directory because its suffix falls outside every upload glob.
-Measured on 2026-11-28 in this checkout (`sha256sum (Darwin) 1.0`, bash
-3.2.57(1)-release): a CRLF manifest is refused by the verifier itself —
+
+**CR bytes: what the measurement was, and what changed (dated 2026-11-28).** The
+quotation in this paragraph is the pre-guard record, kept verbatim as written at
+`3181d93`: "Measured on 2026-11-28 in this checkout (`sha256sum (Darwin) 1.0`,
+bash 3.2.57(1)-release): a CRLF manifest is refused by the verifier itself —
 `sha256sum:  RetouchStudio-1.0.0-arm64.dmg\r: No such file or directory`, gate
 exit 1 — and it is refused with a correct digest exactly as with a wrong one, so
 on macOS the refusal is a filename-lookup failure, never a digest comparison;
-GNU behaviour remains unmeasured locally.
+GNU behaviour remains unmeasured locally." That was true, and it is now no longer
+the whole story. The gate refuses a CR-bearing manifest itself, at `:340-344`,
+**before** `sha256sum -c --strict` is reached, so the refusal no longer depends on
+how a given `sha256sum` treats a carriage return: the checked bytes, the message
+(`release: <manifest> contains CR bytes; refusing`) and the exit path are the
+gate's own on any platform. Two consequences are worth recording precisely:
+
+- `tr -d '\r'` still normalizes only the record-shape (`:325`) and sweep
+  (`:361`) reads, and that is deliberate. Because the guard fires first, **layer
+  (a) no longer has any fixture coverage of its own** — a mutation that drops the
+  CR removal while leaving both awk reads intact
+  (`tr -d '\r' < "$manifest" | awk` → `cat < "$manifest" | awk`, both sites) still
+  prints `release gate fixtures: PASS (17 runs, 0 bad)`, measured on this tree at
+  commit `25cbbdf` (log `/private/tmp/rs-225-logs/70-suite-no-cr-normalise.log`).
+  The *policy* is therefore asserted by the guard, not by the normalisation; the
+  `tr` sites are kept as defence in depth. Two controls show the matrix is not
+  generally insensitive to this area: deleting the guard block turns exactly one
+  fixture BAD (`crlf-manifest-wrong-digest: output lacks 'contains CR bytes'`,
+  `FAIL (17 runs, 1 bad)`, log `…/70-suite-no-guard.log`), and deleting the whole
+  `tr -d '\r' < "$manifest" | ` stage — which leaves awk with no input file —
+  gives `FAIL (17 runs, 11 bad)` (log `…/70-suite-break-tr.log`; the same mutation
+  scored 10 bad at `3181d93`, before the CR message assertion existed).
+- The correct-digest-CRLF case remains **not** a fixture. It is now assertable on
+  either platform, but adding it moves the run count to 18 and the literal in
+  `.github/workflows/ci.yml:126` must move in the same commit; that workflow file
+  is contended by the integration branch, so the case was prepared and verified
+  locally (`PASS (18 runs, 0 bad)` with the guard, `FAIL (18 runs, 2 bad)`
+  without it) and left uncommitted. GNU `sha256sum` CR behaviour is still
+  unmeasured locally, and after this change it is no longer load-bearing.
 
 The gate's regression face is `Tools/test-release-gate.sh`, whose verdict line
 `release gate fixtures: PASS (17 runs, 0 bad)` is asserted literally in
@@ -200,6 +277,49 @@ commit. None of this
 makes a build release-ready: signing is ad-hoc only (§5), there is no Apple
 Developer Program membership, and this section exists precisely to record what a
 green gate does not prove.
+
+**Status of this section's claims as of 2026-11-28.** `Docs/MASTER_PRODUCT_COMPLETION_STATUS.md:42-45`
+is the vocabulary this repository uses for exactly this kind of paragraph: a row
+may say **VERIFIED** only when a reproducible result is linked from that
+document's §5 ledger, and everything else is **IMPLEMENTED**, **NOT VERIFIED**,
+**BLOCKED** or **ABSENT** — and this branch line additionally writes **NOT RUN**
+for evidence a CI job could produce but has not. Applying those buckets,
+honestly, to what is written above:
+
+- the layer-by-layer guarantees and the two measured residues: **NOT VERIFIED**
+  in that strict sense. Each was executed on this checkout against the verbatim
+  extracted step body (17 fixtures, plus the mutation probes named above), so the
+  results are reproducible here, but the evidence lives under
+  `/private/tmp/rs-225-logs/` and is linked from no §5 row;
+- "the GNU semantics are exercised where they will run": **NOT RUN**. The
+  registration exists (`ci.yml:118-126` on ubuntu-24.04), and no run of this
+  branch has executed it in this round, because CI and GitHub operations were out
+  of scope;
+- the end-to-end tag path (`check-versions.sh` → artifacts → gate → `gh release
+  create`): **BLOCKED**, owner-reserved; no tag was minted and nothing was
+  published, so release readiness remains **BLOCKED**;
+- GNU `sha256sum` CR handling and any container/Linux behaviour: **NOT VERIFIED**
+  and deliberately not inferred from the Darwin measurements;
+- the correct-digest-CRLF fixture: **ABSENT** from this branch — prepared,
+  locally verified at 18 runs, left uncommitted because of the paired `ci.yml`
+  literal;
+- line anchors **into** this document: two code comments cite
+  `Docs/RELEASING.md:186` for the runtime size figure
+  (`Sources/RetouchStudio/Core/AIRuntimeInstaller.swift:521` and
+  `Tests/RuntimeTransferTests.swift:245`, which pins
+  `let documentedDownload: Int64 = 390_000_000`). That anchor was already false
+  at this branch's base: `git show 3181d93:Docs/RELEASING.md` line 186 is
+  "never enters this directory because its suffix falls outside every upload
+  glob.", and the same mis-anchor is recorded against an earlier head in
+  `Docs/RELEASE_2.0.0_READINESS.md:2925-2929`. The sentences those comments mean
+  are the two ~390 MB statements, which sit at `:209` and `:273` at the base and
+  at `:312` and `:376` here — this section's growth moved each of them by 103
+  lines. **NOT VERIFIED** as a live contract: nothing reads these line
+  numbers at build or test time, so no check fails when they drift, and the
+  figures themselves still agree with `AIRuntimeDiskPreflight`. Repairing the
+  anchor means editing a Swift source and a CI-pinned test file, which is outside
+  this round's file scope, so it is filed as a ticket here rather than
+  half-corrected from the documentation side alone.
 
 Release notes should include:
 
@@ -274,3 +394,4 @@ and performs no request. When a feed is ready:
 4. Windows: the shared StudioCore module builds and passes its tests on the native `windows-2025` CI runner, and a light C#/WPF editor in `Windows/` builds and opens its window there, but this codebase has no Windows AI support, updater, code signing or macOS parity, and no Windows release has been published from a tag. Linux is unimplemented and stays on the long-term roadmap after a verified Windows release candidate. 2026-11-15: corrected — a Windows zip and MSI are built on CI (MSI install, in-place upgrade and uninstall in run 43563787267; zip and MSI uploaded by the manual Release run 43598113385), so the installer/artifact gap is closed on CI, while AI support, an updater, signing, macOS parity and a tag-published release remain absent. Re-verified 2026-11-23 against `.github/workflows/ci.yml`, whose Windows App job runs `Tools/build-windows.ps1 -RequireMsi` (`ci.yml:524`) and uploads the packaged zip and MSI (`ci.yml:546`).
 5. The worker lives in this repository under `worker/`, and a plain clone bundles it: `Tools/bundle-worker.sh:16` defaults `WORKER_ROOT` to `$REPO_ROOT/worker`, so `RETOUCH_WORKER_ROOT` is only an override. A bundle built with `RETOUCH_SKIP_WORKER=1`, or one whose helper payload is missing, is the light app whose AI tools report that the runtime is unavailable. *(Corrected 2026-11-23: this item previously said the worker source lives outside this repository, which stopped being true when W5 landed the worker on 2026-11-18 — see `AI_11_ARCHITECTURE.md` §17.)*
 6. Downloaded models range from tens of megabytes to several gigabytes under Application Support; removing the app and that folder is the documented uninstall.
+7. The published checksums prove that each archive still matches the digest recorded beside it in the same release; they are not a provenance or signing claim, and no third party can attribute the bytes to reviewed source from the checksum alone. Anyone writing release-notes wording about artifact verification must read **`Docs/RELEASING.md` §6.1** first ("What the publish gate proves — and what it cannot", added 2026-11-28), which is file-qualified on purpose because other documents in this repository number a different §6.1. *(Added 2026-11-28 so §6.1 is reachable from both the §6 procedure and the §8 notes checklist; the underlying limits are the gate's own honesty comments and are not new in this round.)*

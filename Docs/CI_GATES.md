@@ -873,7 +873,12 @@ verdicts by hand would leave the same hole for the next suite.
 
 `Docs/RELEASING.md` §6.1 carries the operator-facing version of this text; the
 workflow step's own `# Trust limit` comment block carries it in place
-(`.github/workflows/release.yml:253-267`). Restated here because this is the
+(`.github/workflows/release.yml:273-292`). *(Dated anchor reconciliation
+2026-11-28: this citation read `:253-267` above, which was accurate for every
+revision from `4a2169d`, where the block was introduced, through `3181d93`; the CR
+guard commit `25cbbdf` moved the block to `:267-282` and the comment-only pass on
+top of it to `:273-292`. The sentence's substance is unchanged — the block is
+still where the gate states its own limit.)* Restated here because this is the
 document a reviewer of the gate reads.
 
 The `Verify every checksum before publishing` step proves **self-consistency**
@@ -884,11 +889,22 @@ bytes-to-record match the gate checks is a comparison inside one trust domain.
 A green gate therefore does **not** certify that the bytes descend from reviewed
 source, and it does not contain an attacker.
 
-The trust boundary is **write access to the release asset store**: anyone who
-can put a payload and a manifest named by the allow-list (`is_uploaded_manifest`
-at `release.yml:271-279`, four patterns at `:273-276`) next to each other passes
-the record-shape pre-check (`:300-302`), `sha256sum -c --strict` (`:305`) and
-the unlisted-artifact sweep (`:328`) in full. What the gate is for is the
+The trust boundary is **write access to this run's uploaded workflow artifacts, or
+to the code that produces them**: anyone who can put a payload and a manifest named
+by the allow-list (`is_uploaded_manifest` at `release.yml:296-304`, four patterns at
+`:298-301`) next to each other passes the record-shape pre-check (`:325-327`), the
+CR refusal (`:340-344`), `sha256sum -c --strict` (`:345`) and the unlisted-artifact
+sweep (refusal at `:368`) in full. *(Dated correction 2026-11-28: this sentence
+originally named the boundary "write access to the release asset store", which is
+the wrong noun — nothing in this step reads a GitHub Release, and the same sentence
+in `.github/workflows/release.yml` and `Docs/RELEASING.md` §6.1 was corrected the
+same day so all three agree. The line anchors moved with `25cbbdf`: they read
+`:271-279`/`:273-276`/`:300-302`/`:305`/`:328` when accurate at `4a2169d`–`3181d93`.)*
+A second limit follows from position rather than permission: the step is
+**pre-publish only**. It runs before the `Publish` step's `gh release create`
+(`:385`), so it cannot see an asset added, replaced or removed after publication,
+and the publish job itself holds `contents: write` (`:185`) — the same permission
+that would be needed to do that. What the gate is for is the
 accident class: wrong or missing checksums, truncated or CRLF-mangled records, a
 stale payload beside a fresh manifest, a partial architecture matrix, a smuggled
 self-authored manifest, a directory entry.
@@ -899,16 +915,35 @@ Consequences worth repeating:
   17-case matrix; `.github/workflows/ci.yml` asserts the literal
   `release gate fixtures: PASS (17 runs, 0 bad)` on ubuntu-24.04, so the
   property list is machine-checked where the GNU semantics actually apply, and
-  adding a case requires editing the workflow literal in the same commit.
-- The CRLF hedge in the step comment is now measured on macOS rather than
-  assumed: a CRLF manifest is refused by `sha256sum -c --strict` itself with
+  adding a case requires editing the workflow literal in the same commit
+  **(for this branch: NOT RUN — see the reconciliation subsection below, and note
+  that this 17 is the fixture-run count, an unrelated number to the seventeen
+  verdict patterns at `ci.yml:214-230` that merely happens to be equal to it)**.
+- The CRLF hedge in the step comment was measured on macOS rather than assumed,
+  and that measurement is now a dated record of the pre-guard gate: a CRLF
+  manifest was refused by `sha256sum -c --strict` itself with
   `sha256sum:  RetouchStudio-1.0.0-arm64.dmg\r: No such file or directory`
-  (gate exit 1), and it is refused identically for a correct and a wrong digest
-  — so on Darwin that case is a filename-lookup refusal, not a digest witness.
+  (gate exit 1), and it was refused identically for a correct and a wrong digest
+  — so on Darwin that case was a filename-lookup refusal, not a digest witness.
   Measured 2026-11-28 with `sha256sum (Darwin) 1.0` and bash
-  3.2.57(1)-release in this checkout; GNU behaviour is unmeasured locally, which
-  is exactly why the assertion belongs in the ubuntu job and not in a macOS
-  fixture expectation.
+  3.2.57(1)-release in this checkout; GNU behaviour is unmeasured locally.
+  *(Dated correction 2026-11-28, commit `25cbbdf`: that outcome is no longer what
+  the gate relies on. The step now refuses any manifest containing a CR byte at
+  `release.yml:340-344`, before any verifier is reached, with its own message
+  `release: <manifest> contains CR bytes; refusing`, so the refusal does not
+  depend on a host's CR handling and the sentence "the assertion belongs in the
+  ubuntu job and not in a macOS fixture expectation" no longer applies to it.
+  Coverage of the change, measured on this tree: deleting the guard block turns
+  exactly one fixture BAD (`crlf-manifest-wrong-digest: output lacks 'contains CR
+  bytes'`, `FAIL (17 runs, 1 bad)`), while dropping the CR removal at both
+  `tr -d '\r'` sites but leaving the awk reads intact still prints
+  `PASS (17 runs, 0 bad)` — so layer (a), the `tr` normalisation, deliberately
+  has **no fixture coverage of its own** now that the guard fires first, and the
+  guard is what makes the CR policy assertable on both platforms. Deleting the
+  whole `tr -d '\r' < "$manifest" | ` stage still fails loudly
+  (`FAIL (17 runs, 11 bad)`), which shows the matrix is not generally insensitive.
+  Logs: `/private/tmp/rs-225-logs/70-suite-no-guard.log`,
+  `…/70-suite-no-cr-normalise.log`, `…/70-suite-break-tr.log`.)*
 - This addendum changes no release-readiness verdict. Signing is ad-hoc only
   and release readiness stays BLOCKED; the point of the section is that a green
   publish gate is not evidence of authentic artifacts.
@@ -949,8 +984,25 @@ query for `release gate fixtures` returns nothing. The suite:
   (`Tools/test-release-gate.sh:65-70`), then pins the extraction with three
   greps and a line-count floor (`:75-78`) so a renamed or re-indented step
   cannot yield an empty body and still print a green verdict;
+  *(Dated correction 2026-11-28: those two ranges and the header range below were
+  off by a few lines and are re-measured here. At `3b34087`, the tree this note
+  was first written against, the awk extraction is `:62-67` and the pins are
+  `:72-75`; at `3181d93` they are `:66-71` and `:76-79`; at `25cbbdf`, and
+  unchanged at the comment-only pass `2bf0243` that follows it, they are
+  `:67-72` and `:77-80`. The property list runs `:17-39` at `3b34087` (where
+  that line declared sixteen proven properties and P11 did not exist yet; its
+  literal wording is recoverable with
+  `git show 3b34087:Tools/test-release-gate.sh` and is paraphrased here so the
+  superseded-count grep stays a clean zero-hit check instead of needing a
+  caveat), `:17-43` at `3181d93` and `:17-44` here, where P11 describes the
+  guard rather than the verifier. So
+  `:65-70`/`:75-78`/`:17-42` were never accurate at any revision of this branch,
+  unlike the other corrections in this section: this is a mis-citation at
+  landing, not anchor drift. Commands and output:
+  `/private/tmp/rs-225-logs/67-tg-anchors.log`, `…/72-tg-header.log`.)*
 - runs a 17-case matrix whose properties P0–P11 are listed in its header
-  comment (`:17-42`): legitimacy of the full and macOS-only layouts, a legal
+  comment (`:17-42`, re-measured to `:17-44` at this head by the dated
+  correction above): legitimacy of the full and macOS-only layouts, a legal
   record whose name contains spaces, empty and mixed manifests in both glob
   slots, a record naming a missing file, an unlisted payload, a smuggled payload
   shipping its own `*.sha256`, a dotfile, directory entries, an uppercase
@@ -985,7 +1037,19 @@ digest mismatches, keep it and the recorded file name does not exist). The
 opposite assertion — that a CRLF manifest with a *correct* digest is refused —
 was deliberately **not** made a fixture, because on macOS that refusal comes from
 a filename lookup while GNU may accept the record, so it would encode one
-platform's behaviour as a universal requirement.
+platform's behaviour as a universal requirement. *(Dated update 2026-11-28, commit
+`25cbbdf`: once the gate refuses CR bytes itself at `release.yml:340-344`, before
+any `sha256sum` is reached, that case stops naming a platform — the expected
+outcome is the gate's own message on GNU and Darwin alike. So the case was written
+and measured: with it the matrix prints `release gate fixtures: PASS (18 runs, 0
+bad)`, and deleting the guard turns two fixtures BAD
+(`FAIL (18 runs, 2 bad)`), which is the falsification showing the new case tests
+the guard rather than the digest. It is **not committed**: landing it requires the
+`ci.yml:126` literal to move `17 runs` → `18 runs` in the same commit, and that
+workflow file is contended by the integration branch, so it is handed over as a
+prepared script plus its logs (`/private/tmp/rs-225-remed-bin/add_p12.py`,
+`/private/tmp/rs-225-logs/40-p12-guarded.log`, `…/40-p12-unguarded.log`). The
+sentence above stays as the record of why the earlier round refused it.)*
 
 ### Superseded anchors, kept as records
 
@@ -997,6 +1061,37 @@ platform's behaviour as a universal requirement.
   there are eleven suites (`:61-71`) and seventeen patterns (`:214-230`), so
   those counts and the `:61-70` range are void going forward while the 2026-11
   note above them stays as the `fd2ce021` record.
+- `Docs/CI_GATES.md:64-68` (the 2026-11-26 correction measured at `5aac9c3a`)
+  states that `Tests/run.sh` "runs two gates plus ten suites", with
+  `run-studiocore.sh`/`run-abi.sh` at `Tests/run.sh:41-42` and the ten
+  `run_suite` calls at `:61-70`. Accurate where it declares itself accurate: at
+  `5aac9c3a` the file is 70 lines and the ten calls occupy `:61-70` (measured in
+  that blob). At this head `Tests/run.sh` is 71 lines, the eleventh call
+  `run_suite Tests/UpdateNetworkTests.swift updatenetworktests` is at `:71`, and
+  `:41-42` is unchanged, so "ten" and `:61-70` are void going forward.
+- `Tools/test-make-dmg.sh` quoted one `release.yml` and two `ci.yml` anchors that
+  later revisions moved; all three now state both values in place (comment-only
+  repair — the harness's verdict text, its check lines and its exit behaviour are
+  untouched, re-run green on this tree at `d4a8fb8`: 35 indented `✓` lines, zero
+  `SKIP` lines, then the single verdict line, so the log carries 36 `✓`-bearing
+  lines of which one is the verdict. The harness defines the count itself:
+  `pass()` emits the indented form (`Tools/test-make-dmg.sh:107`), the verdict is
+  the unindented `echo` at `:630`, and the header rule at `:55-56` is that the
+  `✓` count means "executed and passed" — so an earlier draft of this sentence,
+  written by the comment pass at `2bf0243`, reported the line total rather than
+  the check total.) Measured in the blobs themselves:
+  `ci.yml:200` (the `'dmg sidecar fixtures: all cases behaved as expected'`
+  pattern) and `ci.yml:213` (`grep -qE "$verdict"`) were correct at `fd2ce021`
+  **and** at the commits that wrote them (`82b3b09`, `99b321b`); here they are
+  `:217` and `:231`. `release.yml:199-200` was the verbatim plain loop
+  `for manifest in *.sha256; do sha256sum -c "$manifest"; done` at `fd2ce021`; the
+  hardened step that replaced it arrived with `31cd1da`, and the shipped
+  equivalents are the collected glob `manifests=(*.sha256)` at `:305`, the loop at
+  `:312` and `sha256sum -c --strict` at `:345`. This is anchor drift from
+  integration, and an earlier pass of this review that called the two `ci.yml`
+  anchors "wrong at their own landing commit" was itself wrong — the blob
+  measurements above refute it. Logs: `/private/tmp/rs-225-logs/79-dmg-anchors.log`,
+  `…/80-dmg-prov.log`, `…/81-plainloop-where.log`, `…/82-ci-counts.log`.
 - `Docs/CI_GATES.md:859-870` (**CI-VERDICT-SINGLE-SOURCE-2**) cites
   "`ci.yml:179-207` hardcodes eleven verdict literals" with the derived file
   "used at `ci.yml:184`", and names `Tests/run.sh:41-42` plus `:61-70`. The
@@ -1026,7 +1121,25 @@ and the corrected measurements are below.
 
 `3b34087` and this head give the same row because neither commit on this branch
 touches `ci.yml` (measured: `git diff --name-only 3b34087..HEAD` lists only
-`.github/workflows/release.yml`, `Docs/RELEASING.md`, `Docs/CI_GATES.md`). The
+`.github/workflows/release.yml`, `Docs/RELEASING.md`, `Docs/CI_GATES.md`).
+
+*(Dated correction 2026-11-28: that two-sentence justification is false at this
+head and was already false when `3181d93` landed. Re-measured:
+`git diff --name-only 3b34087..HEAD` lists **five** files
+(`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `Docs/CI_GATES.md`,
+`Docs/RELEASING.md`, `Tools/test-release-gate.sh`);
+`git log --oneline 3b34087..HEAD -- .github/workflows/ci.yml` names `3181d93`,
+whose change to that file is 1 insertion and 1 deletion at `ci.yml:126`
+(the gate-count literal there moved `16` → `17`); and the blobs differ —
+`ci.yml` is `640681c23872e35c820d4231da0434f4a8cdd3c0` at `3b34087`, `e735f27` and
+`f40a571`, and `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` at `3181d93`, `25cbbdf`
+and this worktree. The table's **values** still hold at this head — the line that
+changed sits in the release-gate step, above the verdict loop, and
+`Assert every suite reported a verdict` is still `:209` with `for verdict in \` at
+`:213`, patterns `:214-230` and `done` at `:233` (re-measured) — so what is wrong
+here is the stated reason, not the row. Anyone citing "the `ci.yml` blob on this
+branch" must name the revision: `640681c2…` is the pre-`3181d93` value. Log:
+`/private/tmp/rs-225-logs/71-f3-ciyml.log`.)* The
 scan is reproducible: walk the file once, record the `- name: Assert every …`
 line that precedes `for verdict in \`, take the **first** line whose first field
 is `done` after it, and count lines in between that begin (after indentation)
