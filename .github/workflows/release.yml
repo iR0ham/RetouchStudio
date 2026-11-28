@@ -196,8 +196,51 @@ jobs:
         run: |
           set -euo pipefail
           cd artifacts
-          for manifest in *.sha256; do
-            sha256sum -c "$manifest"
+          # Fail-closed gate (2026-11-28). Plain `sha256sum -c` is NOT a gate:
+          # an empty manifest exits 0 silently, and an improperly formatted
+          # line only prints a WARNING and still exits 0. `--strict` raises
+          # the malformed-line case to a failure but leaves the empty case
+          # passing. Three independent properties therefore run here:
+          #   1. at least one *.sha256 manifest exists, and each manifest
+          #      carries at least one parseable "<64-hex>  <name>" record;
+          #   2. every record then validates with `sha256sum -c --strict`;
+          #   3. every file downloaded into this directory is named by some
+          #      manifest, so an unlisted artifact can never publish.
+          # Per-manifest loop semantics and abort-on-first-failure under
+          # `set -euo pipefail` are preserved from the previous form. The
+          # tools/make-dmg.sh .abs companion never reaches this directory
+          # (its suffix keeps it out of every upload glob), and if it ever
+          # did, property 3 would refuse it rather than publish it unchecked.
+          shopt -s nullglob
+          manifests=(*.sha256)
+          if [[ ${#manifests[@]} -eq 0 ]]; then
+            echo "release: artifacts/ contains no *.sha256 manifest; refusing to publish unchecked artifacts" >&2
+            exit 1
+          fi
+          for manifest in "${manifests[@]}"; do
+            if ! tr -d '\r' < "$manifest" | awk \
+              '$1 ~ /^[0-9a-fA-F]{64}$/ && NF >= 2 { ok = 1 } END { exit !ok }'; then
+              echo "release: $manifest holds zero valid checksum records (empty or corrupt)" >&2
+              exit 1
+            fi
+            sha256sum -c --strict "$manifest"
+          done
+          for file in *; do
+            if [[ "$file" == *.sha256 ]]; then
+              continue
+            fi
+            recorded=0
+            for manifest in "${manifests[@]}"; do
+              if tr -d '\r' < "$manifest" | awk -v want="$file" \
+                '$1 ~ /^[0-9a-fA-F]{64}$/ && $2 == want { ok = 1 } END { exit !ok }'; then
+                recorded=1
+                break
+              fi
+            done
+            if [[ "$recorded" -eq 0 ]]; then
+              echo "release: $file is recorded by no manifest; refusing to publish it unchecked" >&2
+              exit 1
+            fi
           done
       - name: Publish
         env:
