@@ -380,8 +380,8 @@ honestly, to what is written above:
   `dc13655` and this round's code commits `:329`/`:393`. So `:209`/`:273` was correct for
   the revision that sentence calls the base and is kept, `:312`/`:376` was correct only
   from `2bf0243` to `d4a8fb8`, and the distance from `3181d93` to the head this branch was
-  reviewed at is 120 lines, not 103: `920b64c` added 17 lines to this file after the
-  sentence was written, which is precisely how it rotted.)*
+  reviewed at is 120 lines, not 103: `920b64c` grew this file by a net 17 lines (diffstat
+  18 insertions, 1 deletion) after the sentence was written, which is how it rotted.)*
   *Round-4 second sentence, same date, and computed from the tree being committed rather
   than from the measurement above — which is the discipline the sentence it corrects
   skipped: at this round's head this file is 466 lines, and the two statements sit at `:398`
