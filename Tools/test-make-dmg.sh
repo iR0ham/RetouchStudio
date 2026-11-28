@@ -27,11 +27,15 @@
 #      aimed at existing user data is refused and the target keeps its bytes;
 #   5. the OUTPUT DIRECTORY, not just the companion's own name, presents
 #      exactly one *.sha256 manifest to the release gate — asserted against
-#      the real upload pattern and the real `for manifest in *.sha256` loop,
-#      with a planted second manifest as the negative control that proves the
-#      assertion can fail, and verified to fail in every glob collation the host
-#      can produce (the gate mirror counts failures instead of reading the loop's
-#      last status, so bash's strcoll ordering of the glob cannot hide it);
+#      the literal upload globs and the real `for manifest in *.sha256` loop,
+#      with the mirror directory first proven to have received the COMPLETE
+#      output set (a partial copy would make the mirror vacuous), with a planted
+#      second manifest as the negative control that proves the assertion can
+#      fail, and verified to fail in every glob collation the host can produce
+#      (the gate mirror counts failures instead of reading the loop's last
+#      status, so bash's strcoll ordering of the glob cannot hide it); every
+#      printed ✗ is additionally cross-checked against the failure counter
+#      before a verdict is allowed, so an uncounted failure cannot exit 0;
 #   6. every sidecar file a successful build produces is non-empty and
 #      single-line (the success-path half of the residue property);
 #   7. when the digest tool itself fails, make-dmg.sh writes NO manifest at all
@@ -65,8 +69,27 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 failures=0
 skips=0
-
-fail() { echo "  ✗ $*" >&2; failures=$((failures + 1)); }
+# The failure journal makes the exit status depend on the counter alone.
+# Without it, a revision of fail() that prints the ✗ line but never increments
+# `failures` turns every failure into decoration and still exits 0 (a mutant of
+# exactly that form was measured surviving). Every printed ✗ appends one journal
+# line; the verdict below refuses to run unless journal lines and counter agree,
+# so neutering EITHER half of fail() is caught. The three statements live on
+# their OWN lines deliberately: a single-line function body could be replaced by
+# one mutated line and lose BOTH witnesses at once, which is the exact
+# ✗-printed-but-exit-0 class this guard exists to eliminate. Measured mutant
+# outcome: removing the increment -> journal-vs-counter disagreement exits 1;
+# removing the journal append -> the counter verdict still exits 1 whenever any
+# ✗ was printed. The EXIT trap is deliberately not used to propagate status:
+# see the bash 3.2.57 measurement above (a parse/expansion death under `set -e`
+# + trap exits 0 and the trap cannot recover it), so the script's own verdict
+# and ci.yml's grepped literal remain the only status paths.
+JOURNAL="$WORK/failures.journal"
+fail() {
+  failures=$((failures + 1))
+  echo "  ✗ $*" >&2
+  printf '%s\n' "$*" >> "$JOURNAL"
+}
 pass() { echo "  ✓ $*"; }
 # A check that cannot run here is announced as SKIP and counted separately.
 # Printing it as ✓ would inflate the executed-check count, which is the only
@@ -107,6 +130,22 @@ C
     '</dict>' \
     '</plist>' > "$dir/Retouch Studio.app/Contents/Info.plist"
   codesign --force --sign - "$dir/Retouch Studio.app" >/dev/null 2>&1
+}
+
+# stub_arch_suffix <stub-dir> — the arch token make-dmg.sh:12-17 derives with
+# lipo from the app binary, computed rather than assumed. The stub is compiled
+# -arch arm64 today, but the expected image names in scenarios G and H must not
+# hardcode that: on a host where the toolchain yields a different slice, a
+# literal arm64 expectation is two false-red checks, not a real finding.
+stub_arch_suffix() {
+  local archs
+  archs=$(lipo -archs "$1/Retouch Studio.app/Contents/MacOS/RetouchStudio")
+  case "$archs" in
+    *arm64*x86_64*|*x86_64*arm64*) echo universal ;;
+    *arm64*)                        echo arm64 ;;
+    *x86_64*)                       echo x86_64 ;;
+    *)                              echo unknown ;;
+  esac
 }
 
 STUB="$WORK/stub"
@@ -253,33 +292,57 @@ else
   fail "output directory exposes $MANIFEST_COUNT *.sha256 manifests (expected 1)"
 fi
 
-# (b) Mirror release.yml:61/91 — the upload pattern must pick up the portable
-#     sidecar and must NOT pick up the companion.
-UPLOAD_PATTERN="$IMG.sha256"
-if [ -f "$OUT1/$UPLOAD_PATTERN" ]; then pass "upload pattern RetouchStudio-*-<arch>.dmg.sha256 matches the portable sidecar"; else
-  fail "portable sidecar does not match the release upload pattern: $UPLOAD_PATTERN"
-fi
-if [ -f "${SIDECAR_ABS}" ]; then
-  case "$(basename "$SIDECAR_ABS")" in
-    *"$IMG.sha256") fail "companion name would be uploaded and globbed: $(basename "$SIDECAR_ABS")" ;;
-    *)              pass "companion name falls outside the upload pattern and the gate glob" ;;
-  esac
-fi
+# (b) Mirror the upload patterns of release.yml literally: :61 is
+#     RetouchStudio-*-arm64.dmg.sha256 and :91 is
+#     RetouchStudio-*-x86_64.dmg.sha256. The assertion is a glob match of the
+#     PRODUCED sidecar name against that pattern with the arch token taken from
+#     the produced image — reworded per review, because a bare
+#     `[ -f "$OUT1/$IMG.sha256" ]` only restates the SIDECAR definition. The
+#     companion staying out of the glob is a DIRECTORY property and is asserted
+#     once, non-vacuously, by (a) above plus the full-set mirror below; the
+#     earlier name-vs-itself case block was removed because no repository
+#     state could have made it fail while the header promises an unexecuted
+#     check prints SKIP.
+IMG_ARCH_TOKEN=${IMG%.dmg}
+IMG_ARCH_TOKEN=${IMG_ARCH_TOKEN##*-}
+UPLOAD_GLOB="RetouchStudio-*-${IMG_ARCH_TOKEN}.dmg.sha256"
+case "$IMG.sha256" in
+  $UPLOAD_GLOB) pass "portable sidecar name matches the literal upload glob $UPLOAD_GLOB" ;;
+  *)            fail "portable sidecar name $IMG.sha256 does not match the upload glob $UPLOAD_GLOB" ;;
+esac
 
-# (c) Reproduce the publish loop over the WHOLE output directory, companion
-#     included. PROBE P1 showed the old harness only ever copied two of the
-#     three files, so a companion that broke the glob stayed invisible here.
+# (c) Builder-host mirror of the publish loop over the WHOLE output directory,
+#     companion included. PROBE P1 showed the old harness only ever copied two
+#     of the three files, so a companion that broke the glob stayed invisible
+#     here — and review showed the copy itself was never asserted, which made
+#     the check vacuous against its own comment. Two assertions fix that: the
+#     gate directory must receive the COMPLETE output set, and the loop result
+#     must be falsifiable. Scope note per review: this mirror runs while $OUT1
+#     still exists, which makes it the builder-host directory-hygiene property
+#     (everything make-dmg.sh leaves behind presents exactly one verifiable
+#     manifest to a *.sha256 glob). The cross-host portability property — image
+#     and portable sidecar alone at a fresh absolute path with the builder
+#     directory deleted — belongs to scenario B and is claimed nowhere here.
 GATE="$WORK/gate-sim"
 mkdir -p "$GATE"
 cp "$OUT1/"* "$GATE/"
-GATE_RC=0
-gate_loop "$GATE" || GATE_RC=$?
+SET_LIST=$( cd "$OUT1" && /bin/ls | /usr/bin/tr '\n' ' ' )
+GATE_LIST=$( cd "$GATE" && /bin/ls | /usr/bin/tr '\n' ' ' )
+if [ -n "$SET_LIST" ] && [ "$SET_LIST" = "$GATE_LIST" ]; then
+  pass "gate directory received the whole output set: $GATE_LIST"
+else
+  fail "gate mirror received an incomplete set (OUT1: $SET_LIST | GATE: $GATE_LIST)"
+fi
 GATE_TOOL="shasum -a 256 (release.yml uses sha256sum on Linux)"
 if [ -n "$SHA256SUM" ]; then GATE_TOOL="$SHA256SUM, the release.yml tool"; fi
-if [ "$GATE_RC" -eq 0 ]; then
-  pass "publish-loop mirror over the full output directory verifies (via $GATE_TOOL)"
+# The clean-set mirror takes the status INLINE. A captured $? at a site whose
+# correct answer is 0 is an equivalent mutant waiting to survive (a swallowed
+# status and a real success print the same ✓); only sites that MUST see
+# non-zero — the planted-manifest control below — use a status capture.
+if gate_loop "$GATE"; then
+  pass "publish-loop mirror over the full builder output set verifies (via $GATE_TOOL)"
 else
-  fail "publish-loop mirror failed with the files make-dmg.sh produces (rc=$GATE_RC)"
+  fail "publish-loop mirror failed with the files make-dmg.sh produces (rc=$?)"
 fi
 
 # Negative control for (c): an extra manifest must break the same loop. Without
@@ -309,12 +372,15 @@ if [ "$ONLY_RC" -ne 0 ]; then
 else
   fail "the planted absolute line verifies on its own — the control tests nothing"
 fi
-INJECT_RC=0
-gate_loop "$GATE" || INJECT_RC=$?
+# This is the harness's ONLY gate-status capture site, and its correct outcome
+# is non-zero — the place where a swallowed status is observable (see the
+# inline-if note above). GATE_RC is deliberately the single such name.
+GATE_RC=0
+gate_loop "$GATE" || GATE_RC=$?
 GATE_ORDER=$(glob_order "$GATE" C)
 GATE_ORDER_U=$(glob_order "$GATE" en_US.UTF-8)
-if [ "$INJECT_RC" -ne 0 ]; then
-  pass "negative control: a second absolute-path manifest breaks the same loop (rc=$INJECT_RC)"
+if [ "$GATE_RC" -ne 0 ]; then
+  pass "negative control: a second absolute-path manifest breaks the same loop (rc=$GATE_RC)"
 else
   fail "negative control passed: the publish loop would not notice an extra absolute manifest (LC_ALL=C glob order: $GATE_ORDER)"
 fi
@@ -449,10 +515,11 @@ if [ "$RC" -eq 0 ]; then pass "build into a RETOUCH_DMG_DIR containing spaces su
   fail "build into a spaced output directory failed (rc=$RC): $(/usr/bin/tail -n 3 "$WORK/last.log")"
 fi
 G_IMG=$(/bin/ls "$SPACE_DIR" | /usr/bin/grep '\.dmg$' | /usr/bin/head -n 1)
-if [ "$G_IMG" = "RetouchStudio-0.0.0-spacet-arm64.dmg" ]; then
-  pass "spaced directory produced the expected versioned image name"
+G_EXPECT="RetouchStudio-0.0.0-spacet-$(stub_arch_suffix "$STUB_SPACE").dmg"
+if [ "$G_IMG" = "$G_EXPECT" ]; then
+  pass "spaced directory produced the expected versioned image name $G_EXPECT"
 else
-  fail "spaced directory image name is unexpected: '$G_IMG'"
+  fail "spaced directory image name is unexpected: got '$G_IMG', expected '$G_EXPECT'"
 fi
 if [ -n "$G_IMG" ] && [ -s "$SPACE_DIR/$G_IMG.sha256" ]; then
   G_LINE=$(/bin/cat "$SPACE_DIR/$G_IMG.sha256")
@@ -474,10 +541,10 @@ fi
 GATE2="$WORK/gate sim/nested path"
 mkdir -p "$GATE2"
 cp "$SPACE_DIR/"* "$GATE2/"
-GATE2_RC=0
-gate_loop "$GATE2" || GATE2_RC=$?
-if [ "$GATE2_RC" -eq 0 ]; then pass "publish-loop mirror verifies from a nested path containing spaces"; else
-  fail "publish-loop mirror failed from a spaced path (rc=$GATE2_RC)"
+# Inline status, same reason as (c1): a zero-expectation capture cannot
+# distinguish success from a swallowed result.
+if gate_loop "$GATE2"; then pass "publish-loop mirror verifies from a nested path containing spaces"; else
+  fail "publish-loop mirror failed from a spaced path (rc=$?)"
 fi
 
 # ------------------------------------------------ scenario H (failed digest)
@@ -499,7 +566,7 @@ make_stub "$STUB_DIGESTFAIL" 0.0.0-digestfail
 mkdir -p "$OUT6"
 STUB_FOR_RUN="$STUB_DIGESTFAIL" run_make_dmg "$OUT6" PATH="$FAKEBIN:$PATH"
 unset STUB_FOR_RUN
-H_IMG="RetouchStudio-0.0.0-digestfail-arm64.dmg"
+H_IMG="RetouchStudio-0.0.0-digestfail-$(stub_arch_suffix "$STUB_DIGESTFAIL").dmg"
 if [ "$RC" -ne 0 ]; then pass "a failing digest tool aborts the build (rc=$RC)"; else
   fail "make-dmg.sh reported success even though shasum was forced to fail"
 fi
@@ -529,6 +596,16 @@ rm -f "$WORK/oldform.sha256"
 # The verdict literal below is grepped by .github/workflows/ci.yml and must not
 # change wording. Skips are reported on their own line so a reader can tell
 # "all executed checks passed" apart from "all properties were exercised".
+# Cross-check the journal BEFORE choosing a verdict: every printed ✗ must have
+# been counted. The disagreement line is printed directly (not via fail)
+# because at that point the counter is exactly what is untrusted; the exit
+# status is still explicit, never the status of the last command.
+journal_lines=0
+if [ -f "$JOURNAL" ]; then journal_lines=$( /usr/bin/wc -l < "$JOURNAL" | /usr/bin/tr -d ' '); fi
+if [ "$journal_lines" -ne "$failures" ]; then
+  echo "✗ dmg sidecar fixtures: failure journal ($journal_lines printed) disagrees with failure counter ($failures counted)" >&2
+  exit 1
+fi
 if [ "$failures" -ne 0 ]; then
   echo "✗ dmg sidecar fixtures: $failures problem(s)" >&2
   exit 1
@@ -537,4 +614,5 @@ if [ "$skips" -ne 0 ]; then
   echo "  · dmg sidecar fixtures: $skips check(s) skipped on this host"
 fi
 echo "✓ dmg sidecar fixtures: all cases behaved as expected"
+exit 0
 
