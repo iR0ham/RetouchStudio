@@ -334,9 +334,9 @@ jobs:
             # cannot drift with `tr`, `wc` or `grep` behaviour between runners.
             # Measured 2026-11-28 on bash 3.2.57: LF-only is accepted and CR is
             # refused mid-line, before the final newline, and after the last
-            # byte with no newline at all. Bash drops NUL bytes while reading but
-            # still refuses a CR that follows a NUL, and an unreadable manifest
-            # aborts the step under `set -euo pipefail`.
+            # byte with no newline at all; NUL bytes are dropped while reading,
+            # yet a CR after a NUL is still refused. Round 4 reword: an unreadable
+            # manifest is refused by the shape read above, never by this block.
             manifest_bytes="$(< "$manifest")"
             if [[ "$manifest_bytes" == *$'\r'* ]]; then
               echo "release: $manifest contains CR bytes; refusing" >&2
