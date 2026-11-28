@@ -15,8 +15,16 @@
 #      and the original output directory is deleted — the exact condition of
 #      the release.yml publish gate, which merges every downloaded artifact
 #      into one directory on a runner that never built the image and then
-#      runs `for manifest in *.sha256; do sha256sum -c "$manifest"; done`
-#      (.github/workflows/release.yml:199-200);
+#      verifies each manifest its glob found. The loop quoted here,
+#      `for manifest in *.sha256; do sha256sum -c "$manifest"; done`, was that
+#      step verbatim at (.github/workflows/release.yml:199-200) on `main`
+#      (`fd2ce021`); the hardened gate this branch integrates (from `31cd1da`)
+#      keeps the same glob — collected once into `manifests=(*.sha256)`,
+#      `release.yml:305`, looped at `:312` — and verifies with
+#      `sha256sum -c --strict` at `:345`. The property mirrored by this
+#      harness (a basename-only record verified on a foreign runner) is
+#      unchanged by that hardening, and the line anchors above are measured at
+#      this branch head on 2026-11-28;
 #   2. the .abs companion file carries the absolute provenance line, verifies
 #      in place, and is deliberately not named *.sha256 so the CI glob never
 #      consumes it;
@@ -62,10 +70,16 @@ WORK=$(mktemp -d)
 # and the status cannot be recovered inside the trap (`trap 'rc=$?; ...; exit
 # $rc'` still yields 0). So a broken revision of this file can exit green while
 # printing no checks at all. That is why the CI gate is not this script's exit
-# code alone: .github/workflows/ci.yml:200 requires the literal
-# 'dmg sidecar fixtures: all cases behaved as expected', which only the final
-# line below can print, and ci.yml:213 fails the step if it is absent. Removing
-# that grep would silently turn this fixture into a no-op.
+# code alone: the verdict pattern 'dmg sidecar fixtures: all cases behaved as
+# expected' is asserted in .github/workflows/ci.yml — at `:217` on this branch
+# head, where it was cited as `:200`, and `:200` was correct on `main`
+# (`fd2ce021`) and at the commits that wrote this comment — which only the final
+# line below can print, and the `grep -qE "$verdict"` inside the
+# `Assert every suite reported a verdict` loop (`:231` here, cited just above as
+# `:213`, correct on `fd2ce021`) fails the step if it is absent. The +17 shift is
+# this branch's own `ci.yml` growth (597 → 615 lines); removing that grep would
+# silently turn this fixture into a no-op, which is the point being made and is
+# unaffected by the anchors.
 trap 'rm -rf "$WORK"' EXIT
 failures=0
 skips=0

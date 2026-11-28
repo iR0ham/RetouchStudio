@@ -203,18 +203,24 @@ jobs:
           # WARNING and still exits 0. `--strict` raises the malformed-line
           # case to a failure but leaves the empty case passing. Properties:
           #   1. at least one *.sha256 manifest exists; every *.sha256 entry
-          #      is a regular file whose name is one of the manifests this
-          #      workflow actually uploads (the allow-list below — a payload
-          #      that ships its own self-authored *.sha256 is an unlisted
-          #      artifact, not a manifest); each manifest carries at least
-          #      one record shaped exactly "<64-lowercase-hex>  <name>";
+          #      passes the `-f` test — which FOLLOWS symlinks, so "a regular
+          #      file or a symlink to one", not "a regular file" — and its name
+          #      is one of the manifests this workflow actually uploads (the
+          #      allow-list below — a payload that ships its own self-authored
+          #      *.sha256 is an unlisted artifact, not a manifest); each
+          #      manifest carries at least one record shaped exactly
+          #      "<64-lowercase-hex>  <name>";
           #   2. every manifest then validates with `sha256sum -c --strict`,
           #      and only after a gate-authored refusal of any manifest that
           #      contains a CR byte, so no verifier has to agree with us about
           #      what a carriage return means;
           #   3. every entry in this directory except the allow-listed
-          #      manifests, dotfiles included, is a regular file named by
-          #      some record, so an unlisted artifact can never publish;
+          #      manifests, dotfiles included, is named by some record and is
+          #      not a directory; the sweep tests `-d` only, so a symlinked
+          #      payload is accepted (measured 2026-11-28: payloads that are
+          #      symlinks give gate exit 0), which is a wording limit rather
+          #      than a security one because the linked bytes are the bytes the
+          #      record hashes, so an unlisted artifact can never publish;
           #   4. both mandatory macOS manifests are present, so a release
           #      missing one architecture cannot publish (Windows is not
           #      enforced: windows-app is skipped while WINDOWS_APP_READY is
@@ -269,13 +275,18 @@ jobs:
           # payload here and every manifest that names it was produced by the
           # same workflow run, so a green gate cannot certify that a
           # bytes-to-record match descends from reviewed source. The boundary
-          # is write access to the release asset store: whoever can place a
-          # payload and an allow-listed manifest side by side passes every
-          # layer below, because the record and the bytes it describes come
-          # from the same hand. The gate's value is catching generator and
-          # integration accidents before publication — wrong or missing
-          # checksums, truncated or CRLF-mangled records, a stale payload
-          # beside a fresh manifest, a partial architecture matrix — not
+          # is write access to this run's uploaded workflow artifacts (or to
+          # the code that produces them): whoever can place a payload and an
+          # allow-listed manifest side by side passes every layer below, because
+          # the record and the bytes it describes come from the same hand. That
+          # is not the release asset store — nothing here checks the store, and
+          # the gate runs before the `Publish` step's `gh release create`, so it
+          # cannot see an asset added, replaced or removed after publication;
+          # the publish job holds `contents: write` (`:185`) and is the only
+          # writer this workflow performs. The gate's value is catching
+          # generator and integration accidents before publication — wrong or
+          # missing checksums, truncated or CRLF-mangled records, a stale
+          # payload beside a fresh manifest, a partial architecture matrix — not
           # adversarial containment. Docs/RELEASING.md and Docs/CI_GATES.md
           # carry the same statement; Tools/test-release-gate.sh is its
           # regression face.
