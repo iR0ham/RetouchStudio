@@ -1071,8 +1071,15 @@ sentence above stays as the record of why the earlier round refused it.)*
   `:41-42` is unchanged, so "ten" and `:61-70` are void going forward.
 - `Tools/test-make-dmg.sh` quoted one `release.yml` and two `ci.yml` anchors that
   later revisions moved; all three now state both values in place (comment-only
-  repair — the harness's verdict text, its 36 checks and its exit behaviour are
-  untouched, re-run green on this tree). Measured in the blobs themselves:
+  repair — the harness's verdict text, its check lines and its exit behaviour are
+  untouched, re-run green on this tree at `d4a8fb8`: 35 indented `✓` lines, zero
+  `SKIP` lines, then the single verdict line, so the log carries 36 `✓`-bearing
+  lines of which one is the verdict. The harness defines the count itself:
+  `pass()` emits the indented form (`Tools/test-make-dmg.sh:107`), the verdict is
+  the unindented `echo` at `:630`, and the header rule at `:55-56` is that the
+  `✓` count means "executed and passed" — so an earlier draft of this sentence,
+  written by the comment pass at `2bf0243`, reported the line total rather than
+  the check total.) Measured in the blobs themselves:
   `ci.yml:200` (the `'dmg sidecar fixtures: all cases behaved as expected'`
   pattern) and `ci.yml:213` (`grep -qE "$verdict"`) were correct at `fd2ce021`
   **and** at the commits that wrote them (`82b3b09`, `99b321b`); here they are

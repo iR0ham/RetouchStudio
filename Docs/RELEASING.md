@@ -302,7 +302,24 @@ honestly, to what is written above:
   and deliberately not inferred from the Darwin measurements;
 - the correct-digest-CRLF fixture: **ABSENT** from this branch — prepared,
   locally verified at 18 runs, left uncommitted because of the paired `ci.yml`
-  literal.
+  literal;
+- line anchors **into** this document: two code comments cite
+  `Docs/RELEASING.md:186` for the runtime size figure
+  (`Sources/RetouchStudio/Core/AIRuntimeInstaller.swift:521` and
+  `Tests/RuntimeTransferTests.swift:245`, which pins
+  `let documentedDownload: Int64 = 390_000_000`). That anchor was already false
+  at this branch's base: `git show 3181d93:Docs/RELEASING.md` line 186 is
+  "never enters this directory because its suffix falls outside every upload
+  glob.", and the same mis-anchor is recorded against an earlier head in
+  `Docs/RELEASE_2.0.0_READINESS.md:2925-2929`. The sentences those comments mean
+  are the two ~390 MB statements, which sit at `:209` and `:273` at the base and
+  at `:312` and `:376` here — this section's growth moved each of them by 103
+  lines. **NOT VERIFIED** as a live contract: nothing reads these line
+  numbers at build or test time, so no check fails when they drift, and the
+  figures themselves still agree with `AIRuntimeDiskPreflight`. Repairing the
+  anchor means editing a Swift source and a CI-pinned test file, which is outside
+  this round's file scope, so it is filed as a ticket here rather than
+  half-corrected from the documentation side alone.
 
 Release notes should include:
 
