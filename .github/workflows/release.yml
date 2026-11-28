@@ -208,7 +208,10 @@ jobs:
           #      that ships its own self-authored *.sha256 is an unlisted
           #      artifact, not a manifest); each manifest carries at least
           #      one record shaped exactly "<64-lowercase-hex>  <name>";
-          #   2. every manifest then validates with `sha256sum -c --strict`;
+          #   2. every manifest then validates with `sha256sum -c --strict`,
+          #      and only after a gate-authored refusal of any manifest that
+          #      contains a CR byte, so no verifier has to agree with us about
+          #      what a carriage return means;
           #   3. every entry in this directory except the allow-listed
           #      manifests, dotfiles included, is a regular file named by
           #      some record, so an unlisted artifact can never publish;
@@ -237,17 +240,28 @@ jobs:
           # package-windows.ps1 ToLowerInvariant, build-windows.ps1 asserts
           # byte-equality of the record), and GNU tolerance of uppercase is
           # unverified here, so uppercase is refused rather than trusted.
-          # `tr -d '\r'` normalizes only the layer-1/3 reads; a CRLF manifest
-          # still reaches `sha256sum -c --strict` verbatim, whose CRLF
-          # handling is unverified here but fail-closed in the worst case (it
-          # would look up a file named with a trailing CR and not find it).
-          # Measured 2026-11-28 on this host (`sha256sum (Darwin) 1.0`): that
-          # worst case is what actually happens — the verifier printed
-          # `sha256sum:  RetouchStudio-1.0.0-arm64.dmg\r: No such file or
-          # directory` and the step exited 1 for a CRLF manifest, and it did
-          # so with the CORRECT digest as well as a wrong one, so on macOS the
-          # refusal is a filename-lookup failure and never a digest
-          # comparison. GNU behaviour is still unmeasured locally.
+          # CR bytes are handled at two distinct layers, both dated 2026-11-28.
+          # Layer (a): the shape and record-name reads pipe the manifest through
+          # `tr -d '\r'`, so inventory matching still works on a CRLF record.
+          # Layer (b): any manifest containing a CR byte is refused by the gate
+          # itself, below, before it reaches `sha256sum -c --strict`. Layer (b)
+          # exists because layer (a) leaves the verifier's own CR handling in the
+          # path, and that handling is a platform difference: measured on this
+          # host (macOS 27.2 arm64, `sha256sum (Darwin) 1.0`) a trailing CR is
+          # NOT stripped, so the verifier looked up a file named with the CR,
+          # printed `sha256sum:  RetouchStudio-1.0.0-arm64.dmg\r: No such file or
+          # directory` and the step exited 1 — and it did so with the CORRECT
+          # digest as well as a wrong one, which is the measurement that made
+          # layer (a) insufficient as evidence. That was the right outcome
+          # reached by accident — a filename-lookup failure carrying a
+          # verifier-authored message — and it was only measured on Darwin.
+          # With layer (b) the refusal no longer depends on which
+          # `sha256sum` is installed: the bytes checked, the message and the
+          # exit path are the gate's own on every platform, which is what makes
+          # the CRLF fixture a platform-independent assertion rather than a
+          # description of one host. GNU `sha256sum` CR behaviour is still
+          # unmeasured locally, and that is now irrelevant to whether the
+          # refusal happens.
           # The tools/make-dmg.sh .abs companion never reaches this directory
           # (its suffix keeps it out of every upload glob above).
           # Trust limit, dated 2026-11-28: this gate proves SELF-CONSISTENCY
@@ -300,6 +314,21 @@ jobs:
             if ! tr -d '\r' < "$manifest" | awk \
               '$0 ~ /^[0-9a-f]{64}  [^ ]/ { ok = 1 } END { exit !ok }'; then
               echo "release: $manifest holds zero valid checksum records (empty, corrupt, or not in generator format)" >&2
+              exit 1
+            fi
+            # Layer (b) of the CR policy: refuse CR bytes here rather than
+            # letting a verifier decide what they mean. Pure shell, on purpose:
+            # `$(< f)` strips only trailing newlines (every CR survives, in any
+            # position) and the test uses no external tool, so the refusal
+            # cannot drift with `tr`, `wc` or `grep` behaviour between runners.
+            # Measured 2026-11-28 on bash 3.2.57: LF-only is accepted and CR is
+            # refused mid-line, before the final newline, and after the last
+            # byte with no newline at all. Bash drops NUL bytes while reading but
+            # still refuses a CR that follows a NUL, and an unreadable manifest
+            # aborts the step under `set -euo pipefail`.
+            manifest_bytes="$(< "$manifest")"
+            if [[ "$manifest_bytes" == *$'\r'* ]]; then
+              echo "release: $manifest contains CR bytes; refusing" >&2
               exit 1
             fi
             sha256sum -c --strict "$manifest"
