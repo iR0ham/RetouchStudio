@@ -223,9 +223,13 @@ struct AboutView: View {
         case .available(let plan):
             return String(format: s.updateAvailable, plan.release.version)
         case .incompatible(let reason):
-            return String(format: s.updateIncompatible, reason)
+            // The reason text is assembled from manifest fields — channel,
+            // versions, artifact notes — so it is as untrusted as the failure
+            // line below. Both are presented as one isolated run (no-op in
+            // English, and invisible-control-free in both languages).
+            return String(format: s.updateIncompatible, BidiSafe.untrusted(reason))
         case .failed(let message):
-            return String(format: s.updateFailed, message)
+            return String(format: s.updateFailed, BidiSafe.untrusted(message))
         case .downloading(let version):
             return String(format: s.updateDownloading, version)
         case .readyToRelaunch(let version):
