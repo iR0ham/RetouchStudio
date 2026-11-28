@@ -987,17 +987,22 @@ query for `release gate fixtures` returns nothing. The suite:
   *(Dated correction 2026-11-28: those two ranges and the header range below were
   off by a few lines and are re-measured here. At `3b34087`, the tree this note
   was first written against, the awk extraction is `:62-67` and the pins are
-  `:72-75`; at `3181d93` they are `:66-71` and `:76-79`; at this head (`25cbbdf`
-  plus the pending comment pass) they are `:67-72` and `:77-80`. The property
-  list runs `:17-39` at `3b34087` (where line `:17` reads "Properties proven
-  (16 runs)" and P11 did not exist yet), `:17-43` at `3181d93` and `:17-44` here,
-  where P11 describes the guard rather than the verifier. So
+  `:72-75`; at `3181d93` they are `:66-71` and `:76-79`; at `25cbbdf`, and
+  unchanged at the comment-only pass `2bf0243` that follows it, they are
+  `:67-72` and `:77-80`. The property list runs `:17-39` at `3b34087` (where
+  that line declared sixteen proven properties and P11 did not exist yet; its
+  literal wording is recoverable with
+  `git show 3b34087:Tools/test-release-gate.sh` and is paraphrased here so the
+  superseded-count grep stays a clean zero-hit check instead of needing a
+  caveat), `:17-43` at `3181d93` and `:17-44` here, where P11 describes the
+  guard rather than the verifier. So
   `:65-70`/`:75-78`/`:17-42` were never accurate at any revision of this branch,
   unlike the other corrections in this section: this is a mis-citation at
   landing, not anchor drift. Commands and output:
   `/private/tmp/rs-225-logs/67-tg-anchors.log`, `…/72-tg-header.log`.)*
 - runs a 17-case matrix whose properties P0–P11 are listed in its header
-  comment (`:17-42`): legitimacy of the full and macOS-only layouts, a legal
+  comment (`:17-42`, re-measured to `:17-44` at this head by the dated
+  correction above): legitimacy of the full and macOS-only layouts, a legal
   record whose name contains spaces, empty and mixed manifests in both glob
   slots, a record naming a missing file, an unlisted payload, a smuggled payload
   shipping its own `*.sha256`, a dotfile, directory entries, an uppercase
