@@ -123,7 +123,7 @@ jobs:
       - name: Assert the release gate verdict
         run: |
           set -euo pipefail
-          grep -qxF 'release gate fixtures: PASS (16 runs, 0 bad)' "$RUNNER_TEMP/conformance.log"
+          grep -qxF 'release gate fixtures: PASS (17 runs, 0 bad)' "$RUNNER_TEMP/conformance.log"
 
       - name: Assert the golden corpus is unchanged
         run: |

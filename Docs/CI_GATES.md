@@ -896,8 +896,8 @@ self-authored manifest, a directory entry.
 Consequences worth repeating:
 
 - `Tools/test-release-gate.sh` extracts that step body verbatim and runs a
-  16-case matrix; `.github/workflows/ci.yml` asserts the literal
-  `release gate fixtures: PASS (16 runs, 0 bad)` on ubuntu-24.04, so the
+  17-case matrix; `.github/workflows/ci.yml` asserts the literal
+  `release gate fixtures: PASS (17 runs, 0 bad)` on ubuntu-24.04, so the
   property list is machine-checked where the GNU semantics actually apply, and
   adding a case requires editing the workflow literal in the same commit.
 - The CRLF hedge in the step comment is now measured on macOS rather than
@@ -946,23 +946,24 @@ query for `release gate fixtures` returns nothing. The suite:
 
 - extracts the body of the release step `Verify every checksum before
   publishing` **verbatim** from `.github/workflows/release.yml` with awk
-  (`Tools/test-release-gate.sh:62-67`), then pins the extraction with three
-  greps and a line-count floor (`:72-75`) so a renamed or re-indented step
+  (`Tools/test-release-gate.sh:65-70`), then pins the extraction with three
+  greps and a line-count floor (`:75-78`) so a renamed or re-indented step
   cannot yield an empty body and still print a green verdict;
-- runs a 16-case matrix whose properties P0–P10 are listed in its header
-  comment (`:17-39`): legitimacy of the full and macOS-only layouts, a legal
+- runs a 17-case matrix whose properties P0–P11 are listed in its header
+  comment (`:17-42`): legitimacy of the full and macOS-only layouts, a legal
   record whose name contains spaces, empty and mixed manifests in both glob
   slots, a record naming a missing file, an unlisted payload, a smuggled payload
   shipping its own `*.sha256`, a dotfile, directory entries, an uppercase
-  digest, a missing mandatory architecture, and no manifests at all;
+  digest, a missing mandatory architecture, no manifests at all, and a CRLF
+  manifest carrying a wrong digest;
 - ends with the single verdict line
-  `release gate fixtures: PASS (16 runs, 0 bad)`.
+  `release gate fixtures: PASS (17 runs, 0 bad)`.
 - is executed in CI by the `Platform-neutral Conformance` job
   (`ci.yml:64-66`, `runs-on: ubuntu-24.04`): the step `Run release gate
   fixtures` is at `ci.yml:118`, the invocation
   `./Tools/test-release-gate.sh 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"` is
   at `:121`, and the assertion
-  `grep -qxF 'release gate fixtures: PASS (16 runs, 0 bad)'` is at `:126`.
+  `grep -qxF 'release gate fixtures: PASS (17 runs, 0 bad)'` is at `:126`.
   That pairing is what answers the standing objection that macOS
   `/sbin/sha256sum` reports `sha256sum (Darwin) 1.0` rather than GNU: the
   property list is exercised on the runner family the publish job itself uses.
@@ -972,9 +973,19 @@ query for `release gate fixtures` returns nothing. The suite:
 
 `ci.yml:126` is a literal coupling, not a derived count: adding or removing one
 `run_case` changes the printed number and the ubuntu job fails unless the
-workflow text changes in the same commit. That is precisely why the CRLF case
-designed on 2026-11-28 is not in the committed suite yet — it needs both edits,
-and `ci.yml` is outside this task's file scope.
+workflow text changes in the same commit. That is why the CRLF case designed on
+2026-11-28 lands together with its literal in one commit — the new case, the
+script's own `Properties proven` header, `ci.yml:126` and every count quoted
+above move 16 → 17 simultaneously. Earlier sentences in this same branch, written
+before that commit existed, described the case as designed-but-uncommitted; they
+are corrected here rather than left contradicting the tree. The case is
+platform-neutral by construction: it pairs CRLF line endings with a **wrong**
+digest, which every possible CR interpretation must refuse (strip the CR and the
+digest mismatches, keep it and the recorded file name does not exist). The
+opposite assertion — that a CRLF manifest with a *correct* digest is refused —
+was deliberately **not** made a fixture, because on macOS that refusal comes from
+a filename lookup while GNU may accept the record, so it would encode one
+platform's behaviour as a universal requirement.
 
 ### Superseded anchors, kept as records
 

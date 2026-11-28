@@ -192,7 +192,7 @@ on macOS the refusal is a filename-lookup failure, never a digest comparison;
 GNU behaviour remains unmeasured locally.
 
 The gate's regression face is `Tools/test-release-gate.sh`, whose verdict line
-`release gate fixtures: PASS (16 runs, 0 bad)` is asserted literally in
+`release gate fixtures: PASS (17 runs, 0 bad)` is asserted literally in
 `.github/workflows/ci.yml:126` (job `Platform-neutral Conformance` at `:66`,
 step `Run release gate fixtures` at `:118`, invocation at `:121`); that coupling
 means any added fixture case must change the workflow literal in the same

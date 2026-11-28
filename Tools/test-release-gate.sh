@@ -14,7 +14,7 @@
 # 3.2 for local runs (portable syntax only; `sha256sum` resolved like
 # Tools/test-make-dmg.sh does).
 #
-# Properties proven (16 runs):
+# Properties proven (17 runs):
 #   P0 legitimacy  full four-artifact layout, macOS-only layout, and a legal
 #                  record whose NAME CONTAINS SPACES all pass (no false
 #                  refusals — a gate that blocks a real release is a defect);
@@ -37,6 +37,10 @@
 #                  (completeness), while a Windows-absent macOS release is
 #                  NOT (windows-app is skipped until WINDOWS_APP_READY);
 #   P10 a directory with payloads but no manifests at all is refused.
+#   P11 a CRLF manifest with a wrong digest is refused on any platform,
+#                  because both possible CR interpretations fail (added
+#                  2026-11-28 with brief 221-R, landed in the same commit as the
+#                  ci.yml:126 count it must match).
 #
 # A negative control IS inherent here: the same fixtures under the plain
 # `sha256sum -c` form passed with rc 0 (measured before the gate existed;
@@ -191,6 +195,20 @@ run_case missing-mandatory-arch "$c" nonzero "mandatory macOS manifest"
 c="$WORK/none"; mkdir -p "$c/artifacts"
 printf 'payload\n' > "$c/artifacts/$ARM_P"
 run_case no-manifests "$c" nonzero "contains no *.sha256 manifest"
+
+# P11 CRLF manifest carrying a deliberately WRONG digest. Only this direction is
+# assertable: whether a verifier strips a trailing CR is a platform difference
+# (measured 2026-11-28 on macOS 27.2 arm64, `sha256sum (Darwin) 1.0`: it does
+# not, so a CRLF record with the CORRECT digest is refused here too, by filename
+# lookup — see the falsification notes below). A wrong digest is refused however
+# the CR is treated: strip it and the digest mismatches, keep it and the file
+# name does not exist. So the expectation holds on GNU and Darwin alike.
+c="$WORK/crlf-wrong"; mkcase "$c"
+( cd "$c/artifacts" && h=$(hexof "$ARM_P") && { case "$h" in
+    0*) wrong="1${h#?}" ;;
+    *)  wrong="0${h#?}" ;;
+  esac; printf '%s  %s\r\n' "$wrong" "$ARM_P" > "$ARM_M"; } )
+run_case crlf-manifest-wrong-digest "$c" nonzero
 
 if [ "$BAD" -ne 0 ]; then
   printf 'release gate fixtures: FAIL (%s runs, %s bad)\n' "$RUNS" "$BAD"
