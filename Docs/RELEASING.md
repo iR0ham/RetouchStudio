@@ -246,12 +246,42 @@ how a given `sha256sum` treats a carriage return: the checked bytes, the message
 gate's own on any platform. Two consequences are worth recording precisely:
 
 - `tr -d '\r'` still normalizes only the record-shape (`:325`) and sweep
-  (`:361`) reads, and that is deliberate. Because the guard fires first, **layer
-  (a) no longer has any fixture coverage of its own** — a mutation that drops the
-  CR removal while leaving both awk reads intact
+  (`:361`) reads, and that is deliberate, and **layer (a) has no fixture coverage of
+  its own** — a mutation that drops the CR removal while leaving both awk reads intact
   (`tr -d '\r' < "$manifest" | awk` → `cat < "$manifest" | awk`, both sites) still
   prints `release gate fixtures: PASS (17 runs, 0 bad)`, measured on this tree at
-  commit `25cbbdf` (log `/private/tmp/rs-225-logs/70-suite-no-cr-normalise.log`).
+  commit `25cbbdf` (log `/private/tmp/rs-225-logs/70-suite-no-cr-normalise.log`) and
+  re-confirmed at this round's code head `341b9e8` with the awk input preserved
+  (log `/private/tmp/rs-227-logs/r4-18-nit2b.log`, section 3, case `h1`: `ok=17`,
+  `BAD=0`, `release gate fixtures: PASS (17 runs, 0 bad)`, rc 0).
+  *(Round-4 NIT-2, dated 2026-11-29: the clause this replaces explained both sites by
+  "because the guard fires first". That is the sweep site's reason and not the shape
+  site's; the two are inert for different causes. The conclusion — no fixture coverage,
+  all the numbers above — is unchanged, and only its cause is now split per site.)*
+  The shape read at `:325` does not notice a carriage return with or without a guard:
+  its pattern `$0 ~ /^[0-9a-f]{64}  [^ ]/` (continuation at `:326`) is a prefix test with
+  **no end-of-line anchor**, and awk's record separator is `\n`, so the CR of a CRLF line
+  sits past everything the pattern examines. Measured three ways, in section 2 of
+  `/private/tmp/rs-227-logs/r4-19-nit2c.log` and probes p2/p3 of the same pass plus p11 of
+  `…/r4-22-nit2d.log`: that pattern applied to one CRLF record exits 0, while an anchored,
+  CR-excluding variant `$0 ~ /^[0-9a-f]{64}  [^ \r]+$/` exits 1 on the same bytes and 0 on
+  their LF form; with the guard deleted, a gate whose shape site reads
+  `cat < "$manifest" | awk` refuses **byte-identically** to one that still reads
+  `tr -d '\r' < "$manifest" | awk` (`cmp -s` rc 0, 71 bytes each, both printing
+  `sha256sum:  RetouchStudio-1.0.0-arm64.dmg\r: No such file or directory`); and a
+  guardless, `cat`-reading shape site with only its pattern re-anchored *does* print
+  `holds zero valid checksum records` (rc 1) — the anchor, not the ordering, is what
+  blinds this site. The sweep read at `:361` is the opposite case: it **is** CR-sensitive,
+  because `substr($0, 67) == want` at `:362` compares the recorded name byte for byte and a
+  surviving CR makes it unequal (micro-probe: rc 1 on CRLF, rc 0 on LF). With the guard
+  deleted and `sha256sum -c --strict` neutered so the sweep is the only live decision,
+  dropping just that site's `tr` turns a correct-digest release into `release:
+  RetouchStudio-1.0.0-arm64.dmg is recorded by no manifest` (rc 1, probe p5) while keeping
+  it passes silently (rc 0, probe p6). So in the shipped gate the sweep site is inert only
+  because `:340-344` exits before `:351` is reached — which is also why removing the two
+  `tr` stages cannot turn a fixture red: probes p8–p10 print the guard's own message
+  whichever site is mutated, and probe p4 shows that even a correct-digest CRLF manifest
+  was refused on this host before the guard existed, by the verifier's filename lookup.
   The *policy* is therefore asserted by the guard, not by the normalisation; the
   `tr` sites are kept as defence in depth. Two controls show the matrix is not
   generally insensitive to this area: deleting the guard block turns exactly one
@@ -267,6 +297,27 @@ gate's own on any platform. Two consequences are worth recording precisely:
   locally (`PASS (18 runs, 0 bad)` with the guard, `FAIL (18 runs, 2 bad)`
   without it) and left uncommitted. GNU `sha256sum` CR behaviour is still
   unmeasured locally, and after this change it is no longer load-bearing.
+  *(Round-4 NIT-3, dated 2026-11-29: what the guard changes on the GNU side is a
+  **tightening**, and it is stated here as a property of the step's own logic, not as a
+  GNU measurement — this host carries `/sbin/sha256sum` = `sha256sum (Darwin) 1.0`, no
+  bash 5, no GNU coreutils and no container runtime, so GNU semantics are structurally
+  unobtainable here and are deliberately not simulated. Before the guard, the manifests
+  the step accepted on GNU were exactly whatever `sha256sum -c --strict` happened to
+  tolerate, and the text above recorded only the possibility that GNU "may accept the
+  record" for a correct-digest CRLF manifest. If GNU does accept it, that same input is now
+  refused by the gate itself at `release.yml:340-344` — pure shell: a `$(< "$manifest")` read
+  at `:340` and an `[[ … == *$'\r'* ]]` test at `:341`, no verifier involved — before `:345`
+  is ever reached. A guard of
+  that shape can only shrink the accepted set; it cannot admit anything the verifier would
+  have refused. The accepted set of the shipping pipeline does not move at all, because
+  every manifest writer emits LF explicitly: `Tools/package-windows.ps1:42-43` and
+  `Tools/package-windows-msi.ps1:87-88` build `$hash + '  ' + $name + `` `n `` and save with
+  `[System.Text.UTF8Encoding]::new($false)`, and `Tools/make-dmg.sh:90-91` writes each
+  record with `printf '%s\n'`; those three files and `.gitattributes:3`
+  (`* text=auto eol=lf`) contain 0 CR lines at this head, measured in
+  `/private/tmp/rs-227-logs/r4-20-facts.log` and re-checked for this commit. GNU
+  `sha256sum` CR handling therefore stays in the **NOT VERIFIED** bucket below, unmodified
+  and no longer load-bearing.)*
 
 The gate's regression face is `Tools/test-release-gate.sh`, whose verdict line
 `release gate fixtures: PASS (17 runs, 0 bad)` is asserted literally in
@@ -320,6 +371,24 @@ honestly, to what is written above:
   anchor means editing a Swift source and a CI-pinned test file, which is outside
   this round's file scope, so it is filed as a ticket here rather than
   half-corrected from the documentation side alone.
+  *(Round-4 SHOULD-FIX-1, dated 2026-11-29: the "here" pair in the sentence above is false
+  at the shipped head, and the shift is not 103. Measured per revision with `grep -n` on
+  each blob's distinguishing wording — `would be about 390 MB` and `optional ~390 MB` — as
+  recorded in `/private/tmp/rs-227-logs/r4-13-390revs.log`: tier base `fd2ce021`
+  `:128`/`:192`; `3b34087` `:137`/`:201`; merge-base `3181d93` and `25cbbdf`
+  `:209`/`:273`; `2bf0243` and `d4a8fb8` `:312`/`:376`; `920b64c`, the reviewed head
+  `dc13655` and this round's code commits `:329`/`:393`. So `:209`/`:273` was correct for
+  the revision that sentence calls the base and is kept, `:312`/`:376` was correct only
+  from `2bf0243` to `d4a8fb8`, and the distance from `3181d93` to the head this branch was
+  reviewed at is 120 lines, not 103: `920b64c` added 17 lines to this file after the
+  sentence was written, which is precisely how it rotted.)*
+  *Round-4 second sentence, same date, and computed from the tree being committed rather
+  than from the measurement above — which is the discipline the sentence it corrects
+  skipped: at this round's head this file is 466 lines, and the two statements sit at `:398`
+  and `:462`, both re-measured with `grep -n` after the paragraph above was inserted, since
+  that insertion moves them by its own length. Note that `grep` now answers twice per
+  pattern here: the first hit is this correction quoting the wording, the second is the
+  statement itself. Repairing the Swift-side mirror remains a ticket, not a doc edit.*
 
 Release notes should include:
 

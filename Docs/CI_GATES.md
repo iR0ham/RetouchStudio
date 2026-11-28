@@ -944,6 +944,24 @@ Consequences worth repeating:
   (`FAIL (17 runs, 11 bad)`), which shows the matrix is not generally insensitive.
   Logs: `/private/tmp/rs-225-logs/70-suite-no-guard.log`,
   `…/70-suite-no-cr-normalise.log`, `…/70-suite-break-tr.log`.)*
+  *(Round-4 NIT-2, dated 2026-11-29: "now that the guard fires first", in the sentence
+  above, is the sweep site's reason and not the shape site's. `release.yml:325-326` tests
+  `$0 ~ /^[0-9a-f]{64}  [^ ]/` — an unanchored prefix match over `\n`-delimited records, so
+  a CRLF line's trailing CR sits past everything the pattern inspects. Deleting the guard and
+  turning that site into `cat < "$manifest" | awk` therefore changes **which** line refuses,
+  not whether the release is refused: probes p2 and p3 produced byte-identical output
+  (`cmp -s` rc 0, 71 bytes each — `…/r4-21-p2p3diff.txt`), while re-anchoring the same site's
+  pattern to `^[0-9a-f]{64}  [^ \r]+$` makes the guardless gate print the shape message after
+  all (probe p11, `/private/tmp/rs-227-logs/r4-22-nit2d.log`). The sweep site `:361-362`
+  really is CR-sensitive, because `substr($0, 67) == want` compares the recorded name byte for
+  byte and a surviving CR breaks the match (measured rc 1 on CRLF, rc 0 on LF), so its
+  inertness in the shipped gate is exactly and only the guard exiting before `:351`. Per-site
+  derivations — probes p2/p3/p5/p6/p8 and the awk micro-probes in
+  `/private/tmp/rs-227-logs/r4-19-nit2c.log`, closing probes p9–p11 in `…/r4-22-nit2d.log` —
+  are written up in `Docs/RELEASING.md` §6.1. None of the figures above move: the both-sites
+  `cat` mutation was re-run at `341b9e8` in the form that preserves awk's input file and still
+  printed `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0
+  (`/private/tmp/rs-227-logs/r4-18-nit2b.log`, section 3, case `h1`).)*
 - This addendum changes no release-readiness verdict. Signing is ad-hoc only
   and release readiness stays BLOCKED; the point of the section is that a green
   publish gate is not evidence of authentic artifacts.
@@ -1000,6 +1018,23 @@ query for `release gate fixtures` returns nothing. The suite:
   unlike the other corrections in this section: this is a mis-citation at
   landing, not anchor drift. Commands and output:
   `/private/tmp/rs-225-logs/67-tg-anchors.log`, `…/72-tg-header.log`.)*
+  *(Round-4 re-measurement, dated 2026-11-29: the sentence above is stale again on this
+  branch, because SHOULD-FIX-2 added pins to the very block it describes. At `341b9e8` —
+  `wc -l` and `grep -n` recorded in `/private/tmp/rs-227-logs/r4-20-facts.log` — the harness
+  is **253** lines (220 at `dc13655`), the awk extraction runs `:77-82` with its four program
+  lines at `:78-81`, the three extraction greps are `:87-89` and the `-ge 40` line-count floor
+  is `:90`. The new CR-guard pins are `:95-97`: the shared `CR_GUARD_MESSAGE` at `:95`, its
+  non-empty test at `:96`, and the `grep -qF` of the full message against the extracted body
+  at `:97`. `run_guard_case` is defined at `:156-163` and called exactly once, at `:247`; the
+  verdict printfs are `:250` (FAIL) and `:253` (PASS); the property list is still `:17-44`,
+  now followed by the round-4 coupling note at `:46-54`. So "with awk
+  (`Tools/test-release-gate.sh:65-70`)" and "three greps and a line-count floor (`:75-78`)"
+  are void, and so are the `:67-72`/`:77-80` that the correction immediately above measured
+  at `25cbbdf` and `2bf0243`; the pin set is now three greps, a line-count floor, a non-empty
+  test and a fourth grep. These ranges are stamped to `341b9e8` and hold at this round's final
+  head because the documentation commit that follows touches only `Docs/` — proved by
+  `git diff --name-only 341b9e8..HEAD` in the round-4 battery — and any later harness edit has
+  to restate them the same way.)*
 - runs a 17-case matrix whose properties P0–P11 are listed in its header
   comment (`:17-42`, re-measured to `:17-44` at this head by the dated
   correction above): legitimacy of the full and macOS-only layouts, a legal
@@ -1050,6 +1085,19 @@ workflow file is contended by the integration branch, so it is handed over as a
 prepared script plus its logs (`/private/tmp/rs-225-remed-bin/add_p12.py`,
 `/private/tmp/rs-225-logs/40-p12-guarded.log`, `…/40-p12-unguarded.log`). The
 sentence above stays as the record of why the earlier round refused it.)*
+  *(Round-4 NIT-3, dated 2026-11-29: read that hedge as what changed for GNU, which is a
+  **tightening**, and as a property of the step's logic rather than a measurement. Before the
+  guard, the manifests the step accepted on GNU were exactly whatever `sha256sum -c --strict`
+  happened to tolerate; if GNU does accept a correct-digest CRLF record, that same input is now
+  refused by the gate itself at `release.yml:340-344` — pure shell, before `:345` is reached —
+  and a guard of that shape can only shrink the accepted set, never admit something the
+  verifier would have refused. No GNU run is claimed here: this host has
+  `sha256sum (Darwin) 1.0`, no bash 5, no GNU coreutils and no container runtime, so the
+  **NOT VERIFIED** bucket in `Docs/RELEASING.md` §6.1 stands unmodified. The shipping
+  pipeline's accepted set does not move at all, because every manifest writer emits LF
+  explicitly: `Tools/package-windows.ps1:42-43`, `Tools/package-windows-msi.ps1:87-88`,
+  `Tools/make-dmg.sh:90-91`, and `.gitattributes:3` (`* text=auto eol=lf`) — 0 CR lines in all
+  four, measured at `341b9e8` in `/private/tmp/rs-227-logs/r4-20-facts.log`.)*
 
 ### Superseded anchors, kept as records
 
@@ -1104,6 +1152,24 @@ sentence above stays as the record of why the earlier round refused it.)*
   `ci.yml:212`, plus `Tests/run.sh:41-42` and `:61-71`. The follow-up now also
   has to cover the M3, MASK QUALITY and ABI verdict counts, which already has
   its own task.
+- `Docs/CI_GATES.md:982-986` — its position at `341b9e8`, before the round-4 addenda above
+  moved it — cites `Tools/test-release-gate.sh:65-70` for the awk extraction and `:75-78` for
+  "three greps and a line-count floor". Both are void at this round's final head, where the
+  numbers are the ones the round-4 re-measurement records; the original sentence is kept
+  verbatim as the claim it was when written.
+- `Docs/RELEASING.md:315-316` (at the reviewed head `dc13655`) states that the two ~390 MB
+  statements sit at `:312` and `:376` and that this section's growth "moved each of them by
+  103 lines". Measured positions per revision are in
+  `/private/tmp/rs-227-logs/r4-13-390revs.log`, and the true shift from `3181d93` to
+  `dc13655` is 120. The correction — including the two positions at this round's own head,
+  re-measured from the tree being committed — is appended inside `Docs/RELEASING.md` §6.1
+  rather than repeated here, so there is still exactly one place to fix when they move again.
+- The Swift-side mirror of that anchor (`Docs/RELEASING.md:186`, cited by
+  `Sources/RetouchStudio/Core/AIRuntimeInstaller.swift:521` and
+  `Tests/RuntimeTransferTests.swift:245`, which pins `let documentedDownload: Int64 =
+  390_000_000`) is **unchanged** by this round and stays a ticket: `Sources/**` and the
+  CI-pinned test file are outside this round's file scope, and no documentation edit can make
+  a comment that nothing reads into a checked contract.
 
 ### Correction to the loop-count survey above — dated addendum, 2026-11-28
 
