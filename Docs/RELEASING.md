@@ -129,6 +129,78 @@ gh release create v1.0.0 \
 
 Attach a runtime archive only when an approved `AIRuntime.Package` points at that exact file; an archive without that entry cannot be installed by the app. Each DMG holds the app next to an `Applications` symlink, so installing is one drag. The two per-architecture DMGs and their `.sha256` sidecars are the only macOS artifacts the workflow produces: `Tools/make-dmg.sh` writes `<name>.dmg` and `<name>.dmg.sha256`, and `.github/workflows/release.yml` builds one per architecture (`RETOUCH_ARCH: arm64`, then `RETOUCH_ARCH: x86_64`) beside the Windows zip and MSI. A universal archive is a different, manual thing. The default `./build.sh release` is already universal — `build.sh` runs the self-test natively and again through the Intel slice — and `make-dmg.sh` names its output from `lipo -archs`, so a hand-run universal build yields `<name>-universal.dmg`. What gets *published* is the `ditto` zip above, and `gh release create` lists it explicitly: v1.0.0 carries `RetouchStudio-1.0.0-universal.zip` with its `.sha256` because that release predates `.github/workflows/` entirely (no such directory exists at tag `v1.0.0`, commit `d4e7d58`), so every asset on that page came from this checklist. The consequence for release notes: the two architecture images may be promised unconditionally, a universal archive only for a release whose manual step was actually run. `ditto` preserves the code signature and resource forks; avoid `zip` from the command line for the app bundle.
 
+### 6.1 What the publish gate proves — and what it cannot (dated 2026-11-28)
+
+`.github/workflows/release.yml` has a step named `Verify every checksum before
+publishing` inside the `Publish GitHub Release` job. The `artifacts/` directory
+it inspects is assembled by `actions/download-artifact@v8` with
+`merge-multiple: true` (`:190-194`), so it holds exactly what this same run
+uploaded at `:55-62`, `:85-92` and `:154-163`.
+
+**The gate proves self-consistency, not artifact authenticity.** Every payload
+it validates and every manifest that names it were produced by the same
+workflow run, so a green gate cannot certify that a bytes-to-record match
+descends from reviewed source. **The trust boundary is write access to the
+release asset store:** anyone able to place a payload and an allow-listed
+manifest side by side passes every layer, because the digest in the record and
+the bytes it describes come from the same hand. The gate's value is catching
+**generator and integration accidents** before publication — wrong or missing
+checksums, truncated or CRLF-mangled records, a stale payload next to a fresh
+manifest, a partial architecture matrix — not adversarial containment.
+
+What it does guarantee, layer by layer (anchors as committed on this branch;
+`release.yml` is 347 lines here):
+
+- at least one `*.sha256` exists (`manifests=(*.sha256)` at `:280`, refusal at
+  `:282`);
+- every `*.sha256` is a regular file (refusal at `:289`) and is named by one of
+  the four uploaded-manifest patterns (`is_uploaded_manifest` `:271-279`,
+  patterns `:273-276`, refusal at `:293`) — a payload that ships its own
+  self-authored `*.sha256` is an unlisted artifact, not a manifest;
+- each manifest holds at least one record shaped exactly
+  `<64-lowercase-hex>  <name>` (`:300-301`, refusal at `:302`);
+- each manifest then validates under `sha256sum -c --strict` (`:305`), which is
+  what turns a malformed line into a failure instead of a warning;
+- every non-manifest entry in the directory, dotfiles included (`dotglob` at
+  `:268`), is a regular file named by some record (sweep refusal at `:328`), so
+  an unlisted artifact can never publish;
+- both mandatory macOS architecture manifests exist (guard `:307`, refusal at
+  `:308`);
+- directory entries are refused (message at `:313`).
+
+Operational consequence: a macOS release that is missing either architecture
+manifest cannot publish, while Windows absence does not block one —
+`windows-app` runs only when the repository variable `WINDOWS_APP_READY` is
+`true` (`:125`) and the publish job accepts that dependency as `skipped`
+(`:178-179`).
+
+Limits, stated as the step's own honesty comments state them (`:223-267`): the
+GNU semantics the gate leans on are not exercised on macOS, so
+`Tools/test-release-gate.sh` runs the verbatim step body on ubuntu-24.04 too
+(`Docs/CI_GATES.md`); `gh release create "$GITHUB_REF_NAME" artifacts/*`
+(`:345`) never expands a dotfile, so a dotfile would be excluded from the
+published set rather than published unchecked — the dotfile refusal keeps the
+checked inventory equal to the present inventory; `tr -d '\r'` normalizes only
+the record-shape and sweep reads, so a CRLF manifest still reaches
+`sha256sum -c --strict` verbatim; and the `Tools/make-dmg.sh` `.abs` companion
+never enters this directory because its suffix falls outside every upload glob.
+Measured on 2026-11-28 in this checkout (`sha256sum (Darwin) 1.0`, bash
+3.2.57(1)-release): a CRLF manifest is refused by the verifier itself —
+`sha256sum:  RetouchStudio-1.0.0-arm64.dmg\r: No such file or directory`, gate
+exit 1 — and it is refused with a correct digest exactly as with a wrong one, so
+on macOS the refusal is a filename-lookup failure, never a digest comparison;
+GNU behaviour remains unmeasured locally.
+
+The gate's regression face is `Tools/test-release-gate.sh`, whose verdict line
+`release gate fixtures: PASS (16 runs, 0 bad)` is asserted literally in
+`.github/workflows/ci.yml:126` (job `Platform-neutral Conformance` at `:66`,
+step `Run release gate fixtures` at `:118`, invocation at `:121`); that coupling
+means any added fixture case must change the workflow literal in the same
+commit. None of this
+makes a build release-ready: signing is ad-hoc only (§5), there is no Apple
+Developer Program membership, and this section exists precisely to record what a
+green gate does not prove.
+
 Release notes should include:
 
 - what changed, and the minimum macOS version (14.0);

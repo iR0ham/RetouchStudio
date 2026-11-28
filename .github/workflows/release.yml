@@ -222,8 +222,13 @@ jobs:
           # `set -euo pipefail` are preserved from the previous form.
           # Honesty bounds, dated 2026-11-28: `gh release create artifacts/*`
           # itself skips dotfiles, so a smuggled dotfile could never have
-          # reached the release; the gate still refuses one so the published
-          # inventory and the checked inventory are the same set. Record
+          # reached the release; the gate still refuses one so the checked
+          # inventory equals the present inventory (dated 2026-11-28 wording
+          # correction: "the published inventory" was the wrong term — the
+          # shell glob in `gh release create artifacts/*` never expands a
+          # dotfile, so a dotfile would be EXCLUDED from the published set
+          # rather than published unchecked; the refusal is kept so what is
+          # inspected equals what is on disk). Record
           # names are compared as the remainder of the line after the digest
           # and separator because a checksum name may legally contain
           # whitespace — `$2` truncates it at the first space and measured a
@@ -236,8 +241,30 @@ jobs:
           # still reaches `sha256sum -c --strict` verbatim, whose CRLF
           # handling is unverified here but fail-closed in the worst case (it
           # would look up a file named with a trailing CR and not find it).
+          # Measured 2026-11-28 on this host (`sha256sum (Darwin) 1.0`): that
+          # worst case is what actually happens — the verifier printed
+          # `sha256sum:  RetouchStudio-1.0.0-arm64.dmg\r: No such file or
+          # directory` and the step exited 1 for a CRLF manifest, and it did
+          # so with the CORRECT digest as well as a wrong one, so on macOS the
+          # refusal is a filename-lookup failure and never a digest
+          # comparison. GNU behaviour is still unmeasured locally.
           # The tools/make-dmg.sh .abs companion never reaches this directory
           # (its suffix keeps it out of every upload glob above).
+          # Trust limit, dated 2026-11-28: this gate proves SELF-CONSISTENCY
+          # of the artifacts directory, not artifact authenticity. Every
+          # payload here and every manifest that names it was produced by the
+          # same workflow run, so a green gate cannot certify that a
+          # bytes-to-record match descends from reviewed source. The boundary
+          # is write access to the release asset store: whoever can place a
+          # payload and an allow-listed manifest side by side passes every
+          # layer below, because the record and the bytes it describes come
+          # from the same hand. The gate's value is catching generator and
+          # integration accidents before publication — wrong or missing
+          # checksums, truncated or CRLF-mangled records, a stale payload
+          # beside a fresh manifest, a partial architecture matrix — not
+          # adversarial containment. Docs/RELEASING.md and Docs/CI_GATES.md
+          # carry the same statement; Tools/test-release-gate.sh is its
+          # regression face.
           shopt -s nullglob dotglob
           # Keep these four patterns in sync with the upload globs in this
           # file (arm64 :60-61, x86_64 :90-91, windows zip+msi :159-162).

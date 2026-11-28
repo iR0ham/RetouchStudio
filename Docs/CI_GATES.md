@@ -868,3 +868,47 @@ and have `Tests/run.sh` consume the same source. That closes the mechanism behin
 name at a time, and it needs a `Tests/` file besides the workflow, which is why it
 is a follow-up and not a documentation edit. Naming the two currently-unasserted
 verdicts by hand would leave the same hole for the next suite.
+
+## Publish gate trust limit — dated addendum, 2026-11-28
+
+`Docs/RELEASING.md` §6.1 carries the operator-facing version of this text; the
+workflow step's own `# Trust limit` comment block carries it in place
+(`.github/workflows/release.yml:253-267`). Restated here because this is the
+document a reviewer of the gate reads.
+
+The `Verify every checksum before publishing` step proves **self-consistency**
+of the `artifacts/` directory, not **artifact authenticity**. The directory is
+what `actions/download-artifact@v8` (`release.yml:190-194`) downloaded from the
+same run that built the payloads (`:55-62`, `:85-92`, `:154-163`), so every
+bytes-to-record match the gate checks is a comparison inside one trust domain.
+A green gate therefore does **not** certify that the bytes descend from reviewed
+source, and it does not contain an attacker.
+
+The trust boundary is **write access to the release asset store**: anyone who
+can put a payload and a manifest named by the allow-list (`is_uploaded_manifest`
+at `release.yml:271-279`, four patterns at `:273-276`) next to each other passes
+the record-shape pre-check (`:300-302`), `sha256sum -c --strict` (`:305`) and
+the unlisted-artifact sweep (`:328`) in full. What the gate is for is the
+accident class: wrong or missing checksums, truncated or CRLF-mangled records, a
+stale payload beside a fresh manifest, a partial architecture matrix, a smuggled
+self-authored manifest, a directory entry.
+
+Consequences worth repeating:
+
+- `Tools/test-release-gate.sh` extracts that step body verbatim and runs a
+  16-case matrix; `.github/workflows/ci.yml` asserts the literal
+  `release gate fixtures: PASS (16 runs, 0 bad)` on ubuntu-24.04, so the
+  property list is machine-checked where the GNU semantics actually apply, and
+  adding a case requires editing the workflow literal in the same commit.
+- The CRLF hedge in the step comment is now measured on macOS rather than
+  assumed: a CRLF manifest is refused by `sha256sum -c --strict` itself with
+  `sha256sum:  RetouchStudio-1.0.0-arm64.dmg\r: No such file or directory`
+  (gate exit 1), and it is refused identically for a correct and a wrong digest
+  — so on Darwin that case is a filename-lookup refusal, not a digest witness.
+  Measured 2026-11-28 with `sha256sum (Darwin) 1.0` and bash
+  3.2.57(1)-release in this checkout; GNU behaviour is unmeasured locally, which
+  is exactly why the assertion belongs in the ubuntu job and not in a macOS
+  fixture expectation.
+- This addendum changes no release-readiness verdict. Signing is ad-hoc only
+  and release readiness stays BLOCKED; the point of the section is that a green
+  publish gate is not evidence of authentic artifacts.
