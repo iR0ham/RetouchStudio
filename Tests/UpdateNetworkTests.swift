@@ -64,14 +64,45 @@ let checksBeforeInvariant = 82
 // (`RUN_RC=143`), with the sample dominated by `_dispatch_semaphore_wait_slow`
 // (2355 frames). A hang and a slow machine were indistinguishable from outside.
 //
-// The deadline is not a tuning knob: 60 s is more than two orders of magnitude
-// above the slowest legitimate call in this file. The only throttled route is
-// `server.serveData("/big.zip", …, delayMicroseconds: 100)` (`:716` at this
-// revision), which serves 4096 bytes with `usleep(100)` per byte — about 0.41 s
-// of intended stall plus loopback overhead — and the whole suite completes in
-// ~1 s (measured 2026-11-28 on this checkout: `RUN_SECONDS=1`). Nothing a
-// correct run does can approach 60 s, so a trip here always means a real hang.
-let runBlockingDeadline: TimeInterval = 60
+// The deadline is not a tuning knob, and it is deliberately NOT equal to the
+// production timeout. Every `runBlocking` call in this file drives
+// `UpdateDownloader.download`, whose request is built in `UpdateVerification.swift`
+// as `URLRequest(url: url, timeoutInterval: 60)` (measured at `:454` at
+// `dc13655`). While the deadline was also 60 s the two bounds expired at the same
+// instant, and this file did not decide which bound won. A request the session
+// times out returns through `didCompleteWithError`, which forwards the raw
+// `URLSession` error (`UpdateVerification.swift:534-535`), so `runBlocking` yields
+// `.failure` and the surrounding `case .failure(let e): check(false, …, "\(e)")`
+// reports a policy-shaped red attributed to the behaviour under test; a guard trip
+// prints "hang guard, not a policy result" and exits, attributing the same stall
+// to the harness. Round 4 (NIT-5) removes the race by putting the guard strictly
+// above production, so URLSession resolves a request-bound stall first and a trip
+// here can only mean the continuation was never resumed at all — the failure this
+// guard exists for. The cost is wall clock on a run that is already red: at the
+// 60 s deadline
+// the trip path measured `RUN_SECONDS=61` and `62`
+// (/private/tmp/rs-225-logs/97-mutant-guarded.log, 97-mutant-guarded-final.log),
+// so 90 s buys the decoupling for at most ~30 s of a failing run.
+//
+// 90 s stays comfortably outside every legitimate run. The throttled route is
+// the `server.serveData("/big.zip", …, delayMicroseconds: 100)` registration
+// (measured at `:717` at `dc13655`), which serves 4096 bytes with `usleep(100)`
+// per byte — about 0.41 s of intended stall plus loopback overhead. The whole
+// suite was timed eight times on this host. The five round-3 green runs in
+// /private/tmp/rs-225-logs/96-*.log report `RUN_SECONDS=1` four times and
+// `RUN_SECONDS=5` once (the 5 s run is the one at `920b64c`); the three round-4
+// runs report `RUN_SECONDS=2` before this edit
+// (/private/tmp/rs-227-logs/r4-11-suite-baseline2.log) and `RUN_SECONDS=1` after
+// it (r4-11-suite-c3-edit.log, r4-11-suite-c3-final.log). The comment this
+// replaces claimed "~1 s on this checkout"; that is the best case, not every
+// case, and the range above is the honest bound. 90 s is eighteen times the
+// slowest measurement, so nothing a correct run does can approach the deadline
+// and a trip always means a real hang.
+//
+// Line citations are written as content first, number second, and stamped with
+// the revision they were measured at (round-4 NIT-4): `delayMicroseconds:` occurs
+// at five code sites in this file, so the number alone was never an identifier.
+let runBlockingDeadline: TimeInterval = 90
 
 func runBlocking<T>(_ body: @escaping () async throws -> T) -> Result<T, Error> {
     let semaphore = DispatchSemaphore(value: 0)
