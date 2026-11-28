@@ -155,14 +155,11 @@ final class UpdateController: ObservableObject {
 
     /// Mirrors can be listed in Info.plist (`RSUpdateFeedURLs`); a single
     /// `RSUpdateFeedURL` is accepted too. No URL is compiled into the binary, so
-    /// moving the feed never requires an update to find updates.
+    /// moving the feed never requires an update to find updates. The filtering
+    /// rule lives in `UpdateRedirectPolicy.feedURLs` so a headless suite can
+    /// drive it; the behaviour, including the https filter, is unchanged.
     private static var feedURLs: [URL] {
-        let info = Bundle.main.infoDictionary
-        let listed = info?["RSUpdateFeedURLs"] as? [String] ?? []
-        let single = info?["RSUpdateFeedURL"] as? String
-        return (listed + (single.map { [$0] } ?? []))
-            .compactMap(URL.init(string:))
-            .filter { $0.scheme?.lowercased() == "https" }
+        UpdateRedirectPolicy.feedURLs(from: Bundle.main.infoDictionary ?? [:])
     }
 
     static var architecture: String {

@@ -96,3 +96,49 @@ enum Digits {
         return out
     }
 }
+
+/// Presentation rule for text the app did not author: URLs and remote error
+/// strings that reach a label. A Persian sentence may embed such a run (the
+/// update failure line quotes the URL the download was redirected to, the
+/// Model Manager verdict quotes whatever the transfer reported), and an
+/// attacker-influenced string can carry directional controls of its own — an
+/// RLO that reorders the sentence, or a stray PDI that closes the isolation
+/// early and exposes the rest of the line. Same defect class as the recorded
+/// bidi readout findings; the fix is the same convention: strip the directional
+/// controls from the untrusted text, then present it as one isolated run.
+///
+/// Scope notes, so the severity is not oversold: these strings reach a status
+/// label only. Nothing here is a control, nothing copies them, and the update
+/// path never logs or persists them (`NSLog`/`os_log`/`Logger` match nothing in
+/// `UpdateController.swift` or `UpdateVerification.swift`).
+enum BidiSafe {
+    /// Every explicit directional formatting or embedding control: the
+    /// U+202A…U+202E block, the U+2066…U+2069 isolates, the U+200E/U+200F
+    /// marks, and the deprecated U+206A…U+206F formatters.
+    private static let controls: Set<Character> = [
+        "\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",
+        "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}",
+        "\u{200E}", "\u{200F}",
+        "\u{206A}", "\u{206B}", "\u{206C}", "\u{206D}", "\u{206E}", "\u{206F}",
+    ]
+
+    /// Removes directional controls and changes nothing else. Deleting rather
+    /// than escaping keeps the visible text identical for every honest value,
+    /// because a directional control has no visible glyph — only its reordering
+    /// effect disappears.
+    static func sanitize(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { $0.value >= 0x200E && $0.value <= 0x206F })
+        else { return text }
+        return String(text.filter { !controls.contains($0) })
+    }
+
+    /// The untrusted-run presentation: sanitized, and — in Persian only —
+    /// wrapped in `Digits.isolate` so the sentence around it keeps its order.
+    /// English needs no isolation; its paragraph direction already matches the
+    /// run. The language is a parameter, like `Digits.pixelSize`, so a headless
+    /// test can assert the Persian shape without persisting a language flip.
+    static func untrusted(_ text: String, language: AppLanguage = .current) -> String {
+        let clean = sanitize(text)
+        return language == .persian ? Digits.isolate(clean) : clean
+    }
+}
