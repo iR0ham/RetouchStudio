@@ -540,6 +540,23 @@ private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unch
 }
 
 enum UpdateDownloader {
+    /// The update path's only `URLSession` construction site (SEC-HYGIENE F-A,
+    /// dated 2026-11-28). The configuration has to be ephemeral: a redirect
+    /// answer, a cookie, or a client certificate that outlives one attempt
+    /// could satisfy a later `willPerformHTTPRedirection` admission from
+    /// process state instead of from the signed manifest, which is the one
+    /// decision this type exists to make. It is a factory rather than an
+    /// inline literal so `Tests/UpdateNetworkTests.swift` section [8] can
+    /// assert that isolation on the real object the downloader builds instead
+    /// of re-reading the source. Measured on this machine (macOS 27.2,
+    /// arm64 CLT Foundation): an ephemeral configuration reports PRIVATE
+    /// non-nil cache/cookie/credential storages, not the process-wide
+    /// `URLCache.shared` family and not `nil`, so object identity is the
+    /// observable, and `nil` is accepted too because that is the documented
+    /// reading and equally isolated.
+    static func makeDownloadSession(delegate: URLSessionDelegate) -> URLSession {
+        URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+    }
     /// Downloads through HTTPS only, admits a redirect only when
     /// `UpdateRedirectPolicy` does (scheme, shape, hop budget, and the host the
     /// signed manifest names or the configured release hosts), stops a transfer
@@ -567,8 +584,7 @@ enum UpdateDownloader {
                                         initialHost: url.host?.lowercased(),
                                         extraHosts: hosts,
                                         allowLocalHTTP: allowLocalHTTP)
-        let session = URLSession(configuration: .ephemeral, delegate: collector,
-                                 delegateQueue: nil)
+        let session = makeDownloadSession(delegate: collector)
         defer { session.finishTasksAndInvalidate() }
         _ = try await collector.run(session: session, url: url)
         try UpdateFileCheck.verify(at: staged, artifact: artifact)

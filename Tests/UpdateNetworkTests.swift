@@ -38,6 +38,24 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
     }
 }
 
+// F-C (SEC-HYGIENE, dated 2026-11-28): a silently skipped check site is
+// invisible from outside this file. Every `if case … { check(true, …) }
+// else { check(false, …) }` site here runs exactly one check whichever way the
+// match goes, so deleting the whole site lowers only the number on the PASS
+// line — the suite still exits 0 and `./Tests/run.sh` stays green. Measured
+// 2026-11-28 as control K16: on the pre-invariant tree, deleting the whole
+// `if case .follow = listed` site printed "UPDATE NETWORK TESTS: PASS (76
+// checks)" with exit 0. The same deletion on this tree is mutation M16, which
+// exits 1. The ci.yml verdict literal already catches a wrong total
+// in CI; this constant makes the suite itself fail loudly on any machine.
+//
+// Intentionally adding or removing a check site? Change this number AND the
+// 'UPDATE NETWORK TESTS: PASS (N checks)' literal in .github/workflows/ci.yml
+// in the same commit, then re-run the suite and prove the pin against its own
+// log. The number below is the count BEFORE the invariant check itself runs,
+// so the printed total is this value + 1.
+let checksBeforeInvariant = 82
+
 func runBlocking<T>(_ body: @escaping () async throws -> T) -> Result<T, Error> {
     let semaphore = DispatchSemaphore(value: 0)
     let box = ResultBox<T>()
@@ -51,6 +69,11 @@ func runBlocking<T>(_ body: @escaping () async throws -> T) -> Result<T, Error> 
     semaphore.wait()
     return box.result!
 }
+
+/// Test-only delegate for section [8]: it exists so the real
+/// `UpdateDownloader.makeDownloadSession` factory can be called with a genuine
+/// delegate object. It records nothing and is never attached to a task.
+final class SessionProbeDelegate: NSObject, URLSessionDelegate {}
 
 final class ResultBox<T>: @unchecked Sendable {
     var result: Result<T, Error>?
@@ -361,8 +384,8 @@ do {
     check(crossHost == .refuse(.redirectOffPolicy("cdn.evil/x.zip is not the signed release host")),
           "an unlisted cross-host hop is refused, host+path only", "\(crossHost)")
     if case .refuse(let err) = crossHost {
-        check(!(err.localizedDescription ?? "").contains("?"),
-              "the refusal carries no query character", err.localizedDescription ?? "")
+        check(!err.localizedDescription.contains("?"),
+              "the refusal carries no query character", err.localizedDescription)
     }
     let listed = UpdateRedirectPolicy.decision(statusCode: 302, location: "https://cdn.release/x.zip?sig=t",
                                                responseURL: base, initialHost: "release.example",
@@ -581,7 +604,7 @@ do {
     switch runBlocking({ try await UpdateDownloader.download(sig, to: destURL("sig.zip"),
                                                              allowLocalHTTP: true) }) {
     case .failure(let e as UpdateDownloadError):
-        let text = e.localizedDescription ?? ""
+        let text = e.localizedDescription
         check(text.contains("signed-loc.zip") && !text.contains("SIGNEDSECRET"),
               "a refused Location discloses host+path and never its query", text)
     case .failure(let e): check(false, "a refused Location discloses host+path and never its query", "\(e)")
@@ -725,8 +748,26 @@ do {
           "the next attempt must clear it, proven next")
 
     // The next download to the same destination consumes the stale .part and
-    // succeeds: this is the `try? removeItem` path at UpdateVerification.swift
-    // :340 and :367 actually executing.
+    // succeeds, so both `try? FileManager.default.removeItem(at: staged)`
+    // calls in `UpdateVerification.swift` execute here: the pre-flight clear at
+    // the top of `UpdateDownloader.download(_:to:redirectHosts:)` and the
+    // pre-move clear inside `BoundedDownload.urlSession(_:downloadTask:
+    // didFinishDownloadingTo:)`. (Comment anchors rewritten 2026-11-28 with
+    // symbol names instead of line numbers — the previous text cited ":340 and
+    // :367", which stopped pointing at this path when the redirect policy
+    // landed, and line numbers are exactly what rots.)
+    //
+    // Coverage honesty, measured the same day: the two clears are
+    // belt-and-braces redundancy, not two independently required steps.
+    // Deleting either one ALONE leaves this fixture green (mutations M13a and
+    // M13c each still printed "PASS (83 checks)"), the other clear removes
+    // the residue in time.
+    // Deleting BOTH is what this section actually proves — the pre-move
+    // `moveItem` then fails with NSCocoaError 516 / POSIX 17 "file exists" and
+    // the download reports failure (mutation M13b was killed). So this section
+    // pins the observable outcome (stale staging never blocks a good update,
+    // and unverified bytes never reach the destination), not each individual
+    // removeItem call.
     let stale = badDest.appendingPathExtension("part")
     let fixed = makeArtifact(url: "\(server.base)/full.zip", size: payload.count, sha: payloadSHA)
     switch runBlocking({ try await UpdateDownloader.download(fixed, to: badDest,
@@ -798,7 +839,7 @@ do {
     // The same class at the other cited surface: a ModelStoreError.invalid
     // detail reaching the Model Manager verdict line.
     let modelDetail = ModelStoreError.invalid(
-        "the download refused a redirect (host): evil\u{202E}.example/path").localizedDescription ?? ""
+        "the download refused a redirect (host): evil\u{202E}.example/path").localizedDescription
     let verdict = BidiSafe.untrusted(modelDetail, language: .persian)
     check(!hasForeignControl(verdict) && countOccurrences(verdict, "\u{2066}") == 1
             && countOccurrences(verdict, "\u{2069}") == 1,
@@ -820,7 +861,7 @@ do {
     // free of control characters they could not have asked for; only remote
     // data can carry them, which sanitize handles, but the fixed templates
     // must also round-trip unchanged.
-    let fixed = UpdateDownloadError.tooManyRedirects(3).localizedDescription ?? ""
+    let fixed = UpdateDownloadError.tooManyRedirects(3).localizedDescription
     check(fixed.contains("3 redirects") && !hasForeignControl(fixed),
           "the budget message reads as written", fixed)
 }
@@ -846,6 +887,69 @@ do {
               "RETOUCH_TESTS_ROOT missing or plist unreadable at \(plist.path)")
     }
 }
+
+// MARK: - [8] The session the update download actually runs under
+
+print("\n[8] session construction: ephemeral isolation, asserted on the object")
+do {
+    // SEC-HYGIENE F-A, dated 2026-11-28. Before this section the update path's
+    // session configuration was asserted nowhere: the `.ephemeral` literal was
+    // readable in source but the suite never observed the object, so replacing
+    // it with `.default` survived the whole run. Measured 2026-11-28 as control
+    // K15: on the pre-section-[8] tree that flip printed "UPDATE NETWORK TESTS:
+    // PASS (77 checks)" with exit 0; the same flip on this tree is mutation M15,
+    // which exits 1 with five failures. These checks run against the session the
+    // production factory actually returns, so they fail if that session ever
+    // inherits process-wide redirect, cookie, or credential state.
+    let a = UpdateDownloader.makeDownloadSession(delegate: SessionProbeDelegate())
+    let b = UpdateDownloader.makeDownloadSession(delegate: SessionProbeDelegate())
+    let cfg = a.configuration
+    // Each check accepts both isolated readings on purpose: this Foundation
+    // hands an ephemeral configuration private storages (measured:
+    // `urlCache !== URLCache.shared`, non-nil), while the documented behavior
+    // is `nil`. Either is isolated; `.default` matches the singletons and
+    // fails all three.
+    check(cfg.urlCache == nil || cfg.urlCache !== URLCache.shared,
+          "the update session carries no process-wide URL cache")
+    check(cfg.httpCookieStorage == nil || cfg.httpCookieStorage !== HTTPCookieStorage.shared,
+          "the update session carries no process-wide cookie jar")
+    check(cfg.urlCredentialStorage == nil
+            || cfg.urlCredentialStorage !== URLCredentialStorage.shared,
+          "the update session carries no process-wide credential store")
+    check((cfg.urlCache == nil && b.configuration.urlCache == nil)
+            || cfg.urlCache !== b.configuration.urlCache,
+          "two update sessions share no cache object, so one attempt cannot answer the next")
+    a.finishTasksAndInvalidate()
+    b.finishTasksAndInvalidate()
+
+    // And the factory is the only door: a change that reinstates an inline
+    // `URLSession(configuration: …)` at the call site would otherwise keep
+    // every check above green. The suite reads its own checkout here exactly
+    // the way section [7] reads the shipped `Resources/Info.plist`.
+    let root = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
+    let src = URL(fileURLWithPath: root)
+        .appendingPathComponent("Sources/RetouchStudio/Core/UpdateVerification.swift")
+    if let data = try? Data(contentsOf: src),
+       let text = String(data: data, encoding: .utf8) {
+        let built = text.components(separatedBy: "URLSession(").count - 1
+        let throughFactory = text.contains("configuration: .ephemeral, delegate: delegate")
+            && text.contains("let session = makeDownloadSession(delegate: collector)")
+        check(built == 1 && throughFactory,
+              "UpdateVerification.swift constructs its download session only in the factory",
+              "URLSession( count \(built), factory routed \(throughFactory)")
+    } else {
+        check(false, "UpdateVerification.swift is readable for the construction-site anchor",
+              "RETOUCH_TESTS_ROOT missing or unreadable at \(src.path)")
+    }
+}
+
+// F-C invariant, last so every section above has already reported its count.
+// A skipped or duplicated check site now fails the suite on any machine instead
+// of quietly changing the number on the PASS line.
+check(checks == checksBeforeInvariant,
+      "no check site was silently skipped (F-C)",
+      "seen \(checks), expected \(checksBeforeInvariant) — update "
+      + "checksBeforeInvariant and the ci.yml literal together, deliberately")
 
 print("\n" + String(repeating: "-", count: 60))
 server.stop()

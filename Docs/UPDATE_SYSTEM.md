@@ -234,8 +234,10 @@ possible, and tamper invalidity is asserted at `Tests/EngineTests.swift`
 (`[U]`).
 
 **What became tested.** `Tests/UpdateNetworkTests.swift` (registered in
-`Tests/run.sh`, verdict pinned in `.github/workflows/ci.yml`:
-`UPDATE NETWORK TESTS: PASS (77 checks)`) drives the real
+`Tests/run.sh`, verdict pinned in `.github/workflows/ci.yml`; that literal read
+`UPDATE NETWORK TESTS: PASS (77 checks)` when this section was written and reads
+`PASS (83 checks)` since the dated 2026-11-28 follow-up added section [8] and the
+in-suite count invariant) drives the real
 `URLSession`/delegate/download path against a loopback fixture server, the same
 method `Tests/ModelStoreTests.swift` uses: on-policy relative redirect followed
 and promoted byte-exact; cross-host hop refused; configured-host acceptance of
