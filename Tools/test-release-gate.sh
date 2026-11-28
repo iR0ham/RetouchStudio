@@ -1,0 +1,199 @@
+#!/bin/bash
+# Regression fixtures for the release.yml publish gate: the step body named
+# "Verify every checksum before publishing" is extracted VERBATIM from
+# .github/workflows/release.yml (never retyped here) and executed against a
+# fixture matrix, so this script always tests the shipped gate text.
+#
+#   Tools/test-release-gate.sh
+#
+# Every run must reach its expected outcome; the final verdict line is
+# pinned literally in .github/workflows/ci.yml (Platform-neutral
+# Conformance job, ubuntu-24.04 — deliberately the same runner family the
+# release job uses, so the GNU `sha256sum` semantics the gate relies on are
+# exercised where they will actually run). It must also pass on macOS bash
+# 3.2 for local runs (portable syntax only; `sha256sum` resolved like
+# Tools/test-make-dmg.sh does).
+#
+# Properties proven (16 runs):
+#   P0 legitimacy  full four-artifact layout, macOS-only layout, and a legal
+#                  record whose NAME CONTAINS SPACES all pass (no false
+#                  refusals — a gate that blocks a real release is a defect);
+#   P1 empty/corrupt manifests are refused (per-manifest >=1 generator-format
+#                  record), in the glob-first AND glob-last manifest slot;
+#   P2 a mixed manifest (one valid record + one garbage line) is refused
+#                  (`sha256sum -c --strict`, measured non-redundant);
+#   P3 a record naming a missing file is refused;
+#   P4 an unlisted payload file is refused;
+#   P5 a smuggled payload shipping its OWN self-authored *.sha256 is refused
+#                  (uploaded-manifest allow-list);
+#   P6 a dotfile payload is refused (dotglob sweep);
+#   P7 a nested directory entry is refused with the accurate directory
+#                  message, and a directory occupying a valid manifest NAME
+#                  is refused as "not a regular file" (no tr noise);
+#   P8 an uppercase-hex digest is refused (only lowercase is emitted by the
+#                  generators; verifier tolerance is deliberately not relied
+#                  on);
+#   P9 a release missing a mandatory macOS architecture is refused
+#                  (completeness), while a Windows-absent macOS release is
+#                  NOT (windows-app is skipped until WINDOWS_APP_READY);
+#   P10 a directory with payloads but no manifests at all is refused.
+#
+# A negative control IS inherent here: the same fixtures under the plain
+# `sha256sum -c` form passed with rc 0 (measured before the gate existed;
+# see Docs and the task-217/220 evidence logs). If this script ever reports
+# fewer runs or no verdict, the ci.yml grep fails the job.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+YML=".github/workflows/release.yml"
+STEPNAME="Verify every checksum before publishing"
+
+if command -v sha256sum >/dev/null 2>&1; then SHA256SUM="sha256sum"
+elif [ -x /sbin/sha256sum ]; then SHA256SUM="/sbin/sha256sum"
+else
+  echo "release gate fixtures: FAIL (sha256sum not available on this host)" >&2
+  exit 1
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+# --- extract the shipped step body verbatim (dedent 10 spaces) ---
+awk -v step="      - name: $STEPNAME" '
+  $0 == step { want = 1; next }
+  want && /^        run: \|$/ { inbody = 1; next }
+  inbody && /^      - / { exit }
+  inbody && /^          / { sub(/^          /, ""); print }
+' "$YML" > "$WORK/gate.sh"
+
+# Shape pins: the extraction must have actually found the gate. If the step
+# is renamed or re-indented, extraction silently yields an empty file and a
+# green run would prove nothing — so refuse.
+grep -q 'set -euo pipefail' "$WORK/gate.sh" || { echo "gate body extraction failed (set -euo)" >&2; exit 1; }
+grep -q 'sha256sum -c --strict' "$WORK/gate.sh" || { echo "gate body extraction failed (strict verify)" >&2; exit 1; }
+grep -q 'is_uploaded_manifest' "$WORK/gate.sh" || { echo "gate body extraction failed (allow-list)" >&2; exit 1; }
+[ "$(wc -l < "$WORK/gate.sh")" -ge 40 ] || { echo "gate body suspiciously short" >&2; exit 1; }
+
+ARM_M=RetouchStudio-1.0.0-arm64.dmg.sha256
+X86_M=RetouchStudio-1.0.0-x86_64.dmg.sha256
+ZIP_M=RetouchStudio-1.0.0-windows-x64.zip.sha256
+MSI_M=RetouchStudio-1.0.0-windows-x64.msi.sha256
+ARM_P=RetouchStudio-1.0.0-arm64.dmg
+X86_P=RetouchStudio-1.0.0-x86_64.dmg
+ZIP_P=RetouchStudio-1.0.0-windows-x64.zip
+MSI_P=RetouchStudio-1.0.0-windows-x64.msi
+
+hexof() { $SHA256SUM "$1" | awk '{print $1}'; }
+rec() { # <name> -> prints "<hex>  <name>" for file $1 in current artifacts dir
+  local h
+  h=$($SHA256SUM "$1" | awk '{print $1}')
+  printf '%s  %s\n' "$h" "$1"
+}
+
+mkcase() { # <dir>  full legitimate four-artifact layout
+  local d="$1/artifacts" p
+  mkdir -p "$d"
+  for p in "$ARM_P" "$X86_P" "$ZIP_P" "$MSI_P"; do printf 'payload-%s-%s\n' "$p" "$$" > "$d/$p"; done
+  ( cd "$d" && rec "$ARM_P" > "$ARM_M" )
+  ( cd "$d" && rec "$X86_P" > "$X86_M" )
+  ( cd "$d" && rec "$ZIP_P" > "$ZIP_M" )
+  ( cd "$d" && rec "$MSI_P" > "$MSI_M" )
+}
+mkmac() { # <dir>  macOS-only legitimate layout (windows-app skipped)
+  local d="$1/artifacts" p
+  mkdir -p "$d"
+  for p in "$ARM_P" "$X86_P"; do printf 'payload-%s-%s\n' "$p" "$$" > "$d/$p"; done
+  ( cd "$d" && rec "$ARM_P" > "$ARM_M" )
+  ( cd "$d" && rec "$X86_P" > "$X86_M" )
+}
+
+RUNS=0
+BAD=0
+run_case() { # <name> <dir> <zero|nonzero> [expected-substring]
+  local name="$1" dir="$2" exp="$3" msg="${4:-}" rc=0 out
+  # NOTE: the assignment is on its own line so `set -e` cannot abort the
+  # script when the gate exits nonzero — the nonzero rc IS the expectation.
+  out="$( cd "$dir" && LC_ALL=C bash "$WORK/gate.sh" 2>&1 )" || rc=$?
+  RUNS=$((RUNS + 1))
+  case "$exp" in
+    zero)
+      if [ "$rc" != 0 ]; then echo "BAD $name: rc=$rc expected 0"; echo "$out"; BAD=$((BAD+1)); return; fi ;;
+    nonzero)
+      if [ "$rc" = 0 ]; then echo "BAD $name: rc=0 expected nonzero"; echo "$out"; BAD=$((BAD+1)); return; fi ;;
+  esac
+  if [ -n "$msg" ] && ! printf '%s\n' "$out" | grep -qF "$msg"; then
+    echo "BAD $name: output lacks '$msg'"; echo "$out"; BAD=$((BAD+1)); return
+  fi
+  echo "ok  $name (rc=$rc${msg:+, message matched})"
+}
+
+# P0 legitimacy
+c="$WORK/legit-full"; mkcase "$c";     run_case legit-full "$c" zero
+c="$WORK/legit-mac";  mkmac "$c";      run_case legit-mac-only "$c" zero
+# P0 space-name: legal GNU-format record whose name contains whitespace
+c="$WORK/space"; mkdir -p "$c/artifacts"
+printf 'spaced payload %s\n' "$$" > "$c/artifacts/Retouch Studio 1.0.0.dmg"
+printf 'plain %s\n' "$$" > "$c/artifacts/$ARM_P"
+( cd "$c/artifacts" && rec "$ARM_P" > "$ARM_M" )
+( cd "$c/artifacts" && rec "Retouch Studio 1.0.0.dmg" > "$X86_M" )
+run_case space-name-legal "$c" zero
+
+# P1 empty manifests, glob-first and glob-last slots
+c="$WORK/empty-arm"; mkcase "$c"; : > "$c/artifacts/$ARM_M"
+run_case empty-manifest-first-slot "$c" nonzero "holds zero valid checksum records"
+c="$WORK/empty-msi"; mkcase "$c"; : > "$c/artifacts/$MSI_M"
+run_case empty-manifest-last-slot "$c" nonzero "holds zero valid checksum records"
+
+# P2 mixed (valid + garbage) — only --strict can refuse this shape
+c="$WORK/mixed-arm"; mkcase "$c"
+( cd "$c/artifacts" && { rec "$ARM_P"; printf 'garbage line without a checksum\n'; } > "$ARM_M" )
+run_case mixed-manifest-first-slot "$c" nonzero "improperly formatted"
+c="$WORK/mixed-msi"; mkcase "$c"
+( cd "$c/artifacts" && { rec "$MSI_P"; printf 'garbage line without a checksum\n'; } > "$MSI_M" )
+run_case mixed-manifest-last-slot "$c" nonzero "improperly formatted"
+
+# P3 record naming a missing file
+c="$WORK/missing"; mkcase "$c"
+printf '%064d  %s\n' 0 ghost.bin > "$c/artifacts/$ARM_M"
+run_case missing-file "$c" nonzero
+
+# P4 unlisted payload
+c="$WORK/extra"; mkcase "$c"; printf 'stray\n' > "$c/artifacts/stray.bin"
+run_case extra-unlisted-payload "$c" nonzero "recorded by no manifest"
+
+# P5 smuggled payload with its own self-authored manifest
+c="$WORK/smug"; mkcase "$c"
+( cd "$c/artifacts" && printf 'evil\n' > evil.bin && rec evil.bin > evil.bin.sha256 )
+run_case smuggled-pair-plus-own-manifest "$c" nonzero "not one of the manifests this release uploads"
+
+# P6 dotfile payload
+c="$WORK/dot"; mkcase "$c"; printf 'hidden\n' > "$c/artifacts/.evil"
+run_case dotfile-payload "$c" nonzero "recorded by no manifest"
+
+# P7 directory entries
+c="$WORK/ndir"; mkcase "$c"; mkdir -p "$c/artifacts/build/windows"
+run_case nested-directory "$c" nonzero "is a directory"
+c="$WORK/dmani"; mkcase "$c"; mkdir -p "$c/artifacts/RetouchStudio-0.0.0-ci-windows-x64.zip.sha256"
+run_case directory-named-manifest "$c" nonzero "is not a regular file"
+
+# P8 uppercase digest
+c="$WORK/upper"; mkcase "$c"
+( cd "$c/artifacts" && printf '%s  %s\n' "$(hexof "$ARM_P" | tr 'a-f' 'A-F')" "$ARM_P" > "$ARM_M" )
+run_case uppercase-digest "$c" nonzero "holds zero valid checksum records"
+
+# P9 completeness: macOS arch missing entirely
+c="$WORK/part"; mkdir -p "$c/artifacts"
+printf 'payload-%s-%s\n' "$ARM_P" "$$" > "$c/artifacts/$ARM_P"
+( cd "$c/artifacts" && rec "$ARM_P" > "$ARM_M" )
+run_case missing-mandatory-arch "$c" nonzero "mandatory macOS manifest"
+
+# P10 no manifests at all
+c="$WORK/none"; mkdir -p "$c/artifacts"
+printf 'payload\n' > "$c/artifacts/$ARM_P"
+run_case no-manifests "$c" nonzero "contains no *.sha256 manifest"
+
+if [ "$BAD" -ne 0 ]; then
+  printf 'release gate fixtures: FAIL (%s runs, %s bad)\n' "$RUNS" "$BAD"
+  exit 1
+fi
+printf 'release gate fixtures: PASS (%s runs, 0 bad)\n' "$RUNS"
