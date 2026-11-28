@@ -252,6 +252,8 @@ enum UpdateDownloadError: LocalizedError, Equatable {
     case insecureURL(String)
     case badResponse(Int)
     case redirectedToInsecureURL(String)
+    case redirectOffPolicy(String)
+    case tooManyRedirects(Int)
     case tooLarge(Int)
     case emptyDownload
 
@@ -260,10 +262,161 @@ enum UpdateDownloadError: LocalizedError, Equatable {
         case .insecureURL(let url): return "The update URL is not HTTPS: \(url)"
         case .badResponse(let status): return "The update download returned HTTP \(status)."
         case .redirectedToInsecureURL(let url): return "The update download was redirected to \(url)."
+        // The subject of a policy refusal is host + wire path only, never the
+        // raw Location: the same reasoning as `ModelRedirectHop.display`, a
+        // redirect target's query can be a signed token and its userinfo can
+        // carry credentials, and this text reaches the About panel.
+        case .redirectOffPolicy(let subject):
+            return "The update download refused a redirect outside the release policy: \(subject)."
+        case .tooManyRedirects(let budget):
+            return "The update download followed more than \(budget) redirects; it was stopped."
         case .tooLarge(let limit):
             return "The update is larger than the signed \(limit)-byte artifact; the download was stopped."
         case .emptyDownload: return "The update download finished without writing a file."
         }
+    }
+}
+
+/// Where one followed-or-refused redirect landed. Kept apart from the delegate
+/// so every clause can be driven by a test without a network, exactly the way
+/// `ModelDownloadTransfer.redirectDecision` is (the docstring at
+/// `ModelStore.swift` says it plainly: "kept apart from the delegate so a test
+/// can drive every clause").
+enum UpdateRedirectOutcome: Equatable {
+    case follow(URL)
+    case refuse(UpdateDownloadError)
+}
+
+/// The redirect policy of the update download. Before this existed the gate in
+/// `BoundedDownload` was scheme-only: any HTTPS host was admitted at every hop,
+/// which is strictly looser than the model downloader, whose catalog binds
+/// host and path class, counts hops, and admits nothing when its list is
+/// absent. This policy closes that gap on the update path with the same shape:
+///
+/// * the anchor is the artifact URL's own host — the one host the Ed25519
+///   signature already covers (`UpdatePolicy.descriptor` carries `url=`), so
+///   binding to it adds no new trust the manifest has not already signed;
+/// * a documented Info.plist list (`RSUpdateRedirectHosts` /
+///   `RSUpdateRedirectHost`) may add release hosts — for example a CDN the
+///   owner puts in front of the artifact. An absent or malformed entry admits
+///   nothing: fail-closed, as in `ModelCatalog.redirectAllowList`;
+/// * a hop budget mirrors `ModelDownloadTransfer.maxRedirectHops`;
+/// * refusals disclose host + path only, never the raw Location.
+///
+/// Severity bound, because the shipping build never runs this code:
+/// `Resources/Info.plist` declares no feed key, `performCheck()` stops at the
+/// empty-feed guard, and `release.yml` mints no manifest, so the whole update
+/// network path is unactivated until the owner configures a feed and starts
+/// signing (see the dated addendum in `Docs/UPDATE_SYSTEM.md`).
+enum UpdateRedirectPolicy {
+    /// Redirects one artifact download may follow. Each hop is re-admitted
+    /// against the same rules, so a chain cannot launder a disallowed host.
+    static let maxRedirectHops = 3
+    /// Only these statuses are redirects this client follows — the same
+    /// whitelist the model downloader enforces (`ModelStore.swift:1131`).
+    static let redirectStatuses: [Int] = [301, 302, 303, 307, 308]
+
+    /// The extra hosts Info.plist permits a redirect to land on. Both list and
+    /// single forms are accepted, mirroring `RSUpdateFeedURLs`/`RSUpdateFeedURL`.
+    /// Anything that is not a bare host is dropped rather than guessed, so a
+    /// typo in the plist widens nothing.
+    static func configuredHosts(from info: [String: Any]) -> [String] {
+        let listed = info["RSUpdateRedirectHosts"] as? [String] ?? []
+        let single = info["RSUpdateRedirectHost"] as? String
+        return (listed + (single.map { [$0] } ?? [])).compactMap(normalizeHost)
+    }
+
+    /// One candidate host, or nil when it is not a bare host. Lowercasing
+    /// matches the case-insensitive comparison at admission time; a value
+    /// carrying a scheme, a port, a path, credentials, whitespace or a control
+    /// character is a configuration mistake, and the safe reading of a mistake
+    /// is "admits nothing".
+    static func normalizeHost(_ raw: String) -> String? {
+        let host = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !host.isEmpty,
+              !host.contains("@"), !host.contains(":"),
+              !host.contains("/"), !host.contains("\\"),
+              !host.contains(" "),
+              host.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return host
+    }
+
+    /// The initial artifact URL must have the shape a download may start from:
+    /// HTTPS with no credentials and no fragment (or loopback HTTP under the
+    /// test opt-in). Reuses the model path's rule object rather than writing a
+    /// second, looser one.
+    static func isAllowedDownloadURL(_ text: String, allowLocalHTTP: Bool) -> Bool {
+        ModelCatalogEntry.isAllowedSource(text, allowLocalHTTP: allowLocalHTTP)
+    }
+
+    /// The feed list from an Info.plist dictionary. This is the previous body
+    /// of `UpdateController.feedURLs`, moved verbatim so a headless test can
+    /// drive it without a bundle; the https filter is the policy.
+    static func feedURLs(from info: [String: Any]) -> [URL] {
+        let listed = info["RSUpdateFeedURLs"] as? [String] ?? []
+        let single = info["RSUpdateFeedURL"] as? String
+        return (listed + (single.map { [$0] } ?? []))
+            .compactMap(URL.init(string:))
+            .filter { $0.scheme?.lowercased() == "https" }
+    }
+
+    /// Host + path of a parsed target, the only form a refusal may quote. When
+    /// even that cannot be read the message says so without echoing the value.
+    static func boundedSubject(_ url: URL?) -> String {
+        guard let url, let host = url.host, !host.isEmpty else {
+            return "an unreadable Location"
+        }
+        return "\(host)\(url.modelRedirectPath)"
+    }
+
+    /// Decide one proposed hop. Order mirrors `ModelStore.swift:1128-1186`:
+    /// status whitelist, hop budget before anything is parsed, Location
+    /// presence, resolution against the responding URL, wire-path safety,
+    /// scheme, target shape, then host binding. Every clause fails closed.
+    static func decision(statusCode: Int, location: String?, responseURL: URL?,
+                         initialHost: String?, hopsUsed: Int,
+                         extraHosts: [String], allowLocalHTTP: Bool) -> UpdateRedirectOutcome {
+        guard redirectStatuses.contains(statusCode) else {
+            return .refuse(.redirectOffPolicy("HTTP \(statusCode) is not a redirect this client follows"))
+        }
+        guard hopsUsed < maxRedirectHops else {
+            return .refuse(.tooManyRedirects(maxRedirectHops))
+        }
+        guard let raw = location?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return .refuse(.redirectOffPolicy("a redirect with no Location"))
+        }
+        guard raw.hasSafeRawModelRedirectPath else {
+            return .refuse(.redirectOffPolicy("a Location with an unsafe path"))
+        }
+        guard let base = responseURL,
+              let target = URL(string: raw, relativeTo: base)?.absoluteURL else {
+            return .refuse(.redirectOffPolicy("a Location that does not resolve"))
+        }
+        let scheme = target.scheme?.lowercased() ?? ""
+        let schemeAllowed = scheme == "https"
+            || (allowLocalHTTP && scheme == "http" && ModelCatalogEntry.isLoopback(target))
+        guard schemeAllowed else {
+            // The plain downgrade keeps its own error and its full text, as it
+            // always had: it is the one case where the target is not even
+            // pretending to be secure, and the operator needs the URL to see
+            // which mirror downgraded. (Presentation bidi-isolates it; see
+            // `BidiSafe.untrusted`.)
+            return .refuse(.redirectedToInsecureURL(target.absoluteString))
+        }
+        guard ModelCatalogEntry.isAllowedRedirectTarget(target, allowLocalHTTP: allowLocalHTTP) else {
+            return .refuse(.redirectOffPolicy("\(boundedSubject(target)) leaves the allowed port or URL shape"))
+        }
+        // Host binding: the artifact's own signed host first, then the
+        // configured release hosts. A missing initial host means nothing can be
+        // on-policy, which is the fail-closed reading of a malformed manifest.
+        guard let host = target.host, !host.isEmpty, let initialHost, !initialHost.isEmpty,
+              host.caseInsensitiveCompare(initialHost) == .orderedSame
+                || extraHosts.contains(where: { $0.caseInsensitiveCompare(host) == .orderedSame })
+        else {
+            return .refuse(.redirectOffPolicy("\(boundedSubject(target)) is not the signed release host"))
+        }
+        return .follow(target)
     }
 }
 
@@ -274,13 +427,23 @@ enum UpdateDownloadError: LocalizedError, Equatable {
 private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let artifact: UpdateArtifact
     private let staged: URL
+    private let initialHost: String?
+    private let extraHosts: [String]
+    private let allowLocalHTTP: Bool
     private let lock = NSLock()
     private var continuation: CheckedContinuation<URLResponse, Error>?
     private var finished = false
+    /// Redirects already followed. Counted here, not inferred, so the budget is
+    /// the client's own assertion instead of URLSession's undocumented default.
+    private var hops = 0
 
-    init(artifact: UpdateArtifact, staged: URL) {
+    init(artifact: UpdateArtifact, staged: URL, initialHost: String?,
+         extraHosts: [String], allowLocalHTTP: Bool) {
         self.artifact = artifact
         self.staged = staged
+        self.initialHost = initialHost
+        self.extraHosts = extraHosts
+        self.allowLocalHTTP = allowLocalHTTP
     }
 
     func run(session: URLSession, url: URL) async throws -> URLResponse {
@@ -310,12 +473,33 @@ private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unch
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        guard request.url?.scheme?.lowercased() == "https" else {
-            finish(.failure(UpdateDownloadError.redirectedToInsecureURL(request.url?.absoluteString ?? "?")))
+        lock.lock()
+        let used = hops
+        lock.unlock()
+        // The decision re-derives the target from the response's own Location
+        // and the responding URL instead of trusting the pre-resolved request,
+        // exactly as the model transfer does, so resolution quirks cannot put a
+        // different URL in front of the policy than the one that is followed.
+        let outcome = UpdateRedirectPolicy.decision(
+            statusCode: response.statusCode,
+            location: response.value(forHTTPHeaderField: "Location"),
+            responseURL: response.url,
+            initialHost: initialHost,
+            hopsUsed: used,
+            extraHosts: extraHosts,
+            allowLocalHTTP: allowLocalHTTP)
+        switch outcome {
+        case .refuse(let error):
+            finish(.failure(error))
             completionHandler(nil)
-            return
+        case .follow(let target):
+            lock.lock()
+            hops += 1
+            lock.unlock()
+            var follow = request
+            follow.url = target
+            completionHandler(follow)
         }
-        completionHandler(request)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
@@ -356,16 +540,33 @@ private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unch
 }
 
 enum UpdateDownloader {
-    /// Downloads through HTTPS only, refuses a redirect to plain HTTP, stops a
-    /// transfer that passes the signed byte count, and does not hand the file
-    /// back until size and SHA-256 match the signed manifest.
-    static func download(_ artifact: UpdateArtifact, to destination: URL) async throws {
-        guard let url = URL(string: artifact.url), url.scheme?.lowercased() == "https" else {
+    /// Downloads through HTTPS only, admits a redirect only when
+    /// `UpdateRedirectPolicy` does (scheme, shape, hop budget, and the host the
+    /// signed manifest names or the configured release hosts), stops a transfer
+    /// that passes the signed byte count, and does not hand the file back until
+    /// size and SHA-256 match the signed manifest.
+    ///
+    /// `allowLocalHTTP` is the loopback-only test seam, identical in intent to
+    /// `ModelStore.allowLocalHTTP`: production call sites never pass it, and it
+    /// admits nothing beyond 127.0.0.1/localhost on plain HTTP. `redirectHosts`
+    /// overrides the Info.plist release-host list for the same reason; nil
+    /// reads the bundle, which is where a real deployment configures it.
+    static func download(_ artifact: UpdateArtifact, to destination: URL,
+                         allowLocalHTTP: Bool = false,
+                         redirectHosts: [String]? = nil) async throws {
+        guard ModelCatalogEntry.isAllowedSource(artifact.url,
+                                                allowLocalHTTP: allowLocalHTTP),
+              let url = URL(string: artifact.url) else {
             throw UpdateDownloadError.insecureURL(artifact.url)
         }
+        let hosts = redirectHosts
+            ?? UpdateRedirectPolicy.configuredHosts(from: Bundle.main.infoDictionary ?? [:])
         let staged = destination.appendingPathExtension("part")
         try? FileManager.default.removeItem(at: staged)
-        let collector = BoundedDownload(artifact: artifact, staged: staged)
+        let collector = BoundedDownload(artifact: artifact, staged: staged,
+                                        initialHost: url.host?.lowercased(),
+                                        extraHosts: hosts,
+                                        allowLocalHTTP: allowLocalHTTP)
         let session = URLSession(configuration: .ephemeral, delegate: collector,
                                  delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
