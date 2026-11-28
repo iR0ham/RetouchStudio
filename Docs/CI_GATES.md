@@ -97,6 +97,29 @@ suite list. Verified line by line:
   a verdict word — not suppression of a failure, and not a skipped suite passing
   unseen.
 
+**Dated anchor note (2026-11-28), re-measured at `fd2ce021`.** Every `ci.yml`
+number in the section above was read at `5aac9c3a` and the drift is **not
+uniform**, because four patterns joined the verdict list in between. At
+`fd2ce021`: the three tee steps are `ci.yml:175-178` (worker), `:180-183`
+(StudioCore gate) and `:185-190` (`Tests/run.sh`) — +13 each; the
+`Assert every suite reported a verdict` step is `ci.yml:192-224`, its pattern
+loop `:196-215`, the one derived pattern `:197`, the hardcoded literals
+`:198-212`, the `grep -qE` `:213`, and the `NOT run` guard `:216-224` — so the
+citations past the list head are +17, not +13. Two consequences that are real
+changes rather than line drift: the list now holds **sixteen** patterns
+(fifteen hardcoded plus the derived `Ran ${expected_worker_tests} tests`), not
+twelve, the four newcomers being `notice audit fixtures` (`:198`), `bundle
+runtime fixtures` (`:199`), `dmg sidecar fixtures` (`:200`) and `M3 fixture
+regressions` (`:201`); and the still-unasserted pair named above stays
+unasserted — `grep -n 'MASK QUALITY\|ABI TESTS' .github/workflows/ci.yml`
+returns nothing at this head, so finding **A4** stands exactly as written.
+Everything else in the section holds: `Tests/run.sh` still runs two gates plus
+ten suites (`Tests/run.sh:41-42`, `:61-70`), and
+`Tests/expected-worker-tests.txt` still holds `286`. This note is positional on
+purpose: the pending update-network tier appends a seventeenth pattern
+(`UPDATE NETWORK TESTS: PASS (83 checks)`) when it merges, which will move these
+anchors again.
+
 ## Local equivalents
 
 ```bash

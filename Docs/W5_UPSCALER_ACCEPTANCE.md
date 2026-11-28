@@ -837,7 +837,7 @@ Environment fact worth recording: the test venv pinned for the worker suite —
 a private scratch directory under the system temp volume, its path redacted
 2026-11-26 under the docs-path policy with no change to this record's substance —
 has CPython 3.13.15, numpy 2.5.4 and Pillow
-13.0.0 but **no torch**, so it runs the 163-test suite and cannot run this
+13.0.0 but **no torch**, so it runs the 163-test suite *(dated note 2026-11-28: `163` is the count at the time of writing and is kept as the historical record; the single source of truth `Tests/expected-worker-tests.txt` holds `286` at `fd2ce021`, and `ci.yml:195-197` builds the asserted `Ran … tests` literal from that file rather than from this document. The no-torch conclusion this sentence is about is unaffected.)* and cannot run this
 tool. The rerun used
 `~/Library/Application Support/RetouchStudio/AI/runtime/bin/python3` — the
 10.1/11.2 interpreter — and the eight private sources, which are not
@@ -1262,7 +1262,7 @@ evidence behind it.
   DMG-level evidence.
 - **`job.cancel` on the shipped head** was not exercised (12.6).
 - **No setting moved.** The 40 MP ceiling, the 1500 s wait, the 1024-row
-  band, the 7.5 GB budget and the 163-test pin are unchanged by this
+  band, the 7.5 GB budget and the 163-test pin (see the dated note at the end of §10.8 above: the pinned worker count is `286` at `fd2ce021`, from `Tests/expected-worker-tests.txt`) are unchanged by this
   section.
 
 ### 12.9 The upscale ETA constant, corrected (2026-11-19)
