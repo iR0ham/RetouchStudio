@@ -912,3 +912,89 @@ Consequences worth repeating:
 - This addendum changes no release-readiness verdict. Signing is ad-hoc only
   and release readiness stays BLOCKED; the point of the section is that a green
   publish gate is not evidence of authentic artifacts.
+
+## Landing anchor reconciliation and gate-fixture registration — dated addendum, 2026-11-28
+
+Every number below was measured in this checkout on 2026-11-28 (commands and
+full output are in the task log). **Classification: anchor drift on landing, not
+false claims.** Each older sentence cited here was accurate at the revision it
+named and is kept unchanged as that revision's record.
+
+### What landed
+
+- `Tests/run.sh` is 71 lines and runs two boundary gates plus **eleven** Swift
+  suites: `./Tests/run-studiocore.sh "$TARGET_ARCH"` and
+  `./Tests/run-abi.sh "$TARGET_ARCH" "$SDK"` at `:41-42`, then `run_suite` calls
+  at `:61-71`. The eleventh is `run_suite Tests/UpdateNetworkTests.swift
+  updatenetworktests` at `:71`. Diff proof:
+  `git diff fd2ce021..HEAD -- Tests/run.sh` reports `1 file changed,
+  1 insertion(+)` and that one line is the `UpdateNetworkTests` call.
+- `.github/workflows/ci.yml` grew `597 → 615` lines versus `fd2ce021` (+18), and
+  the macOS integration verdict assertion loop moved: `for verdict in \` from
+  `:196` (patterns `:197-212`, sixteen) to `:213` (patterns `:214-230`,
+  **seventeen**). The newcomer is `'UPDATE NETWORK TESTS: PASS \(83 checks\)'`
+  at `:230`, which is also the line that closes the list with `; do`. The
+  derived worker count remains the first entry (`:214`), read from
+  `Tests/expected-worker-tests.txt` at `:212`. So a pre-merge citation below the
+  gate step shifts by about +17, not +13.
+
+### `Tools/test-release-gate.sh` is now registered in a document
+
+Before this branch no file under `Docs/` mentioned it — measured
+`git grep -l 'test-release-gate' 3b34087 -- Docs/` returns nothing, and the same
+query for `release gate fixtures` returns nothing. The suite:
+
+- extracts the body of the release step `Verify every checksum before
+  publishing` **verbatim** from `.github/workflows/release.yml` with awk
+  (`Tools/test-release-gate.sh:62-67`), then pins the extraction with three
+  greps and a line-count floor (`:72-75`) so a renamed or re-indented step
+  cannot yield an empty body and still print a green verdict;
+- runs a 16-case matrix whose properties P0–P10 are listed in its header
+  comment (`:17-39`): legitimacy of the full and macOS-only layouts, a legal
+  record whose name contains spaces, empty and mixed manifests in both glob
+  slots, a record naming a missing file, an unlisted payload, a smuggled payload
+  shipping its own `*.sha256`, a dotfile, directory entries, an uppercase
+  digest, a missing mandatory architecture, and no manifests at all;
+- ends with the single verdict line
+  `release gate fixtures: PASS (16 runs, 0 bad)`.
+- is executed in CI by the `Platform-neutral Conformance` job
+  (`ci.yml:64-66`, `runs-on: ubuntu-24.04`): the step `Run release gate
+  fixtures` is at `ci.yml:118`, the invocation
+  `./Tools/test-release-gate.sh 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"` is
+  at `:121`, and the assertion
+  `grep -qxF 'release gate fixtures: PASS (16 runs, 0 bad)'` is at `:126`.
+  That pairing is what answers the standing objection that macOS
+  `/sbin/sha256sum` reports `sha256sum (Darwin) 1.0` rather than GNU: the
+  property list is exercised on the runner family the publish job itself uses.
+  **The CI result for this branch is NOT RUN** — nothing here has been observed
+  green on ubuntu-24.04; the only run behind the statements above is local, on
+  bash 3.2.57(1)-release with `sha256sum (Darwin) 1.0`.
+
+`ci.yml:126` is a literal coupling, not a derived count: adding or removing one
+`run_case` changes the printed number and the ubuntu job fails unless the
+workflow text changes in the same commit. That is precisely why the CRLF case
+designed on 2026-11-28 is not in the committed suite yet — it needs both edits,
+and `ci.yml` is outside this task's file scope.
+
+### Superseded anchors, kept as records
+
+- `Docs/CI_GATES.md:116-121` states that `Tests/run.sh` "still runs two gates
+  plus ten suites (`Tests/run.sh:41-42`, `:61-70`)", that the verdict list
+  holds sixteen patterns, and that the pending update-network tier "appends a
+  seventeenth pattern … when it merges, which will move these anchors again".
+  Accurate at `fd2ce021`; its own prediction has now come true. At this head
+  there are eleven suites (`:61-71`) and seventeen patterns (`:214-230`), so
+  those counts and the `:61-70` range are void going forward while the 2026-11
+  note above them stays as the `fd2ce021` record.
+- `Docs/CI_GATES.md:859-870` (**CI-VERDICT-SINGLE-SOURCE-2**) cites
+  "`ci.yml:179-207` hardcodes eleven verdict literals" with the derived file
+  "used at `ci.yml:184`", and names `Tests/run.sh:41-42` plus `:61-70`. The
+  `179-207` range could not be matched to any revision available here: measured
+  loop openings are `44647b0` → `:163` (nine patterns, terminator `:173`),
+  `5aac9c3a` → `:183` (fourteen patterns, `done` at `:198`), `fd2ce021` → `:196`
+  (sixteen), this head → `:213` (seventeen). The finding's substance is
+  untouched — the list is still hardcoded with no machine-readable source — and
+  its current anchors are `ci.yml:213-230`, with the derived worker count at
+  `ci.yml:212`, plus `Tests/run.sh:41-42` and `:61-71`. The follow-up now also
+  has to cover the M3, MASK QUALITY and ABI verdict counts, which already has
+  its own task.
