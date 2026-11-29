@@ -102,6 +102,37 @@ final class InfoWindows {
 
 // MARK: - About
 
+/// The About panel's one-line update status, as a function the shipped view
+/// calls. It was a private computed property of `AboutView`, which meant the
+/// bidi-isolation rule it implements could only be tested by re-typing the
+/// `String(format: …, BidiSafe.untrusted(…))` composition in the suite — a test
+/// that stayed green when the isolation was deleted from the real call site.
+/// Now the suite drives this function, so deleting `BidiSafe.untrusted` here
+/// turns that suite red. `AboutView.updateStatus` is the only caller.
+enum UpdateStatusLine {
+    static func text(for phase: UpdateController.Phase, strings s: L10n) -> String? {
+        switch phase {
+        case .idle: return nil
+        case .checking: return s.updateChecking
+        case .upToDate: return s.updateUpToDate
+        case .available(let plan):
+            return String(format: s.updateAvailable, plan.release.version)
+        case .incompatible(let reason):
+            // The reason text is assembled from manifest fields — channel,
+            // versions, artifact notes — so it is as untrusted as the failure
+            // line below. Both are presented as one isolated run (no-op in
+            // English, and invisible-control-free in both languages).
+            return String(format: s.updateIncompatible, BidiSafe.untrusted(reason))
+        case .failed(let message):
+            return String(format: s.updateFailed, BidiSafe.untrusted(message))
+        case .downloading(let version):
+            return String(format: s.updateDownloading, version)
+        case .readyToRelaunch(let version):
+            return String(format: s.updateReady, version)
+        }
+    }
+}
+
 struct AboutView: View {
     @StateObject private var updates = UpdateController()
 
@@ -215,26 +246,7 @@ struct AboutView: View {
     }
 
     private var updateStatus: String? {
-        let s = L10n.current
-        switch updates.phase {
-        case .idle: return nil
-        case .checking: return s.updateChecking
-        case .upToDate: return s.updateUpToDate
-        case .available(let plan):
-            return String(format: s.updateAvailable, plan.release.version)
-        case .incompatible(let reason):
-            // The reason text is assembled from manifest fields — channel,
-            // versions, artifact notes — so it is as untrusted as the failure
-            // line below. Both are presented as one isolated run (no-op in
-            // English, and invisible-control-free in both languages).
-            return String(format: s.updateIncompatible, BidiSafe.untrusted(reason))
-        case .failed(let message):
-            return String(format: s.updateFailed, BidiSafe.untrusted(message))
-        case .downloading(let version):
-            return String(format: s.updateDownloading, version)
-        case .readyToRelaunch(let version):
-            return String(format: s.updateReady, version)
-        }
+        UpdateStatusLine.text(for: updates.phase, strings: L10n.current)
     }
 
     private func updateButton(_ title: String, action: @escaping () -> Void) -> some View {
