@@ -1596,7 +1596,7 @@ readiness remains **BLOCKED** (ad-hoc signing only, no tag, no publish).
 | commits after the gate head | `0e52918` is the last commit that touches the harness; everything after it on this branch is doc-only (`9c61513`, `a849ac2`, `f5d198c`, …). Every measured path (`Tools/test-release-gate.sh`, both workflows, `Tests/run.sh`, `Tests/UpdateNetworkTests.swift`, `Sources/RetouchStudio/Core/UpdateVerification.swift`) is byte-identical at each of them, so no number below depends on which tip is checked out; `git log --format='%h %s' 0e52918..HEAD` lists the docs commits | `git rev-parse <commit>:Tools/test-release-gate.sh`, `git rev-parse <commit>:.github/workflows/ci.yml` |
 | base / branch / worktree | `9d5d423798569ecdaf601b997f36835a3ec30e1b` / `sec-hygiene-remed-r6` / `/private/tmp/rs-235-remed` | `git merge-base HEAD 9d5d423` |
 | gate commits after the base | `98d0ea7` (+210 −13), `d5e1bef` (+11 −7), `0e52918` (+30 −3) — `Tools/test-release-gate.sh` only | `git log --reverse --format='%h %s' 9d5d423..HEAD`, `git diff-tree --no-commit-id --numstat -r <h>` |
-| diffstat vs base | gate side: `242 insertions(+), 14 deletions(-)` in one file (`git diff --numstat 9d5d423..HEAD -- Tools/test-release-gate.sh`). Whole branch: `3 files changed`. Against the base both documents are purely additive — `Docs/CI_GATES.md` `358 0`, `Docs/RELEASING.md` `36 0`, and `git diff 9d5d423..HEAD -- Docs | grep -c '^-[^-]'` → `0`, so no pre-round-6 evidence line was removed. Two of the three docs commits do rewrite lines round 6 itself had just added (`9c61513` `351 0` / `36 0`, `a849ac2` `10 3`, `f5d198c` `2 2`); those are the self-corrections recorded below, not deleted history | `git diff --stat 9d5d423..HEAD`, `git diff --numstat 9d5d423..HEAD -- Docs`, `git diff-tree --no-commit-id --numstat -r <docs-commit>` |
+| diffstat vs base | gate side: `242 insertions(+), 14 deletions(-)` in one file (`git diff --numstat 9d5d423..HEAD -- Tools/test-release-gate.sh`). Whole branch: `3 files changed`. Against the base both documents show **0** deletions (`git diff --numstat 9d5d423..HEAD -- Docs`, and `git diff 9d5d423..HEAD -- Docs \| grep -c '^-[^-]'` → `0`), so no pre-round-6 evidence line was removed; the insertion column simply grows with each docs commit. Two of the docs commits do rewrite lines round 6 itself had just added — the self-corrections below, not deleted history | `git diff --stat 9d5d423..HEAD`, `git diff --numstat 9d5d423..HEAD -- Docs`, `git diff-tree --no-commit-id --numstat -r <docs-commit>` |
 | harness blob / size | `b4f79758575ff66b6b4a07aa2c75cc3cd02ea9e7`, 631 lines, sha256 `a8952e4a51e36cafc5c76ae7894a04351cc6c9e7201c3e94ad74c1479383df56` | `git rev-parse HEAD:Tools/test-release-gate.sh`, `wc -l`, `shasum -a 256` |
 | frozen: `.github/workflows/ci.yml` | blob `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` (25907 B, 615 lines) | `git rev-parse HEAD:.github/workflows/ci.yml` |
 | frozen: `.github/workflows/release.yml` | blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` (18359 B) | same |
@@ -1916,14 +1916,19 @@ delivered tree parse.
   `bash -n` rc 0, the pristine `git archive HEAD` run (`rc 0`, 17 `ok`, 0 `BAD`, 0 stderr
   bytes, `grep -qxF` MATCHES), the printed body digest line, and both delivered workflows
   parsing under PyYAML 6.0.2 and ruby's YAML (5 jobs).
-- `/private/tmp/rs-235-logs/r6-11-final-tip-verification.log` — the identity checks re-run
-  at the branch tip, after the doc-only corrections listed by
-  `git log --format='%h %s' 0e52918..HEAD`. It records `git rev-parse` for the harness and
-  the five frozen paths at the tip *and* at `0e52918`, porcelain status, the final diffstat
-  against the base, `bash -n` rc 0, and a fresh pristine `git archive HEAD` run with the
-  `grep -qxF` check against `ci.yml:126`. Every value equals the `r6-10` one, which is what
-  the fact table's tip-independence claim rests on: those commits change only `Docs/`, so no
-  measurement above is head-dependent.
+- `/private/tmp/rs-235-logs/r6-11-final-tip-verification.log` and
+  `/private/tmp/rs-235-logs/r6-12-final-tip-verification.log` — the identity checks re-run at
+  two successive tips (script `/private/tmp/rs-235-scripts/r6-11-final-tip.sh`, sha256
+  `19b99ebd5693ad1288ea420386c539a743ec5781bcd554b8d445f6b3a93637e9`; the `r6-12` copy at
+  `/private/tmp/rs-235-scripts/r6-12-final-tip.sh`, sha256
+  `e06532b6ae1669e091e1102e4dfa628ebc6a23134aeb79b35821c40f3d9b580a`, differs from it only in
+  the run label on two comment/header lines and in the log path — `diff` of the two shows
+  three changed lines). Each records `git rev-parse` for the harness and the five frozen
+  paths at its tip *and* at `0e52918`, porcelain status, the diffstat against the base,
+  `bash -n` rc 0, and a fresh pristine `git archive HEAD` run with the `grep -qxF` check
+  against `ci.yml:126`. `44eab93` is the tip `r6-11` certifies; the last commit on the branch
+  is doc-only, which is why `r6-12` reproduces every value. `git log --format='%h %s'
+  0e52918..HEAD` lists the doc-only tail.
 - Scripts: `/private/tmp/rs-235-scripts/{r6-05,r6-06,r6-07,r6-09}-after-battery.sh`,
   `r6-08-window-proof.sh`; driver `/private/tmp/rs-235-bin/mutate6.py`.
 
