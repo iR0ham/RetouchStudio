@@ -2458,3 +2458,309 @@ are byte-identical to the base head at every frozen blob listed in Provenance. T
 executes exactly 17 fixtures and prints `release gate fixtures: PASS (17 runs, 0 bad)`, and it gained
 no runtime dependency. This round changes no release verdict: 2.0.0 remains unreleased and the
 release-readiness statement in `Docs/RELEASING.md` §6.1 is unchanged.
+
+---
+
+## Release-gate self-protection (SEC-HYGIENE round 9) — dated addendum, 2026-11-29
+
+Append-only. Nothing above is deleted or re-worded: round 7's green-row table (`:2101-2111`), round
+7's registered holes (`:2113-2131`), round 8's §6 green table (`:2366-2370`) and round 8's §7 residual
+list (`:2372-2426`) stay exactly as their authors wrote them, because each was a true statement about
+the file as that round wrote it. §1 records, from **my own** re-measurement of the round-8 blob, which
+of those sentences were wider than the code.
+
+### Provenance
+
+* base: branch `sec-hygiene-remed-r8` @ `66350f06ac5e6d399d6781ba044ee4feee0bd1fd`, tree
+  `a10fad3c1aec587cb47b45eb6c22b11880c72f1e`. Its `Tools/test-release-gate.sh` is blob
+  `cff77defa7534bb35f64dd54dd2c0d8e1845adda`, sha256 `eb1f844752775cbccecc01e425327b88db2f93042848777422fb87d926265a04`,
+  1647 lines, 151 `# @pin` rows, `SELF_CENSUS_ROWS_PIN="151"`.
+* round-9 work: branch `sec-hygiene-remed-r9`, worktree `/private/tmp/rs-256-remed-r9`, three ordinary
+  commits — no amend, no rebase, no force, nothing pushed:
+
+  | commit | parent | content | harness sha256 after |
+  | --- | --- | --- | --- |
+  | `a245892b8cf5f29450990e1ef113a943eacb5350` | `66350f06ac5e6d399d6781ba044ee4feee0bd1fd` | R9-1 only | `33d4ccab772d427151928177241e76dd915a4249d66b1fea57ce4ce269fe7f71` |
+  | `21d7a727f0dc470693bb8e18027fb3c95bc01113` | `a245892b8cf5f29450990e1ef113a943eacb5350` | R9-2 (27 rows) + R9-3 (second reader), one commit so row / `want` / total moved together | `ac56e7dd19a8dcfbcd0cf9ef0d9673d51ed1a36235ad86f9458ef9351d9690c1` |
+  | this addendum | `21d7a727f0dc470693bb8e18027fb3c95bc01113` | `Docs/` only | unchanged |
+
+* head harness (`git rev-parse HEAD:Tools/test-release-gate.sh` = `fe65dffc15561c4ae99522b72df4a117e0160db8`):
+  1718 lines, 178 `# @pin` rows, `SELF_CENSUS_ROWS_PIN="178"` at `:182` and its own self-pin row at
+  `:234`. Witness corpus: 936 lines — 943 non-comment, non-blank lines less the 7 that carry the
+  `# WITNESS-LOCAL` sentinel, which the rule excludes deliberately (§5b).
+* files changed by round 9: `Tools/test-release-gate.sh` (the two code commits) and `Docs/CI_GATES.md`,
+  `Docs/RELEASING.md` (this addendum). Nothing else; no fixture, no workflow, no Swift, no `Tests/run.sh`
+  change.
+* frozen and unchanged at the round-9 head, re-proven with `git rev-parse HEAD:<path>`: `ci.yml`
+  `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`, `release.yml` `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`,
+  `Tests/run.sh` `09cd89cc4faaf63c63deb28b959aa4353da5bd2c`, `Tests/UpdateNetworkTests.swift`
+  `65e9c3bc173893021b109acf03682fe8eb1cc0a8`, `Sources/RetouchStudio/Core/UpdateVerification.swift`
+  `b624530c23da82d9e36f7df76b6528a6b9b877d9`.
+* baseline reproduced unchanged at **four** stages — before any edit, after R9-1, after R9-2/R9-3, and
+  after this addendum — each time on a fresh `git archive` copy, never in the worktree: `rc 0`,
+  17 `^ok  `, 0 `^BAD `, 20 stdout lines, **0 stderr bytes**, the literal
+  `release gate fixtures: PASS (17 runs, 0 bad)`, full-stdout sha256
+  `1eeb78647bbdf5218e8d71b5c64ddf80d07bcdfe2a38cbaba5e78cc8692ae8e2`, and the unchanged informational
+  lines `release gate body digest: sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`
+  and `release gate body note (informational, not asserted): code_lines=69 raw_lines=175`. The pre-edit
+  evidence is `/private/tmp/rs-256-bat/logs/baseline9.out` (sha256 `1eeb78647bbd…`, i.e. the whole
+  20-line stream is the certified object) with `baseline9.err` at 0 bytes
+  (`e3b0c442…`); drivers `/private/tmp/rs-256-bin/r9-baseline.sh` sha256 `be60a77d0285…` and
+  `/private/tmp/rs-256-bin/r9-verify.sh` sha256 `9bd38ad60e65…`. Because the full stdout stream hashes
+  identically at every stage, release behaviour is bit-identical, not merely "equivalent".
+
+### 1. Corrections to earlier sentences in this file
+
+Each correction quotes the sentence it bounds, gives the line it sits at, and states what I measured.
+None of them deletes the original sentence: it was correct about the file its author tested.
+
+1. **`:1803-1805` "the measured floor is four coordinated edits" and `:2115-2121` hole 1, "14 distinct
+   edits" — the floor for the *census-integrity* class was one edit, not fourteen.** At the round-8 blob
+   `eb1f8447…` a **single** line rewrite — `if (c != want[i] + 0) {` → `if (0) {` at base `:344` — printed
+   `release gate fixtures: PASS (17 runs, 0 bad)` with `rc 0`, 17 `ok`, 0 `BAD`, 0 stderr bytes. Row
+   `b-m-compare0` of `/private/tmp/rs-256-bat/logs/before/before.tsv`. Two more single-line neuters
+   certified the same way: the total guard at `:339` (`b-m-totguard`) and the scanner's verdict emission
+   at `:344`'s neighbour `if (!bad) printf "VERDICT\tok\n"` (`b-m-verdictemit`), and so did deleting the
+   whole-workflow bad-verdict tail (`b-n-wf1036-del`, `b-n-wf1036-swap`) and hard-coding the gate-exit
+   measurement (`b-n-1165-hardcode`). The "fourteen"/"four" figures were floors over the *specific
+   ladders their authors built*, not over the edit space; the honest statement for the round-8 head is
+   **one coordinated edit for the census itself, one for the workflow-census verdict tail, one for the
+   gate-exit measurement**. At the round-9 head all seven are refused by name (§3).
+2. **`:2366-2370` (round-8 §6, "rows that stay green at this head") listed three rows; a systematic
+   sweep found 76.** That table enumerated the author's own row set. Commenting out **one line at a
+   time** across the band `:85-:619` of `eb1f8447…` (229 code lines: the constants, the census total
+   guard, the scanner, and the R7 step-selection / R8-2 structural awk programs) gives **76
+   `GREEN+LITERAL`, 28 red-verdict-or-no-literal, 125 `REFUSED`** — `/private/tmp/rs-256-bat/logs/base/sweep.tsv`
+   sha256 `456bc4b2b784…`, driver `/private/tmp/rs-256-bin/r9-sweep.sh` sha256 `d9ea84abc989…` with
+   `/private/tmp/rs-256-bin/r9-mutate.py` sha256 `277d37ec37ea…`. The 28 "red" rows are not detections:
+   they are `rc 0` runs that print no literal, which `ci.yml:126` catches one layer up. So the round-8
+   claim "the deletion family gives N refusals" bounded nothing, and the three-row table under-reported
+   the decorative surface by a factor of 25 in the one band where the shield polices itself.
+3. **The `cr-m1-publishblock` citation in commit `a245892b` is wrong about its source, and is corrected
+   here rather than by amendment.** That message attributes the M1 comment-laundering rows to
+   `/private/tmp/rs-246-bat/logs/r8-final.tsv`. Neither row name exists there, nor anywhere under
+   `/private/tmp/rs-246-bin` or `/private/tmp/rs-246-bat` (checked with bounded `grep -r` over those two
+   trees; the names came from the round-9 briefing, and I quoted them as if I had read them in the
+   artefact). The *shape* is real and I measured it myself: `b-m1-publishblock-comment` at the round-8
+   head printed the literal with `rc 0` and 0 stderr bytes, and the same mutation at the round-9 head is
+   refused with 3 584 stderr bytes naming `pub_body="$(awk -v h="$PUB_HDR"`. Rows
+   `b-m1-publishblock-comment` / `m1-publishblock-comment` / `m1-publishblock-code` /
+   `m1-publishblock+b-d27` in `before.tsv` and `battery.tsv`. Amendment was not available to me (the
+   brief forbids history rewriting), so this dated entry is the correction.
+4. **Two byte-count expectations in the round-9 briefing did not reproduce and are not claimed here.**
+   The allow-list widening was expected at 456 B; my `a-e01` measures **555 B at both heads** (and
+   `a-e01+b-d27` 927 B). `prose-quoted-guard` was expected to be refused at the round-8 head (229 B);
+   under my shape — guard made unreachable **and** its pinned bytes kept live in an executable string —
+   it was **already `GREEN+LITERAL` at the round-8 head** (`b-prose-quoted-guard`) and stays green at the
+   round-9 head. It is therefore a pre-existing residual (§5d), not a round-9 regression, and not a
+   refused row either. `probe-y03exit` (233 B) and `b-d27` (372 B) reproduced the briefed byte counts
+   exactly at both heads.
+
+### 2. What round 9 added, with anchors in `Tools/test-release-gate.sh` at `ac56e7dd…`
+
+| item | mechanism | anchors | falsified by (measured at this head) |
+| --- | --- | --- | --- |
+| R9-1 | the witness corpus is now **code only**: a line whose first non-blank byte is `#` cannot satisfy a `# @pin` row, so the table certifies executable text | corpus rule `:337-341`, with the dated reason block above it | `m-corpusrevert` (restore the old `{ nf++; f[nf] = $0 }`): `REFUSED`, 202 B. `m1-publishblock-comment` (delete the Publish-body assertion block, re-satisfy its rows with `# census-witness: …` prose): `REFUSED`, 3 584 B. Count-neutrality was measured before adoption (`/private/tmp/rs-256-bin/r9-count.py` sha256 `22d48a94edac…` --audit): 151 rows, 1 497→962 lines, 0 rows whose `want` differs, 0 rows whose fragment sat in a comment |
+| R9-2 | 27 rows pin the **enforcement decisions** the census could otherwise delete: the two `STATUS\tbad` tails, the two `STATUS\tok` emitters, the scanner's `if (!bad) printf "VERDICT\tok\n"` gate, the `bad = 1` / `werr(` / `err("release` / `return 1` / `exit 1; }` / `tally_bad "BAD ` families, both scanner `ERR` emitters, the `gate_exits` measurement and its inner scan, the notes/exit-policy counters, the Publish-body field read, the extraction-length guard, the `$CR_GUARD_MESSAGE` presence check, and both fixture-expectation assertions | rows `:208-361`, total `:182` + self-pin `:234`; candidates from `/private/tmp/rs-256-bin/r9-gap.py` sha256 `c55053e82063…`: 222 enforcement-shaped decision lines, 142 uncovered | `n-wf1036-del` 449 B, `n-wf1036-swap` 662 B, `n-1165-hardcode` 463 B, `m-verdictemit` 224 B, `m-totguard` 422 B — each naming the fragment it can no longer find |
+| R9-3 | a **second reader**: six `grep -cF` fixed-string counts over the same corpus, for the counting loop, the comparison, the total guard, the corpus rule, the verdict emission and the pin rule, compared as a text string `"1 1 1 1 1 1"`; it runs unconditionally, after the census relay, and refuses in its own name | `xw_code=…` and the six `xw_*` lines (each ending in the `# WITNESS-LOCAL` sentinel so quoting a pattern does not inflate its own count), `XW_SEEN` / `XW_EXPECT_PIN` and the comparison, five rows for its own structure | `m-compare0` 422 B (`read 1 0 1 1 1 1`), `xw-cmp-blind` 225 B, `xw-block-del` 1 557 B, `xw-block-del+rows+total` 664 B |
+
+The atomicity constraint held: row text, its `want`, and `SELF_CENSUS_ROWS_PIN` moved in the same
+commit (`21d7a72…`), and no `want` was lowered and no row deleted to reach green — 151 rows went in,
+178 came out, 28 added and 1 retotalled.
+
+### 3. BEFORE → AFTER: same driver, same mutation, two harness blobs
+
+19 mutations were replayed against the round-8 blob in `/private/tmp/rs-256-bat/logs/before/`
+(`/private/tmp/rs-256-bin/r9-before.py` sha256 `fedb2a8b3a5c…`, TSV sha256 `aac67656081a…`; it imports
+the mutation helpers from the round-9 battery, so a row means the same operation in both legs) and
+against the round-9 blob in `/private/tmp/rs-256-bat/logs/battery/` (TSV sha256 recorded in §6). Only
+the harness under test differs; `release.yml` is the same frozen blob in both trees. `errB` is stderr
+bytes; 0 with a literal means "certified silently".
+
+| mutation (both legs) | round 8 `eb1f8447…` | round 9 `ac56e7dd…` |
+| --- | --- | --- |
+| pristine control | `GREEN+LITERAL`, errB 0 | `GREEN+LITERAL`, errB 0 |
+| census comparison → `if (0) {` | **`GREEN+LITERAL`, errB 0** | `REFUSED`, errB 422 |
+| census total guard neutered | **`GREEN+LITERAL`, errB 0** | `REFUSED`, errB 422 |
+| scanner verdict emission made unconditional | **`GREEN+LITERAL`, errB 0** | `REFUSED`, errB 224 |
+| workflow-census `STATUS\tbad` tail deleted | **`GREEN+LITERAL`, errB 0** | `REFUSED`, errB 449 |
+| that tail rewritten to emit `ok` | **`GREEN+LITERAL`, errB 0** | `REFUSED`, errB 662 |
+| `gate_exits` measurement replaced by `"8 0"` | **`GREEN+LITERAL`, errB 0** | `REFUSED`, errB 463 |
+| Publish-body block deleted, rows re-satisfied by prose | **`GREEN+LITERAL`, errB 0** | `REFUSED`, errB 3 584 |
+| Publish-body block deleted, rows re-satisfied by quoted code | `REFUSED`, errB 251 | `REFUSED`, errB 251 |
+| counting loop deleted | `REFUSED`, errB 34 363 | `REFUSED`, errB 40 484 |
+| pin-row matcher typo | `REFUSED`, errB 187 | `REFUSED`, errB 187 |
+| class-slot refusal grep made unreachable | `REFUSED`, errB 232 | `REFUSED`, errB 232 |
+| `release.yml:369` `exit 1` → `exit 0` | `REFUSED`, errB 233 | `REFUSED`, errB 233 |
+| allow-list arm widened (`a-e01`) | `REFUSED`, errB 555 | `REFUSED`, errB 555 |
+| publish command replaced by `:` (`b-d27`) | `REFUSED`, errB 372 | `REFUSED`, errB 372 |
+| guard dead, fragment live as an executable string | `GREEN+LITERAL`, errB 0 | `GREEN+LITERAL`, errB 0 (residual, §5d) |
+| bad-count gate dead + bytes re-quoted | `GREEN+LITERAL`, errB 0 | `GREEN+LITERAL`, errB 0 (residual, §5d) |
+| the 8-edit v6 chain | `rc 1`, 15 `ok`, 2 `BAD`, literal **absent** | `REFUSED`, errB 422 (static, before any fixture runs) |
+
+Seven shapes moved from silent certification to a named refusal; eleven were already refused and are
+still refused; two pre-existing laundering residuals are unchanged; nothing that was refused at round 8
+became green at round 9. The v6 row is the one briefing expectation I must state against the brief: the
+chain was **not** green at either head — at round 8 it reached a verdict and lost the literal, and at
+round 9 it is refused statically by the second reader, i.e. earlier and with a sentence naming the
+rewrite. See §5c for what happens when the reader is blinded too.
+
+### 4. The systematic single-line sweep, replayed after the change
+
+229 candidates, one driver, text re-anchoring (the round-9 file moved every later line number).
+TSV `/private/tmp/rs-256-bat/logs/delta/delta.tsv` sha256 `c1332db5e555…`, log
+`driver.log` sha256 `9f3206e281ec…`, driver `/private/tmp/rs-256-bin/r9-delta.py` sha256
+`62a009865803…`.
+
+| before (round 8) | after (round 9) | rows |
+| --- | --- | --- |
+| `GREEN+LITERAL` | `REFUSED` | **22** |
+| `GREEN+LITERAL` | `GREEN+LITERAL` | 34 |
+| `GREEN+LITERAL` | not re-anchored | 20 |
+| red / no-literal | `RC0-NO-LITERAL` | 21 |
+| red / no-literal | not re-anchored | 7 |
+| `REFUSED` | `REFUSED` | 94 |
+| `REFUSED` | not re-anchored | 31 |
+
+"not re-anchored" = `SKIP-AMBIGUOUS`: the original line text now occurs more than once among
+non-`# @pin`, non-sentinel lines (my 27 rows quote fragments and the second reader quotes six more),
+so the driver refused to guess which occurrence the old row meant. 58 of 229 rows are in that bucket and
+are counted **neither** as an improvement **nor** as a regression. That ambiguity is itself a side
+effect of R9-3 and is why every row in this battery is anchored by text rather than by number.
+
+Two honest readings of the 34 still-green single-line deletions:
+
+* most are inert on a clean tree, not on a failing one. `del-96`, `del-97`, `del-98` sit on the
+  `sha256sum` discovery ladder, which never runs when `command -v sha256sum` succeeds — green here
+  means green **on this host**. `del-340`, `del-357`, `del-360` are the self-census `ERR` emitter, its
+  relay print, and `self_certified=no`: deleting an error path cannot show on a tree that raises no
+  error, the same asymmetry round 8 recorded for the dead counters (`:2108`, `:2127-2128`). I tested
+  that combination rather than asserting it: each of those three rows re-run **together with** a real
+  sabotage (`release.yml:369` `exit 1` → `exit 0`) — `del340-plus-flip`, `del357-plus-flip`,
+  `del360-plus-flip` in `battery.tsv`. All three: `rc 1`, 0 stdout lines, 233 stderr bytes, naming
+  `gate body refusal census: the extracted gate carries 7 fatal exit-one statements, the pinned count is
+  8, so some refusal no longer stops the release and a fixture that only checks the exit status cannot
+  tell a refusal from a warning`. The neutered emitters never get the chance to stay silent because the
+  refusal happens one check earlier, and it happens whether or not the emitter still exists.
+* the rest are inside awk programs whose per-line deletion either cannot be reached or is compensated
+  by a sibling check: `del-85` (`set -euo pipefail`), `del-90`, `del-91`, `del-103` (the `WORK` trap),
+  `del-407`-`del-424` (the R7 step-selection probes for `if:` / `continue-on-error:` / `env:` /
+  `shell:` / `run:`), `del-471`, `del-545`-`del-558` (the R8-2 key-set differ and its message),
+  `del-566`-`del-618` (the structural scanner's field handling). Deleting one probe line narrows what
+  the census *notices*, and the residual that survives is the same class round 8 registered as
+  "decorative within this file" — no route from these 34 rows to a published artefact was shown, and
+  none is claimed. The list of row names is in `delta.tsv` (`$11 == "GREEN+LITERAL"`).
+
+### 5. Trust limits, extended — the four things round 9 does not fix
+
+**(a) Comment-corpus laundering — closed by R9-1, and bounded.** Round 8 built its witness corpus from
+every non-`# @pin` line, so prose counted as a witness: `b-m1-publishblock-comment` deleted an
+assertion block and appended `# census-witness: <fragment>` lines, and the file certified itself. The
+corpus is now code-only and that shape is refused by name (`m1-publishblock-comment`, 3 584 B), as is
+reverting the rule (`m-corpusrevert`, 202 B). *Bound:* what R9-1 closes is laundering into **comments**.
+It does not close laundering into **inert executable statements** — see (d).
+
+**(b) The census cannot audit its own reading — partially closed, with a named residual.** A text census
+is self-referential: the scanner that counts fragments is itself a countable fragment, so rewriting its
+comparison (`:344`) or its total guard (`:339`) made the table certify its own deletion — measured green
+at round 8 (`b-m-compare0`, `b-m-totguard`). R9-3 adds a reader in a language the census does not police
+(six `grep -cF` fixed strings over the same corpus, compared as text, run unconditionally). It works:
+`m-compare0` now refuses with `six fixed-string greps over the executable lines of this file read
+1 0 1 1 1 1 where the pinned reading is 1 1 1 1 1 1`, and `xw-cmp-blind` (blinding only the second
+reader) refuses with 225 B. *Residual, measured:* the coordinated row **`xw-coordinated`** — delete the
+witness block, delete the five rows that describe it, retotal the table, and delete every other row that
+disagrees — stays `GREEN+LITERAL` with `rc 0` and 0 stderr bytes. A reader that is described only by
+itself can be removed together with its description; nothing inside the file can see that, and this
+round does not pretend otherwise. `xw-block-del` (block gone, rows left) and `xw-block-del+rows+total`
+(block and its rows gone, total fixed) both refuse, which is what bounds the class to *coordinated*
+edits.
+
+**(c) The 8-edit v6 chain — outcome recorded, and it is not what the briefing predicted.** The chain is
+`Tools/test-release-gate.sh` `:344`, `:1165`, `:1579`, `:1590`, `:1595`, `:1600`, `:1605` plus
+`release.yml:369`. At the round-9 head it is **`REFUSED`, 422 B, before a single fixture runs** — the
+second reader names the comparison rewrite (`v6-chain`). Blinding the reader as well (`v6-chain+blind-xw`)
+degrades it to a verdict that never prints the literal: `rc 1`, 15 `ok`, 2 `BAD`, 25 stdout lines, 0
+stderr bytes, `release gate fixtures: FAIL (bad tally disagrees: counter=2 marker=0 captured-stream=2)`
+with `BAD extra-unlisted-payload (7 payload class(es) run, accepted-stray.bin …)` and
+`BAD dotfile-payload: rc=0 expected nonzero`. Making the table fully self-consistent as well
+(`v6-consistent`) gives the identical outcome. So the brief's expectation "it is expected to stay green"
+does **not** hold on this head: at neither head did this chain print the certified literal, and round 9
+moved it from "caught dynamically, after seven fixtures have already been declared ok" to "caught
+statically, by name". What remains true is the shape one level out: `v6-laundered` and
+`v6-laundered+rows` exit `0` printing **nothing** (78 stderr bytes, `syntax error near unexpected token
+'('`) — they print no literal, so `ci.yml:123-126`, which asserts the literal in a *separate* step from
+the run step, still fails. That is a reading of the frozen workflow, not observed runner behaviour.
+
+**(d) A residual class round 9 does not close, discovered while building it: byte laundering into inert
+executable statements.** The census asks whether a fragment appears N times; it does not ask whether the
+appearance is reachable. So a guard can be made unreachable while its exact bytes stay live in a
+statement that does nothing — `  : "<fragment>"` or `printf '%s\n' '<fragment>' >/dev/null`. Measured at
+the round-9 head: `prose-quoted-guard`, `badgate-laundered`, `badgate-laundered-only` all stay
+`GREEN+LITERAL` with `rc 0` and 0 stderr bytes. Per §1.4 this is **not** new: `b-prose-quoted-guard` and
+`b-badgate-laundered` were already green at the round-8 head, and R9-1 (code-only corpus) neither opened
+nor closed it — the laundering target moved from comments to quoted code because quoting in code changes
+counts, which is why `m1-publishblock-code` refuses (251 B) while `m1-publishblock-comment` gets caught
+only by R9-1's rule. *Minimum change, deliberately deferred:* make the witness patterns
+indentation-exact (include the leading whitespace in the `-F` string, so a fragment parked at column 0
+inside a `:` argument no longer matches) and anchor the census fragments with a leading `^`-equivalent.
+That is not a small edit: it changes the matching semantics of all 178 rows, so every `want` must be
+re-measured against both corpora before any row moves, in one commit, with the total. Doing it as a
+side effect of this round would have meant shipping a table whose numbers I had not verified, which is
+the failure mode the whole exercise is about.
+
+**(e) The only real closure of the coordinated class remains BLOCKED.** A witness *outside* this file:
+commit a tracked digest `Tools/test-release-gate.sha256` and add to the `ci.yml` gate step
+`sha256sum -c --strict Tools/test-release-gate.sha256`, plus the one-line follow-up that asserts the
+already-printed `release gate body digest: sha256:8cb906b4…` against a value stored in `ci.yml` rather
+than in the file it guards. Both were prepared and are **not applied**: `ci.yml` is byte-locked this
+round (blob `ab5080d1…`) and any push needs the owner's credentials, which are out of bounds for every
+member of this team. Until that lands, the shield's strongest claim is the narrow one in §7: **22**
+previously-silent single-line deletions and **7** previously-silent decision neuters now name
+themselves, and a coordinated edit still needs external witness to be detected.
+
+**(f) Unchanged from rounds 7 and 8, and not addressed here:** the parse-error-exits-0 shape (round-7
+hole 2 at `:2122-2126`), dead-counter invisibility on a clean tree (hole 3), `needs:` as a guard rather
+than a lock (hole 4), and the fact that `release.yml` never calls this harness — the shield runs only in
+`ci.yml:118-126`, and the gate step `release.yml:195` is the code under protection, not its witness.
+
+### 6. Evidence index and reproduction
+
+| artefact | sha256 | what it is |
+| --- | --- | --- |
+| `/private/tmp/rs-256-bin/r9-baseline.sh` | `be60a77d0285de9613f36940055c027142a0d1d13e72dc4831384ae1f18912fe` | pre-flight: extracts the base head with `git archive`, runs it, prints the §6.1 metric set |
+| `/private/tmp/rs-256-bat/logs/baseline9.out` / `.err` | `1eeb78647bbdf5218e8d71b5c64ddf80d07bcdfe2a38cbaba5e78cc8692ae8e2` / `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` (0 bytes) | the pre-edit baseline stream |
+| `/private/tmp/rs-256-bin/r9-verify.sh` | `9bd38ad60e65450aaffe6939195ee294aefba4e6f5bbaa3b931985e4217f73e7` | installs a candidate harness into a fresh archive and re-measures the same set |
+| `/private/tmp/rs-256-bin/r9-sweep.sh`, `r9-mutate.py` | `d9ea84abc989fa46ff5f0227e9d4da4454a8e682af3a5defa81975f459e4b3d5`, `277d37ec37ea4c6df10222d052f5c310b5291b0563940012554ee4c459e12611` | the 229-row single-line comment-out sweep |
+| `/private/tmp/rs-256-bat/logs/base/sweep.tsv` | `456bc4b2b784f65b2a5768f62fed368d2d0c3e7e573489f382bf4570dbb78393` | BEFORE sweep, harness `eb1f8447…` |
+| `/private/tmp/rs-256-bin/r9-delta.py` + `logs/delta/delta.tsv`, `driver.log` | `62a009865803dfe217977e21201d4ac7d1dd5c71df5d593726245b44f1fbf3e5`, `c1332db5e5559cb54771093f04fdfcce8f479a441ad560799552bd062ad7fe79`, `9f3206e281ec343d76ed3c1bc4340e1ea6c47d0687ce07a1a88f799696d91bc0` | AFTER replay of the same 229 rows on `ac56e7dd…` |
+| `/private/tmp/rs-256-bin/r9-before.py` + `logs/before/before.tsv` | `fedb2a8b3a5c49665ad76fe3fe55855e92e904c112b98aeb872806ffc1619b39`, `aac67656081a9eb8849362c561b6900329442d390a680885296e54fa0da55d70` | 19 named mutations against the round-8 blob (it asserts the base blob digest before running) |
+| `/private/tmp/rs-256-bin/r9-battery.py` | `472a1e87a08c200a8ee24ae3bf75c6f5f70c4bf0fe93802536acc27c50927c28` | the round-9 battery driver (43 rows) |
+| `/private/tmp/rs-256-bat/logs/battery/battery.tsv`, `driver.log` | `564a8cede4534f3d4a96e628d7f06074fba2c00267af2c9a92714e6dfd4f32cf`, `01ff6cb91dc3b0e891551d4a283635f5837c98471e0e7aaf751ca4662b973c5f` | 43 named mutations against the round-9 blob: 31 `REFUSED`, 6 `GREEN+LITERAL`, 3 `RED-VERDICT`, 3 `RC0-NO-LITERAL`, **0** `APPLY-FAIL`, plus per-row `.out` / `.err` / `.apply.log` |
+| `/private/tmp/rs-256-bin/r9-gap.py`, `r9-count.py` | `c55053e82063abc43a1901620a33594765cbd232893f5fb5c9655a42480e2059`, `22d48a94edacbb7811f12bfd54f94603f456f6ee8697998f82d59d32a8da8842` | coverage gap survey and per-fragment `want` measurement used to admit R9-2 rows |
+
+Every row in every table records `apply_rc` separately from `harness_rc`; stdout and stderr were
+captured to separate files and no battery was ever piped through `tail`. A row that could not be applied
+is labelled `APPLY-FAIL` and never counted as a rejection — both legs ran with **0** apply-fails.
+
+### 7. NOT VERIFIED, and what this addendum does not claim
+
+* **Nothing ran on a runner.** No workflow was pushed, dispatched or read; no CI result is cited here.
+  Whether GitHub Actions' parser and `ubuntu-24.04`'s GNU `awk`, GNU `grep`, bash 5 and `sha256sum
+  --strict` behave as BSD `awk` 20200816, BSD `grep` 2.6.0-FreeBSD and `/bin/bash` 3.2.57(1)-release did
+  in these runs is **NOT VERIFIED**. Everything above is local behaviour on macOS 27.2 arm64. The harness
+  still uses no `mapfile`, no associative array, no `[[ -v ]]` and no GNU-only flag.
+* **Release behaviour is unchanged; release *correctness* is not asserted.** The 17 fixtures, the
+  certified literal and the gate-body digest are bit-identical to the base head, and `gh` was never
+  invoked. That proves I did not break anything; it does not prove the gate is right.
+* The `xw-coordinated` row (§5b) and the three laundering rows (§5d) are the shapes I know stay green at
+  this head. I did not build a *complete* enumeration of the coordinated space; the honest bound is
+  "these are the ones I could construct and run".
+* 58 of the 229 sweep rows were not replayed (§4) and the sweep band was `:85-:619`, not the whole file:
+  no claim is made about single-line deletions outside that band at either head.
+* Live app, packaged update acceptance, signing, notarisation, Windows and the Swift suites: untouched by
+  this round and out of scope.
+* `sec-hygiene-remed-r9` is **unpushed, un-PR'd, unmerged, untagged, unpublished**; the owner's checkout
+  `/Users/roham/RetouchStudio` was never written to (no stage, reset, clean, stash, commit, switch or
+  delete there), no keychain, credential helper, token or SecurityAgent state was touched, no GUI app was
+  launched, and nothing was downloaded. The 2.0.0 release-readiness statement in `Docs/RELEASING.md`
+  §6.1 is unchanged by this round.

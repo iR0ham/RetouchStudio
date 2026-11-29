@@ -688,6 +688,77 @@ digest `sha256:8cb906b4…`, and the multi-edit ladder route — are listed with
 in `Docs/CI_GATES.md` (dated 2026-11-29 residual list). They are **BLOCKED**, not fixed: each needs a
 write to `ci.yml`, which this round has byte-locked.
 
+### 6.4b What round 9 changed about the gate's own shield, and what it still cannot prove (dated 2026-11-29)
+
+Append-only. §6.1 through §6.4 stay exactly as their authors wrote them; where a sentence there is
+narrower than the code it described, the correction lives in `Docs/CI_GATES.md` (SEC-HYGIENE round 9,
+§1) and is summarised here in release terms.
+
+Branch `sec-hygiene-remed-r9`, worktree `/private/tmp/rs-256-remed-r9`, three ordinary commits from
+`66350f06ac5e6d399d6781ba044ee4feee0bd1fd` (`a245892b…` → `21d7a727…` → this docs commit; no amend, no
+rebase, no push). One file changed in code: `Tools/test-release-gate.sh`.
+
+1. **Release behaviour is bit-identical, not merely equivalent.** Before any edit, after each commit,
+   and after these documents, a fresh `git archive` copy of the head ran the harness and produced the
+   same 20-line stdout stream, byte for byte: sha256
+   `1eeb78647bbdf5218e8d71b5c64ddf80d07bcdfe2a38cbaba5e78cc8692ae8e2`, `rc 0`, 17 `ok`, 0 `BAD`, 0 stderr
+   bytes, the `ci.yml`-pinned literal `release gate fixtures: PASS (17 runs, 0 bad)`, and the unchanged
+   informational lines `release gate body digest: sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`
+   and `code_lines=69 raw_lines=175`. The fixture count is still exactly 17, `FIXTURE_NAMES` is
+   unchanged, and `ci.yml`, `release.yml`, `Tests/run.sh`, `Tests/UpdateNetworkTests.swift`,
+   `Sources/RetouchStudio/Core/UpdateVerification.swift` are byte-identical to the base head (blobs
+   `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`, `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`,
+   `09cd89cc4faaf63c63deb28b959aa4353da5bd2c`, `65e9c3bc173893021b109acf03682fe8eb1cc0a8`,
+   `b624530c23da82d9e36f7df76b6528a6b9b877d9`). Nothing published, tagged, downloaded, signed, or run on
+   a runner changes because of this round.
+2. **What got stronger.** The shield now polices itself in two ways it did not before. Its witness corpus
+   is code-only, so a comment can no longer stand in for a check: the round-8 head certified a mutation
+   that deleted the Publish-body assertion block and appended `# census-witness: …` lines carrying the
+   fragments the table counts; at this head the same mutation refuses with 3 584 stderr bytes naming
+   `pub_body="$(awk -v h="$PUB_HDR"`. And 27 new table rows (151 → 178, `SELF_CENSUS_ROWS_PIN` moved in
+   the same commit) pin the lines that *decide* verdicts rather than the prose that reports them, so the
+   single-line neuters that certified silently at round 8 — the census comparison, the census total
+   guard, the scanner's verdict emission, the whole-workflow `STATUS\tbad` tail, and hard-coding the
+   extracted gate's `exit 1`/`exit 0` measurement — are each refused by name at round 9. Measured
+   before/after on one driver: 7 decision shapes moved from silent certification to a named refusal,
+   11 already-refused shapes are still refused, and 22 of the 56 replayable single-line deletions that
+   used to print the literal now refuse.
+3. **A second reader, with its limit stated.** The census cannot audit its own reading, so a
+   `grep -cF`-based witness block now re-reads the same bytes in a language the census does not police
+   and refuses if the six structures it counts are not exactly the six it expects. It is what catches the
+   8-edit v6 chain statically (422 bytes, before any fixture runs) where round 8 only caught it after
+   seven fixtures had already been declared ok. Its own residual is named: deleting the witness **and**
+   every table row that describes it, with the total retotalled, is still internally consistent and
+   prints the literal (row `xw-coordinated`). Nothing inside a file can see that.
+4. **Residual classes, unchanged or newly recorded — none of them is described as fixed here.**
+   * Coordinated guard-plus-pin rewrites, and the absence of any CI-side digest over the harness or over
+     the printed gate-body digest: the only real closure is a `ci.yml` step running
+     `sha256sum -c --strict Tools/test-release-gate.sha256` plus a `ci.yml`-side assertion of
+     `sha256:8cb906b4…`. Prepared, **not applied**, **BLOCKED**: `ci.yml` is byte-locked in this scope and
+     a push needs the owner's credentials, which no member of this team holds.
+   * **Byte laundering into inert executable statements** — a guard made unreachable while its exact
+     bytes stay live inside `  : "<fragment>"` or `printf '%s\n' '<fragment>' >/dev/null`. Rows
+     `prose-quoted-guard`, `badgate-laundered`, `badgate-laundered-only` print the literal at **both**
+     heads, so this is a pre-existing class that round 9 neither opened nor closed. The minimum fix
+     (indentation-exact witness patterns and anchored census fragments) changes the matching semantics of
+     all 178 rows and therefore needs every `want` re-measured in its own commit; it is deferred, not
+     forgotten.
+   * `rc 0` printing nothing, and the parse-error-exits-0 shape, remain caught only by `ci.yml:123-126`,
+     which asserts the literal in a separate step from the run step — a reading of the frozen workflow,
+     not observed runner behaviour.
+   * Single-line deletions of prose, message emitters and tool-discovery fallbacks stay inert on a clean
+     tree; three of them inside the self-census were re-tested together with a real gate sabotage and all
+     three were refused by name, so the decoration is not a hiding place for that route.
+5. **Trust boundary, restated because round 9 does not move it either.** This harness proves the internal
+   consistency of the `artifacts/` directory the same job produced, under a workflow shape it reads from
+   a file it is also trusting. It has no key, no signature, and no independent view of the artifact
+   store: it authenticates nothing. What the pins buy is narrower — a *silent* narrowing becomes a loud,
+   named failure for the honest maintainer and the reviewing teammate, and the coordinated-edit floor
+   rises for the census, the verdict tails and the gate-body measurement. All of it is local evidence on
+   macOS 27.2 arm64 with `/bin/bash` 3.2.57 and BSD `awk`/`sed`/`grep`; **no CI, Windows, Ubuntu or
+   runner behaviour was observed, and no statement above is a CI claim.** 2.0.0 remains unreleased, and
+   the release-readiness statement in §6.1 is unchanged.
+
 ## 6.5 Signed update feed (prepared, not published)
 
 No feed is published for 1.0.0 and the shipped `Info.plist` contains no
