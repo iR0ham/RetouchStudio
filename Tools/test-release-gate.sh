@@ -268,7 +268,7 @@ struct_out="$(awk -v s="$job_hdr_at" -v e="$job_end" \
   -v u1="$S1_USES" -v u3="$S3_USES" -v r2="$S2_RUN" -v w3="$S3_WITH" \
   -v r4="$S4_RUN" -v r5="$S5_RUN" -v e5="$S5_ENV" '
 function Q(t) { return "\047" t "\047" }
-function err(m) { printf "ERR\t%s\n", m }
+function err(m) { printf "ERR\t%s\n", m; bad = 1 }
 function ind(t,  n) { n = match(t, /[^ \t]/); return n - 1 }
 function lstrip(t) { sub(/^[ \t]+/, "", t); return t }
 function rstrip(t) { sub(/[ \t]+$/, "", t); return t }
@@ -691,6 +691,37 @@ mkmac() { # <dir>  macOS-only legitimate layout (windows-app skipped)
 
 RUNS=0
 BAD=0
+# Round 7 (R7-3): the tallies below were CONSTANTS this script trusted. `RUNS=0 BAD=0` sat at the
+# top, five arms did `BAD=$((BAD+1))`, and the verdict printed whatever survived -- so neutralising
+# one increment printed a green matrix over real detections. Measured by the PM at 20695fe
+# (/private/tmp/rs-242-pm/logs/r7-matrix.tsv, row bad-neutralize-plus-flip): replacing every
+# `BAD=$((BAD+1))` with `:` plus flipping one expectation gave `ok 16`, one
+# `BAD legit-full: rc=0 expected nonzero` on stdout, `release gate fixtures: PASS (17 runs, 0 bad)`
+# and the frozen ci.yml literal matching, rc 0. The reviewer's second route (`y-forge`: `BAD=0`
+# re-assigned just before the verdict plus one `return 1` -> `return 0`) did the same over three
+# detections. Neither row is below a coordinated-edit floor, so both are closed here.
+# The fix is self-certification from two sources this script cannot both be tricked into agreeing
+# on: every BAD line is appended to a marker file under $WORK AND emitted on the run's stdout, and
+# the printed bad-count comes from `wc -l` on that marker, never from the variable alone. Before any
+# verdict this file requires BAD == marker lines == `^BAD ` lines in the captured stdout log, and the
+# `ok ` names in that log, in order, to equal the pinned fixture census -- so a detection that is
+# silenced, a line that is faked, or a counter that is reset makes two sources disagree by name.
+BADMARK="$WORK/bad.lines"
+OKMARK="$WORK/ok.lines"
+: > "$BADMARK"
+: > "$OKMARK"
+TALLY="$WORK/tally.log"
+: > "$TALLY"
+FIXTURE_NAMES="legit-full legit-mac-only space-name-legal empty-manifest-first-slot empty-manifest-last-slot mixed-manifest-first-slot mixed-manifest-last-slot missing-file extra-unlisted-payload smuggled-pair-plus-own-manifest dotfile-payload nested-directory directory-named-manifest uppercase-digest missing-mandatory-arch no-manifests crlf-manifest-wrong-digest"
+tally_bad() { # <one BAD line> -- marker and stdout are separate statements on purpose
+  printf '%s\n' "$1" >> "$BADMARK"
+  printf '%s\n' "$1"
+}
+tally_ok() { # <one ok line>
+  printf '%s\n' "$1" >> "$OKMARK"
+  printf '%s\n' "$1"
+}
+
 run_case() { # <name> <dir> <zero|nonzero> [expected-substring] [forbidden-substring...]
   local name="$1" dir="$2" exp="$3" msg="${4:-}" rc=0 out f shape=''
   # NOTE: the assignment is on its own line so `set -e` cannot abort the
@@ -699,12 +730,12 @@ run_case() { # <name> <dir> <zero|nonzero> [expected-substring] [forbidden-subst
   RUNS=$((RUNS + 1))
   case "$exp" in
     zero)
-      if [ "$rc" != 0 ]; then echo "BAD $name: rc=$rc expected 0"; echo "$out"; BAD=$((BAD+1)); return; fi ;;
+      if [ "$rc" != 0 ]; then tally_bad "BAD $name: rc=$rc expected 0"; echo "$out"; BAD=$((BAD+1)); return; fi ;;
     nonzero)
-      if [ "$rc" = 0 ]; then echo "BAD $name: rc=0 expected nonzero"; echo "$out"; BAD=$((BAD+1)); return; fi ;;
+      if [ "$rc" = 0 ]; then tally_bad "BAD $name: rc=0 expected nonzero"; echo "$out"; BAD=$((BAD+1)); return; fi ;;
   esac
   if [ -n "$msg" ] && ! printf '%s\n' "$out" | grep -qF "$msg"; then
-    echo "BAD $name: output lacks '$msg'"; echo "$out"; BAD=$((BAD+1)); return
+    tally_bad "BAD $name: output lacks '$msg'"; echo "$out"; BAD=$((BAD+1)); return
   fi
   # Round 5 (H1): arguments from the fifth on are diagnostics that must NOT appear.
   # An expected message plus a nonzero rc only proves the step failed *somewhere*;
@@ -717,11 +748,11 @@ run_case() { # <name> <dir> <zero|nonzero> [expected-substring] [forbidden-subst
   if [ "${#@}" -gt 4 ]; then shape=', guard-only refusal'; fi
   for f in "${@:5}"; do
     if printf '%s\n' "$out" | grep -qF "$f"; then
-      echo "BAD $name: output carries the '$f' diagnostic, so the named gate block was not what refused"
+      tally_bad "BAD $name: output carries the '$f' diagnostic, so the named gate block was not what refused"
       echo "$out"; BAD=$((BAD+1)); return
     fi
   done
-  echo "ok  $name (rc=$rc${msg:+, message matched}${shape})"
+  tally_ok "ok  $name (rc=$rc${msg:+, message matched}${shape})"
 }
 
 # run_guard_case is the CR fixture's harness: an expected message is MANDATORY, so the
@@ -741,11 +772,16 @@ run_guard_case() { # <name> <dir> <expected-message> [forbidden-substring...]
   # means the CR case can only pass by checking the exact sentence the shipped gate emits.
   if [ "$msg" != "$CR_GUARD_MESSAGE" ]; then
     RUNS=$((RUNS + 1)); BAD=$((BAD+1))
-    echo "BAD $name: the CR fixture must assert the pinned CR_GUARD_MESSAGE verbatim"; return
+    tally_bad "BAD $name: the CR fixture must assert the pinned CR_GUARD_MESSAGE verbatim"; return
   fi
   run_case "$name" "$dir" nonzero "$msg" "${@:4}"
 }
 
+# Round 7 (R7-3): the fixture section now runs with its stdout captured into $TALLY, which is
+# replayed verbatim below, so the stream this script certifies is a file it can read back instead of
+# a claim it has to trust. The capture is stdout only; harness diagnostics still go to stderr, so a
+# green run keeps printing 0 stderr bytes.
+{
 # P0 legitimacy
 c="$WORK/legit-full"; mkcase "$c";     run_case legit-full "$c" zero
 c="$WORK/legit-mac";  mkmac "$c";      run_case legit-mac-only "$c" zero
@@ -833,9 +869,45 @@ c="$WORK/crlf-wrong"; mkcase "$c"
     *)  wrong="0${h#?}" ;;
   esac; printf '%s  %s\r\n' "$wrong" "$ARM_P" > "$ARM_M"; } )
 run_guard_case crlf-manifest-wrong-digest "$c" "$CR_GUARD_MESSAGE" 'sha256sum:' 'FAILED' ': OK'
+} > "$TALLY"
 
-if [ "$BAD" -ne 0 ]; then
-  printf 'release gate fixtures: FAIL (%s runs, %s bad)\n' "$RUNS" "$BAD"
+# The replay keeps the printed order identical to the pre-round-7 script: fixtures first, verdict
+# last, so the ci.yml literal and every log row downstream stay comparable.
+/bin/cat "$TALLY"
+
+# Round 7 (R7-3): three independent readings of the same tally must agree before ANY verdict is
+# printed, and every comparison is TEXT, never an arithmetic test -- the round-6 lesson beside the
+# count read-back below is that `[ -ne ]` on a mangled value dies inside an `if`, takes the FALSE
+# branch, and prints PASS. A dead `BAD` increment, a silenced `BAD` line, a reset counter, or a
+# faked `ok` line makes two of these sources disagree, and the disagreement is named.
+bad_mark="$(wc -l < "$BADMARK" | tr -d ' ')"
+bad_stream="$(awk '/^BAD / { n++ } END { printf "%d", n + 0 }' "$TALLY")"
+ok_mark="$(wc -l < "$OKMARK" | tr -d ' ')"
+ok_stream="$(awk '/^ok  / { n++ } END { printf "%d", n + 0 }' "$TALLY")"
+ok_names="$(awk '/^ok  / { printf "%s%s", (seen++ ? " " : ""), $2 } END { print "" }' "$TALLY")"
+run_stream="$(awk '/^ok  / || /^BAD / { n++ } END { printf "%d", n + 0 }' "$TALLY")"
+if [ "$RUNS" != "$run_stream" ]; then
+  printf 'release gate fixtures: FAIL (run counter says %s, the captured stream holds %s fixture result lines)\n' \
+    "$RUNS" "$run_stream"
+  exit 1
+fi
+if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then
+  printf 'release gate fixtures: FAIL (bad tally disagrees: counter=%s marker=%s captured-stream=%s)\n' \
+    "$BAD" "$bad_mark" "$bad_stream"
+  exit 1
+fi
+if [ "$ok_mark" != "$ok_stream" ]; then
+  printf 'release gate fixtures: FAIL (ok tally disagrees: marker=%s captured-stream=%s)\n' \
+    "$ok_mark" "$ok_stream"
+  exit 1
+fi
+if [ "$ok_names" != "$FIXTURE_NAMES" ]; then
+  printf 'release gate fixtures: FAIL (fixture census is [%s], the pinned list is [%s])\n' \
+    "$ok_names" "$FIXTURE_NAMES"
+  exit 1
+fi
+if [ "$bad_mark" != 0 ]; then
+  printf 'release gate fixtures: FAIL (%s runs, %s bad)\n' "$RUNS" "$bad_mark"
   exit 1
 fi
 # Round 5 (H5): the header above advertises the run count that the ci.yml literal pins,
@@ -865,4 +937,8 @@ if [ "$doc_hdr_n" != 1 ]; then
   printf 'release gate fixtures: FAIL (%s runs executed, header does not document that count)\n' "$RUNS"
   exit 1
 fi
-printf 'release gate fixtures: PASS (%s runs, 0 bad)\n' "$RUNS"
+# Round 7 (R7-3): the bad-count in the green literal is the marker-derived number, not the word
+# "0". The text this script prints for a clean tree is unchanged (`PASS (17 runs, 0 bad)`, which the
+# frozen ci.yml literal needs), but it is now a value read back from `$BADMARK` after being asserted
+# equal to two other sources, so no path prints "0 bad" while a detection exists.
+printf 'release gate fixtures: PASS (%s runs, %s bad)\n' "$RUNS" "$bad_mark"
