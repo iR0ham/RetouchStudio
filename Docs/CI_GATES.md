@@ -1343,14 +1343,16 @@ Gate-side anchors used below: `.github/workflows/release.yml:195` (step name),
 
 ### AC2 mutation table, executed on the final head
 
-Driver `/private/tmp/rs-231-scripts/r5-24-ac2-driver.py`; log
-`/private/tmp/rs-231-logs/r5-28-ac2-final.log` (14 rows: pristine plus a–m; the
-driver verified 12 mutation anchors against the final head before executing, and
-records for every row the rc, the verdict line, the `ok`/`BAD` counts, the
-detecting layer and the exact refusal text; the earlier
+Driver `/private/tmp/rs-231-scripts/r5-24-ac2-driver.py`; logs
+`/private/tmp/rs-231-logs/r5-28-ac2-final.log` (14 rows: pristine plus a–m) and
+`/private/tmp/rs-231-logs/r5-29-ac2-final.log` (the identical battery re-run after
+the gate commits, with the byte-identity proof above), so no row depends on which
+of these heads runs it; the driver verified 12 mutation anchors against the
+executed head before running, and records for every row the rc, the verdict line,
+the `ok`/`BAD` counts, the detecting layer and the exact refusal text; the earlier
 `/private/tmp/rs-231-logs/r5-24-ac2-probe.log` is an aborted partial run
-superseded by that file, and `/private/tmp/rs-231-logs/r5-24-ac2-probe2.log` is
-the same battery at the same harness bytes). `detected by` distinguishes the
+superseded by those files, and `/private/tmp/rs-231-logs/r5-24-ac2-probe2.log` is
+the same battery at the same harness bytes. `detected by` distinguishes the
 preflight **extraction pins** from the **fixture/verdict assertion** layer.
 
 | row | mutation | rc | verdict line | detected by |
@@ -1519,9 +1521,16 @@ The register's commands were executed twice, and both logs are kept:
 
 - `/private/tmp/rs-231-logs/r5-26-documented-commands.log` — first pass, at
   `359072b`, with KL-1, KL-2, KL-3, KL-4, KL-5 as predicted.
-- `/private/tmp/rs-231-logs/r5-30-documented-commands-final.log` — the same five
-  commands re-run against `git archive HEAD` at the final head `42aa54d`, so the
-  published commands are proven against the tree they are published in.
+- `/private/tmp/rs-231-logs/r5-30-documented-commands-final.log` and
+  `/private/tmp/rs-231-logs/r5-33-documented-commands-tip.log` — the same five
+  commands re-run against `git archive HEAD` after the register was committed, and
+  again at the round tip. The re-runs are head-independent by construction:
+  `Tools/test-release-gate.sh` is blob `b9900dbb451eab19e506039210965a9a64a28a7a`,
+  `.github/workflows/ci.yml` is `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` and
+  `.github/workflows/release.yml` is `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` at
+  `359072b`, at `42aa54d` and at every later tip, so later doc-only commits cannot
+  change any measured outcome. `git rev-parse <c>:Tools/test-release-gate.sh` is
+  the command that proves it.
 
 Two honesty notes about those runners. KL-5's row is labelled `MISMATCH` in both
 logs for a reason that is *not* a doc error: the runner read `$?` after a
