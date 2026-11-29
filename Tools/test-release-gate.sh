@@ -179,7 +179,7 @@ trap 'rm -rf "$WORK"' EXIT
 # ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="242"
+SELF_CENSUS_ROWS_PIN="250"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -231,7 +231,7 @@ SELF_CENSUS_ROWS_PIN="242"
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
-# @pin SELF_CENSUS_ROWS_PIN="242"	1
+# @pin SELF_CENSUS_ROWS_PIN="250"	1
 # @pin if [ "$RUNS" != "$run_stream" ]; then	1
 # @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
 # @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
@@ -304,7 +304,7 @@ SELF_CENSUS_ROWS_PIN="242"
 # @pin tally_bad "BAD $name ($n payload class(es) run,$misses)"	1
 # @pin tally_ok "ok  $name ($n payload class(es) each refused by name)"	1
 # @pin if [ -n "$misses" ]; then	1
-# @pin   exit 1	31
+# @pin   exit 1	37
 # @pin WF_TOPS_PIN="concurrency jobs name on permissions"	1
 # @pin WF_TRIG_PIN="push workflow_dispatch"	1
 # @pin WF_CONC_PIN="cancel-in-progress group"	1
@@ -444,6 +444,18 @@ SELF_CENSUS_ROWS_PIN="242"
 # @pin if [ "$rs_rule_lines" != "$rs_want_lines" ]; then	1
 # @pin the summary claims %s rules but printed %s per-rule lines	1
 # @pin printf 'release gate shield ci contract: %s per-rule lines reported	1
+# Round 11 (TASK #247, item 2) interpreter-vacuity rows: the child harness that proves the empty-reader
+# guard still refuses. Same reason as the round-10 rows above -- the spawn, each assertion and the sentence
+# they print are all places where a guard can be deleted, inverted or made inert, and the census is the only
+# thing between that edit and a PASS that reports the check as having run.
+# @pin if [ "${1:-}" != "--interp-child" ]; then	1
+# @pin /bin/cat > "$rs_iv_dir/python3" <<'RS_IV_STUB'	1
+# @pin RS_PY_OVERRIDE= PATH="$rs_iv_dir:${PATH:-}" "${BASH:-/bin/bash}" "$SELF" --interp-child	1
+# @pin if [ "$rs_iv_rc" = 0 ]; then	1
+# @pin /usr/bin/grep -qF 'the contract test exited 0 without printing a CI CONTRACT: PASS summary'	1
+# @pin if /usr/bin/grep -qxF "$gate_literal_now" "$WORK/interp-child.out"; then	1
+# @pin "python3 Python 3.99.0 (stub) at $rs_iv_dir/python3"	1
+# @pin printf 'release gate shield interpreter vacuity: PASS (4 checks, child exit %d)	1
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
@@ -745,11 +757,27 @@ done
 # THE HOLE THIS LAYER CREATES, AND THE CHOICE MADE ABOUT IT. Tools/ci-contract.py is the second reader of
 # ci.yml/release.yml, and a Python reader needs an interpreter that the shell cannot guarantee. Two options
 # existed: print a warning and continue (the contract layer then vanishes silently on any host without
-# Python 3 -- exactly the shape of the bypass), or refuse. This picks REFUSE, and the choice is testable:
-# with PATH cleared and no override set, the harness exits 1 naming the interpreter, so the contract layer
-# cannot be removed by removing a binary. The cost is availability, not integrity: a host that cannot find
-# Python 3.8+ now blocks the release-gate step instead of passing it. On the runner that cost is already
-# paid by ci.yml:72-75, which fails the job on `sys.version_info >= (3, 10)` two steps before the gate runs.
+# Python 3 -- exactly the shape of the bypass), or refuse. This picks REFUSE, and the refusal is reached
+# only when nothing in the loop above works: RS_PY_OVERRIDE, then PATH python3, then the three absolute
+# fallbacks /usr/bin/python3, /usr/local/bin/python3, /opt/homebrew/bin/python3.
+# Dated correction, 2026-11-29 (round 11, TASK #247, item 1). This comment used to state that the choice
+# was testable "with PATH cleared and no override set, the harness exits 1 naming the interpreter". That
+# sentence was FALSE, and the cause is the deliberate fallback list in the loop above: clearing PATH makes the
+# loop select the Apple 3.9.6 at /usr/bin/python3 and the run goes GREEN. Measured on the round-10 head
+# three ways with /private/tmp/rs-247-bin/r11-probe.py, which builds a PATH containing every executable of
+# /usr/bin, /bin, /sbin, /usr/sbin except any python* name: (a) PATH without python*, no override -> rc 0,
+# empty stderr, the certified verdict line present, toolchain line "python3 Python 3.9.6 at
+# /usr/bin/python3"; (b) PATH=/nonexistent -> rc 127 at this file's own SELF computation, where `dirname` is
+# already unreachable, so the branch below is never even entered; (c) a stub python3 placed FIRST on PATH,
+# which passes the version probe above and then prints nothing -> rc 1 with the named refusal beginning
+# "the contract test exited 0 without printing a CI CONTRACT: PASS summary", and no certified verdict line.
+# (c) is the falsifiable reproduction of the fail-closed behaviour, and it is no longer carried by a
+# comment alone: the interpreter-vacuity block near the end of this file spawns exactly that child run and
+# refuses if the child ever stops refusing. The availability cost of REFUSE is unchanged and still real: a
+# host that finds no Python 3.8+ anywhere blocks this step instead of passing it, and ci.yml's own toolchain
+# step requires >= 3.10 two steps before the gate runs. Portability of the contract layer is measured, not
+# assumed: the same bytes print CI CONTRACT: PASS (39 rules, 0 bad) under Homebrew git 2.56.0 + CPython
+# 3.15.0 and under Apple git 2.54.0 + CPython 3.9.6.
 if [ -z "$RS_PY" ]; then
   printf 'release gate shield ci contract: no Python 3.8+ interpreter was found through RS_PY_OVERRIDE, PATH python3 or the three absolute fallbacks, so the contract rules cannot run and this gate refuses rather than certify an unchecked workflow\n' >&2
   exit 1
@@ -2120,5 +2148,83 @@ gate_literal_now="$(printf 'release gate fixtures: PASS (%s runs, %s bad)' "$RUN
 if [ "$gate_literal_now" != "$ci_gate_literal" ]; then
   printf 'release gate fixtures: FAIL (this script prints [%s] but ci.yml asserts [%s] -- the verdict and the only grep that reads it have drifted apart)\n' "$gate_literal_now" "$ci_gate_literal"
   exit 1
+fi
+# --- interpreter-vacuity self-test (round 11, TASK #247, item 2) ----------------------------
+# The block that refuses an empty contract reader is the only thing standing between "Tools/ci-contract.py
+# was replaced by something that prints nothing" and a green gate, and until this commit nothing proved it
+# still worked. Rewriting that guard does not remove a summary check, it MAKES one, so the census rows for
+# it (round 10) only prove the text is present; the round-10 comment that claimed to test the interpreter
+# layer tested the wrong branch entirely (see the dated correction above the discovery loop). So the guard
+# is now exercised by this run, from the inside: a CHILD harness is spawned with PATH front-loaded by a
+# directory holding one stub `python3` that passes the version probe and then prints nothing, which is
+# precisely the empty-reader shape. Four things must hold or this run refuses: the child exits nonzero, the
+# child names the empty-reader refusal rather than dying somewhere else, the child does NOT print the
+# certified verdict line (exact-line match, because the inventory quote line carries it as a substring),
+# and the child's own toolchain line names the stub as its interpreter, which is what proves PATH was
+# consulted at all rather than an absolute fallback.
+# What this does NOT buy: a contract module that prints all 39 rule names and evaluates none of them is still
+# indistinguishable from this position. Measured this round (probe p3f): rewriting the module's single
+# `r.append((rid, bool(ok), detail))` line to `r.append((rid, True, detail))` and re-signing its witness leaves
+# the whole run GREEN, this self-test line included, because the child still refuses for the right reason.
+# That floor is the contract module's reviewer-witnessed status, which Docs/CI_GATES.md §5 already names; the
+# self-test narrows the *empty output* shape, not the *fake output* shape.
+# This is a census line, not an eighteenth fixture: ci.yml:126 greps `release gate fixtures: PASS (17 runs,
+# 0 bad)` byte-for-byte, that workflow is byte-frozen this round, and a run_guard_case would move RUNS,
+# FIXTURE_NAMES and the header count the fixture-census block cross-checks against them. So the count stays
+# 17 and this adds one separately-reported line, which is the weaker of the two shapes in one specific way
+# and the stronger in another: weaker because ci.yml greps only the fixtures literal, so nothing outside
+# this file requires this line to appear; stronger because it runs the real script against the real guard
+# instead of adding an eighteenth case to a fixture matrix that never reaches the contract step.
+# Recursion is stopped by the `--interp-child` argument, not by an environment variable, deliberately: an
+# env switch can be injected into a job without touching a tracked file, while an argument can only reach
+# this script by editing the gate step at `ci.yml:121`, and that line is witnessed twice over -- measured
+# this round in /private/tmp/rs-247-probe/r11: appending ` --interp-child` to it trips
+# `sidecar mismatch: Tools/ci-workflow.sha256 does not verify the bytes on disk`, and re-signing that witness
+# then trips `workflow identity: .github/workflows/ci.yml hashes to blob [b09bca11...] while
+# Tools/release-contract.tsv pins [ab5080d1...]`. The run refused at those two layers before CI_ANCHOR_PIN,
+# which pins the step line positions, was reached. The child also gets `RS_PY_OVERRIDE=` cleared, or an
+# operator override would outrank PATH in the discovery order and the child would exercise a real
+# interpreter instead of the stub; a run that has the override set is still green (probe case c4).
+if [ "${1:-}" != "--interp-child" ]; then
+  rs_iv_dir="$WORK/interp-stub"
+  /bin/mkdir -p "$rs_iv_dir" 2>/dev/null || true
+  if [ ! -d "$rs_iv_dir" ]; then
+    printf 'release gate shield interpreter vacuity: %s could not be created, so the empty-reader guard cannot be exercised and this run refuses rather than certifying a check it did not run\n' "$rs_iv_dir" >&2
+    exit 1
+  fi
+  /bin/cat > "$rs_iv_dir/python3" <<'RS_IV_STUB'
+#!/bin/sh
+case "$1" in
+  -c) exit 0 ;;
+  -V) printf 'Python 3.99.0 (stub)\n' ;;
+esac
+exit 0
+RS_IV_STUB
+  /bin/chmod 700 "$rs_iv_dir/python3" 2>/dev/null || true
+  if [ ! -x "$rs_iv_dir/python3" ]; then
+    printf 'release gate shield interpreter vacuity: %s is not executable, so the child would have found a real interpreter and proved nothing\n' "$rs_iv_dir/python3" >&2
+    exit 1
+  fi
+  rs_iv_rc=0
+  RS_PY_OVERRIDE= PATH="$rs_iv_dir:${PATH:-}" "${BASH:-/bin/bash}" "$SELF" --interp-child \
+    > "$WORK/interp-child.out" 2> "$WORK/interp-child.err" || rs_iv_rc=$?
+  if [ "$rs_iv_rc" = 0 ]; then
+    printf 'release gate shield interpreter vacuity: a child harness whose python3 printed nothing exited 0, so the empty-reader guard no longer refuses and the contract layer can be silenced\n' >&2
+    exit 1
+  fi
+  if ! /usr/bin/grep -qF 'the contract test exited 0 without printing a CI CONTRACT: PASS summary' "$WORK/interp-child.err"; then
+    printf 'release gate shield interpreter vacuity: the stub-interpreter child exited %d without naming the empty-reader refusal, so it died for some other reason and the guard is still unproven\n' "$rs_iv_rc" >&2
+    /bin/cat "$WORK/interp-child.err" >&2
+    exit 1
+  fi
+  if /usr/bin/grep -qxF "$gate_literal_now" "$WORK/interp-child.out"; then
+    printf 'release gate shield interpreter vacuity: the stub-interpreter child printed the certified verdict line, so a reader that produced no contract output still reached the gate literal\n' >&2
+    exit 1
+  fi
+  if ! /usr/bin/grep -qF "python3 Python 3.99.0 (stub) at $rs_iv_dir/python3" "$WORK/interp-child.out"; then
+    printf 'release gate shield interpreter vacuity: the child toolchain line does not name the stub as its interpreter, so PATH was not consulted and the child proved nothing about discovery order\n' >&2
+    exit 1
+  fi
+  printf 'release gate shield interpreter vacuity: PASS (4 checks, child exit %d) -- a python3 that passes the version probe and then prints no contract output makes the child harness refuse by name, and it cannot reach the verdict line\n' "$rs_iv_rc"
 fi
 printf 'release gate fixtures: PASS (%s runs, %s bad)\n' "$RUNS" "$bad_mark"
