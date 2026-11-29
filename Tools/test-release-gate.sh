@@ -141,6 +141,29 @@ trap 'rm -rf "$WORK"' EXIT
 # certified literal with the gate step disabled. So this census RAISES the deletion floor from the 3
 # edits round 6 needed to 14 and makes every one-edit deletion loud; it does not close the class and no
 # reading of it should be described as closing the class.
+# Dated addendum, 2026-11-29 (SEC-HYGIENE round 8, items R8-1 and R8-6). The two sentences above
+# described the round-7 file honestly for what round 7 pinned, and one of them was too broad in a
+# way the PM measured. "every single-block deletion above now refuses by NAME" covered the check
+# BLOCKS this file pins; it never covered the tally lines those blocks consume. Re-running the
+# battery on c286c4d with its own instruments (/private/tmp/rs-245-pm, ledger section 25.91) gave
+# seven rows in which deleting a cross-check CONDITION and the sentence it prints left this script
+# printing the certified literal, exit 0, zero stderr bytes: the run-counter comparison, the
+# three-way bad tally, the ok tally, the fixture-name census, the non-zero-bad gate, the header
+# read-back, and all six together. Round 7 pinned the blocks that WRITE the markers and the
+# counters and assumed the lines that READ them.
+# Round 8 closes that specific hole in this file: every guard condition named above is now its own
+# census row, so is each FAIL sentence it prints, and so is the green literal itself. Deleting a
+# guard, inverting one, replacing its body with a no-op, or re-wording its refusal moves a counted
+# fragment, and the census runs before any fixture -- so the run stops with a named missing
+# fragment instead of with a verdict. The pinned total moves with the table in the same edit, which
+# is why this file is regenerated from a generator rather than hand-patched.
+# What round 8 does NOT close, in the same terms as the paragraph above: a coordinated commit that
+# rewrites a guard AND its pinned fragment together is still internally consistent, and the
+# comb-y03-ladder route -- four edits that keep the literal and report fifteen ok against two bad --
+# is not reachable from inside this file. Round 8 raises the number of edits a bypass must survive;
+# it does not change the class of bypass it can defeat, and no reading of it should be described as
+# closing that class. Docs/CI_GATES.md carries the dated residual list and the minimum outside
+# witness each item needs.
 #
 # A related measured property, because it looks like an escape hatch and is not: deleting the relay
 # below (row c-kill-pin-enforcement) leaves a dangling `fi`, bash 3.2.57 reports a syntax error, and the
@@ -156,7 +179,7 @@ trap 'rm -rf "$WORK"' EXIT
 # ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="52"
+SELF_CENSUS_ROWS_PIN="151"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -204,11 +227,110 @@ SELF_CENSUS_ROWS_PIN="52"
 # @pin } > "$TALLY"	1
 # @pin tally_bad() {	1
 # @pin tally_ok() {	1
-# @pin SELF_CENSUS_ROWS_PIN="52"	1
 # @pin substr($1, 8)	1
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
+# @pin SELF_CENSUS_ROWS_PIN="151"	1
+# @pin if [ "$RUNS" != "$run_stream" ]; then	1
+# @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
+# @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
+# @pin if [ "$ok_names" != "$FIXTURE_NAMES" ]; then	1
+# @pin if [ "$bad_mark" != 0 ]; then	1
+# @pin if [ "$doc_hdr_n" != 1 ]; then	1
+# @pin FAIL (run counter says	1
+# @pin FAIL (bad tally disagrees	1
+# @pin FAIL (ok tally disagrees	1
+# @pin FAIL (fixture census is	1
+# @pin FAIL (%s runs, %s bad)	1
+# @pin FAIL (%s runs executed, header does not document	1
+# @pin printf 'release gate fixtures: PASS (%s runs, %s bad)\n' "$RUNS" "$bad_mark"	1
+# @pin wf_out="$(awk \	1
+# @pin [ -n "$wf_out" ] \	1
+# @pin $1 == "STATUS" { print $2 }	2
+# @pin if [ "$(printf '%s\n' "$wf_out"	1
+# @pin function werr(m) { printf "ERR\trelease.yml workflow census	1
+# @pin if (ex != "" || la != "")	2
+# @pin werr(lab " is [" g "] but the pinned value is	1
+# @pin if (wset(tops, tops_pin	1
+# @pin if (wset(trig, trig_pin	1
+# @pin if (wset(ckey, conc_pin	1
+# @pin if (wset(pushk, pushk_pin	1
+# @pin if (wset(tagsv, tags_pin	1
+# @pin if (wset(wfperm, perm_pin	1
+# @pin if (wset(jobn, jobs_pin	1
+# @pin if (wset(jk, jkeys_pin	1
+# @pin if (wset(jobenv, jobenv_pin	1
+# @pin if (wset(jobperm, jobperm_pin	1
+# @pin if (wset(ifjobs, ifjobs_pin	1
+# @pin if (wcnt(jifn["windows-app"] + 0	1
+# @pin if (wcnt(jifv["windows-app"]	1
+# @pin if (wcnt(ups, upsteps_pin	1
+# @pin if (wset(artname, artname_pin	1
+# @pin if (wset(upaths, upath_pin	1
+# @pin if (wset(stepenv, stepenv_pin	1
+# @pin if (wcnt(pubn + 0, pubn_pin	1
+# @pin if (wcnt(coen + 0, coe_pin	1
+# @pin if (wcnt(buildn + 0, build_pin	1
+# @pin if (wcnt(defn + 0, def_pin	1
+# @pin if (wset(gpat, mani_pin	1
+# @pin if (wset(mshape, manish_pin	1
+# @pin if (wset(pubjobs, pubjob_pin	1
+# @pin if (MA[q] !~ /\.sha256$/	2
+# @pin if (!whas(b ".sha256", upbase))	1
+# @pin if (!whas(b ".sha256", gpat))	1
+# @pin if (index(t, "is_uploaded_manifest() {"))	1
+# @pin pub_body="$(awk -v h="$PUB_HDR"	1
+# @pin   $0 == h { if (seen) exit; seen = 1; next }	1
+# @pin   seen && !inr && /^        run: \|$/ { inr = 1; next }	1
+# @pin pub_counts="$(printf	1
+# @pin grep -qF 'gh release create "$GITHUB_REF_NAME" artifacts/*'	1
+# @pin [ "$pub_title" = 1 ]	1
+# @pin [ "$pub_notes" = 1 ]	1
+# @pin [ "$pub_setpub" = 1 ]	1
+# @pin [ "$pub_noteguard" = 1 ]	1
+# @pin [ "$pub_exit1" = 1 ]	1
+# @pin [ -z "$pub_missing" ] \	1
+# @pin [ "$pub_first_code" = "set -euo pipefail" ]	1
+# @pin read gate_exit1 gate_exit0 <<<"$gate_exits"	1
+# @pin [ "$gate_exit1" = "$GATE_EXIT1_PIN" ] \	1
+# @pin [ "$gate_exit0" = "$GATE_EXIT0_PIN" ] \	1
+# @pin run_class_slot() { # <name> <payload>...	1
+# @pin run_class_slot extra-unlisted-payload	1
+# @pin   RUNS=$((RUNS + 1))	3
+# @pin     [ "$rc" != 0 ] || misses="$misses accepted-$p"	1
+# @pin grep -qF "$p is recorded by no manifest"	1
+# @pin misses="$misses unnamed-$p"	1
+# @pin tally_bad "BAD $name ($n payload class(es) run,$misses)"	1
+# @pin tally_ok "ok  $name ($n payload class(es) each refused by name)"	1
+# @pin if [ -n "$misses" ]; then	1
+# @pin   exit 1	12
+# @pin WF_TOPS_PIN="concurrency jobs name on permissions"	1
+# @pin WF_TRIG_PIN="push workflow_dispatch"	1
+# @pin WF_CONC_PIN="cancel-in-progress group"	1
+# @pin WF_PUSHK_PIN="tags"	1
+# @pin WF_TAGS_PIN="v*"	1
+# @pin WF_PERM_PIN="contents=read"	1
+# @pin WF_JOBS_PIN="macos-arm64 macos-x86_64 release windows-app windows-core"	1
+# @pin WF_JOBKEYS_PIN="macos-arm64.name macos-arm64.runs-on macos-arm64.steps macos-arm64.timeout-minutes macos-x86_64.env macos-x86_64.name macos-x86_64.runs-on macos-x86_64.steps macos-x86_64.timeout-minutes release.if release.name release.needs release.permissions release.runs-on release.steps release.timeout-minutes windows-app.env windows-app.if windows-app.name windows-app.runs-on windows-app.steps windows-app.timeout-minutes windows-core.name windows-core.runs-on windows-core.steps windows-core.timeout-minutes"	1
+# @pin WF_JOBENV_PIN="macos-x86_64.RETOUCH_SKIP_WORKER windows-app.RETOUCH_SKIP_WORKER"	1
+# @pin WF_JOBPERM_PIN="release.contents=write"	1
+# @pin WF_IFJOBS_PIN="release windows-app"	1
+# @pin WF_WINAPP_IF_PIN="\${{ vars.WINDOWS_APP_READY == 'true' }}"	1
+# @pin WF_UPSTEPS_PIN="4"	1
+# @pin WF_ARTNAME_PIN="macos-arm64 macos-x86_64 windows-app-publish windows-x64"	1
+# @pin WF_UPPATH_PIN="RetouchStudio-*-arm64.dmg RetouchStudio-*-arm64.dmg.sha256 RetouchStudio-*-x86_64.dmg RetouchStudio-*-x86_64.dmg.sha256 build/windows/app/** build/windows/dist/*.msi build/windows/dist/*.msi.sha256 build/windows/dist/*.zip build/windows/dist/*.zip.sha256"	1
+# @pin WF_STEPENV_PIN="macos-arm64-s4.RETOUCH_ARCH macos-x86_64-s2.RETOUCH_ARCH release-s5.GH_TOKEN windows-core-s4.CC windows-core-s4.PYTHON"	1
+# @pin WF_PUBJOB_PIN="release"	1
+# @pin WF_PUBN_PIN="1"	1
+# @pin WF_COE_PIN="0"	1
+# @pin WF_BUILD_PIN="2"	1
+# @pin WF_DEF_PIN="0"	1
+# @pin WF_MANI_PIN="RetouchStudio-*-arm64.dmg.sha256 RetouchStudio-*-windows-x64.msi.sha256 RetouchStudio-*-windows-x64.zip.sha256 RetouchStudio-*-x86_64.dmg.sha256"	1
+# @pin WF_MANISH_PIN="case=1 close=1 esac=1 return0=1 return1=1"	1
+# @pin PUB_HDR="      - name: Publish"	1
+# @pin GATE_EXIT1_PIN="8"	1
+# @pin GATE_EXIT0_PIN="0"	1
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
@@ -587,6 +709,381 @@ if [ "$(printf '%s\n' "$struct_out" | awk -F'\t' '$1 == "STATUS" { print $2 }')"
   exit 1
 fi
 # --- end job-structure pins ---
+# --- whole-workflow census (SEC-HYGIENE round 8, R8-2 and R8-5) ---------------------------------
+# Round 7's census above is scoped to jobs.release: it walks that one job block and refuses when
+# THAT job's keys, steps or job-level condition drift. Everything else in the file was invisible
+# to it. The PM re-ran every member claim on the certified head c286c4d with its own instruments
+# (ledger section 25.91, drivers under /private/tmp/rs-245-pm) and measured sixteen workflow edits
+# that left the harness green with the frozen PASS literal printed: a second tag pattern (c-tags)
+# a workflow permissions widening (c-perm), a workflow-level env block (c-env-inject), a defaults
+# block (c-defaults-arch64, c-defaults-python), continue-on-error on a gate-consumer job
+# (c-conterr-wincore), a rewritten windows-app condition (c-if-true-windows-app), a second job that
+# publishes (m2-insert-job, m2-append-job), an upload glob widened past the allow-list
+# (c-glob-widen) and a no-op build step (c-build-noop).
+# The census below reads the WHOLE file in two passes. A flat content pass over every non-comment
+# line sees inside the run blocks, where the publish command, the build command, the continue-on-
+# error switch and the allow-list function live; a structural pass over the mapping levels owns the
+# top-level key set, the trigger set, both permissions blocks, every job's key set, every env map,
+# the upload steps with their name and path, and which jobs declare a job-level condition and with
+# what value. Each observed set is compared as TEXT against a pinned sorted list by wset(), each
+# count by wcnt(), so a mangled or absent value falls into a named refusal instead of into an
+# arithmetic test that dies and takes the FALSE branch and prints PASS -- the lesson round 6
+# recorded beside the header read-back. Every comparison is one pinned row in the census above, so
+# deleting a check is a named refusal and not a quieter gate.
+# Honest limits, stated here and repeated in Docs/CI_GATES.md: these are pins over the CURRENT
+# file, so they are change-detectors for CI semantics and not proof of runner behaviour. What
+# Actions actually does with an injected defaults or env block is NOT VERIFIED on this host and
+# cannot be, because there is no runner here; what this census buys is only that such an edit stops
+# being silent. It also cannot stop a coordinated edit that rewrites both a check and its pinned
+# value; that is the residual class R8-7 records, and it needs a witness outside this file.
+WF_TOPS_PIN="concurrency jobs name on permissions"
+WF_TRIG_PIN="push workflow_dispatch"
+WF_CONC_PIN="cancel-in-progress group"
+WF_PUSHK_PIN="tags"
+WF_TAGS_PIN="v*"
+WF_PERM_PIN="contents=read"
+WF_JOBS_PIN="macos-arm64 macos-x86_64 release windows-app windows-core"
+WF_JOBKEYS_PIN="macos-arm64.name macos-arm64.runs-on macos-arm64.steps macos-arm64.timeout-minutes macos-x86_64.env macos-x86_64.name macos-x86_64.runs-on macos-x86_64.steps macos-x86_64.timeout-minutes release.if release.name release.needs release.permissions release.runs-on release.steps release.timeout-minutes windows-app.env windows-app.if windows-app.name windows-app.runs-on windows-app.steps windows-app.timeout-minutes windows-core.name windows-core.runs-on windows-core.steps windows-core.timeout-minutes"
+WF_JOBENV_PIN="macos-x86_64.RETOUCH_SKIP_WORKER windows-app.RETOUCH_SKIP_WORKER"
+WF_JOBPERM_PIN="release.contents=write"
+WF_IFJOBS_PIN="release windows-app"
+WF_WINAPP_IF_PIN="\${{ vars.WINDOWS_APP_READY == 'true' }}"
+WF_UPSTEPS_PIN="4"
+WF_ARTNAME_PIN="macos-arm64 macos-x86_64 windows-app-publish windows-x64"
+WF_UPPATH_PIN="RetouchStudio-*-arm64.dmg RetouchStudio-*-arm64.dmg.sha256 RetouchStudio-*-x86_64.dmg RetouchStudio-*-x86_64.dmg.sha256 build/windows/app/** build/windows/dist/*.msi build/windows/dist/*.msi.sha256 build/windows/dist/*.zip build/windows/dist/*.zip.sha256"
+WF_STEPENV_PIN="macos-arm64-s4.RETOUCH_ARCH macos-x86_64-s2.RETOUCH_ARCH release-s5.GH_TOKEN windows-core-s4.CC windows-core-s4.PYTHON"
+WF_PUBJOB_PIN="release"
+WF_PUBN_PIN="1"
+WF_COE_PIN="0"
+WF_BUILD_PIN="2"
+WF_DEF_PIN="0"
+WF_MANI_PIN="RetouchStudio-*-arm64.dmg.sha256 RetouchStudio-*-windows-x64.msi.sha256 RetouchStudio-*-windows-x64.zip.sha256 RetouchStudio-*-x86_64.dmg.sha256"
+WF_MANISH_PIN="case=1 close=1 esac=1 return0=1 return1=1"
+wf_out="$(awk \
+  -v tops_pin="$WF_TOPS_PIN" \
+  -v trig_pin="$WF_TRIG_PIN" \
+  -v conc_pin="$WF_CONC_PIN" \
+  -v pushk_pin="$WF_PUSHK_PIN" \
+  -v tags_pin="$WF_TAGS_PIN" \
+  -v perm_pin="$WF_PERM_PIN" \
+  -v jobs_pin="$WF_JOBS_PIN" \
+  -v jkeys_pin="$WF_JOBKEYS_PIN" \
+  -v jobenv_pin="$WF_JOBENV_PIN" \
+  -v jobperm_pin="$WF_JOBPERM_PIN" \
+  -v ifjobs_pin="$WF_IFJOBS_PIN" \
+  -v wai_pin="$WF_WINAPP_IF_PIN" \
+  -v upsteps_pin="$WF_UPSTEPS_PIN" \
+  -v artname_pin="$WF_ARTNAME_PIN" \
+  -v upath_pin="$WF_UPPATH_PIN" \
+  -v stepenv_pin="$WF_STEPENV_PIN" \
+  -v pubjob_pin="$WF_PUBJOB_PIN" \
+  -v pubn_pin="$WF_PUBN_PIN" \
+  -v coe_pin="$WF_COE_PIN" \
+  -v build_pin="$WF_BUILD_PIN" \
+  -v def_pin="$WF_DEF_PIN" \
+  -v mani_pin="$WF_MANI_PIN" \
+  -v manish_pin="$WF_MANISH_PIN" '
+    function werr(m) { printf "ERR\trelease.yml workflow census: %s\n", m; bad = 1 }
+    function wq(t) { return "\047" t "\047" }
+    function wind(t,  n) { n = match(t, /[^ \t]/); return n - 1 }
+    function wlstrip(t) { sub(/^[ \t]+/, "", t); return t }
+    function wrstrip(t) { sub(/[ \t]+$/, "", t); return t }
+    function wsort(t,  n, a, i, j, c, o) {
+      n = split(t, a, " ")
+      for (i = 2; i <= n; i++) { c = a[i]; for (j = i - 1; j >= 1 && a[j] > c; j--) a[j + 1] = a[j]; a[j + 1] = c }
+      o = ""
+      for (i = 1; i <= n; i++) if (a[i] != "") o = o (o == "" ? "" : " ") a[i]
+      return o
+    }
+    function wunq(v) { return (v == "|" || v == ">" || v ~ /^\|[-+]?[0-9]*$/ || v ~ /^>[-+]?[0-9]*$/) }
+    function wpin(t, ln,  c, q, after, cl, ci) {
+      KEY = ""; VAL = ""
+      if (t == "?" || substr(t, 1, 2) == "? ") { werr("L" ln " explicit key mapping is not resolvable by this census"); return 1 }
+      if (t == ":" || substr(t, 1, 2) == ": ") { werr("L" ln " explicit value entry with no key"); return 1 }
+      if (t ~ /^<<([ \t]*:|$)/) { werr("L" ln " merge key pulls keys in from somewhere else"); return 1 }
+      c = substr(t, 1, 1)
+      if (c == "\"" || c == "\047") {
+        q = c; after = substr(t, 2); cl = index(after, q)
+        if (cl == 0) { werr("L" ln " unterminated quoted key"); return 1 }
+        KEY = wrstrip(wlstrip(substr(after, 1, cl - 1)))
+        after = wlstrip(substr(after, cl + 1))
+        if (substr(after, 1, 1) != ":") { werr("L" ln " quoted key not followed by a colon"); return 1 }
+        if (KEY == "") { werr("L" ln " empty quoted key"); return 1 }
+        VAL = wrstrip(wlstrip(substr(after, 2)))
+        return 0
+      }
+      ci = index(t, ":")
+      if (ci == 0) { werr("L" ln " bare scalar where a mapping key was expected"); return 1 }
+      KEY = wrstrip(substr(t, 1, ci - 1))
+      VAL = wrstrip(wlstrip(substr(t, ci + 1)))
+      if (KEY == "") { werr("L" ln " begins with a colon"); return 1 }
+      if (KEY ~ /[ \t]/) { werr("L" ln " multi-word plain key [" KEY "]"); return 1 }
+      return 0
+    }
+    function wflow(v,  n, a, i, k) {
+      gsub(/\[/, " ", v); gsub(/\]/, " ", v)
+      n = split(v, a, ",")
+      for (i = 1; i <= n; i++) { k = wrstrip(wlstrip(a[i])); gsub(/\047/, "", k); gsub(/"/, "", k); if (k != "") tagsv = tagsv " " k }
+    }
+    function wseq(t,  k) { k = wrstrip(wlstrip(t)); if (substr(k, 1, 1) == "-") { k = wrstrip(wlstrip(substr(k, 2))) }; gsub(/\047/, "", k); gsub(/"/, "", k); if (k != "") tagsv = tagsv " " k }
+    function whas(x, lst) { return index(" " wsort(lst) " ", " " x " ") > 0 }
+    function wset(obs, pin, lab,  os, ps, no, np, i, j, a, b, ca, cb, ex, la) {
+      os = wsort(obs); ps = wsort(pin)
+      no = split(os, A, " "); np = split(ps, B, " ")
+      i = 1; j = 1; ex = ""; la = ""
+      while (i <= no || j <= np) {
+        a = (i <= no ? A[i] : ""); b = (j <= np ? B[j] : "")
+        if (a != "" && a == b) {
+          ca = 1; while (i < no && A[i + 1] == a) { i++; ca++ }
+          cb = 1; while (j < np && B[j + 1] == b) { j++; cb++ }
+          if (ca != cb) ex = ex (ex == "" ? "" : ", ") wq(a) " appears " ca " time(s) against " cb
+          i++; j++; continue
+        }
+        if (a != "" && (b == "" || a < b)) { ex = ex (ex == "" ? "" : ", ") wq(a); i++; continue }
+        if (b != "") { la = la (la == "" ? "" : ", ") wq(b); j++; continue }
+      }
+      if (ex != "" || la != "") { werr(lab " does not match the pinned shape: unexpected [" ex "], missing [" la "] (observed " no " item(s), pinned " np ")"); return 1 }
+      return 0
+    }
+    function wcnt(got, pin, lab,  g) { g = got ""; if (g != pin) { werr(lab " is [" g "] but the pinned value is [" pin "]"); return 1 } return 0 }
+    { L[NR] = $0 }
+  END {
+    bad = 0
+    # ---- pass 1: content scan over every non-comment line, with job attribution ----
+    ptop = ""; pjob = ""; mreg = 0
+    for (q = 1; q <= NR; q++) {
+      t = L[q]
+      if (t ~ /^[A-Za-z_][A-Za-z0-9_-]*:/) { ptop = t; sub(/:.*/, "", ptop); pjob = "" }
+      else if (ptop == "jobs" && t ~ /^  [A-Za-z_][A-Za-z0-9_.-]*:/) { pjob = wlstrip(t); sub(/:.*/, "", pjob) }
+      if (t ~ /^[ \t]*$/ || t ~ /^[ \t]*#/) continue
+      if (index(t, "gh release create")) { pubn++; pubjobs = pubjobs " " (pjob == "" ? "L" q "-with-no-job" : pjob) }
+      if (index(t, "continue-on-error")) { coen++; coelines = coelines " L" q }
+      if (index(t, "./build.sh release")) buildn++
+      # A plain `defaults` key is what an injected shell or working-directory block looks like in a
+      # workflow that currently has none. A quoted spelling of that key is not caught here but is
+      # caught by the jobs.* second-level key multiset below, which lists every job key this workflow
+      # has and names any addition; the no raw apostrophe rule for this program is why the class is
+      # not spelled out in the pattern.
+      if (t ~ /defaults[ \t]*:/) defn++
+      if (index(t, "is_uploaded_manifest() {")) { if (mreg) werr("a second allow-list function opens at L" q); mreg = 1; continue }
+      if (mreg) {
+        x = wlstrip(t)
+        if (x == "}") { mreg = 0; mclo++; continue }
+        if (x ~ /^case[ \t]/) { mcase++; continue }
+        if (x == "esac") { mesac++; continue }
+        if (x == "return 1") { mr1++; continue }
+        if (x ~ / \| \\$/) { g = wrstrip(x); sub(/ \| \\$/, "", g); gpat = gpat " " wrstrip(g); continue }
+        if (x ~ /\) return 0 ;;$/) { g = wrstrip(x); sub(/\) return 0 ;;$/, "", g); gpat = gpat " " wrstrip(g); mr0++; continue }
+        werr("L" q " sits inside the is_uploaded_manifest body but is not an allow-list arm: [" x "]")
+        mreg = 0
+        continue
+      }
+    }
+    if (mreg) werr("the is_uploaded_manifest body opened and never closed, so the allow-list cannot be read")
+    mshape = "case=" mcase + 0 " close=" mclo + 0 " esac=" mesac + 0 " return0=" mr0 + 0 " return1=" mr1 + 0
+    # ---- pass 2: structural walk of the mapping levels this workflow uses ----
+    r = 1; k0 = ""; k2 = ""; k4 = ""; k6 = ""; k8 = ""; stepno = 0
+    while (r <= NR) {
+      t = L[r]
+      if (t ~ /^[ \t]*$/ || t ~ /^[ \t]*#/) { r++; continue }
+      if (t ~ /^[ ]*\t/) { werr("L" r " indents with a tab"); r++; continue }
+      i = wind(t)
+      if (i % 2 == 1 || i > 10) { werr("L" r " sits at column " i " (odd, or deeper than a with:/env: child)"); r++; continue }
+      body = wlstrip(substr(t, i + 1))
+      if (i == 0) {
+        if (wpin(body, r)) { r++; continue }
+        k0 = KEY; k2 = k4 = k6 = k8 = ""; stepno = 0; tops = tops " " KEY
+        if (VAL == "") { r++; continue }
+        if (wunq(VAL)) { r++; while (r <= NR && (L[r] ~ /^[ \t]*$/ || wind(L[r]) > 0)) r++; continue }
+        r++; continue
+      }
+      if (i == 2) {
+        if (k0 == "") { werr("L" r " nests column 2 with no top-level key"); r++; continue }
+        if (wpin(body, r)) { r++; continue }
+        k2 = KEY; k4 = k6 = k8 = ""; stepno = 0
+        if (k0 == "permissions") wfperm = wfperm " " KEY "=" VAL
+        else if (k0 == "on") { if (KEY == "push" || KEY == "workflow_dispatch") trig = trig " " KEY; else werr("trigger key [" KEY "] at L" r " is not in the pinned trigger census") }
+        else if (k0 == "jobs") { curjob = KEY; jobn = jobn " " KEY }
+        else if (k0 == "concurrency") ckey = ckey " " KEY
+        else werr("L" r " nests column 2 under top-level key [" k0 "]")
+        if (VAL == "") { r++; continue }
+        if (wunq(VAL)) { r++; while (r <= NR && (L[r] ~ /^[ \t]*$/ || wind(L[r]) > 2)) r++; continue }
+        r++; continue
+      }
+      if (i == 4) {
+        if (k2 == "") { werr("L" r " nests column 4 with no workflow child"); r++; continue }
+        if (wpin(body, r)) { r++; continue }
+        k4 = KEY; k6 = k8 = ""; stepno = 0
+        if (k0 == "on" && k2 == "push") {
+          pushk = pushk " " KEY
+          if (KEY == "tags") { if (VAL != "") wflow(VAL) }
+          else werr("on.push key [" KEY "] at L" r " is not in the pinned allow-list")
+        } else if (k0 == "jobs") {
+          if (curjob == "") { werr("L" r " nests under jobs with no job selected"); r++; continue }
+          jk = jk " " curjob "." KEY
+          if (KEY == "if") { jifn[curjob]++; jifv[curjob] = (jifn[curjob] > 1 ? "<multi>" : VAL) }
+        } else werr("L" r " nests column 4 under top-level key [" k0 "]")
+        if (VAL == "") { r++; continue }
+        if (wunq(VAL)) { r++; while (r <= NR && (L[r] ~ /^[ \t]*$/ || wind(L[r]) > 4)) r++; continue }
+        r++; continue
+      }
+      if (i == 6) {
+        if (k0 == "jobs" && k4 == "steps") {
+          if (body !~ /^-([ \t]|$)/) { werr("L" r " is column 6 under steps but is not a step entry"); r++; continue }
+          stepno++; k6 = "STEP"; k8 = ""
+          inner = wrstrip(wlstrip(substr(body, 2)))
+          if (inner == "") { r++; continue }
+          if (wpin(inner, r)) { r++; continue }
+          sk[curjob, stepno] = KEY; if (KEY == "uses") su[curjob, stepno] = VAL
+          sidx[++ns] = curjob " " stepno
+          if (wunq(VAL)) { r++; while (r <= NR && (L[r] ~ /^[ \t]*$/ || wind(L[r]) > 6)) r++; continue }
+          r++; continue
+        }
+        if (k0 == "jobs" && (k4 == "env" || k4 == "permissions")) {
+          if (wpin(body, r)) { r++; continue }
+          if (k4 == "env") jobenv = jobenv " " curjob "." KEY
+          else jobperm = jobperm " " curjob "." KEY "=" VAL
+          if (wunq(VAL)) { r++; while (r <= NR && (L[r] ~ /^[ \t]*$/ || wind(L[r]) > 6)) r++; continue }
+          r++; continue
+        }
+        if (k0 == "on" && k2 == "push" && k4 == "tags") { wseq(body); r++; continue }
+        werr("L" r " nests column 6 under [" k0 "." k2 "." k4 "], which this census does not resolve"); r++
+        continue
+      }
+      if (i == 8) {
+        if (k6 != "STEP" || stepno == 0) { werr("L" r " carries a step key outside a step entry"); r++; continue }
+        if (wpin(body, r)) { r++; continue }
+        k8 = KEY
+        sk[curjob, stepno] = sk[curjob, stepno] " " KEY
+        if (KEY == "uses") su[curjob, stepno] = VAL
+        if (VAL == "") { r++; continue }
+        if (wunq(VAL)) { r++; while (r <= NR && (L[r] ~ /^[ \t]*$/ || wind(L[r]) > 8)) r++; continue }
+        r++; continue
+      }
+      if (i == 10) {
+        if (k8 != "with" && k8 != "env") { werr("L" r " nests column 10 under step key [" k8 "], not with: or env:"); r++; continue }
+        if (wpin(body, r)) { r++; continue }
+        if (k8 == "env") stepenv = stepenv " " curjob "-s" stepno "." KEY
+        wkids[curjob, stepno] = wkids[curjob, stepno] " " k8 "." KEY
+        if (k8 == "with" && KEY == "name") namev[curjob, stepno] = wrstrip(wlstrip(VAL))
+        if (k8 == "with" && KEY == "path") {
+          if (VAL == "") { werr("L" r " with:path has no value"); r++; continue }
+          if (wunq(VAL)) {
+            r++
+            while (r <= NR && (L[r] ~ /^[ \t]*$/ || wind(L[r]) > 10)) {
+              if (L[r] !~ /^[ \t]*$/ && L[r] !~ /^[ \t]*#/) pathv[curjob, stepno] = pathv[curjob, stepno] " " wrstrip(wlstrip(L[r]))
+              r++
+            }
+            continue
+          }
+          pathv[curjob, stepno] = pathv[curjob, stepno] " " VAL
+          r++; continue
+        }
+        if (wunq(VAL)) { r++; while (r <= NR && (L[r] ~ /^[ \t]*$/ || wind(L[r]) > 10)) r++; continue }
+        r++; continue
+      }
+    }
+    for (q = 1; q <= ns; q++) {
+      split(sidx[q], sp, " ")
+      if (index(su[sp[1], sp[2]], "actions/upload-artifact@") == 0) continue
+      ups++
+      if (namev[sp[1], sp[2]] == "") werr("the upload step " sp[1] " step " sp[2] " declares no with:name, so an artefact could reach the release unlabelled")
+      if (pathv[sp[1], sp[2]] == "") werr("the upload step " sp[1] " step " sp[2] " declares no with:path, so the uploaded set would be the whole workspace")
+      artname = artname " " namev[sp[1], sp[2]]
+      upaths = upaths " " pathv[sp[1], sp[2]]
+    }
+    ifjobs = ""
+    nj = split(wsort(jobn), jb, " ")
+    for (q = 1; q <= nj; q++) if (jifn[jb[q]] + 0 > 0) ifjobs = ifjobs " " jb[q]
+    nu = split(wsort(upaths), UP, " ")
+    for (q = 1; q <= nu; q++) { b = UP[q]; sub(/.*\//, "", b); upbase = upbase " " b }
+    nm = split(wsort(gpat), MA, " ")
+    for (q = 1; q <= nm; q++) if (MA[q] !~ /\.sha256$/) nonsha = nonsha " " MA[q]
+  
+    # ---- pinned comparisons: workflow shape (R8-2) ----
+    if (wset(tops, tops_pin, "the top-level key set of the workflow")) bad = 1
+    if (wset(trig, trig_pin, "the trigger set under the on: block")) bad = 1
+    if (wset(ckey, conc_pin, "the key set under concurrency:")) bad = 1
+    if (wset(pushk, pushk_pin, "the key set under on.push")) bad = 1
+    if (wset(tagsv, tags_pin, "the on.push.tags value list")) bad = 1
+    if (wset(wfperm, perm_pin, "the workflow-level permissions sub-keys")) bad = 1
+    if (wset(jobn, jobs_pin, "the job-name multiset")) bad = 1
+    if (wset(jk, jkeys_pin, "the jobs.* second-level key multiset")) bad = 1
+    if (wset(jobenv, jobenv_pin, "the jobs.*.env key multiset")) bad = 1
+    if (wset(jobperm, jobperm_pin, "the jobs.*.permissions sub-key multiset")) bad = 1
+    if (wset(ifjobs, ifjobs_pin, "the set of jobs declaring a job-level if")) bad = 1
+    if (wcnt(jifn["windows-app"] + 0, "1", "the number of job-level if: lines in the windows-app job")) bad = 1
+    if (wcnt(jifv["windows-app"], wai_pin, "the windows-app job-level if: value, which is the switch that keeps the unsigned Windows application out of a release until its owner turns it on")) bad = 1
+    if (wcnt(ups, upsteps_pin, "the number of actions/upload-artifact steps in the workflow")) bad = 1
+    if (wset(artname, artname_pin, "the with:name multiset of the upload steps")) bad = 1
+    if (wset(upaths, upath_pin, "the with:path multiset of the upload steps")) bad = 1
+    if (wset(stepenv, stepenv_pin, "the step-level env key multiset")) bad = 1
+    if (wcnt(pubn + 0, pubn_pin, "the number of executed gh release create lines in the whole workflow")) bad = 1
+    if (wcnt(coen + 0, coe_pin, "the number of continue-on-error occurrences in the whole workflow, since one turns a refused release into a printed warning")) bad = 1
+    if (wcnt(buildn + 0, build_pin, "the number of build-command occurrences in the whole workflow")) bad = 1
+    if (wcnt(defn + 0, def_pin, "the number of defaults: keys in the whole workflow, since a defaults block can replace the shell every run step executes in")) bad = 1
+    # ---- pinned comparisons: allow-list shape and upload sync (R8-5) ----
+    if (wset(gpat, mani_pin, "the is_uploaded_manifest allow-list arms")) bad = 1
+    if (wset(mshape, manish_pin, "the shape of the is_uploaded_manifest body (one case, one esac, one return 0 arm, one return 1, one close)")) bad = 1
+    if (wset(pubjobs, pubjob_pin, "the jobs whose executed lines carry gh release create, which is the only way a file reaches the public release")) bad = 1
+    for (q = 1; q <= nm; q++) if (MA[q] !~ /\.sha256$/) werr("the allow-list arm " wq(MA[q]) " does not end in .sha256, so a payload file can match it and skip verification")
+    for (q = 1; q <= nu; q++) {
+      b = UP[q]; sub(/.*\//, "", b)
+      if (b !~ /^RetouchStudio-/ || b ~ /\.sha256$/) continue
+      if (!whas(b ".sha256", upbase)) werr("the upload glob " wq(b) " ships a payload whose checksum manifest " wq(b ".sha256") " is never uploaded, so the release would carry a binary nothing verified")
+      if (!whas(b ".sha256", gpat)) werr("the uploaded manifest " wq(b ".sha256") " is not an is_uploaded_manifest arm, so the gate refuses the release it was built to publish")
+    }
+    if (bad) { printf "STATUS\tbad\n"; exit 0 }
+    printf "FACT\trelease.yml workflow census ok\n"
+    printf "STATUS\tok\n"
+  }
+' "$YML")"
+[ -n "$wf_out" ] \
+  || { echo "release.yml workflow census: the census printed no STATUS line for $YML, so awk never read the file and nothing about the workflow shape is certified" >&2; exit 1; }
+if [ "$(printf '%s\n' "$wf_out" | awk -F'\t' '$1 == "STATUS" { print $2 }')" != "ok" ]; then
+  printf '%s\n' "$wf_out" | awk -F'\t' '$1 == "ERR" { sub(/^ERR\t/, ""); print }' >&2
+  exit 1
+fi
+# --- publish step body (SEC-HYGIENE round 8, R8-3) ----------------------------------------------
+# Family B measured a class the round-7 checks could not see at all: the Publish step's run: body
+# is neither executed nor asserted by anything, and the gate body digest is printed but never
+# compared, so replacing the publish command with a no-op (b-d27) or deleting the three lines that
+# carry it (b-d31) left the harness green with an UNCHANGED body digest. The job still publishes --
+# that is the point -- the harness simply stopped knowing what it publishes.
+# This reads the Publish step's own dedented block out of the frozen file and requires it to carry
+# exactly one of each documented part: the release create command with the artifact directory it
+# was built to ship, the title flag, the notes-file flag, the fatal missing-notes guard, and
+# `set -euo pipefail` as the first executed line so a failed publish stops the job. It does NOT run
+# the body: gh is not invoked, no release is created, and nothing here needs network.
+pub_body="$(awk -v h="$PUB_HDR" '
+  $0 == h { if (seen) exit; seen = 1; next }
+  seen && !inr && /^      - / { exit }
+  seen && !inr && /^        run: \|$/ { inr = 1; next }
+  inr && /^      - / { exit }
+  inr && /^          / { sub(/^          /, ""); print }
+' "$YML")"
+pub_counts="$(printf '%s\n' "$pub_body" | awk '
+  index($0, "--title") { ti++ }
+  index($0, "--notes-file") { nf++ }
+  index($0, "set -euo pipefail") { se++ }
+  index($0, "is missing; write the end-user notes") { ng++ }
+  index($0, "exit 1") { x1++ }
+  END { printf "%d %d %d %d %d\n", ti + 0, nf + 0, se + 0, ng + 0, x1 + 0 }')"
+read pub_title pub_notes pub_setpub pub_noteguard pub_exit1 <<<"$pub_counts"
+pub_missing=''
+if ! printf '%s\n' "$pub_body" | grep -qF 'gh release create "$GITHUB_REF_NAME" artifacts/*'; then
+  pub_missing="$pub_missing the release-create-over-the-artifact-directory line"
+fi
+[ "$pub_title" = 1 ] || pub_missing="$pub_missing the title flag"
+[ "$pub_notes" = 1 ] || pub_missing="$pub_missing the notes-file flag"
+[ "$pub_setpub" = 1 ] || pub_missing="$pub_missing set-euo-pipefail"
+[ "$pub_noteguard" = 1 ] || pub_missing="$pub_missing the missing-notes refusal"
+[ "$pub_exit1" = 1 ] || pub_missing="$pub_missing the fatal exit of that refusal"
+[ -z "$pub_missing" ] \
+  || { echo "publish step body: the Publish step's run: block no longer carries exactly one of each of:$pub_missing (flag counts title=$pub_title notes-file=$pub_notes set-euo=$pub_setpub guard=$pub_noteguard exit1=$pub_exit1), so the step that ships artifacts/* into the public release is not the step this harness documents" >&2; exit 1; }
+pub_first_code="$(printf '%s\n' "$pub_body" | awk '!/^[ \t]*#/ && !/^[ \t]*$/ { print; exit }')"
+[ "$pub_first_code" = "set -euo pipefail" ] \
+  || { echo "publish step body: the first executable line of the Publish step is not set -euo pipefail (read: ${pub_first_code:-<no publish body read>}), so a failing release create would not stop the job that runs it" >&2; exit 1; }
 
 # --- extract the shipped step body verbatim (dedent 10 spaces) ---
 # Round 5 (H6) bounds the scan to the named step: once the step header has been seen, the
@@ -654,6 +1151,23 @@ grep -q 'set -euo pipefail' "$WORK/gate.sh" || { echo "gate body extraction fail
 grep -q 'sha256sum -c --strict' "$WORK/gate.sh" || { echo "gate body extraction failed (strict verify)" >&2; exit 1; }
 grep -q 'is_uploaded_manifest' "$WORK/gate.sh" || { echo "gate body extraction failed (allow-list)" >&2; exit 1; }
 [ "$(wc -l < "$WORK/gate.sh")" -ge 40 ] || { echo "gate body suspiciously short" >&2; exit 1; }
+# --- gate body refusal census (SEC-HYGIENE round 8, R8-3 companion) -----------------------------
+# probe-y03exit measured that turning the sweep's fatal `exit 1` into `exit 0` makes the smuggled
+# payload exit the gate successfully; on its own that row is loud (the refusal text vanishes), but
+# combined with the four edits of comb-y03-ladder it printed the frozen PASS literal. The literal
+# itself is pinned below, and the census here removes the first rung of that ladder structurally:
+# the dedented, non-comment body this harness actually runs must carry the pinned number of fatal
+# refusals and NONE may declare success from inside. A refusal changed to a printed warning lowers
+# the first count; an injected early success raises the second. Both refuse by name before any
+# fixture runs, and neither depends on a fixture noticing the difference.
+GATE_EXIT1_PIN="8"
+GATE_EXIT0_PIN="0"
+gate_exits="$(awk '!/^[ \t]*#/ { if (index($0, "exit 1")) e1++; if (index($0, "exit 0")) e0++ } END { printf "%d %d\n", e1 + 0, e0 + 0 }' "$WORK/gate.sh")"
+read gate_exit1 gate_exit0 <<<"$gate_exits"
+[ "$gate_exit1" = "$GATE_EXIT1_PIN" ] \
+  || { echo "gate body refusal census: the extracted gate carries $gate_exit1 fatal exit-one statements, the pinned count is $GATE_EXIT1_PIN, so some refusal no longer stops the release and a fixture that only checks the exit status cannot tell a refusal from a warning" >&2; exit 1; }
+[ "$gate_exit0" = "$GATE_EXIT0_PIN" ] \
+  || { echo "gate body success census: the extracted gate carries $gate_exit0 explicit exit-zero statements, the pinned count is $GATE_EXIT0_PIN, so the gate now declares success from inside itself and bypasses every refusal written after that point" >&2; exit 1; }
 # CR-guard pins (SHOULD-FIX-2). The full shipped message is required, not just a
 # fragment, so rewording the refusal is a red mutation rather than a silent pass.
 # Round 5 (SF-2) replaces round 4's emptiness test: `[ -n "$CR_GUARD_MESSAGE" ]`
@@ -915,6 +1429,43 @@ run_guard_case() { # <name> <dir> <expected-message> [forbidden-substring...]
   fi
   run_case "$name" "$dir" nonzero "$msg" "${@:4}"
 }
+# run_class_slot -- round 8 (R8-4). Family A measured the payload half of the gate from the
+# workflow side: widening one allow-list arm (a-e01 to a-e04) makes the matching PAYLOAD file
+# self-exempt, because the same function is used to skip payload files in the sweep, so the gate
+# exits 0 over an unchecked binary and the harness stayed green. The manifest arm count is pinned
+# above, but a pin cannot show that the discrimination still WORKS, and one per-class assertion
+# per fixture would need sixteen more runs, which the frozen barrier forbids. So this slot runs
+# the extracted gate once per unlisted payload CLASS inside a single fixture: each class must exit
+# non-zero AND name that exact payload in its refusal. A class that stops being refused is
+# recorded through the existing tally_bad path, so the marker file, the captured stream and the
+# counter still have to agree three ways, and the fixture emits exactly one result line either
+# way. The gate is not modified; only the artifacts directory differs.
+run_class_slot() { # <name> <payload>... -- one fixture, one gate run per payload class
+  local name="$1" p dir out rc n=0 misses='' shown='' haveline=''
+  shift
+  RUNS=$((RUNS + 1))
+  for p in "$@"; do
+    n=$((n + 1))
+    dir="$WORK/class-$n"
+    rm -rf "$dir"
+    mkcase "$dir"
+    printf 'smuggled payload for %s\n' "$p" > "$dir/artifacts/$p"
+    rc=0
+    out="$( cd "$dir" && LC_ALL=C bash "$WORK/gate.sh" 2>&1 )" || rc=$?
+    [ "$rc" != 0 ] || misses="$misses accepted-$p"
+    if ! printf '%s\n' "$out" | grep -qF "$p is recorded by no manifest"; then
+      misses="$misses unnamed-$p"
+      shown="$shown$(printf 'class %s (rc=%s):\n' "$p" "$rc")$(printf '%s\n' "$out" | sed 's/^/    /')"
+    fi
+  done
+  if [ -n "$misses" ]; then
+    tally_bad "BAD $name ($n payload class(es) run,$misses)"
+    printf '%s\n' "$shown"
+    BAD=$((BAD+1))
+    return
+  fi
+  tally_ok "ok  $name ($n payload class(es) each refused by name)"
+}
 
 # Round 7 (R7-3): the fixture section now runs with its stdout captured into $TALLY, which is
 # replayed verbatim below, so the stream this script certifies is a file it can read back instead of
@@ -952,8 +1503,14 @@ printf '%064d  %s\n' 0 ghost.bin > "$c/artifacts/$ARM_M"
 run_case missing-file "$c" nonzero
 
 # P4 unlisted payload
-c="$WORK/extra"; mkcase "$c"; printf 'stray\n' > "$c/artifacts/stray.bin"
-run_case extra-unlisted-payload "$c" nonzero "recorded by no manifest"
+# P4 unlisted payloads, one gate run per artefact CLASS (round 8, R8-4). The original single
+# stray.bin assertion is kept and is now the first class of six: the zip and msi families had no
+# per-class coverage at all, which is how a-e03 and a-e04 stayed green at c286c4d. The two short
+# x64 names are the ones the task asked for and are kept as extra coverage even though the
+# shipped build writes -windows-x64; both forms must be refused, so both are seeded.
+run_class_slot extra-unlisted-payload stray.bin RetouchStudio-9.9.9-arm64.dmg \
+  RetouchStudio-9.9.9-x86_64.dmg RetouchStudio-9.9.9-windows-x64.zip \
+  RetouchStudio-9.9.9-windows-x64.msi RetouchStudio-9.9.9-x64.zip RetouchStudio-9.9.9-x64.msi
 
 # P5 smuggled payload with its own self-authored manifest
 c="$WORK/smug"; mkcase "$c"
