@@ -52,6 +52,10 @@
 #   P11b the pinned message must be the WHOLE refusal sentence, read back out of the
 #                  extracted body, so narrowing CR_GUARD_MESSAGE to a prefix of it is
 #                  red as well as emptying it (round 5, H7).
+#   P11c the CR fixture's expectation must BE that pinned constant: run_guard_case refuses
+#                  a third argument that is missing, empty, or merely different, so the
+#                  case cannot be redirected at a lookalike string the gate never prints
+#                  (round 5, H2).
 #
 # Both ends of the P11 coupling are pinned (SEC-HYGIENE round 4, SHOULD-FIX-2,
 # dated 2026-11-28): the extracted gate body must still carry the guard's own message,
@@ -213,16 +217,23 @@ run_case() { # <name> <dir> <zero|nonzero> [expected-substring] [forbidden-subst
 }
 
 # run_guard_case is the CR fixture's harness: an expected message is MANDATORY, so the
-# case can never degrade into a bare exit-code check. A missing or empty third argument
-# is tallied as a BAD run, which keeps the run count at 17 and turns the verdict red
-# instead of silently shrinking what is asserted. Arguments from the fourth on are the
-# forbidden diagnostics described above and are forwarded untouched, so the refusal and
-# its exclusions travel together as one assertion set (round 5, H1).
+# case can never degrade into a bare exit-code check. Round 5 (H2) strengthened the test
+# from "non-empty" to EQUAL TO the pinned CR_GUARD_MESSAGE: round 4 accepted any third
+# argument, so a call site edited to "x" or to a lookalike prefix kept the shape of a
+# message assertion while asserting nothing about the sentence the gate prints. A missing,
+# empty, or different third argument is tallied as a BAD run, which keeps the run count at
+# 17 and turns the verdict red instead of silently shrinking what is asserted. Arguments
+# from the fourth on are the forbidden diagnostics described above and are forwarded
+# untouched, so the refusal and its exclusions travel together as one assertion set
+# (round 5, H1).
 run_guard_case() { # <name> <dir> <expected-message> [forbidden-substring...]
   local name="$1" dir="$2" msg="${3:-}"
-  if [ -z "$msg" ]; then
+  # Equality, not existence: the only acceptable expectation is the constant that is
+  # itself pinned bidirectionally against the extracted gate body above. Together the two
+  # means the CR case can only pass by checking the exact sentence the shipped gate emits.
+  if [ "$msg" != "$CR_GUARD_MESSAGE" ]; then
     RUNS=$((RUNS + 1)); BAD=$((BAD+1))
-    echo "BAD $name: the CR fixture must assert the gate's own refusal message"; return
+    echo "BAD $name: the CR fixture must assert the pinned CR_GUARD_MESSAGE verbatim"; return
   fi
   run_case "$name" "$dir" nonzero "$msg" "${@:4}"
 }
