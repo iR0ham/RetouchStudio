@@ -3131,6 +3131,17 @@ later fallback is 3.x → GREEN (the fallback list is real, not decorative); n3 
 REFUSE; n4 `RS_PY_OVERRIDE` rescues a scratch copy whose listed fallbacks are dead → GREEN; n5 the override
 is itself < 3.8 → REFUSE; n6 control → GREEN.
 
+> Dated clarification, 2026-11-29 (round 11, TASK #247, item 1). The row above says "no interpreter anywhere" and
+> "every candidate stubbed" without saying how those states were produced. **n1, n3 and n4 reach them by patching
+> only the candidate list inside a scratch copy of the harness** — `/private/tmp/rs-256-bin/r10-nopy.py:11-15`
+> states this plainly ("Removing the system interpreter is not something a script may do on this host"), and
+> `REAL_CANDS` / `FAKE_CANDS` at `:31-32` are the patch. The stub-on-`PATH` cases (n2, n5) patch nothing. So n1
+> and n3 certify the *decision branch*, not the shipped fallback list: the shipped file, with `PATH` emptied but
+> its own list intact, still finds `/usr/bin/python3`. Round 11 removes that asymmetry for the one shape that
+> matters to CI — a stub `python3` that answers the probe and prints nothing, exercised against the unpatched file
+> in a child process, on every run — see the round-11 block below, §2. Clearing `PATH` remains **not** a
+> reproduction: the script dies with 127 earlier, on its own `dirname`.
+
 #### 4.3 The escalation ladder — 9 mutations, never green
 `/private/tmp/rs-256-bin/r10-ladder.py`, table `logs/r10/ladder.tsv`. Row 1 is the brief's mutation; each
 following row pays the next edit the harness demands.
@@ -3293,3 +3304,136 @@ Drivers: `/private/tmp/rs-256-bin/r10-{inventory,invmut,holes,contrmut,sidecarmu
 `/private/tmp/rs-256-bat/`, runs the harness there, and re-checks `git status --porcelain` in the source
 afterwards; the re-run above left this checkout's status byte-identical, and `/Users/roham/RetouchStudio` was
 never written to.
+
+## Release-gate self-protection (SEC-HYGIENE round 11) — dated addendum, 2026-11-29
+
+Append-only. Scope was set by the assignment (TASK #247): correct one false comment, make the round-10 vacuity
+guard self-testing **without** moving the fixture count, record the threat-model boundary, re-verify. No new
+witness, no new contract rule, no `ci.yml`/`release.yml` edit, no Swift or worker change, no fifth layer.
+
+### 1. The claim that was false, and the reproduction that replaced it
+
+`Tools/test-release-gate.sh` carried, above the interpreter decision, a sentence promising that the refusal branch
+was reachable "with PATH cleared and no override set". It is not, and the reason is the discovery loop it sits
+under: three absolute fallbacks (`/usr/bin/python3`, `/usr/local/bin/python3`, `/opt/homebrew/bin/python3`) are
+tried after `PATH`, so an emptied `PATH` still finds Apple's 3.9.6 and prints `CI CONTRACT: PASS` and the
+certified literal. Two executed measurements sharpen it:
+
+| probe | observation |
+| --- | --- |
+| `PATH=/nonexistent /bin/bash Tools/test-release-gate.sh` | **rc 127**, and the failure is at this script's own `SELF` computation (`dirname` is already unreachable). The refusal branch is never entered. |
+| stub `python3` first on `PATH`, answering `-V`/`-c` and printing nothing | **rc 1**, stderr naming the empty reader — the branch is reachable and fail-closed, by a mechanism the comment did not describe. |
+| `RS_PY_OVERRIDE=/usr/bin/python3` | **rc 0**, 33 lines — the override is honoured, as documented. |
+| Apple toolchain only (`PATH=/usr/bin:/bin`) | **rc 0**, 33 lines, toolchain line reads `git 2.54.0 (Apple Git-157)`, `python3 3.9.6` — portability of the round-11 file is not Homebrew-dependent. |
+
+The comment now states the stub-interpreter reproduction, says in as many words that clearing `PATH` does **not**
+trigger the refusal and why, and cites the two-toolchain evidence. §4.2 of the round-10 block got a dated
+clarification for the same reason: its n1/n3 rows were produced by patching the fallback list out of a *scratch
+copy*, which the table row did not say.
+
+### 2. The self-test, and why it is a census line rather than an eighteenth fixture
+
+After the gate-literal comparison and **before** the final verdict `printf`, the harness creates
+`$WORK/interp-stub/python3`, then re-runs itself as `"${BASH:-/bin/bash}" "$SELF" --interp-child` with
+`RS_PY_OVERRIDE=` forced empty (an operator override outranks `PATH` in the discovery order and the child would
+then exercise a real interpreter) and the stub directory first on `PATH`. The child skips the block — that is what
+the flag means — reaches the contract step, and must refuse there. Recursion is stopped by an **argument** rather
+than an env switch on purpose: an env variable can be injected into a job without touching a tracked file, while
+this argument can only reach the script by editing the gate step at `ci.yml:121`, which is witnessed twice over
+(probe p2/p2b below). The parent asserts four things and prints one line:
+
+1. child exit non-zero;
+2. child stderr contains the empty-reader sentence verbatim (`the contract test exited 0 without printing a CI
+   CONTRACT: PASS summary`);
+3. child stdout does **not** contain the certified literal, checked with `grep -qxF` — measured: a substring
+   `grep -qF` matches **1** child line (the inventory echo `ci inventory: literal asserted by ci.yml = […]`), an
+   exact whole-line match returns **0**, so the `-x` is load-bearing and not stylistic;
+4. child stdout names the stub (`python3 Python 3.99.0 (stub) at …`), proving the child really used it.
+
+Printed line, in position 32 of 33, immediately before the pinned literal:
+
+```
+release gate shield interpreter vacuity: PASS (4 checks, child exit 1) -- a python3 that passes the version probe and then prints no contract output makes the child harness refuse by name, and it cannot reach the verdict line
+```
+
+`ci.yml:126` greps the literal `release gate fixtures: PASS (17 runs, 0 bad)`, and `ci.yml` is byte-locked here, so
+17 had to stay 17 — measured again at this head: 17 `^ok  ` lines and the literal unchanged. A `run_guard_case`
+could not express this property anyway: that helper drives the **extracted release.yml gate body** against fixture
+manifests, whereas the property belongs to the shield script itself. The assignment asked me to stop and report if
+a census line were the weaker option; for this property it is not, and the cost is only that a maintainer who
+counts `ok` lines sees no change. Six new `# @pin` rows (451-458) plus `SELF_CENSUS_ROWS_PIN` 242 → 250 and the
+`  exit 1` row 31 → 37 keep the census honest about the block's existence; the run is guarded by the child's own
+refusal, so a deleted block moves the count and refuses.
+
+### 3. Falsification battery — the new line can fail
+
+Driver `/private/tmp/rs-247-bin/r11-falsify.py` (`6c2c7248…`); scratch trees `/private/tmp/rs-247-fals/<case>/`;
+mutating cases re-sign the harness witness so the intended property, not the sidecar, is under test.
+
+| case | edit | result | stdout lines / literal | first refusal |
+| --- | --- | --- | --- | --- |
+| c0-control | none | GREEN | 33 / present | — |
+| c1-guard-inert | empty-summary condition made inert + its `@pin` row rewritten (2 lines) | REFUSED | 31 / absent | `interpreter vacuity: … exited 1 without naming the empty-reader refusal` (the child refuses, but on the *summary-shape* rule, so the certified branch is no longer what fires) |
+| c2-stub-prints-summary | stub heredoc made to print a canned `CI CONTRACT: PASS (39 rules, 0 bad)` | REFUSED | 31 / absent | same sentence; child stderr shows `no "contract: ci-gate-step-exists ok" line was printed` |
+| c3-all-contract-guards-inert | all five contract-step conditions made inert (10 lines, distinct constants so each row stays unique) | REFUSED | 31 / **absent** | `interpreter vacuity: a child harness whose python3 printed nothing exited 0, so the empty-reader guard no longer refuses and the contract layer can be silenced` |
+| c4-operator-override-set | `RS_PY_OVERRIDE=/usr/bin/python3` exported by the operator | GREEN | 33 / present | — |
+
+c3 is the round's meaningful row. Round 10's laundering ladder reached a green run once the module's conditions
+were forced `True`; here, forcing the **harness's** contract guards inert deletes the line `ci.yml` greps, so the
+step fails with a sentence that names the silenced layer. Contract-layer probes were re-run against this head too:
+p3e (one always-true rule added, witness re-signed) REFUSED on the 40-vs-39 rule count; p3g (one release-critical
+rule forced false) REFUSED naming `rel-tag-guard`; **p3f (every rule reports ok regardless, 1 line + re-sign)
+stays GREEN** — the child sees a perfectly shaped fake PASS, which is exactly what the parent expects, so this
+round does not claim to have closed it. Witness probes p3a-p3d behave as in round 10.
+
+### 4. A mode regression the local batteries structurally cannot see
+
+`34bf311` is a mode-only commit: `:100644 100755 5d61836 5d61836 M Tools/test-release-gate.sh`. The bit was lost in
+`da45ea8` (round 8) — same content blob, mode flipped — and every round-9/10 verification ran `bash
+Tools/test-release-gate.sh`, which does not need the bit. `ci.yml:121` invokes `./Tools/test-release-gate.sh`, so a
+fresh checkout of a branch carrying `100644` fails that step with **126**; under `set -euo pipefail` that is loud,
+not a silent pass. Blast radius measured: `develop` and `github/develop` contain neither this file nor the gate
+step, so no workflow executes it today; runner-side confirmation is **NOT VERIFIED**. The general rule for this
+document: a witness only covers bytes, so `git ls-tree` mode belongs in the checklist next to `sha256sum -c`, and
+reproducibility should be proven from `git archive`, which does carry the mode bit.
+
+### 5. Verification at the committed tree
+
+The documentation commit that carries this section touches no tooling blob, so every number below holds at the
+branch head a maintainer checks out, not only at `079c62f`. Confirm it yourself with `git archive
+--format=tar HEAD` rather than trusting the sentence: `git diff --name-only` between the two commits must list
+only paths under `Docs/`.
+
+```sh
+git archive --format=tar 079c62f | ( mkdir -p /tmp/r11 && tar -x -C /tmp/r11 ) && cd /tmp/r11
+/bin/bash Tools/test-release-gate.sh; echo "rc=$?"
+for s in Tools/*.sha256; do ( cd /tmp/r11 && sha256sum -c --strict "$s" ); done
+git rev-parse HEAD:.github/workflows/ci.yml HEAD:.github/workflows/release.yml
+```
+
+Extracted mode `-rwxr-xr-x`. rc **0**, **33** stdout lines, **0** stderr bytes, stdout sha256
+`ed2ab571049da9948c5b27d4c6eeec421d81648522eed2dcefe1752196c7d510`; 17 `^ok  ` lines; `CI CONTRACT: PASS (39
+rules, 0 bad)`; five witnesses `OK` under `--strict`; workflow blobs `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` /
+`3a74d70973469896f1f8e34ac6a7be7aa73a8f74` (unchanged, equal to the TSV pins); gate-body digest
+`sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`, note `code_lines=69 raw_lines=175`.
+Against `248fb8d8`'s `run15.out` (sha256 `525da56b…`, 32 lines) the stdout diff is **1 added, 0 removed, 0
+reworded**: `2b09e0b3…` (`/private/tmp/rs-247-probe/r11-stdout.diff`). Harness blob `16ecfbeecf126d528d20a7fbe2cdef61981dde8a`,
+sha256 `df7ae0b7f90faa2da1b0de9338a2ba02c21585a72dbef38824ca6fd40d633788`, 2 230 lines; witness
+`1c60c5049de15a545e6af5b32706996b44d325bd6d812297a9dab7aafe6e2b94`, re-signed **in the same commit** as the file it
+witnesses — a witnessed file that changes without its sidecar is a refusal, and that is the intended behaviour, not
+a step to defer. Wall time 8.49 s → 11.52 s (`/usr/bin/time -p`, one run each).
+
+### 6. What round 11 leaves open
+
+* **p3f is still green.** A reader whose every rule is vacuously true while printing the pinned summary and count
+  needs one edit and a re-signature; nothing in the tree can see it, because the census only witnesses *this*
+  file. Closing it needs an out-of-tree digest — which is an owner-side infrastructure decision, not a code change.
+* **Laundering is priced, not prevented** (§4.4 of round 10: u4 = 6 edits, u5 = 7). Round 11 adds a layer whose
+  removal now costs ≥2 coordinated edits and a 10-edit contract-silencing attempt loses the pinned literal.
+* **Enforcement still has no gate to fail**: nothing was pushed, `main` is not a valid ref in this object store,
+  and `develop` carries neither the harness nor the gate step, so these layers become CI evidence only when a
+  branch containing them is merged into a protected target with required checks. Branch protection, required
+  status checks, tag protection and out-of-band digests remain the owner-side items.
+* **Unobserved environments**: GitHub runner images, GNU coreutils `sha256sum`/`awk`/`grep`, `chmod`-less or
+  mode-preservation differences on Windows, and any real release run. All **NOT VERIFIED**; every number above is
+  a local macOS 27.2 arm64 measurement.

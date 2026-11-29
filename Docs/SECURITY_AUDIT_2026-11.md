@@ -306,3 +306,135 @@ The no-Python battery was re-run at the final harness blob: 6 rows, `failing: 0`
 **not** durable — `r10-nopy.py` rebuilds its scratch tree before every row, so only the last case survives on
 disk — which is why the printed matrix is now recorded as the artifact and why `Docs/CI_GATES.md` §7 says so
 instead of pointing at a directory that does not exist.
+
+## Entry — 2026-11-29, SEC-HYGIENE round 11: the interpreter sentence, and a guard that watches itself
+
+Append-only; nothing above this heading was edited by this entry. Work happened on branch
+`sec-hygiene-remed-r11`, parent `248fb8d81533213ff50f9113af99d9dd4474566e` (round 10, tree `8448e9f0…`), in
+worktree `/private/tmp/rs-247-remed-r11` of the repository at `/private/tmp/rs-203-docs`. Two commits:
+`34bf31118ededa76ac60b29287edb31246ff193b` (tree `d7a363d1…`, mode-only: restore `100755` on
+`Tools/test-release-gate.sh`) and `079c62fcd9c62cd8c5fb5f5df7175fd2a3bf4230` (tree `cc07bc55…`,
+`Tools/test-release-gate.sh` +115/−9 together with the re-signed `Tools/test-release-gate.sha256`, as this file's
+own rules require when a witnessed file changes). Nothing was pushed, tagged, or merged.
+
+### The false sentence, and the mechanism that actually refuses
+
+`Tools/test-release-gate.sh` stated, above the interpreter decision, that the refusal branch was testable "with
+PATH cleared and no override set, the harness exits 1 naming the interpreter". That was FALSE, and the cause sat
+three lines above it: the discovery loop appends the absolute fallbacks `/usr/bin/python3`,
+`/usr/local/bin/python3`, `/opt/homebrew/bin/python3`, so clearing `PATH` cannot starve it — Apple's 3.9.6 is
+found and the run prints the contract PASS. Two measurements made the sentence worse rather than better:
+
+* `PATH=/nonexistent` never reaches the refusal branch at all. The script derives its own location with
+  `dirname` first, so the process dies with **127** on the `SELF` assignment. Observed, not inferred.
+* The branch *is* reachable and *does* fail closed, through a different mechanism than the comment described: a
+  `python3` that answers the version/probe invocations and then prints **nothing** for the contract pass makes
+  the harness exit **1** with the sentence naming the empty reader.
+
+The comment now states that, with the reproduction spelled out as the stub-interpreter case, and the property is
+executed rather than promised (next section). This ledger did **not** repeat the false sentence — its round-10
+"No-Python battery" row already recorded a stubbed `PATH python3` "where a later absolute fallback legitimately
+rescues the run"; the defect lived only in the in-file comment, which is what the correction targets.
+
+### The vacuity guard tests itself, and the fixture count stays 17
+
+Round 10 added a guard so the contract step could not pass vacuously, and proved it by mutating the reader. That
+is external proof of a self-testing rule — but the rule itself was untested. Round 11 makes the harness spawn a
+child copy of itself (`--interp-child`) with `PATH` pointed at a stub `python3` that passes the probe and prints
+nothing, and refuse unless the child (a) exits non-zero, (b) prints the empty-reader sentence *verbatim*, (c)
+does **not** print the certified verdict line even as a substring, and (d) names the stub on its toolchain line.
+The result is one new printed census line, not an eighteenth fixture.
+
+Why a census line and not a `run_guard_case`, stated rather than assumed: `run_guard_case` drives the *extracted
+release.yml gate body* against fixture manifests. The property under test belongs to the shield script itself, so
+the only fixture-shaped expression of it would be a nested run of the shield — which moves the literal from
+`PASS (17 runs, 0 bad)` to `18 runs` and would require editing `ci.yml:126`, byte-locked for this work. The
+chosen line is therefore not weaker than a fixture for this property (it executes the real discovery, contract and
+refusal path of a complete second harness process); it is weaker in exactly one way, which is that a maintainer
+counting `ok` lines still sees 17 and must read the census line to know a fourth refusal path exists.
+
+Timing cost, measured on this host: **8.49 s** at `248fb8d8` → **11.52 s** at `079c62f` (`/usr/bin/time -p`,
+one run each, child included). The extra ~3 s is the second full pass.
+
+### Falsification, executed at the committed head
+
+Driver `/private/tmp/rs-247-bin/r11-falsify.py` (sha256 `6c2c7248…`), scratch trees under
+`/private/tmp/rs-247-fals/`; mutating cases re-sign the witness so only the intended property is under test.
+
+| case | edit | result | first refusal |
+| --- | --- | --- | --- |
+| c0-control | none | GREEN, 33 lines, literal present | — |
+| c1-guard-inert | empty-summary condition made inert + its `@pin` row rewritten (2 lines) | REFUSED | `interpreter vacuity: … exited 1 without naming the empty-reader refusal` |
+| c2-stub-prints-summary | stub heredoc made to print a canned `CI CONTRACT: PASS (39 rules, 0 bad)` | REFUSED | same sentence (child now refuses on the missing per-rule line) |
+| c3-all-contract-guards-inert | all five contract-step conditions made inert (10 lines) | REFUSED | `interpreter vacuity: a child harness whose python3 printed nothing exited 0` |
+| c4-operator-override-set | `RS_PY_OVERRIDE=/usr/bin/python3` in the parent env | GREEN | — |
+| p1 assertion shape | — | substring `-qF` matches **1** child line (the inventory echo of the literal); whole-line `-qxF` matches **0** | why the check uses `-qxF` |
+| p3f reader floor | every rule reports ok regardless (1 line + re-sign) | **GREEN** | nothing — the residual floor, unchanged from round 10 |
+| p3e rule-count shift | one always-true rule added to `ci-contract.py` + re-sign | REFUSED | `the contract summary reads [40 rules, 0 bad] where this script pins [39 …]` |
+| p3g real refusal | one release-critical rule forced false | REFUSED | `the contract test refused (exit 1)` + `rel-tag-guard` named |
+| p2 / p2b injected arg | `--interp-child` appended to `ci.yml:121` | REFUSED twice | sidecar witness, then the TSV `ci_blob` pin |
+| p4 Apple toolchain | `PATH=/usr/bin:/bin` only | GREEN, 33 lines | — |
+
+The load-bearing number is c3's output: **31 lines, zero occurrences of `release gate fixtures: PASS (17 runs,
+0 bad)`**. Silencing the contract guards used to be a quiet operation; it now deletes the only line `ci.yml`
+greps, so the step fails for the reason an operator can see.
+
+### Threat-model boundary, measured
+
+**Refused and named (a single edit, loud in stderr):** deleting one guard (`ci.yml:123-126` assert step), deleting
+a witness file (p3a: "is absent, so there is no committed digest witness"), tampering a witnessed file without
+re-signing (p3b/p3c: `sha256sum -c --strict` FAILED), injecting a `# @pin` row or dropping one (census count),
+making the second reader vacuous or shape-shifted (p3e, p3g, c1–c3).
+
+**Survives, at a price (coordinated multi-edit laundering):** re-signing the witness in the same change as the
+edit, rewriting the rule-count pin together with its own census row (round 10 measured **u4 GREEN in 6 tracked-file
+edits**, **u5 GREEN in 7**), and the always-inert-module floor **p3f, GREEN in 1 line + re-sign**. Round 11 moves
+the boundary for the *self-test's* own layer: neutralising the vacuity guard now costs ≥2 coordinated edits and is
+caught, and the always-inert-contract path that round 10 left open costs 10 edits and is caught (c3). What still
+survives untouched is a reader whose every rule is vacuously true while printing the pinned shape (p3f): that
+child behaves exactly as the parent expects, so the new check passes.
+
+**Why this is the floor, not a round away from closure.** Every layer above lives in the same editable tree as the
+checks it supervises, so a sufficiently coordinated change can re-sign itself. Three of the four things that would
+make laundering impossible are outside the tree and owner-side: branch protection on `main`/`develop`, required
+status checks that must be green before merge, tag protection so no `v*` ref is movable, plus digests published
+out of band (signed, or in the release notes rather than in `Tools/release-contract.tsv`). All four were blocked
+for this round by design: `ci.yml` is byte-locked, nothing may be pushed, and changing the enforcement policy is
+not an engineer's decision. Recorded as the remaining work rather than implemented locally.
+
+### Maintainer commands at this head, with what they returned
+
+The follow-up documentation commit changes no `Tools/` or `.github/` blob, so these values are also the values at
+the branch head; `git diff --name-only` between the two commits must list only `Docs/` paths.
+
+```sh
+git archive --format=tar 079c62f | ( mkdir -p /tmp/r11 && tar -x -C /tmp/r11 )
+cd /tmp/r11 && /bin/bash Tools/test-release-gate.sh          # rc 0, 33 lines, 0 stderr bytes
+python3 Tools/ci-contract.py --root .                        # CI CONTRACT: PASS (39 rules, 0 bad)
+for s in Tools/*.sha256; do ( cd /tmp/r11 && sha256sum -c --strict "$s" ); done   # 5 x OK
+git rev-parse HEAD:.github/workflows/ci.yml HEAD:.github/workflows/release.yml
+```
+
+Extracted mode `-rwxr-xr-x`; stdout sha256 `ed2ab571049da9948c5b27d4c6eeec421d81648522eed2dcefe1752196c7d510`;
+**33** lines against `248fb8d8`'s 32, a diff of **1 added / 0 removed / 0 reworded** (`/private/tmp/rs-247-probe/r11-stdout.diff`
+sha256 `2b09e0b3…`); 17 `^ok  ` fixture lines; blobs `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` and
+`3a74d70973469896f1f8e34ac6a7be7aa73a8f74` equal to the TSV pins; gate-body digest
+`sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3` and note `code_lines=69 raw_lines=175`
+unchanged; census `rows=250` (was 242) and the `  exit 1` row deliberately raised 31 → 37 — the six new refusals of
+the child block, counted under the census rule itself (the fragment is two-space-indented and the corpus excludes
+comment-leading lines; an independent `awk` replay of that rule returns 31 at `248fb8d8` and 37 at `079c62f`, so a
+loose `grep -c "exit 1"` returning 66 / 72 is not the quantity this row pins). Committed digests:
+`Tools/test-release-gate.sh` blob `16ecfbeecf126d528d20a7fbe2cdef61981dde8a`,
+sha256 `df7ae0b7f90faa2da1b0de9338a2ba02c21585a72dbef38824ca6fd40d633788` (2 230 lines);
+`Tools/test-release-gate.sha256` sha256 `1c60c5049de15a545e6af5b32706996b44d325bd6d812297a9dab7aafe6e2b94`.
+No digest of this addendum is quoted here, for the reason the round-10 entry gives: measure it after the commit
+with `git hash-object Docs/SECURITY_AUDIT_2026-11.md`.
+
+### NOT VERIFIED (round 11)
+
+GitHub Actions never ran this file: the harness is on `sec-hygiene-remed-r11`, which exists only locally and was
+not pushed, so every statement about CI is about what `ci.yml`'s text *would* grep, not about an observed run.
+Runner-side behaviour on a `chmod`-less checkout, GNU `sha256sum` (coreutils) versus this host's
+`sha256sum (Darwin) 1.0`, the Ubuntu/macOS runner images, and Windows are NOT VERIFIED. No live-app, release or
+packaging path was exercised: `release.yml` and its extracted gate body are byte-identical to round 10, so release
+behaviour is unchanged by construction rather than re-tested end to end.
