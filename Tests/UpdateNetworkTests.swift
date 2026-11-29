@@ -59,12 +59,24 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // `check(true, …)` in place leaves the count untouched and is NOT caught — the
 // per-site mutation log is what decides those cases.
 //
+// Round 13-N re-measured that boundary over all 32 mutation ids in
+// /private/tmp/rs-254-logs/mutation-results.tsv. Every PRODUCTION mutation was
+// caught; the only two `check(true, …)` hollowings that survived the invariant
+// were K-HOLLOW-INLINE and K-INVARIANT, both of which edit this file, and the
+// composite X-REORDER-HOLLOWED showed the blind spot was load-bearing: a real
+// descriptor field-order change printed PASS with exit 0 once its only detecting
+// site was hollowed. That is why the expected-bytes contract is asserted twice
+// below, in section [13], and why this number moved 175 -> 176 (printed total
+// 176 -> 177). A count invariant still cannot see a hollowed check, and this file
+// does not claim otherwise; what it now guarantees is that hiding the
+// field-order claim takes two coordinated edits instead of one.
+//
 // Intentionally adding or removing a check site? Change this number AND the
 // 'UPDATE NETWORK TESTS: PASS (N checks)' literal in .github/workflows/ci.yml
 // in the same commit, then re-run the suite and prove the pin against its own
 // log. The number below is the count BEFORE the invariant check itself runs,
 // so the printed total is this value + 1.
-let checksBeforeInvariant = 175
+let checksBeforeInvariant = 176
 
 // F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
 // unbounded, so "the detached task never signals" was not a test failure — it
@@ -1559,6 +1571,26 @@ do {
     check(descriptor == expected,
           "the signed bytes are the domain literal followed by the eight release fields, in order",
           descriptor.replacingOccurrences(of: "\n", with: "\\n"))
+
+    // Round 13-N (sec-hygiene-r13-net, 2026-11-29): a second site for the same
+    // contract, written a different way. The mutation campaign measured the hole it
+    // closes. Hollowing the check above in place (`check(true, …)`, control
+    // K-HOLLOW-INLINE) does not move `checks`, so it is invisible to the F-C
+    // invariant; combined with a production field-order change (composite
+    // X-REORDER-HOLLOWED: platform and architecture swapped in
+    // `UpdatePolicy.descriptor`) the suite printed PASS (176 checks) with exit 0.
+    // Nothing else in this file sees an order change: every other site signs or
+    // compares whatever the production function produced, so they follow it instead
+    // of pinning it. This site reads the line names back off the shipped bytes, so
+    // retiring the field-order claim now takes two coordinated edits in this file
+    // rather than one. That is defence in depth, not immunity — an author willing to
+    // hollow both sites is still unobservable to a count, and this file says so.
+    let signedOrder = descriptor.components(separatedBy: "\n")
+        .map { String($0.prefix(while: { $0 != "=" })) }
+    check(signedOrder == ["retouchstudio-update-v1", "version", "build", "platform",
+                          "architecture", "format", "size", "sha256", "url"],
+          "and the field order holds line by line, not only as one joined string",
+          signedOrder.joined(separator: ","))
 
     // The domain literal is what separates an update signature from every other
     // signature this key might ever make. Dropping the line, or swapping it for the
