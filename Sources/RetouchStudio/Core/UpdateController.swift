@@ -22,6 +22,14 @@ final class UpdateController: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
 
+    /// The launch-time recovery refused to decide (SEC-HYGIENE round 13, item 6).
+    /// Before this existed `init` wrote `try? UpdateInstaller.recover(...)`, which
+    /// discarded an `.unreadableJournal` / `.unrecoverableJournal` failure
+    /// completely: the app went on offering updates over a bundle the previous
+    /// swap may have left half-replaced, and nothing on screen ever said so.
+    /// The failure is now kept and surfaced by `check()` as its own refusal.
+    private(set) var recoveryFailure: UpdateInstallError?
+
     static var journalURL: URL {
         let support = (try? FileManager.default.url(for: .applicationSupportDirectory,
                                                     in: .userDomainMask,
@@ -32,10 +40,35 @@ final class UpdateController: ObservableObject {
             .appendingPathComponent("update-journal.json")
     }
 
-    init() {
+    /// The journal the swap uses. It is a parameter of `init` rather than a
+    /// global so the headless suite can drive the real launch-time recovery with
+    /// a journal it writes itself; the no-argument `init` keeps the shipped
+    /// location, so `AboutView`'s `UpdateController()` is unchanged.
+    init(journalURL: URL) {
         // A previous launch may have died between the two renames. Finish or
-        // undo it before the editor opens.
-        try? UpdateInstaller.recover(journalURL: Self.journalURL)
+        // undo it before the editor opens, and remember it if that is impossible.
+        if case .failure(let error) = Self.recoverInterruptedSwap(journalURL: journalURL) {
+            recoveryFailure = error
+        }
+    }
+
+    convenience init() {
+        self.init(journalURL: Self.journalURL)
+    }
+
+    /// Run the launch-time recovery and return its failure instead of swallowing
+    /// it. Nonisolated and separate from `init` so the shipped code path and a
+    /// test drive the same function.
+    nonisolated static func recoverInterruptedSwap(journalURL: URL) -> Result<UpdateRecovery, UpdateInstallError> {
+        do {
+            return .success(try UpdateInstaller.recover(journalURL: journalURL))
+        } catch let error as UpdateInstallError {
+            return .failure(error)
+        } catch {
+            // Nothing else is expected to be thrown here; an unexpected error
+            // still must not read as "nothing was interrupted".
+            return .failure(.unreadableJournal(journalURL.path))
+        }
     }
 
     var isBusy: Bool {
@@ -47,6 +80,14 @@ final class UpdateController: ObservableObject {
 
     func check() {
         guard !isBusy else { return }
+        // A recovery that could not decide means the installed bundle may be the
+        // half-finished product of an interrupted swap. Offering to write over it
+        // is the one thing this controller must not do quietly, so the refusal is
+        // the phase and no network request is made.
+        if let recoveryFailure {
+            phase = .failed(recoveryFailure.localizedDescription)
+            return
+        }
         phase = .checking
         Task { await performCheck() }
     }
@@ -62,18 +103,49 @@ final class UpdateController: ObservableObject {
         NSApp.terminate(nil)
     }
 
+    /// The byte ceiling `checkOutcome` applies to a fetched manifest. Named so the
+    /// documented cap has one owner instead of a literal in a guard.
+    static let maxManifestBytes = 1_048_576
+    /// The refusal the cap produces. It is the sentence the About panel showed
+    /// before this constant existed and it has not changed.
+    static let manifestTooLargeMessage = "The update manifest is larger than 1 MB."
+
     private func performCheck() async {
-        let feeds = Self.feedURLs
-        guard !feeds.isEmpty else {
-            phase = .failed(L10n.current.updateFeedMissing)
-            return
-        }
+        phase = await Self.checkOutcome(feeds: Self.feedURLs,
+                                        currentVersion: DeveloperProfile.version,
+                                        currentBuild: Int(DeveloperProfile.build) ?? 0,
+                                        platform: UpdatePolicy.macOS,
+                                        architecture: Self.architecture,
+                                        systemVersion: Self.systemVersion)
+    }
+
+    /// The whole "is there an update, and is this offer acceptable" decision, as
+    /// one function the shipped `performCheck` calls and a headless suite can
+    /// drive with feeds and a host profile it supplies. Every guard is the one
+    /// that has always been here, in the same order: the empty-feed guard, the
+    /// size cap, the HTTP status gate, the manifest decode, `UpdatePolicy` and —
+    /// the gate that turns an accepted plan into an offer — the Ed25519 check of
+    /// `plan.descriptor` against `UpdateSignature.releasePublicKey`. That last
+    /// guard is the reason this function is not simply the policy call: the
+    /// manifest is unsigned as a document, so the only thing that makes an offer
+    /// authentic is the signature over the plan's descriptor bytes, and it must
+    /// be checked with the shipped key and no other.
+    nonisolated static func checkOutcome(feeds: [URL],
+                                         currentVersion: String,
+                                         currentBuild: Int,
+                                         platform: String,
+                                         architecture: String,
+                                         systemVersion: String,
+                                         redirectHosts: [String]? = nil,
+                                         allowLocalHTTP: Bool = false) async -> Phase {
+        guard !feeds.isEmpty else { return .failed(L10n.current.updateFeedMissing) }
         var lastError = L10n.current.updateFeedMissing
         for url in feeds {
             do {
-                let (data, response) = try await Self.fetch(url)
-                guard data.count <= 1_048_576 else {
-                    lastError = "The update manifest is larger than 1 MB."
+                let (data, response) = try await fetch(url, allowLocalHTTP: allowLocalHTTP,
+                                                        redirectHosts: redirectHosts)
+                guard data.count <= maxManifestBytes else {
+                    lastError = manifestTooLargeMessage
                     continue
                 }
                 if let http = response as? HTTPURLResponse, http.statusCode != 200 {
@@ -83,32 +155,47 @@ final class UpdateController: ObservableObject {
                 let manifest = try JSONDecoder().decode(UpdateManifest.self, from: data)
                 let decision = UpdatePolicy.evaluate(
                     manifest: manifest,
-                    currentVersion: DeveloperProfile.version,
-                    currentBuild: Int(DeveloperProfile.build) ?? 0,
-                    platform: UpdatePolicy.macOS,
-                    architecture: Self.architecture,
-                    systemVersion: Self.systemVersion)
+                    currentVersion: currentVersion,
+                    currentBuild: currentBuild,
+                    platform: platform,
+                    architecture: architecture,
+                    systemVersion: systemVersion)
                 switch decision {
                 case .upToDate(let current):
-                    phase = .upToDate(current)
+                    return .upToDate(current)
                 case .incompatible(let reasons):
-                    phase = .incompatible(reasons.joined(separator: "; "))
+                    return .incompatible(reasons.joined(separator: "; "))
                 case .available(let plan):
                     // The manifest is unsigned as a document; the plan carries
                     // the exact bytes the artifact signature covers.
                     guard UpdateSignature.verify(descriptor: plan.descriptor,
                                                  signatureBase64: plan.artifact.signature) else {
-                        phase = .failed("The update manifest is not signed by the release key.")
-                        return
+                        return .failed("The update manifest is not signed by the release key.")
                     }
-                    phase = .available(plan)
+                    return .available(plan)
                 }
-                return
             } catch {
                 lastError = error.localizedDescription
             }
         }
-        phase = .failed(lastError)
+        return .failed(lastError)
+    }
+
+    /// Whether the payload a plan names may be consumed at all, decided before a
+    /// single byte is staged. `performInstall` calls this first, so an offer the
+    /// release key does not back never reaches the filesystem, the network, or
+    /// `ditto`. The signature is re-checked here rather than trusted from
+    /// `performCheck`: the plan sits in a view's state for as long as the panel
+    /// is open, and what is installed must be what was verified.
+    nonisolated static func installAdmission(_ plan: UpdatePlan, stagingParent: URL,
+                                             fileManager: FileManager = .default) throws {
+        guard fileManager.isWritableFile(atPath: stagingParent.path) else {
+            throw UpdateInstallError.parentNotWritable(stagingParent.path)
+        }
+        guard UpdateSignature.verify(descriptor: plan.descriptor,
+                                     signatureBase64: plan.artifact.signature) else {
+            throw UpdateInstallError.unpackFailed("the artifact signature no longer verifies")
+        }
     }
 
     private func performInstall(_ plan: UpdatePlan) async {
@@ -119,15 +206,12 @@ final class UpdateController: ObservableObject {
                                                       isDirectory: true)
         defer { try? FileManager.default.removeItem(at: workspace) }
         do {
-            guard FileManager.default.isWritableFile(atPath: parent.path) else {
-                throw UpdateInstallError.parentNotWritable(parent.path)
-            }
+            // Admission first: a plan the release key does not back must not even
+            // get a staging directory. `installAdmission` holds both guards that
+            // used to sit inline here, in the same order.
+            try Self.installAdmission(plan, stagingParent: parent)
             try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
             let archive = workspace.appendingPathComponent("update.zip")
-            guard UpdateSignature.verify(descriptor: plan.descriptor,
-                                         signatureBase64: plan.artifact.signature) else {
-                throw UpdateInstallError.unpackFailed("the artifact signature no longer verifies")
-            }
             try await UpdateDownloader.download(plan.artifact, to: archive)
             let app = try UpdateInstaller.unpack(archive: archive,
                                                  into: workspace.appendingPathComponent("payload"),
@@ -143,8 +227,19 @@ final class UpdateController: ObservableObject {
         }
     }
 
-    private static func fetch(_ url: URL) async throws -> (Data, URLResponse) {
-        guard url.scheme?.lowercased() == "https" else {
+    /// Fetch one feed. The scheme gate runs before anything else and admits
+    /// nothing that is not HTTPS, so the manifest can never be pulled over plain
+    /// text; `allowLocalHTTP` is the loopback-only test seam, identical in intent
+    /// to `UpdateDownloader.download`'s parameter of the same name — production
+    /// call sites never pass it and it admits nothing beyond 127.0.0.1/localhost.
+    /// `redirectHosts` overrides the Info.plist release-host list for the same
+    /// reason.
+    nonisolated static func fetch(_ url: URL, allowLocalHTTP: Bool = false,
+                                  redirectHosts: [String]? = nil) async throws -> (Data, URLResponse) {
+        let secure = url.scheme?.lowercased() == "https"
+        let loopbackTest = allowLocalHTTP && url.scheme?.lowercased() == "http"
+            && ModelCatalogEntry.isLoopback(url)
+        guard secure || loopbackTest else {
             throw UpdateDownloadError.insecureURL(url.absoluteString)
         }
         var request = URLRequest(url: url)
