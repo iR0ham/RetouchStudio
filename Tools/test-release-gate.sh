@@ -161,6 +161,30 @@ pub_key="$(awk -v h="$PUB_HDR" '
 ' "$YML")"
 [ -z "$pub_key" ] \
   || { echo "release job structure: the Publish step carries '$pub_key:', which lets publishing run independently of the gate" >&2; exit 1; }
+# Round 6, found after the r6-06 battery: the key-name test above only fires for names on a
+# deny-list, and a repeated YAML mapping KEY is not on any list. `run: |` written twice under one
+# step is valid YAML, a parser keeps the LAST value while this harness reads the FIRST block, so the
+# certified program and the executed program are different code. Measured (row n-dup-run-key,
+# /private/tmp/rs-235-logs/r6-06-after-battery.log): one 3-line insertion after the gate body left
+# the script printing `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0, and PyYAML reported
+# the gate step's run value as the 78-byte dead block. The pin is therefore an allow-list on the
+# step's key signature, so any second or other key must be named in this file to be added.
+gate_sig="$(awk -v h="$GATE_HDR" '
+  $0 == h { inr = 1; next }
+  inr && /^      - / { exit }
+  inr && /^        [A-Za-z][A-Za-z-]*:/ { sig = sig (sig == "" ? "" : " ") $1 }
+  END { print sig }
+' "$YML")"
+[ "$gate_sig" = "run:" ] \
+  || { echo "release job structure: the gate step's key signature is [$gate_sig], expected [run:] -- a second or other mapping key (repeated run:, if:, env:, shell:, timeout-minutes:) changes what Actions executes while this harness reads the first literal block" >&2; exit 1; }
+pub_run_n="$(awk -v h="$PUB_HDR" '
+  $0 == h { inr = 1; next }
+  inr && /^      - / { exit }
+  inr && /^        run:/ { n++ }
+  END { printf "%d", n + 0 }
+' "$YML")"
+[ "$pub_run_n" -le 1 ] \
+  || { echo "release job structure: the Publish step declares $pub_run_n 'run:' keys; a parser keeps the last, so the gate step is no longer the only code this comparison can attribute" >&2; exit 1; }
 # The release job's condition (release.yml:173-179) is pinned whole-block, not evaluated: this
 # harness does not implement GitHub's expression semantics and must not pretend to. The block is
 # SOURCED from the file by folding its 6-space continuation lines (the same rule `>-` applies) and
@@ -197,11 +221,14 @@ awk -v hay="$JOB_IF_PIN" 'BEGIN {
 # /private/tmp/rs-231-logs/r5-14b-h6-cross-step-drift.log. With the bound the extraction is
 # empty and the shape pins below refuse by name. Requiring the exact `run: |` header is
 # deliberate, not an accident: `|-`, `>+` and friends change which bytes GitHub executes, so
-# a step whose block header differs is a step this harness cannot claim to have tested.
+# a step whose block header differs is a step this harness cannot claim to have tested. The
+# `!inbody` on the block-header rule is round 6's own finding: without it a SECOND `run: |` key
+# under the same step reopened the window and appended that block's lines to the certified body
+# (row n-dup-run-key, /private/tmp/rs-235-logs/r6-06-after-battery.log).
 awk -v step="      - name: $STEPNAME" '
   $0 == step { if (seen) exit; seen = 1; next }
   seen && !inbody && /^      - / { exit }
-  seen && /^        run: \|$/ { inbody = 1; next }
+  seen && !inbody && /^        run: \|$/ { inbody = 1; next }
   inbody && /^      - / { exit }
   inbody && /^          / { sub(/^          /, ""); print }
 ' "$YML" > "$WORK/gate.sh"
@@ -222,7 +249,7 @@ awk -v step="      - name: $STEPNAME" '
 gate_span="$(awk -v step="      - name: $STEPNAME" '
   $0 == step { if (seen) exit; seen = 1; next }
   seen && !inbody && /^      - / { exit }
-  seen && /^        run: \|$/ { inbody = 1; next }
+  seen && !inbody && /^        run: \|$/ { inbody = 1; next }
   inbody && /^      - / { exit }
   inbody { n++; if ($0 ~ /^[ \t]*$/) b++; else if ($0 !~ /^          /) loose++ }
   END { printf "%d %d %d\n", n + 0, b + 0, loose + 0 }
