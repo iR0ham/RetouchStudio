@@ -179,7 +179,7 @@ trap 'rm -rf "$WORK"' EXIT
 # ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="178"
+SELF_CENSUS_ROWS_PIN="242"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -231,7 +231,7 @@ SELF_CENSUS_ROWS_PIN="178"
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
-# @pin SELF_CENSUS_ROWS_PIN="178"	1
+# @pin SELF_CENSUS_ROWS_PIN="242"	1
 # @pin if [ "$RUNS" != "$run_stream" ]; then	1
 # @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
 # @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
@@ -304,7 +304,7 @@ SELF_CENSUS_ROWS_PIN="178"
 # @pin tally_bad "BAD $name ($n payload class(es) run,$misses)"	1
 # @pin tally_ok "ok  $name ($n payload class(es) each refused by name)"	1
 # @pin if [ -n "$misses" ]; then	1
-# @pin   exit 1	12
+# @pin   exit 1	31
 # @pin WF_TOPS_PIN="concurrency jobs name on permissions"	1
 # @pin WF_TRIG_PIN="push workflow_dispatch"	1
 # @pin WF_CONC_PIN="cancel-in-progress group"	1
@@ -369,6 +369,81 @@ SELF_CENSUS_ROWS_PIN="178"
 # @pin [ "$XW_SEEN" = "$XW_EXPECT_PIN" ]	1
 # @pin XW_EXPECT_PIN="1 1 1 1 1 1"	1
 # @pin printf 'release gate shield census witness:	1
+# Round 10 (TASK #256, M1) rows: each is a line the ci.yml inventory needs to be able to refuse with.
+# Pinned in the same table as everything else, for the round-8 reason -- a guard condition and the
+# sentence it prints are both data, and a block can be neutered from either end.
+# @pin CI_INV_PIN="jobs=7	1
+# @pin CI_ANCHOR_PIN="gate-run=118	1
+# @pin if [ ! -f "$CIYML" ]; then	1
+# @pin if [ -n "$ci_inv_err" ]; then	1
+# @pin if [ "$ci_inv_seen" != "$CI_INV_PIN" ]; then	1
+# @pin printf 'release gate shield ci inventory: the ci.yml step census reads	1
+# @pin if [ "$ci_anchor_seen" != "$CI_ANCHOR_PIN" ]; then	1
+# @pin printf 'release gate shield ci inventory: the release-gate wiring reads	1
+# @pin if [ -z "$ci_gate_literal" ]; then	1
+# @pin printf 'ANALYZE STEP INVENTORY: PASS	1
+# @pin printf 'ci inventory: %s\n'	5
+# @pin     if (runs && ass) cl = "BOTH"	1
+# @pin if (index(t, "./Tools/test-release-gate.sh")) gatehit = 1	1
+# @pin if (index(t, "grep -qxF")) {	1
+# @pin print "ERR\tno step runs ./Tools/test-release-gate.sh	1
+# @pin ci_gate_literal="$(printf '%s\n' "$ci_inv" | awk -F'\t' '$1 == "LITERAL"	1
+# @pin gate_literal_now="$(printf 'release gate fixtures: PASS	1
+# @pin if [ "$gate_literal_now" != "$ci_gate_literal" ]; then	1
+# @pin /^        if: / { stif = substr($0, 13); next }	1
+# @pin printf "PROPS\tpipefail=%s coe=%s gate-if=%s	1
+# @pin if (rr && gatehit) { if (gl != "") print	1
+# @pin if (rr && litv != "") { if (al != "") print	1
+# Round 10 (TASK #256, M2/M3/M4) rows: the sidecar witnesses, the interpreter preflight and the contract
+# invocation. Same reason as the M1 rows above -- every one of these lines is a place where a guard can be
+# deleted, duplicated or made inert, and the census is the only thing standing between that edit and a PASS.
+# @pin ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"	1
+# @pin SHA_BIN="$(command -v sha256sum 2>/dev/null || true)"	1
+# @pin if [ ! -x "$SHA_BIN" ]; then	1
+# @pin release gate shield sidecar mismatch: no sha256sum binary	1
+# @pin for sc in Tools/test-release-gate.sha256	1
+# @pin if [ ! -f "$ROOT/$sc" ]; then	1
+# @pin ( cd "$ROOT" && "$SHA_BIN" -c --strict "$sc" )	1
+# @pin if [ "$sc_rc" -ne 0 ]; then	1
+# @pin for rs_cand in "${RS_PY_OVERRIDE:-}"	1
+# @pin if "$rs_cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)'	1
+# @pin if [ -z "$RS_PY" ]; then	1
+# @pin release gate shield ci contract: no Python 3.8+ interpreter	1
+# @pin for rs_side in Tools/ci-contract.py Tools/release-contract.tsv; do	1
+# @pin printf 'release gate shield toolchain: bash %s	1
+# @pin "$RS_PY" "$ROOT/Tools/ci-contract.py" --root "$ROOT" --expect-literal	1
+# @pin if [ "$rs_c_rc" -ne 0 ]; then	1
+# @pin rs_c_sum="$(/usr/bin/grep '^CI CONTRACT: PASS'	1
+# @pin if [ -z "$rs_c_sum" ]; then	1
+# Round 10 (TASK #256, M3/M4) sidecar-shape rows: the probe measured that an empty manifest exits 0 under
+# `sha256sum -c --strict`, so the shape test is a guard, not decoration, and needs the same protection.
+# @pin Tools/test-release-gate.sha256) sc_target=Tools/test-release-gate.sh ;;	1
+# @pin sc_lines="$(/usr/bin/wc -l < "$ROOT/$sc"	1
+# @pin sc_named="$(/usr/bin/grep -c -F -- "$sc_target"	1
+# @pin if [ "$sc_lines" != "1" ] || [ "$sc_named" != "1" ]; then	1
+# @pin must carry exactly one digest line naming	1
+# Round 10 (TASK #256, M3) workflow-identity rows: the second reader of "these are the reviewed workflows".
+# @pin GIT_BIN="$(command -v git 2>/dev/null || true)"	1
+# @pin if [ ! -x "$GIT_BIN" ]; then	1
+# @pin for wf_pair in ".github/workflows/ci.yml:ci_blob"	1
+# @pin wf_pin="$(/usr/bin/awk -F'\t' -v k="$wf_key"	1
+# @pin if [ -z "$wf_pin" ] || [ -z "$wf_have" ] || [ "$wf_pin" != "$wf_have" ]; then	1
+# @pin Tools/ci-workflow.sha256) sc_target=.github/workflows/ci.yml ;;	1
+# Round 10 (TASK #256, M2) contract-summary rows: the reader's own shape is data too.
+# @pin CI_CONTRACT_RULES_PIN="39 rules, 0 bad"	1
+# @pin rs_c_tail="$(printf '%s\n' "$rs_c_sum"	1
+# @pin if [ "$rs_c_tail" != "$CI_CONTRACT_RULES_PIN" ]; then	1
+# Round 10 (TASK #256, M2) per-rule-name rows: a canned summary is the cheap bypass.
+# @pin rs_req_n=0	1
+# @pin for rs_req in ci-gate-step-exists ci-assert-step-exists	1
+# @pin if ! /usr/bin/grep -qx "contract: $rs_req ok"	1
+# @pin no "contract: %s ok" line was printed	1
+# @pin rs_req_n=$((rs_req_n + 1))	1
+# @pin rs_rule_lines="$(/usr/bin/grep -c '^contract: '	1
+# @pin rs_want_lines="${CI_CONTRACT_RULES_PIN%% rules*}"	1
+# @pin if [ "$rs_rule_lines" != "$rs_want_lines" ]; then	1
+# @pin the summary claims %s rules but printed %s per-rule lines	1
+# @pin printf 'release gate shield ci contract: %s per-rule lines reported	1
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
@@ -433,6 +508,267 @@ XW_EXPECT_PIN="1 1 1 1 1 1"
   || { printf 'release gate shield census witness: six fixed-string greps over the executable lines of this file read %s where the pinned reading is %s -- the self-census scanner cannot certify its own comparison, so this is the second reader, and it found the scanner rewritten, a comparison deleted, or this block edited. Positions are counting-loop, comparison, total-guard, corpus-rule, verdict-emission, pin-rule.\n' "$XW_SEEN" "$XW_EXPECT_PIN" >&2; exit 1; }
 
 
+
+# --- ci.yml step inventory (round 10, TASK #256, M1) --------------------------------------
+# Everything above this line reads release.yml and this file. Nothing outside this script had ever
+# looked at .github/workflows/ci.yml -- the workflow that decides whether a refusal in this file is
+# noticed by anyone. The round-9 residual named the gap (Docs/CI_GATES.md, dated 2026-11-29: "the only
+# outside closure that would work: a digest witness in the byte-frozen .github/workflows/ci.yml, which
+# is BLOCKED because ci.yml is byte-locked here and a push needs the owner's credentials"), and the
+# mutation the round-10 brief describes is real and was verified against the blob this round pins
+# (ab5080d1aa3ccd47b1087faf63e00cb3ba485176, sha256 537eabbc16c620789351f3bba85800e3ed0f56e07d9a5fa23c192d7d01cc88a3):
+# deleting ci.yml:123-126 leaves the gate step running with its output discarded, and deleting
+# ci.yml:118-121 removes the only step that runs this script at all. Neither edit touches release.yml,
+# so every check above this line stays green either way.
+#
+# What this block is: the harness reading the REAL workflow file out of the checkout the runner is
+# already in, classifying every step by what it can actually fail, and refusing by name if the
+# enforcement structure has moved. It is reachable without editing ci.yml, so it closes the gap that
+# round 9 recorded as BLOCKED -- but it is NOT the digest witness round 9 asked for, and reading it as
+# one would be wrong. A witness inside the file it protects has the same limit the self-census above
+# has: delete this block together with its table rows and the pinned strings and the commit is
+# internally consistent. What changes is the shape of that commit. Before this block the bypass is a
+# four-line deletion in a file no check reads; after it the bypass must be a coordinated edit across
+# two files, and the golden-corpus step at ci.yml:128-135 means the sidecar and contract edits of
+# rounds 10 M3/M4 have to be committed, i.e. visible in the PR diff. Docs/CI_GATES.md carries the
+# measured floor with the row names that produce it.
+#
+# Two answers the round-10 brief asked for as evidence rather than as assertion, both produced by the
+# census below and pinned here so a change is loud: (1) the harness's exit code DOES reach the job --
+# ci.yml:120 sets `set -euo pipefail` before ci.yml:121 pipes this script through `tee -a`, so
+# pipefail preserves the left-hand status and PROPS reads pipefail=yes for that step; (2) exactly ONE
+# step asserts a literal from this script (ci.yml:123-126) and that step's own exit code is the only
+# thing that checks it, which is why the asserted string is compared against what this script prints
+# near the end of this file instead of being assumed equal.
+CIYML=".github/workflows/ci.yml"
+if [ ! -f "$CIYML" ]; then
+  printf 'release gate shield ci inventory: %s is not readable from the repository root, so the claim that CI runs this script is not a checked fact\n' "$CIYML" >&2
+  exit 1
+fi
+# Text comparisons, never arithmetic (the MUTANT B2 lesson, recorded beside the header read-back
+# below): a mangled or empty value must take the FAIL branch, not die inside `if`. Each pinned string
+# is one line of one file, so a maintainer who intentionally changes ci.yml edits one string here --
+# and Tools/ci-contract.py, which is the second reader of the same bytes.
+CI_INV_PIN="jobs=7 steps=56 PROVES=24 ASSERTS=6 BOTH=1 NEUTRAL-action=18 NEUTRAL-info=7 | platform-conformance steps=10 PROVES=6 ASSERTS=2 BOTH=0 NEUTRAL-action=2 NEUTRAL-info=0 | macos-integration steps=11 PROVES=7 ASSERTS=1 BOTH=0 NEUTRAL-action=2 NEUTRAL-info=1"
+CI_ANCHOR_PIN="gate-run=118 assert=123 golden=128 versions=78 licence=88 job-continue-on-error=1 | pipefail=yes coe=no gate-if=none golden-after-gate=yes same-log=yes assert-if=none"
+ci_inv="$(awk '
+function fin(  cl) {
+  if (nm == "") return
+  st++
+  cl = "NEUTRAL-info"
+  if (uu) cl = "NEUTRAL-action"
+  else if (rr) {
+    if (runs && ass) cl = "BOTH"
+    else if (runs) cl = "PROVES"
+    else if (ass) cl = "ASSERTS"
+  }
+  c[cl]++
+  if (jk == FOCAL1) { f[cl]++; fs++ }
+  if (jk == FOCAL2) { g[cl]++; gs++ }
+  if (rr && gatehit) { if (gl != "") print "ERR\ttwo steps run the release-gate harness"; gl = ln; glpf = pf ? "yes" : "no"; glcoe = coe ? "yes" : "no"; gllog = loghit ? "yes" : "no"; gif = stif }
+  if (rr && litv != "") { if (al != "") print "ERR\ttwo steps assert the release-gate literal"; al = ln; lit = litv; allog = loghit ? "yes" : "no"; aif = stif }
+  if (index(nm, "golden corpus")) { if (gol != "") print "ERR\ttwo golden-corpus steps"; gol = ln }
+  if (index(nm, "version sources agree")) vern = ln
+  if (index(nm, "licence records")) licn = ln
+  nm = ""; coe = 0; uu = 0; rr = 0; runs = 0; ass = 0; pf = 0; gatehit = 0; loghit = 0; litv = ""; ln = 0; stif = ""
+}
+function scan(t) {
+  if (t ~ /\.\/(Tools|Tests)\// || t ~ /python3/ || t ~ /worker\/tools/ || t ~ /\.ps1/ || t ~ /git status/) runs = 1
+  if (t ~ /grep -q/ || t ~ /-Pattern/ || t ~ /verdict in @\(/) ass = 1
+  if (index(t, "set -euo pipefail")) pf = 1
+  if (index(t, "./Tools/test-release-gate.sh")) gatehit = 1
+  if (index(t, "conformance.log")) loghit = 1
+  if (index(t, "grep -qxF")) {
+    q = index(t, "\047")
+    if (q) { rest = substr(t, q + 1); q2 = index(rest, "\047"); if (q2) litv = substr(rest, 1, q2 - 1) }
+  }
+}
+BEGIN { FOCAL1 = "platform-conformance"; FOCAL2 = "macos-integration"; st = 0; jobs = 0 }
+/^jobs:[ ]*$/ { injobs = 1; next }
+!injobs { next }
+/^  [a-z][A-Za-z0-9_-]*:[ ]*$/ { fin(); nm = ""; jobs++; jk = substr($1, 1, length($1) - 1); next }
+/^    continue-on-error:[ ]*true/ { jcoe++ }
+/^      - name: / { fin(); nm = substr($0, 15); ln = NR; next }
+/^        if: / { stif = substr($0, 13); next }
+/^        uses: / { uu = 1; next }
+/^        continue-on-error:[ ]*true/ { coe = 1; next }
+/^        run: / { rr = 1; scan(substr($0, 14)); next }
+/^          / { if (rr) scan($0); next }
+END {
+  fin()
+  printf "FACTS\tjobs=%d steps=%d PROVES=%d ASSERTS=%d BOTH=%d NEUTRAL-action=%d NEUTRAL-info=%d\n", jobs, st, c["PROVES"] + 0, c["ASSERTS"] + 0, c["BOTH"] + 0, c["NEUTRAL-action"] + 0, c["NEUTRAL-info"] + 0
+  printf "FOCAL1\t%s steps=%d PROVES=%d ASSERTS=%d BOTH=%d NEUTRAL-action=%d NEUTRAL-info=%d\n", FOCAL1, fs, f["PROVES"] + 0, f["ASSERTS"] + 0, f["BOTH"] + 0, f["NEUTRAL-action"] + 0, f["NEUTRAL-info"] + 0
+  printf "FOCAL2\t%s steps=%d PROVES=%d ASSERTS=%d BOTH=%d NEUTRAL-action=%d NEUTRAL-info=%d\n", FOCAL2, gs, g["PROVES"] + 0, g["ASSERTS"] + 0, g["BOTH"] + 0, g["NEUTRAL-action"] + 0, g["NEUTRAL-info"] + 0
+  printf "ANCHORS\tgate-run=%s assert=%s golden=%s versions=%s licence=%s job-continue-on-error=%d\n", gl, al, gol, vern, licn, jcoe + 0
+  printf "PROPS\tpipefail=%s coe=%s gate-if=%s golden-after-gate=%s same-log=%s assert-if=%s\n", glpf, glcoe, (gif == "" ? "none" : gif), (gol != "" && gol > gl ? "yes" : "no"), (gllog == "yes" && allog == "yes" ? "yes" : "no"), (aif == "" ? "none" : aif)
+  printf "LITERAL\t%s\n", lit
+  if (gl == "") print "ERR\tno step runs ./Tools/test-release-gate.sh -- this script is not wired into CI"
+  if (al == "") print "ERR\tno step asserts the release-gate literal -- a refusal here would be discarded"
+  if (gol == "") print "ERR\tno golden-corpus step -- a tracked file this script depends on could be edited or removed unnoticed"
+}' "$CIYML")"
+ci_facts="$(printf '%s\n' "$ci_inv" | awk -F'\t' '$1 == "FACTS" { print $2 }')"
+ci_focal1="$(printf '%s\n' "$ci_inv" | awk -F'\t' '$1 == "FOCAL1" { print $2 }')"
+ci_focal2="$(printf '%s\n' "$ci_inv" | awk -F'\t' '$1 == "FOCAL2" { print $2 }')"
+ci_anchors="$(printf '%s\n' "$ci_inv" | awk -F'\t' '$1 == "ANCHORS" { print $2 }')"
+ci_props="$(printf '%s\n' "$ci_inv" | awk -F'\t' '$1 == "PROPS" { print $2 }')"
+ci_gate_literal="$(printf '%s\n' "$ci_inv" | awk -F'\t' '$1 == "LITERAL" { sub(/^LITERAL\t/, ""); print }')"
+ci_inv_err="$(printf '%s\n' "$ci_inv" | awk -F'\t' '$1 == "ERR" { sub(/^ERR\t/, ""); print }')"
+if [ -n "$ci_inv_err" ]; then
+  printf '%s\n' "$ci_inv_err" >&2
+  exit 1
+fi
+ci_inv_seen="$ci_facts | $ci_focal1 | $ci_focal2"
+if [ "$ci_inv_seen" != "$CI_INV_PIN" ]; then
+  printf 'release gate shield ci inventory: the ci.yml step census reads [%s] where this script pins [%s] -- a step was added, deleted, re-indented or re-ordered, so the classification this file depends on is no longer the one CI has\n' "$ci_inv_seen" "$CI_INV_PIN" >&2
+  exit 1
+fi
+ci_anchor_seen="$ci_anchors | $ci_props"
+if [ "$ci_anchor_seen" != "$CI_ANCHOR_PIN" ]; then
+  printf 'release gate shield ci inventory: the release-gate wiring reads [%s] where this script pins [%s] -- the gate step, the step that asserts its literal, the golden-corpus step, or a property that makes either of them able to fail a job is not what this file documents\n' "$ci_anchor_seen" "$CI_ANCHOR_PIN" >&2
+  exit 1
+fi
+if [ -z "$ci_gate_literal" ]; then
+  printf 'release gate shield ci inventory: the assert step in ci.yml carries no quoted literal to compare with what this script prints\n' >&2
+  exit 1
+fi
+printf 'ci inventory: %s\n' "$ci_facts"
+printf 'ci inventory: %s\n' "$ci_focal1"
+printf 'ci inventory: %s\n' "$ci_focal2"
+printf 'ci inventory: %s\n' "$ci_anchors"
+printf 'ci inventory: %s\n' "$ci_props"
+printf 'ci inventory: literal asserted by ci.yml = [%s]\n' "$ci_gate_literal"
+printf 'ANALYZE STEP INVENTORY: PASS\n'
+
+# --- tracked sidecar witnesses and the contract interpreter (round 10, TASK #256, M2/M3/M4) ----------
+# What the ci.yml inventory above cannot do: it reads a file, so it proves structure, not that the bytes it
+# read are the bytes a reviewer approved. Rounds 7-9 could only offer the digest of the *extracted gate
+# body*, which the file itself computes. This block adds the external half that IS reachable without
+# editing ci.yml: three tracked `.sha256` sidecars, verified with `sha256sum -c --strict`, which this host
+# was measured on before it was wired (probe below), plus the interpreter and file-presence preflight for
+# the contract layer.
+#
+# Measured probe: /private/tmp/rs-256-bin/r10-shaprobe.sh, log /private/tmp/rs-256-bat/logs/r10-sha-probe.log
+# (sha256 2e7fda4a0c17a4e8bc66081334b6a812f2219d871053941ab93d24d1f6db379b), 15 rows, all as measured, on
+# /sbin/sha256sum = "sha256sum (Darwin) 1.0" / macOS 27.2 arm64: matching member -> rc 0 "<path>: OK"; bytes
+# differ -> rc 1 "FAILED"; manifest absent -> rc 1; listed file absent -> rc 1 WITH and WITHOUT --strict, and
+# --ignore-missing is the flag that would turn that into rc 0, so this script must never pass it; a malformed
+# line -> rc 1 with --strict but rc 0 without it (only a WARNING), which is the case --strict actually buys
+# here and is why a sidecar whose digest is stripped cannot certify; an unknown flag -> rejected; an empty
+# manifest -> rc 0, which is why the existence test below is separate from the digest test; a member path
+# outside the verify cwd -> followed and verified, so the cwd ($ROOT) is the boundary, not sha256sum.
+# NOT VERIFIED on the runner: Ubuntu/GNU coreutils behaviour is inferred from release.yml:345, which already
+# depends on `sha256sum -c --strict` and is exercised by the Windows/Linux-adjacent CI jobs, not measured by
+# this script here.
+#
+# The limit, stated before anyone over-reads it: a sidecar cannot pin itself, and neither can this file
+# contain its own digest. Deleting `Tools/test-release-gate.sha256` is refused here (missing -> named
+# refusal), and editing a witness *together with* the bytes it witnesses stays internally consistent, which
+# is the same coordinated-edit floor rounds 7-9 recorded one layer down. What moves is what a reviewer
+# sees: ci.yml:128-135 refuses any dirty tree, so the sidecar rewrite cannot be smuggled in uncommitted --
+# it must appear as a line change in the PR diff next to the file it witnesses.
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+SHA_BIN="$(command -v sha256sum 2>/dev/null || true)"
+[ -n "$SHA_BIN" ] || SHA_BIN="$ROOT/.no-sha256sum"
+if [ ! -x "$SHA_BIN" ]; then
+  printf 'release gate shield sidecar mismatch: no sha256sum binary was reachable, so this script cannot prove that the tracked witnesses describe the bytes on disk\n' >&2
+  exit 1
+fi
+for sc in Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do
+  case "$sc" in
+    Tools/test-release-gate.sha256) sc_target=Tools/test-release-gate.sh ;;
+    Tools/ci-contract.sha256) sc_target=Tools/ci-contract.py ;;
+    Tools/release-contract.sha256) sc_target=Tools/release-contract.tsv ;;
+    Tools/ci-workflow.sha256) sc_target=.github/workflows/ci.yml ;;
+    Tools/release-workflow.sha256) sc_target=.github/workflows/release.yml ;;
+    *) sc_target="" ;;
+  esac
+  if [ ! -f "$ROOT/$sc" ]; then
+    printf 'release gate shield sidecar mismatch: %s is absent, so there is no committed digest witness for the file it is supposed to cover\n' "$sc" >&2
+    exit 1
+  fi
+  # Existence is not enough. Probe row 11 measured that `sha256sum -c --strict` on an EMPTY manifest exits 0,
+  # so a sidecar truncated to zero bytes would certify nothing while still being "verified"; a sidecar with a
+  # second member would silently widen what one witness claims to cover. Hence: exactly one line, and that
+  # line must name the file this sidecar exists to witness. Comparisons are text, not arithmetic, for the
+  # round-6 MUTANT B2 reason.
+  sc_lines="$(/usr/bin/wc -l < "$ROOT/$sc" | /usr/bin/tr -d ' ')"
+  sc_named="$(/usr/bin/grep -c -F -- "$sc_target" "$ROOT/$sc" 2>/dev/null || true)"
+  if [ "$sc_lines" != "1" ] || [ "$sc_named" != "1" ]; then
+    printf 'release gate shield sidecar mismatch: %s must carry exactly one digest line naming %s, and carries %s line(s) with %s mention(s) of it -- an emptied, doubled or redirected witness exits 0 without certifying anything\n' "$sc" "$sc_target" "$sc_lines" "$sc_named" >&2
+    exit 1
+  fi
+  sc_rc=0
+  ( cd "$ROOT" && "$SHA_BIN" -c --strict "$sc" ) > "$WORK/sidecar.out" 2>&1 || sc_rc=$?
+  if [ "$sc_rc" -ne 0 ]; then
+    printf 'release gate shield sidecar mismatch: %s does not verify the bytes on disk (exit %d): ' "$sc" "$sc_rc" >&2
+    /bin/cat "$WORK/sidecar.out" >&2
+    exit 1
+  fi
+done
+# Workflow identity, read a second way. The sidecars above prove the bytes on disk match the bytes a digest
+# recorded; they do not prove that the recorded digest belongs to the head a reviewer approved. The
+# round-10 brief pins both workflow files by GIT BLOB id (ci.yml ab5080d1aa3ccd47b1087faf63e00cb3ba485176,
+# release.yml 3a74d70973469896f1f8e34ac6a7be7aa73a8f74), which is the identity GitHub itself shows, so that
+# value is carried in Tools/release-contract.tsv and re-derived here with `git hash-object`. Two readers of
+# the same fact (a sha256 witness and a git blob pin) refuse independently: rewriting one of them leaves the
+# other complaining, and a coordinated rewrite of both is a diff in two tracked files, not an invisible edit.
+GIT_BIN="$(command -v git 2>/dev/null || true)"
+[ -n "$GIT_BIN" ] || GIT_BIN="$ROOT/.no-git"
+if [ ! -x "$GIT_BIN" ]; then
+  printf 'release gate shield workflow identity: no git binary was reachable, so the blob ids this script pins cannot be re-derived and the workflow on disk is unproven\n' >&2
+  exit 1
+fi
+for wf_pair in ".github/workflows/ci.yml:ci_blob" ".github/workflows/release.yml:rel_blob"; do
+  wf_path="${wf_pair%%:*}"
+  wf_key="${wf_pair##*:}"
+  wf_pin="$(/usr/bin/awk -F'\t' -v k="$wf_key" '$1 == k { print $2 }' "$ROOT/Tools/release-contract.tsv")"
+  wf_have="$( cd "$ROOT" && "$GIT_BIN" hash-object "$wf_path" 2>/dev/null || true)"
+  if [ -z "$wf_pin" ] || [ -z "$wf_have" ] || [ "$wf_pin" != "$wf_have" ]; then
+    printf 'release gate shield workflow identity: %s hashes to blob [%s] while Tools/release-contract.tsv pins [%s] -- the workflow on disk is not the reviewed head this contract was written against\n' "$wf_path" "$wf_have" "$wf_pin" >&2
+    exit 1
+  fi
+  printf 'release gate shield workflow identity: %s = blob %s\n' "$wf_path" "$wf_have"
+done
+# Interpreter discovery. bash 3.2 has no associative arrays, so this is a plain ordered loop over candidate
+# paths: RS_PY_OVERRIDE (an operator may point the harness at an interpreter), then PATH `python3`, then the
+# three absolute fallbacks. A candidate is accepted only if it can evaluate a version test, so a stub or a
+# Python 2 on PATH is skipped rather than trusted.
+RS_PY=""
+for rs_cand in "${RS_PY_OVERRIDE:-}" "$(command -v python3 2>/dev/null || true)" /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3; do
+  [ -n "$rs_cand" ] || continue
+  [ -x "$rs_cand" ] || continue
+  if "$rs_cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+    RS_PY="$rs_cand"
+    break
+  fi
+done
+# THE HOLE THIS LAYER CREATES, AND THE CHOICE MADE ABOUT IT. Tools/ci-contract.py is the second reader of
+# ci.yml/release.yml, and a Python reader needs an interpreter that the shell cannot guarantee. Two options
+# existed: print a warning and continue (the contract layer then vanishes silently on any host without
+# Python 3 -- exactly the shape of the bypass), or refuse. This picks REFUSE, and the choice is testable:
+# with PATH cleared and no override set, the harness exits 1 naming the interpreter, so the contract layer
+# cannot be removed by removing a binary. The cost is availability, not integrity: a host that cannot find
+# Python 3.8+ now blocks the release-gate step instead of passing it. On the runner that cost is already
+# paid by ci.yml:72-75, which fails the job on `sys.version_info >= (3, 10)` two steps before the gate runs.
+if [ -z "$RS_PY" ]; then
+  printf 'release gate shield ci contract: no Python 3.8+ interpreter was found through RS_PY_OVERRIDE, PATH python3 or the three absolute fallbacks, so the contract rules cannot run and this gate refuses rather than certify an unchecked workflow\n' >&2
+  exit 1
+fi
+for rs_side in Tools/ci-contract.py Tools/release-contract.tsv; do
+  if [ ! -f "$ROOT/$rs_side" ]; then
+    printf 'release gate shield ci contract: %s is absent, so the contract rules this gate documents cannot be evaluated at all\n' "$rs_side" >&2
+    exit 1
+  fi
+done
+printf 'release gate shield toolchain: bash %s; sha256sum %s at %s; git %s at %s; python3 %s at %s\n' \
+  "${BASH_VERSION:-not-bash}" \
+  "$("$SHA_BIN" --version 2>&1 | /usr/bin/head -1 || true)" \
+  "$SHA_BIN" \
+  "$("$GIT_BIN" --version 2>&1 | /usr/bin/head -1 || true)" \
+  "$GIT_BIN" \
+  "$("$RS_PY" -V 2>&1 | /usr/bin/head -1 || true)" \
+  "$RS_PY" \
+  || true
 
 # --- job-structure pins (SEC-HYGIENE round 6, TASK #232) --------------------------------
 # Rounds 3-5 added pins INSIDE the extraction window, which cannot fix a window-selection
@@ -1715,4 +2051,74 @@ fi
 # this whole round is about.
 [ "$self_certified" = yes ] \
   || { echo "release gate shield self-census: the pre-verdict guard cannot certify that this script still contains the checks it documents, so the matrix result is not a statement about the gate" >&2; exit 1; }
+# Round 10 (TASK #256, M1): the last link. ci.yml:123-126 is the only step that greps this script's
+# verdict, and it greps a string written by hand in the workflow. Until now nothing compared that
+# string with what this file actually prints, so the two could drift (a rewritten verdict plus a
+# rewritten grep) or the grep could be pointed at a verdict this script never prints, and the job would
+# go green either way. The expected literal is now read out of ci.yml by the inventory step above and
+# re-compared here, after RUNS and the bad marker exist, as TEXT. Measured before this line: replacing
+# the ci.yml literal with `release gate fixtures: PASS (17 runs, 999 bad)` left this script printing its
+# own PASS with rc 0 while CI grepped for a string that appears nowhere -- row x-literal-drift in the
+# round-10 battery, now a named refusal.
+# Round 10 (TASK #256, M2): the contract test runs here, not at the top, because its central rule is
+# "the literal ci.yml greps is the literal this script prints", and that literal only exists once RUNS and
+# the bad marker do. A contract failure is a refusal of the whole run: exit 1, so ci.yml:118-121's
+# `set -euo pipefail` carries it into the job and ci.yml:123-126 never sees a PASS line to grep.
+rs_c_rc=0
+"$RS_PY" "$ROOT/Tools/ci-contract.py" --root "$ROOT" --expect-literal \
+  "$(printf 'release gate fixtures: PASS (%s runs, %s bad)' "$RUNS" "$bad_mark")" \
+  > "$WORK/contract.out" 2> "$WORK/contract.err" || rs_c_rc=$?
+if [ "$rs_c_rc" -ne 0 ]; then
+  printf 'release gate shield ci contract: the contract test refused (exit %d), so at least one workflow guarantee this file documents is no longer true of the workflow on disk:\n' "$rs_c_rc" >&2
+  /bin/cat "$WORK/contract.err" >&2
+  exit 1
+fi
+rs_c_sum="$(/usr/bin/grep '^CI CONTRACT: PASS' "$WORK/contract.out" 2>/dev/null || true)"
+if [ -z "$rs_c_sum" ]; then
+  printf 'release gate shield ci contract: the contract test exited 0 without printing a CI CONTRACT: PASS summary, which is the shape a rewritten or stubbed reader produces\n' >&2
+  exit 1
+fi
+# Emptiness is not the only failure shape. A reader that quietly LOSES a rule still prints a PASS summary,
+# and `Tools/ci-contract.py` is precisely the file a digest cannot protect against a coordinated edit (bytes
+# and their own witness rewritten together, probe row 12). So the summary's own content is compared here as
+# TEXT against a pin inside this script: the rule count and the bad count are both pinned, and a third
+# reader would have to agree with two places at once -- the module, and this line.
+CI_CONTRACT_RULES_PIN="39 rules, 0 bad"
+rs_c_tail="$(printf '%s\n' "$rs_c_sum" | /usr/bin/awk '{ sub(/^CI CONTRACT: PASS \(/, ""); sub(/\)$/, ""); print }')"
+if [ "$rs_c_tail" != "$CI_CONTRACT_RULES_PIN" ]; then
+  printf 'release gate shield ci contract: the contract summary reads [%s] where this script pins [%s] -- a rule was deleted, a rule began reporting itself bad, or the reader stopped printing the shape this file and ci.yml agree on\n' "$rs_c_tail" "$CI_CONTRACT_RULES_PIN" >&2
+  exit 1
+fi
+# A canned summary is not the only laundering shape, and it is the cheap one: replacing
+# Tools/ci-contract.py with five lines that print "CI CONTRACT: PASS (39 rules, 0 bad)" satisfies the
+# count pin above and certifies a workflow nobody read. Battery row q16 measured exactly that passing
+# before this block existed. Two things are checked here: the rules that carry the release decision must
+# each be reported BY NAME, and the number of per-rule lines must equal the total the summary claims --
+# a rule that is not reported is a rule that did not run. Neither check can be satisfied without
+# reproducing the contract's vocabulary, so the cheapest bypass becomes a rewrite that a reviewer sees
+# in full in Tools/ci-contract.py. It is still not tamper-proof: a module that prints all 39 names and
+# evaluates none of them is indistinguishable from this position, which is why the docs describe the
+# contract module as reviewer-witnessed rather than machine-witnessed.
+rs_req_n=0
+for rs_req in ci-gate-step-exists ci-assert-step-exists ci-assert-literal-exact ci-golden-after-gate \
+              rel-gate-step-exists rel-allow-list-count rel-tag-guard table-pins-ci-blob; do
+  if ! /usr/bin/grep -qx "contract: $rs_req ok" "$WORK/contract.out"; then
+    printf 'release gate shield ci contract: the summary reads [%s] but no "contract: %s ok" line was printed, which is the shape a canned, truncated or replaced reader produces\n' "$rs_c_sum" "$rs_req" >&2
+    exit 1
+  fi
+  rs_req_n=$((rs_req_n + 1))
+done
+rs_rule_lines="$(/usr/bin/grep -c '^contract: ' "$WORK/contract.out" 2>/dev/null || true)"
+rs_want_lines="${CI_CONTRACT_RULES_PIN%% rules*}"
+if [ "$rs_rule_lines" != "$rs_want_lines" ]; then
+  printf 'release gate shield ci contract: the summary claims %s rules but printed %s per-rule lines -- a rule that is not reported is a rule that did not run\n' "$rs_want_lines" "$rs_rule_lines" >&2
+  exit 1
+fi
+printf 'release gate shield ci contract: %s per-rule lines reported, %s release-critical rule(s) confirmed by name\n' "$rs_rule_lines" "$rs_req_n"
+printf '%s\n' "$rs_c_sum"
+gate_literal_now="$(printf 'release gate fixtures: PASS (%s runs, %s bad)' "$RUNS" "$bad_mark")"
+if [ "$gate_literal_now" != "$ci_gate_literal" ]; then
+  printf 'release gate fixtures: FAIL (this script prints [%s] but ci.yml asserts [%s] -- the verdict and the only grep that reads it have drifted apart)\n' "$gate_literal_now" "$ci_gate_literal"
+  exit 1
+fi
 printf 'release gate fixtures: PASS (%s runs, %s bad)\n' "$RUNS" "$bad_mark"
