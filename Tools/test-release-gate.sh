@@ -96,11 +96,18 @@ grep -q 'sha256sum -c --strict' "$WORK/gate.sh" || { echo "gate body extraction 
 grep -q 'is_uploaded_manifest' "$WORK/gate.sh" || { echo "gate body extraction failed (allow-list)" >&2; exit 1; }
 [ "$(wc -l < "$WORK/gate.sh")" -ge 40 ] || { echo "gate body suspiciously short" >&2; exit 1; }
 # CR-guard pins (SHOULD-FIX-2). The full shipped message is required, not just a
-# fragment, so rewording the refusal is a red mutation rather than a silent pass, and
-# the emptiness test stops the shared variable from being narrowed to "" — which would
-# make both this pin and the P11 expectation match everything.
+# fragment, so rewording the refusal is a red mutation rather than a silent pass.
+# Round 5 (SF-2) replaces round 4's emptiness test: `[ -n "$CR_GUARD_MESSAGE" ]`
+# accepted ' ' and 'e', and both of those narrowed constants leave the grep below
+# matching the shipped sentence, so the pin and the P11 expectation could be
+# disarmed from one line while the matrix printed `PASS (17 runs, 0 bad)` with rc 0
+# (measured: /private/tmp/rs-231-logs/r5-02-falsify-pristine.log). A real message
+# must carry at least 12 non-whitespace bytes; the shipped sentence carries 24.
 CR_GUARD_MESSAGE='contains CR bytes; refusing'
-[ -n "$CR_GUARD_MESSAGE" ] || { echo "CR guard message is empty" >&2; exit 1; }
+if [ "$(printf %s "$CR_GUARD_MESSAGE" | tr -d '[:space:]' | wc -c)" -lt 12 ]; then
+  echo "CR guard message is not a real message" >&2
+  exit 1
+fi
 grep -qF "$CR_GUARD_MESSAGE" "$WORK/gate.sh" || { echo "gate body extraction failed (CR guard)" >&2; exit 1; }
 # Round 5 (H1, from the independent refutation of round 4): the sentence is not the
 # shield — the refusal has to stop the step. Measured in
