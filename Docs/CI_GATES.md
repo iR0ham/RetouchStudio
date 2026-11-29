@@ -2292,6 +2292,17 @@ not a check, so each new assertion was attacked three ways where the shape allow
 | `n-kill-classslot-call`, `n-kill-classslot-func`, `n-neutral-rc-check`, `n-neutral-refusal-grep`, `n-flip-miss-branch` | delete the R8-4 call site, delete the function, neutralise the per-class `rc` test, neutralise the refusal-name grep, invert the miss branch | RED-NAMED rc=1 each |
 | `n-y03-coord5` | five edits that satisfy **every** static pin, including retargeting the census rows themselves | RED-VERDICT rc=1, `err=0B`, 26 stdout lines: 15 `ok`, 2 `BAD`, literal absent. Caught only by executing the extracted gate — `BAD extra-unlisted-payload (7 payload class(es) run, accepted-stray.bin accepted-RetouchStudio-9.9.9-arm64.dmg …)` and `BAD dotfile-payload: rc=0 expected nonzero` |
 
+Coverage note for all 39 round-8-only rows in `r8-final.tsv`, so this table is not read as the whole
+set: the 29 rows above attack the workflow census, the Publish body and the R8-2/R8-3/R8-5
+machinery. The other ten are accounted for elsewhere. Nine attack the R8-1 pin set and are listed in
+the falsifier column of §2 — `r8-inv-runcounter`, `r8-inv-badtally`, `r8-inv-oktally`,
+`r8-inv-fixturecensus`, `r8-inv-badcountgate`, `r8-inv-hdrreadback`, `r8-inv-selfcert`,
+`r8-reword-fail`, `r8-kill-pass-printf` — each RED-NAMED with `rc=1`, `ok=0`, `bad=0` and the frozen
+literal absent. The tenth, `ctrl-comment`, is the negative control: a comment-only edit that must
+stay green, and did (`rc=0`, 17 `ok`, 0 `BAD`, 0 stderr bytes, literal printed), because the census
+certifies code lines and never its own prose. A control that could not stay green would mean the
+shield had hardened into a check that rejects innocent edits.
+
 ### 5. Runtime probe: the gate itself, per artefact class
 
 `/private/tmp/rs-246-bin/pm-r8-probe2.sh` (output `/private/tmp/rs-246-bat/logs/r8-probe2.tsv`,
@@ -2322,6 +2333,33 @@ harness. `base` + `none` and `ctrl-dup` + `none` staying `rc 0` shows the probe 
 failing on its own seed. The `gate_sha256` column of the TSV is the digest of the **raw** dedented
 slice `197-371` (comments included), so it is not the same quantity as the harness's
 `release gate body digest`, which strips comment lines first; the two must not be compared.
+
+Faithful re-run of the PM's own round-7d probe (`/private/tmp/rs-246-bin/pm-r7d-probe.sh`, copied to
+`pm-r7d-probe-r8.sh` with **only** its five `BASE`/`WORK`/`OUT`/`AP` path lines redirected to my
+committed tree — `diff` shows 5 changed lines and nothing else, so the seeding, the `awk` extraction,
+the `grep` and the output columns are byte-identical to the PM's). All three classes seeded at once,
+as the PM's script does by default (`/private/tmp/rs-246-bat/logs/r7d-probe-r8.tsv`, sha256
+`9844846989a3f4649d182894bce898d3c09a65f1db868742848779222bfa25fd`):
+
+| variant | `gate_rc` | `refusal_seen` |
+| --- | --- | --- |
+| `base` | 1 | YES |
+| `a-e01` | 1 | YES |
+| `a-e03` | 1 | YES |
+| `a-e04` | **0** | **NO** |
+| `a-y03exit0` | **0** | YES |
+| `ctrl-dup` | 1 | YES |
+
+This reproduces the round-7 measurement rather than contradicting it, and it shows the PM probe's own
+blind spot: `a-e01` and `a-e03` still read `YES` because a later class aborts the sweep, which is the
+masking the per-class table above was built to remove. Two things it does show unaided: the widest arm
+`a-e04` makes the gate exit **0** with smuggled payloads present, and `a-y03exit0` exits **0** while
+still printing a refusal line. Both shapes are refused by name when the harness runs — `a-e04` by the
+workflow census, `probe-y03exit` by the gate-body refusal census — so the CI job that executes
+`Tools/test-release-gate.sh` goes red on such a commit. It does **not** follow that such a commit
+cannot be released: the harness is invoked only from `ci.yml:118-126`, never from `release.yml`, so
+whether a tag can be cut from a commit whose CI check is red is a repository-settings question outside
+this file (see the last bullet of §8).
 
 ### 6. Rows that stay green at the round-8 head
 
@@ -2395,6 +2433,7 @@ takes at the round-8 head), and the minimum external change that would close it.
 * Live 17-fixture execution **in CI**: the harness ran on this host under `/bin/bash` 3.2.57 with BSD `awk`/`sed`/`grep`. GNU awk and bash 4+ are NOT VERIFIED; no `mapfile`, no associative array, no `[[ -v ]]`, and no GNU-only flag is used anywhere in the file.
 * Signing, notarisation, packaged update acceptance, and the app's runtime behaviour: untouched by this round and out of scope.
 * Whether the shipped `artifacts/` produced by a real release run would satisfy the gate: the probe seeds hand-written payloads and manifests, so it proves the *discrimination logic*, not the build's output set.
+* Whether a failing CI run prevents a `v*` tag from being cut and `release.yml` from running. The shield executes only in `ci.yml:118-126`; `release.yml` never calls `Tools/test-release-gate.sh`, and the gate step it does run (`:195`) is the code under protection, not its witness. Branch protection and required-check settings live in repository configuration outside these files and were not read.
 
 ### 9. Trust boundary, restated because round 8 does not move it
 
@@ -2403,7 +2442,7 @@ produced, under a workflow shape that it reads from a file it is also trusting. 
 signature, and no independent view of the artifact store, so it authenticates nothing: a gate that
 is satisfied by files its own job wrote seconds earlier is a self-check, not an attestation. An
 attacker who can rewrite `Tools/test-release-gate.sh` can already rewrite the code that runs before
-it, and `§6.1`'s boundary from round 6 still holds. What the pins buy is narrower and still worth
+it, and the boundary `Docs/RELEASING.md` §6.1 drew in round 6 still holds. What the pins buy is narrower and still worth
 having: they convert a *silent* narrowing — a guard deleted, a value widened, a refusal softened to
 a warning — into a loud, named failure for the honest maintainer and the reviewing teammate, and
 they raise the coordinated-edit floor measured above. They do not make the release tamper-evident,
