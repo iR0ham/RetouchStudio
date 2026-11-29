@@ -101,6 +101,10 @@ WIRING_RULES = (
     "ci-verifier-no-soft",
     "ci-verifier-assert-exact",
 )
+# R12's p5 class attacked the trigger block itself while leaving the job condition in place. The reader owns no
+# rule for it, so this is its own group instead of CRITICAL_RULES (which must stay at 14 pairs because the
+# contract's 39-rule census is pinned) and instead of WIRING_RULES (which is about this boundary's steps).
+TRIGGER_RULES = ("rel-trigger-tag-only",)
 EXPECT = {
     "conformance_job": "platform-conformance",
     "gate_step": "Run release gate fixtures",
@@ -118,6 +122,7 @@ EXPECT = {
                     '2>&1 | tee -a "$RUNNER_TEMP/conformance.log"',
     "verifier_assert": "grep -q '%s (' \"$RUNNER_TEMP/conformance.log\"" % VERIFIER_PASS,
     "rel_tag_guard": "startsWith(github.ref, 'refs/tags/v')",
+    "rel_tags_trigger": "    tags: ['v*']",
     "rel_publish_step": "Publish",
     "soft_tokens": ("|| true", "&& true", "; true"),
 }
@@ -125,16 +130,16 @@ REL_TAG_GUARD_LINE = "      ${{ always() && !cancelled() && startsWith(github.re
 PROBE_COLUMNS = ("id", "kind", "target", "op", "anchor", "payload", "env", "seal",
                  "expect_rc", "expect_token", "absent_token", "class", "capability")
 PROBE_OPS = ("none", "insert-before", "insert-after", "delete-lines", "replace-lines", "write-file",
-             "append-line", "chmod", "delete-file", "env-only", "path-stub", "git-shim", "git-shim-tamper",
-             "no-python-path")
+             "append-line", "chmod", "delete-file", "delete-sidecars", "env-only", "path-stub", "git-shim",
+             "git-shim-tamper", "no-python-path")
 PROBE_KINDS = ("harness", "reader", "verifier", "exec", "open")
 # Pinned from the table that ships with this commit: exact ordered ids, so deleting or renaming a row is a
 # refusal rather than a quiet loss of coverage, and the R12 classes that must each keep at least one row.
 PROBE_IDS_PIN = (
-    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
+    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
 )
 PROBE_CLASSES_PIN = (
-    "anchor-removed", "assert-blind", "control-green", "gate-step-skippable", "m1-mode644", "override-missing", "p2-p3f-repro", "p2-stub-signed", "p3-class-blind", "p3-ivc-blind", "p3-ivc-lie2", "p3-msg-blind", "p3-scanner-blind", "p3f-guarddel", "p3g-strip", "p4g-fakegit", "probe-table-tamper", "s1b-xwdel", "s3-inject-release", "s4-loop-deleted", "s4-witness-blind", "self-replacement", "verifier-unwired",
+    "anchor-removed", "assert-blind", "control-green", "gate-step-skippable", "m1-mode644", "override-missing", "p2-p3f-repro", "p2-stub-signed", "p3-class-blind", "p3-ivc-blind", "p3-ivc-lie2", "p3-msg-blind", "p3-scanner-blind", "p3f-guarddel", "p3g-strip", "p4g-fakegit", "p5-quoted-blinded", "probe-table-tamper", "s1-del-witness", "s1b-xwdel", "s2-del-sidecars", "s3-inject-release", "s4-loop-deleted", "s4-witness-blind", "self-replacement", "verifier-unwired",
 )
 HARNESS_TIMEOUT = 900
 NEST_ENV = "R13_NESTED"
@@ -346,6 +351,19 @@ def propositions(root):
         "assert step body is %s at line %s, verifier step at line %s"
         % (valive, vass[0]["line"] if vass else "absent", ver[0]["line"] if ver else "absent"))
 
+    on_block = []
+    on_at = [i for i, l in enumerate(rel_lines) if l.rstrip() == b"on:"]
+    if len(on_at) == 1:
+        for l in rel_lines[on_at[0] + 1:]:
+            if l.strip() and not l.startswith(b" "):
+                break
+            on_block.append(l.rstrip().decode("utf-8", "replace"))
+    put("rel-trigger-tag-only", len(on_at) == 1
+        and EXPECT["rel_tags_trigger"] in on_block
+        and not any("branches:" in l or "paths:" in l for l in on_block),
+        "the on: block is %r; exactly one top-level on:, one tag-pattern line, and no branch or path trigger, "
+        "because a push-branches release workflow publishes without ever minting a v* tag" % (on_block,))
+
     guard_hits = [i for i, l in enumerate(rel_lines, 1) if EXPECT["rel_tag_guard"].encode() in l]
     put("rel-tag-guard", len(guard_hits) == 1,
         "%d line(s) carry %r; release.yml:174 holds it inside the release job's ${{ ... }} condition, and "
@@ -452,6 +470,16 @@ def apply_op(root, row):
         return shim
     if op == "no-python-path":
         return make_nopython_farm(root, unesc(row["payload"]))
+    if op == "delete-sidecars":
+        # R12's s2-del-sidecars: every witness disappears at once. The target column stays "-" because the
+        # mutation is defined by the WITNESSES list in this file rather than by one path the row names, and
+        # the row must fail loudly if the tree ever stops carrying all five.
+        gone = [side for side, _ in WITNESSES if os.path.exists(os.path.join(root, side))]
+        if len(gone) != len(WITNESSES):
+            raise BadProbe("only %d of %d sidecars were present to delete" % (len(gone), len(WITNESSES)))
+        for side in gone:
+            os.remove(os.path.join(root, side))
+        return None
     if not os.path.exists(path) and op != "write-file":
         raise BadProbe("target %s is absent in the scratch tree" % rel)
     lines = lines_of(read_bytes(path)) if os.path.exists(path) else []
@@ -789,6 +817,12 @@ def group_a(rep, root, want_int):
         else:
             rep.fail("V-A7 %s" % pid, "the outer boundary is not wired into the job that certifies it: %s"
                      % detail[:220])
+    for pid in TRIGGER_RULES:
+        ok, detail = props.get(pid, (False, "not evaluated by this parser"))
+        if ok:
+            rep.ok("V-A8 %s" % pid, "release.yml still publishes on version tags only (%s)" % detail[:120])
+        else:
+            rep.fail("V-A8 %s" % pid, "the publish trigger is not tag-only any more: %s" % detail[:220])
     for key, want in (("gate_command", EXPECT["gate_command"]), ("gate_step_name", EXPECT["gate_step"]),
                       ("assert_step_name", EXPECT["assert_step"]), ("golden_step_name", EXPECT["golden_step"]),
                       ("rel_tag_guard", EXPECT["rel_tag_guard"])):
