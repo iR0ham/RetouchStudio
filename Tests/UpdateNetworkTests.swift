@@ -49,12 +49,22 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // exits 1. The ci.yml verdict literal already catches a wrong total
 // in CI; this constant makes the suite itself fail loudly on any machine.
 //
+// Round 13 (sec-hygiene-r13-net, 2026-11-29) added the tier-truth sections
+// [9]..[15] plus the `checkGate` helper, which contributes two checks per gate
+// (a live-input witness and the refusal) so a gate cannot be turned into an
+// unconditional pass without moving this number. Measured on the round-13 tree:
+// the 82 sites below became 170. Control K-HOLLOW (see the round 13 log) shows
+// what the pin does and does not catch: replacing one whole `checkGate` call
+// with a single `check(true, …)` exits 1, while swapping a `check` body for
+// `check(true, …)` in place leaves the count untouched and is NOT caught — the
+// per-site mutation log is what decides those cases.
+//
 // Intentionally adding or removing a check site? Change this number AND the
 // 'UPDATE NETWORK TESTS: PASS (N checks)' literal in .github/workflows/ci.yml
 // in the same commit, then re-run the suite and prove the pin against its own
 // log. The number below is the count BEFORE the invariant check itself runs,
 // so the printed total is this value + 1.
-let checksBeforeInvariant = 82
+let checksBeforeInvariant = 170
 
 // F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
 // unbounded, so "the detached task never signals" was not a test failure — it
@@ -190,6 +200,7 @@ final class UpdateFixtureServer: @unchecked Sendable {
         var dropAfter: Int?
         /// Sent verbatim as `Location`; empty string still emits the header.
         var location: String?
+        var headers: [String: String]
     }
 
     let port: UInt16
@@ -198,6 +209,11 @@ final class UpdateFixtureServer: @unchecked Sendable {
     private var routes: [String: Route] = [:]
     private var requestCount = 0
     private var requestedPaths: [String] = []
+    /// Bytes the socket actually accepted per path, and whether a write to that
+    /// path failed. A client that stops mid-transfer shows up here as a short
+    /// count; a client that reads everything and only then refuses does not.
+    private var writtenBytes: [String: Int] = [:]
+    private var abortedPaths: Set<String> = []
     private var running = true
     private let acceptQueue = DispatchQueue(label: "retouch.update-http.accept")
 
@@ -234,11 +250,11 @@ final class UpdateFixtureServer: @unchecked Sendable {
 
     func serveData(_ path: String, _ body: Data, status: Int = 200,
                    delayMicroseconds: useconds_t = 0, dropAfter: Int? = nil,
-                   location: String? = nil) {
+                   location: String? = nil, headers: [String: String] = [:]) {
         lock.lock()
         routes[path] = Route(body: body, status: status,
                              delayMicroseconds: delayMicroseconds,
-                             dropAfter: dropAfter, location: location)
+                             dropAfter: dropAfter, location: location, headers: headers)
         lock.unlock()
     }
 
@@ -278,6 +294,16 @@ final class UpdateFixtureServer: @unchecked Sendable {
         return requestedPaths
     }
 
+    func bytesWritten(to path: String) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return writtenBytes[path] ?? -1
+    }
+
+    func sawAbort(_ path: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return abortedPaths.contains(path)
+    }
+
     private func handle(_ client: Int32) {
         defer { Darwin.close(client) }
         var buffer = [UInt8](repeating: 0, count: 4096)
@@ -311,35 +337,220 @@ final class UpdateFixtureServer: @unchecked Sendable {
         if let location = route.location {
             header += "Location: \(location)\r\n"
         }
+        for (name, value) in route.headers { header += "\(name): \(value)\r\n" }
         header += "Connection: close\r\nContent-Type: application/octet-stream\r\n\r\n"
         writeAll(client, Data(header.utf8))
         if let drop = route.dropAfter {
-            if drop > 0 { writeAll(client, route.body.prefix(drop)) }
+            let sent = writeAll(client, route.body.prefix(drop))
+            noteWrite(path: path, written: sent, complete: false)
             return
         }
-        for byte in route.body {
-            if route.delayMicroseconds > 0 { usleep(route.delayMicroseconds) }
-            writeAll(client, Data([byte]))
+        // The throttled fixture is deliberately one write per byte: the byte-budget
+        // checks need many `didWriteData` callbacks. An unthrottled body goes out in
+        // one call so a multi-megabyte route costs one syscall instead of millions,
+        // and so the write that fails after a client cancels is the observable that
+        // the client stopped early.
+        if route.delayMicroseconds > 0 {
+            var sent = 0
+            for byte in route.body {
+                if writeAll(client, Data([byte])) != 1 {
+                    noteWrite(path: path, written: sent, complete: false)
+                    return
+                }
+                sent += 1
+                usleep(route.delayMicroseconds)
+            }
+            noteWrite(path: path, written: sent, complete: true)
+        } else {
+            let sent = writeAll(client, route.body)
+            noteWrite(path: path, written: sent, complete: sent == route.body.count)
         }
     }
 
-    private func writeAll(_ client: Int32, _ data: Data) {
-        guard !data.isEmpty else { return }
+    private func noteWrite(path: String, written: Int, complete: Bool) {
+        lock.lock()
+        writtenBytes[path, default: 0] += written
+        if !complete { abortedPaths.insert(path) }
+        lock.unlock()
+    }
+
+    /// Returns the number of bytes the socket accepted. A client that cancels
+    /// mid-transfer makes the next write fail, so the short count is the signal
+    /// that the refusal happened during the body, not after it.
+    @discardableResult
+    private func writeAll(_ client: Int32, _ data: Data) -> Int {
+        guard !data.isEmpty else { return 0 }
+        var written = 0
         data.withUnsafeBytes { raw in
-            var offset = 0
-            while offset < raw.count {
-                let written = Darwin.write(client, raw.baseAddress!.advanced(by: offset),
-                                           raw.count - offset)
-                if written <= 0 { return }
-                offset += written
+            let base = raw.baseAddress!
+            while written < raw.count {
+                let step = Darwin.write(client, base.advanced(by: written), raw.count - written)
+                if step <= 0 { return }
+                written += step
             }
         }
+        return written
     }
 }
 
 func makeArtifact(url: String, size: Int, sha: String) -> UpdateArtifact {
     UpdateArtifact(platform: "macos", architecture: "arm64", format: "zip",
                    url: url, size: size, sha256: sha, signature: "unused-in-downloader")
+}
+
+// MARK: - Gate helpers for sections [9]-[15]
+//
+// Round 13's complaint about this tier was that it proved code *ran*, not that
+// code *decided*. Two rules follow from that, and both are mechanical:
+//
+// 1. Every new assertion here is driven through a shipped production function —
+//    `UpdateController.checkOutcome`, `UpdateController.installAdmission`,
+//    `UpdateController.fetch`, `UpdateDownloader.download`,
+//    `UpdateRedirectPolicy.decision`, `UpdateStatusLine.text`,
+//    `UpdateInstaller.recover`, `UpdatePolicy.descriptor` — never through a copy
+//    of the production logic written inside the test. Deleting or neutering a
+//    gate therefore changes a value these helpers return, and the check goes
+//    red. Nothing here greps a name out of a source file and calls that a
+//    decision.
+// 2. A gate is asserted as a pair (`checkGate`): the witness half proves the
+//    input reached the gate on an otherwise-acceptable path, and the refusal
+//    half proves the gate refused it. Without the witness half, an input that
+//    never got that far would keep the refusal half vacuously true. Emitting a
+//    fixed two checks per gate also means a hollowed `check(true, …)` standing in
+//    for a whole pair moves the executed count the F-C invariant protects, so the
+//    substitution is caught rather than counted as coverage.
+
+/// One security gate, decided twice.
+func checkGate(accepted witness: Bool, _ witnessLabel: String,
+               refused: Bool, _ refusalLabel: String,
+               detail: String = "") {
+    check(witness, witnessLabel, detail)
+    check(refused, refusalLabel, detail)
+}
+
+let hostArch = onMain { UpdateController.architecture }
+let notSignedMessage = "The update manifest is not signed by the release key."
+
+/// Enter the MainActor-bound part of the update flow from top-level code. The
+/// statements of this file run on the main thread, so the assumption holds; the
+/// work is synchronous, so nothing is queued behind a suspension that the blocked
+/// main actor could never service (which is why `runBlocking` and this are
+/// different tools: `runBlocking` is for the detached async network work, this is
+/// for `UpdateController`'s own synchronous state machine).
+func onMain<T>(_ body: @MainActor () -> T) -> T {
+    MainActor.assumeIsolated(body)
+}
+
+/// Drive the shipped check pipeline. It cannot throw — every failure becomes a
+/// phase — so `nil` means the production function changed shape and the caller
+/// reports it as its own refusal rather than calling `check` from here (which
+/// would move the pinned count depending on which branch ran).
+func outcomeOf(feeds: [URL], version: String = "1.0.0", build: Int = 0,
+               platform: String = UpdatePolicy.macOS, arch: String = hostArch,
+               system: String = "14.0", hosts: [String]? = [],
+               allowLocal: Bool = false) -> UpdateController.Phase? {
+    switch runBlocking({
+        await UpdateController.checkOutcome(feeds: feeds, currentVersion: version,
+                                           currentBuild: build, platform: platform,
+                                           architecture: arch, systemVersion: system,
+                                           redirectHosts: hosts, allowLocalHTTP: allowLocal)
+    }) {
+    case .success(let phase): return phase
+    case .failure: return nil
+    }
+}
+
+func describe(_ phase: UpdateController.Phase?) -> String {
+    guard let phase else { return "the check pipeline threw instead of deciding" }
+    switch phase {
+    case .idle: return "idle"
+    case .checking: return "checking"
+    case .upToDate(let v): return "upToDate(\(v))"
+    case .incompatible(let r): return "incompatible(\(r))"
+    case .available(let plan): return "available(\(plan.release.version), sig \(plan.artifact.signature.prefix(8))…)"
+    case .failed(let m): return "failed(\(m))"
+    case .downloading(let v): return "downloading(\(v))"
+    case .readyToRelaunch(let v): return "readyToRelaunch(\(v))"
+    }
+}
+
+/// The plan the shipped policy builds for an artifact, with the exact descriptor
+/// bytes an Ed25519 signature has to cover. `UpdatePlan` has no public initializer
+/// on purpose, so the only way to get one — the way production gets one — is to
+/// let `UpdatePolicy.evaluate` decide, which also makes this the witness that an
+/// input below really did reach the signature gate.
+func planFor(_ artifact: UpdateArtifact, arch: String? = nil) -> UpdatePlan? {
+    let decision = UpdatePolicy.evaluate(
+        manifest: UpdateManifest(releases: [UpdateRelease(version: "9.9.9", build: 999,
+                                                          artifacts: [artifact])]),
+        currentVersion: "1.0.0", currentBuild: 0, platform: UpdatePolicy.macOS,
+        architecture: arch ?? hostArch, systemVersion: "14.0")
+    if case .available(let plan) = decision { return plan }
+    return nil
+}
+
+/// A throwaway Ed25519 key. The release private key is not in this repository by
+/// design (Docs/UPDATE_SYSTEM.md), so no test can produce a signature the shipped
+/// anchor accepts; the checks below assert the refusal that follows from that, and
+/// use this key to prove the inputs are otherwise well-formed.
+let gateKey = Curve25519.Signing.PrivateKey()
+let gatePublicKey = gateKey.publicKey.rawRepresentation.base64EncodedString()
+
+func sign(_ text: String) -> String {
+    (try? gateKey.signature(for: Data(text.utf8)))?.base64EncodedString() ?? ""
+}
+
+func gateRelease(version: String = "9.9.9", build: Int = 999) -> UpdateRelease {
+    UpdateRelease(version: version, build: build, artifacts: [])
+}
+
+func gateArtifact(url: String = "https://release.example/RetouchStudio-9.9.9.zip",
+                  size: Int = 12,
+                  sha: String = String(repeating: "a", count: 64),
+                  signature: String = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                  arch: String? = nil,
+                  platform: String = UpdatePolicy.macOS) -> UpdateArtifact {
+    UpdateArtifact(platform: platform, architecture: arch ?? hostArch,
+                   format: UpdatePolicy.zip, url: url, size: size, sha256: sha,
+                   signature: signature)
+}
+
+func feedURL(_ path: String) -> URL { URL(string: "\(server.base)\(path)")! }
+
+/// A JSON string literal. No escaping is needed for the values used below except
+/// the deliberate newline-injection case, which passes `"a\\nb"` in already.
+func jstr(_ text: String) -> String { "\"\(text)\"" }
+
+/// An `UpdateArtifact` rendered as a JSON object, with fields added, replaced or
+/// omitted so the parser-level cases in section [13] can hand the decoder shapes
+/// an encoder would never produce (duplicate keys, unknown keys, wrong types).
+func jsonFields(_ artifact: UpdateArtifact, replace: [String: String] = [:],
+                extra: [String] = [], omit: Set<String> = []) -> String {
+    var pairs: [String: String] = [
+        "platform": jstr(artifact.platform),
+        "architecture": jstr(artifact.architecture),
+        "format": jstr(artifact.format),
+        "url": jstr(artifact.url),
+        "size": String(artifact.size),
+        "sha256": jstr(artifact.sha256),
+        "signature": jstr(artifact.signature),
+    ]
+    for key in omit { pairs[key] = nil }
+    for (key, value) in replace { pairs[key] = value }
+    let ordered = ["platform", "architecture", "format", "url", "size", "sha256", "signature"]
+        .compactMap { key in pairs[key].map { "\"\(key)\":\($0)" } }
+    return "{" + (ordered + extra).joined(separator: ",") + "}"
+}
+
+/// A whole manifest document carrying the given artifact objects as raw JSON.
+func manifestDocument(_ artifacts: [String], schema: String = "1",
+                      channel: String = "\"stable\"",
+                      release: String = "\"version\":\"9.9.9\",\"build\":999",
+                      topExtra: [String] = []) -> Data {
+    let prefix = topExtra.isEmpty ? "" : topExtra.joined(separator: ",") + ","
+    let body = "{\"schema\":\(schema),\"channel\":\(channel),\"releases\":[{"
+        + release + ",\"artifacts\":[" + artifacts.joined(separator: ",") + "]}]}"
+    return Data((prefix + body).utf8)
 }
 
 let workRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -1002,6 +1213,657 @@ do {
         check(false, "UpdateVerification.swift is readable for the construction-site anchor",
               "RETOUCH_TESTS_ROOT missing or unreadable at \(src.path)")
     }
+}
+
+// MARK: - [9] The offer path: what makes an update acceptable is the release key
+
+print("\n[9] checkOutcome: an accepted plan is still refused without the release key")
+do {
+    let release = gateRelease()
+    let honest = gateArtifact()
+    let descriptor = UpdatePolicy.descriptor(release: release, artifact: honest)
+
+    // The witness that these refusals come from the signature gate and not from
+    // an earlier one: the same artifact, same URL, same hash, reaches
+    // `UpdatePolicy`'s `.available` with the descriptor the gate reads.
+    func reachesTheGate(_ artifact: UpdateArtifact, _ expected: String) -> Bool {
+        let decision = UpdatePolicy.evaluate(
+            manifest: UpdateManifest(releases: [UpdateRelease(version: release.version,
+                                                              build: release.build,
+                                                              artifacts: [artifact])]),
+            currentVersion: "1.0.0", currentBuild: 0, platform: UpdatePolicy.macOS,
+            architecture: hostArch, systemVersion: "14.0")
+        if case .available(let plan) = decision { return plan.descriptor == expected }
+        return false
+    }
+
+    // (a) A genuine Ed25519 signature over exactly the descriptor bytes, made by a
+    //     key that is not the release key. This is the substituted-anchor case:
+    //     widening the call site's trusted key, or accepting a key the manifest
+    //     declares, turns this refusal into an offer.
+    let foreign = gateArtifact(signature: sign(descriptor))
+    server.serveData("/feed-foreign.json", manifestDocument([jsonFields(foreign)]))
+    let foreignRefused = outcomeOf(feeds: [feedURL("/feed-foreign.json")], allowLocal: true)
+    checkGate(accepted: reachesTheGate(foreign, descriptor),
+              "the foreign-key plan reaches the signature gate",
+              refused: foreignRefused == .failed(notSignedMessage),
+              "checkOutcome refuses it, because the anchor is UpdateSignature.releasePublicKey",
+              detail: describe(foreignRefused))
+
+    // (b) An unreadable signature.
+    let garbage = gateArtifact(signature: "not base64 at all")
+    server.serveData("/feed-garbage.json", manifestDocument([jsonFields(garbage)]))
+    let garbageRefused = outcomeOf(feeds: [feedURL("/feed-garbage.json")], allowLocal: true)
+    checkGate(accepted: reachesTheGate(garbage, descriptor),
+              "a malformed signature field still reaches the gate, so nothing is skipped earlier",
+              refused: garbageRefused == .failed(notSignedMessage),
+              "and the gate refuses it", detail: describe(garbageRefused))
+
+    // (c) A signature that is real, but over a different artifact's bytes: the
+    //     descriptor for the honest URL transplanted onto a hostile one. The plan
+    //     the policy builds is the hostile one, so only the signed bytes matter.
+    let stolen = gateArtifact(url: "https://evil.example/RetouchStudio-9.9.9.zip")
+    let transplanted = gateArtifact(url: "https://evil.example/RetouchStudio-9.9.9.zip",
+                                    signature: sign(descriptor))
+    server.serveData("/feed-transplant.json", manifestDocument([jsonFields(transplanted)]))
+    let transplantRefused = outcomeOf(feeds: [feedURL("/feed-transplant.json")], allowLocal: true)
+    checkGate(accepted: reachesTheGate(transplanted, UpdatePolicy.descriptor(release: release,
+                                                                           artifact: stolen)),
+              "the transplanted plan reaches the gate with its own descriptor",
+              refused: transplantRefused == .failed(notSignedMessage),
+              "a signature over another artifact's descriptor buys nothing",
+              detail: describe(transplantRefused))
+
+    // (d) A missing signature never becomes a plan at all — the policy's own
+    //     `!signature.isEmpty` clause is what stops it, so the absence is refused
+    //     one gate earlier rather than reaching `verify` with an empty string.
+    let absent = gateArtifact(signature: "")
+    server.serveData("/feed-absent.json", manifestDocument([jsonFields(absent)]))
+    let absentOutcome = outcomeOf(feeds: [feedURL("/feed-absent.json")], allowLocal: true)
+    check(!{ if case .available = absentOutcome { return true }; return false }(),
+          "an unsigned artifact is never offered, absent signature included",
+          describe(absentOutcome))
+
+    // (e) The gate runs for every feed that gets this far, not just the first: a
+    //     dead mirror is skipped and the live mirror is still signature-checked.
+    let bothRefused = outcomeOf(feeds: [feedURL("/missing-feed.json"),
+                                        feedURL("/feed-foreign.json")], allowLocal: true)
+    check(bothRefused == .failed(notSignedMessage),
+          "a 404 mirror falls through to the next feed, whose signature is still verified",
+          describe(bothRefused))
+    check(server.paths().contains("/feed-foreign.json"),
+          "and the fall-through really did dial the second feed")
+
+    // (f) An empty feed list stops before any socket, with the localized message.
+    let before = server.count()
+    let noFeeds = outcomeOf(feeds: [])
+    check(noFeeds == .failed(L10n.current.updateFeedMissing) && server.count() == before,
+          "no configured feed means no request and the updateFeedMissing refusal",
+          "\(describe(noFeeds)) / +\(server.count() - before) requests")
+
+    // (g) The trust anchor itself, on the object the call site reads: the shipped
+    //     key is a 32-byte Ed25519 public key, and it verifies no foreign
+    //     signature over the very descriptor the gate passes to it.
+    let anchorIsReleaseKey = UpdateSignature.verify(descriptor: descriptor,
+                                                    signatureBase64: sign(descriptor))
+    check(Data(base64Encoded: UpdateSignature.releasePublicKey)?.count == 32
+            && !anchorIsReleaseKey,
+          "the default anchor is the 32-byte release key and it rejects the foreign signature",
+          "verify(default anchor) = \(anchorIsReleaseKey)")
+}
+
+// MARK: - [10] The consume path: no byte is staged before the gates pass
+
+print("\n[10] installAdmission and the downloader's signed-size/digest check")
+do {
+    let release = gateRelease()
+    let descriptor = UpdatePolicy.descriptor(release: release, artifact: gateArtifact())
+    let foreign = gateArtifact(signature: sign(descriptor))
+
+    func admit(_ plan: UpdatePlan, parent: URL) -> String {
+        do {
+            try UpdateController.installAdmission(plan, stagingParent: parent)
+            return "admitted"
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    let parent = workRoot.appendingPathComponent("staging-\(UUID().uuidString)", isDirectory: true)
+    try! FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    // `nil` here would mean the fixture stopped reaching the gate at all, which is
+    // reported as a failed check rather than as an early `return` from the suite.
+    let admission = planFor(foreign).map { admit($0, parent: parent) } ?? "no plan reached the gate"
+    checkGate(accepted: UpdateSignature.verify(descriptor: descriptor,
+                                               signatureBase64: foreign.signature,
+                                               publicKeyBase64: gatePublicKey),
+              "the install input carries a signature a real Ed25519 key made",
+              refused: admission == "The update archive could not be unpacked: the artifact signature no longer verifies",
+              "installAdmission refuses to stage it under the release key",
+              detail: admission)
+    check((try? FileManager.default.contentsOfDirectory(atPath: parent.path))?.isEmpty == true,
+          "and a refused plan leaves no staging directory behind",
+          ((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []).joined(separator: ","))
+
+    let readOnly = workRoot.appendingPathComponent("locked-\(UUID().uuidString)", isDirectory: true)
+    try! FileManager.default.createDirectory(at: readOnly, withIntermediateDirectories: true)
+    try! FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnly.path)
+    let locked = planFor(foreign).map { admit($0, parent: readOnly) } ?? "no plan reached the gate"
+    check(locked == "\(readOnly.path) is not writable; move the application somewhere writable or install it manually.",
+          "an unwritable parent is refused before the signature is even read", locked)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnly.path)
+
+    // The payload gate that the downloader actually runs: size first, then digest.
+    let signedBytes = Data("gate-bytes-16xy!".utf8)   // exactly 16 bytes
+    let signedSHA = sha256(of: signedBytes)
+    server.serveData("/gate-payload.zip", signedBytes)
+    let wrongSize = makeArtifact(url: "\(server.base)/gate-payload.zip", size: 99, sha: signedSHA)
+    let sizeOutcome = runBlocking {
+        try await UpdateDownloader.download(wrongSize, to: destURL("gate-wrongsize.zip"),
+                                            allowLocalHTTP: true)
+    }
+    var sizeError = ""
+    if case .failure(let e as UpdateVerificationError) = sizeOutcome { sizeError = e.localizedDescription }
+    else if case .failure(let e) = sizeOutcome { sizeError = "wrong error: \(e)" }
+    else { sizeError = "unexpected success" }
+    check(sizeError == "The downloaded update is 16 bytes; the signed manifest says 99."
+            && !FileManager.default.fileExists(atPath: destURL("gate-wrongsize.zip").path),
+          "a payload that is not the signed size is never promoted", sizeError)
+
+    // Positive control for the same call site: the honest size and digest does get
+    // promoted, so the refusal above cannot be earned by a broken fixture.
+    let goodSize = makeArtifact(url: "\(server.base)/gate-payload.zip",
+                                size: signedBytes.count, sha: signedSHA)
+    let goodOutcome = runBlocking {
+        try await UpdateDownloader.download(goodSize, to: destURL("gate-good.zip"),
+                                            allowLocalHTTP: true)
+    }
+    check(caseSuccess(goodOutcome) && (try? Data(contentsOf: destURL("gate-good.zip"))) == signedBytes,
+          "the signed size and digest together are what the file check accepts",
+          caseSuccess(goodOutcome) ? "promoted" : "refused")
+
+    let wrongDigest = makeArtifact(url: "\(server.base)/gate-payload.zip", size: signedBytes.count,
+                                   sha: String(repeating: "b", count: 64))
+    let digestOutcome = runBlocking {
+        try await UpdateDownloader.download(wrongDigest, to: destURL("gate-wrongdigest.zip"),
+                                            allowLocalHTTP: true)
+    }
+    var digestError = ""
+    if case .failure(let e as UpdateVerificationError) = digestOutcome { digestError = e.localizedDescription }
+    else if case .failure(let e) = digestOutcome { digestError = "wrong error: \(e)" }
+    else { digestError = "unexpected success" }
+    check(digestError.hasPrefix("The downloaded update hashes to ")
+            && !FileManager.default.fileExists(atPath: destURL("gate-wrongdigest.zip").path),
+          "the right size with the wrong hash is refused and not promoted", digestError)
+}
+
+/// `runBlocking` hands back `Result<T, Error>`; the download suites need to know
+/// whether it succeeded without switching on it four times.
+func caseSuccess<T>(_ result: Result<T, Error>) -> Bool {
+    if case .success = result { return true }
+    return false
+}
+
+// MARK: - [11] The redirect whitelist: its members, and that they are enforced
+
+print("\n[11] UpdateRedirectPolicy.redirectStatuses: the follow set, pinned and exercised")
+do {
+    let documented: [Int] = [301, 302, 303, 307, 308]
+    check(UpdateRedirectPolicy.redirectStatuses == documented,
+          "redirectStatuses is exactly the five documented statuses",
+          "\(UpdateRedirectPolicy.redirectStatuses)")
+
+    let base = URL(string: "https://release.example/a.zip")!
+    for status in documented {
+        let hop = UpdateRedirectPolicy.decision(statusCode: status, location: "/b.zip",
+                                                responseURL: base, initialHost: "release.example",
+                                                hopsUsed: 0, extraHosts: [], allowLocalHTTP: false)
+        if case .follow(let target) = hop {
+            check(target.absoluteString == "https://release.example/b.zip",
+                  "HTTP \(status) is on the list, so its own-host hop is admitted", "\(hop)")
+        } else {
+            check(false, "HTTP \(status) is on the list, so its own-host hop is admitted", "\(hop)")
+        }
+    }
+    // The complement. Every one of these carries a Location in the wild (300 offers
+    // alternatives, 304 has a cached body, 305 names a proxy, 306/309 are reserved
+    // and historically were redirects), and URLSession would happily follow some of
+    // them on its own. Adding any of them to `redirectStatuses` flips its row.
+    for status in [300, 304, 305, 306, 309] {
+        let hop = UpdateRedirectPolicy.decision(statusCode: status, location: "/b.zip",
+                                                responseURL: base, initialHost: "release.example",
+                                                hopsUsed: 0, extraHosts: [], allowLocalHTTP: false)
+        check(hop == .refuse(.redirectOffPolicy("HTTP \(status) is not a redirect this client follows")),
+              "HTTP \(status) is off the list, so its Location is refused rather than followed",
+              "\(hop)")
+    }
+
+    // Live, on the payload path: an off-list status that arrives with a Location
+    // must never reach the target, which is the observable that the whitelist is
+    // what the transfer consults and not a table kept for documentation.
+    let body = Data("status-whitelist-payload\n".utf8)
+    let bodySHA = sha256(of: body)
+    server.serveData("/status-target.zip", body)
+    for status in [300, 305] {
+        let from = "/status-\(status).zip"
+        server.redirect(from, to: "\(server.base)/status-target.zip", status: status)
+        let outcome = runBlocking {
+            try await UpdateDownloader.download(
+                makeArtifact(url: "\(server.base)\(from)", size: body.count, sha: bodySHA),
+                to: destURL("status-\(status).zip"), allowLocalHTTP: true)
+        }
+        check(!caseSuccess(outcome) && !server.paths().contains("/status-target.zip")
+                && !FileManager.default.fileExists(atPath: destURL("status-\(status).zip").path),
+              "a live HTTP \(status) carrying a Location is refused and its target never fetched")
+    }
+
+    // And one that is on the list, live, on the same server: the refusal above is
+    // only meaningful if an admitted status does get followed and delivered.
+    server.serveData("/status-301-target.zip", body)
+    server.redirect("/status-301.zip", to: "\(server.base)/status-301-target.zip", status: 301)
+    let followed = runBlocking {
+        try await UpdateDownloader.download(
+            makeArtifact(url: "\(server.base)/status-301.zip", size: body.count, sha: bodySHA),
+            to: destURL("status-301.zip"), allowLocalHTTP: true)
+    }
+    check(caseSuccess(followed) && (try? Data(contentsOf: destURL("status-301.zip"))) == body,
+          "an on-list HTTP 301 is followed and its bytes delivered",
+          caseSuccess(followed) ? "delivered" : "refused")
+}
+
+// MARK: - [12] The feed fetch: what the check path actually enforces
+
+print("\n[12] feed fetch: scheme gate, status gate, size cap, origin-fresh reads")
+do {
+    let before = server.count()
+    // 192.0.2.1 is TEST-NET-1 (RFC 5737): never routed. If the scheme gate were ever
+    // deleted, this test dials a reserved address and fails locally instead of
+    // letting the suite make a real outbound request.
+    let plain = outcomeOf(feeds: [URL(string: "http://192.0.2.1/feed.json")!], allowLocal: true)
+    check(plain == .failed("The update URL is not HTTPS: http://192.0.2.1/feed.json")
+            && server.count() == before,
+          "a plain HTTP feed is refused by the scheme gate even with the loopback seam on",
+          describe(plain))
+    let fileFeed = outcomeOf(feeds: [URL(string: "file:///etc/hosts")!])
+    check(fileFeed == .failed("The update URL is not HTTPS: file:///etc/hosts"),
+          "a file: feed is refused the same way, so no local path can be a mirror",
+          describe(fileFeed))
+
+    let notFound = outcomeOf(feeds: [feedURL("/never-configured.json")], allowLocal: true)
+    check(notFound == .failed("The update feed returned HTTP 404."),
+          "a non-200 answer is reported by status, not handed to the decoder",
+          describe(notFound))
+
+    let huge = Data(repeating: 0x20, count: 4_000_000)
+    server.serveData("/feed-huge.json", huge)
+    let hugeOutcome = outcomeOf(feeds: [feedURL("/feed-huge.json")], allowLocal: true)
+    check(hugeOutcome == .failed(UpdateController.manifestTooLargeMessage),
+          "a 4 MB feed is refused by the documented 1 MB cap", describe(hugeOutcome))
+
+    // An answer must come from the origin on every check. The route advertises ten
+    // minutes of freshness precisely so that a dropped `.reloadIgnoringLocalCacheData`
+    // — or a shared cache inherited from another process — is observable here.
+    let honestArtifact = gateArtifact(signature: sign(
+        UpdatePolicy.descriptor(release: gateRelease(), artifact: gateArtifact())))
+    let freshDoc = manifestDocument([jsonFields(honestArtifact)])
+    server.serveData("/feed-cache.json", freshDoc,
+                     headers: ["Cache-Control": "max-age=600"])
+    _ = outcomeOf(feeds: [feedURL("/feed-cache.json")], allowLocal: true)
+    let afterFirst = server.count()
+    _ = outcomeOf(feeds: [feedURL("/feed-cache.json")], allowLocal: true)
+    check(server.count() == afterFirst + 1,
+          "the second check re-reads the feed instead of taking the cached answer",
+          "\(server.count() - afterFirst) request(s) for the second check")
+
+    // And the cap and the status gate are ordered before the decode, not after it:
+    // a 200 whose body is not JSON at all becomes a failure, never an offer.
+    server.serveData("/feed-notjson.json", Data("<html>upgrade now!</html>".utf8))
+    let junk = outcomeOf(feeds: [feedURL("/feed-notjson.json")], allowLocal: true)
+    check(junk.map { if case .available = $0 { return false }; return true } ?? false,
+          "a body that is not a manifest is never offered as an update", describe(junk))
+}
+
+// MARK: - [13] The manifest document: parsing shape and the signing domain
+
+print("\n[13] manifest JSON: duplicate keys, unknown keys, types, schema, domain literal")
+do {
+    let release = gateRelease()
+    let honest = gateArtifact()
+    let descriptor = UpdatePolicy.descriptor(release: release, artifact: honest)
+    let expected = """
+    retouchstudio-update-v1
+    version=9.9.9
+    build=999
+    platform=macos
+    architecture=\(hostArch)
+    format=zip
+    size=12
+    sha256=\(String(repeating: "a", count: 64))
+    url=https://release.example/RetouchStudio-9.9.9.zip
+    """
+    check(descriptor == expected,
+          "the signed bytes are the domain literal followed by the eight release fields, in order",
+          descriptor.replacingOccurrences(of: "\n", with: "\\n"))
+
+    // The domain literal is what separates an update signature from every other
+    // signature this key might ever make. Dropping the line, or swapping it for the
+    // model catalog's domain, must not leave a signature that still verifies.
+    let domainless = String(descriptor.dropFirst("retouchstudio-update-v1\n".count))
+    let otherDomain = descriptor.replacingOccurrences(
+        of: "retouchstudio-update-v1", with: "retouchstudio-model-v1")
+    let overDescriptor = sign(descriptor)
+    checkGate(accepted: UpdateSignature.verify(descriptor: descriptor, signatureBase64: overDescriptor,
+                                               publicKeyBase64: gatePublicKey),
+              "the signature made over the shipped descriptor verifies under its own key",
+              refused: !UpdateSignature.verify(descriptor: domainless, signatureBase64: overDescriptor,
+                                               publicKeyBase64: gatePublicKey)
+                    && !UpdateSignature.verify(descriptor: otherDomain, signatureBase64: overDescriptor,
+                                               publicKeyBase64: gatePublicKey),
+              "and it buys nothing once the domain literal is dropped or swapped for another")
+
+    // No signed field may be left out of the bytes: each change below moves the
+    // descriptor, so a signature made for the honest artifact cannot be replayed
+    // against a tampered one. `size` and `url` and `sha256` are the fields a hostile
+    // feed would most like to change after the release key signed them.
+    let mutations: [(String, UpdateRelease, UpdateArtifact)] = [
+        ("version", gateRelease(version: "9.9.10"), honest),
+        ("build", gateRelease(build: 1000), honest),
+        ("platform", release, gateArtifact(url: honest.url, platform: UpdatePolicy.windows)),
+        ("architecture", release, gateArtifact(arch: "x86_64")),
+        ("format", release, UpdateArtifact(platform: UpdatePolicy.macOS, architecture: hostArch,
+                                           format: "dmg", url: honest.url, size: honest.size,
+                                           sha256: honest.sha256, signature: honest.signature)),
+        ("size", release, gateArtifact(size: 13)),
+        ("sha256", release, gateArtifact(sha: String(repeating: "b", count: 64))),
+        ("url", release, gateArtifact(url: "https://release.example/other.zip")),
+    ]
+    for (label, variantRelease, variantArtifact) in mutations {
+        let other = UpdatePolicy.descriptor(release: variantRelease, artifact: variantArtifact)
+        check(other != descriptor,
+              "changing the signed \(label) changes the bytes the signature covers",
+              other == descriptor ? "identical" : "differs")
+    }
+    let macosField = UpdatePolicy.descriptor(release: release, artifact: gateArtifact())
+    check(macosField.contains("platform=macos"),
+          "the platform field is carried by the artifact, so it is signed too", macosField)
+
+    // Duplicate keys. Foundation's decoder takes the last occurrence; what matters
+    // for the update path is that the descriptor is built from the value the parser
+    // kept, so the signed URL and the downloaded URL cannot diverge.
+    let evilURL = "https://evil.example/RetouchStudio-9.9.9.zip"
+    /// The url a raw document leaves behind after the parser has had its way with
+    /// it, together with the descriptor built from the parsed artifact. Reported
+    /// rather than assumed, because what a duplicate key resolves to is a property
+    /// of Foundation's decoder and not of this codebase.
+    func parsed(_ document: Data) -> (url: String, descriptor: String)? {
+        guard let manifest = try? JSONDecoder().decode(UpdateManifest.self, from: document),
+              let release = manifest.releases.first, let artifact = release.artifacts.first
+        else { return nil }
+        return (artifact.url, UpdatePolicy.descriptor(release: release, artifact: artifact))
+    }
+    let honestFirst = parsed(manifestDocument([jsonFields(honest, extra: ["\"url\":\(jstr(evilURL))"])]))
+    let evilFirst = parsed(manifestDocument([jsonFields(honest, replace: ["url": jstr(evilURL)],
+                                                      extra: ["\"url\":\(jstr(honest.url))"])]))
+    check(honestFirst?.url == honest.url && evilFirst?.url == evilURL,
+          "a duplicated url key resolves to its first occurrence, so a later redeclaration cannot override it",
+          "honest-first kept \(honestFirst?.url ?? "nil"), evil-first kept \(evilFirst?.url ?? "nil")")
+    // The security property is not which duplicate wins. It is that nothing
+    // diverges: whichever value the parser kept is the one the signed bytes name,
+    // so the document cannot show the signer one url and the client another.
+    check(honestFirst.map { $0.descriptor.hasSuffix("url=\(honest.url)")
+                              && !$0.descriptor.contains(evilURL) } ?? false
+            && evilFirst.map { $0.descriptor.hasSuffix("url=\(evilURL)")
+                                 && !$0.descriptor.contains("url=\(honest.url)") } ?? false,
+          "and whichever occurrence survived is exactly what the descriptor signs",
+          "\(honestFirst?.descriptor.replacingOccurrences(of: "\n", with: "\\n") ?? "nil")")
+    // So a feed that shows one URL to whoever signed and another to the client
+    // cannot be signed for both: the pipeline refuses either half of the split.
+    let splitDoc = manifestDocument([jsonFields(gateArtifact(signature: sign(descriptor)),
+                                               extra: ["\"url\":\(jstr(evilURL))"])])
+    server.serveData("/feed-dupsig.json", splitDoc)
+    let splitOutcome = outcomeOf(feeds: [feedURL("/feed-dupsig.json")], allowLocal: true)
+    check(splitOutcome == .failed(notSignedMessage),
+          "a signature over the honest url does not cover a duplicate-key swap",
+          describe(splitOutcome))
+    let evilSigned = sign(UpdatePolicy.descriptor(release: release,
+                                                  artifact: gateArtifact(url: evilURL)))
+    let reverseDoc = manifestDocument([jsonFields(gateArtifact(signature: evilSigned),
+                                                 extra: ["\"url\":\(jstr(evilURL))"])])
+    server.serveData("/feed-dupsig-rev.json", reverseDoc)
+    let reverseOutcome = outcomeOf(feeds: [feedURL("/feed-dupsig-rev.json")], allowLocal: true)
+    check(reverseOutcome == .failed(notSignedMessage),
+          "and a signature over the swapped-in url does not cover the one that survived",
+          describe(reverseOutcome))
+
+    // Unknown keys are ignored, and ignoring is not the same as signing: an extra
+    // field must not become part of the descriptor, because then a feed could add a
+    // field the signer never saw and keep the signature valid for it.
+    let smuggled = jsonFields(honest, extra: ["\"postInstallScript\":\(jstr("rm -rf /"))"])
+    let decodedUnknown = try? JSONDecoder().decode(UpdateManifest.self, from: manifestDocument([smuggled]))
+    let unknownArtifact = decodedUnknown?.releases.first?.artifacts.first
+    check(unknownArtifact?.url == honest.url && unknownArtifact?.size == honest.size
+            && decodedUnknown?.releases.count == 1,
+          "an unknown manifest key is ignored rather than guessed at",
+          "\(unknownArtifact?.url ?? "nil")")
+    check(unknownArtifact.map {
+              UpdatePolicy.descriptor(release: decodedUnknown!.releases[0], artifact: $0) == descriptor
+          } ?? false,
+          "and it leaves the signed bytes untouched, so it cannot smuggle a field in",
+          "\(unknownArtifact.map { _ in "descriptor unchanged" } ?? "no artifact")")
+
+    // Wrong types and broken shape: the decode throws, and a thrown decode is a
+    // failure line, never an offer and never a crash.
+    let wrongTypes: [(String, Data)] = [
+        ("size", manifestDocument(["\"platform\":\"macos\",\"architecture\":\(jstr(hostArch)),\"format\":\"zip\",\"url\":\(jstr(honest.url)),\"size\":\"12\",\"sha256\":\(jstr(honest.sha256)),\"signature\":\(jstr(honest.signature))"])),
+        ("releases", Data("{\"schema\":1,\"channel\":\"stable\",\"releases\":\"all\"}".utf8)),
+        ("schema", Data("{\"schema\":\"1\",\"channel\":\"stable\",\"releases\":[]}".utf8)),
+        ("build", manifestDocument([jsonFields(honest)], release: "\"version\":\"9.9.9\",\"build\":\"999\"")),
+    ]
+    for (label, doc) in wrongTypes {
+        let path = "/feed-bad\(label).json"
+        server.serveData(path, doc)
+        let outcome = outcomeOf(feeds: [feedURL(path)], allowLocal: true)
+        check(outcome.map { if case .available = $0 { return false }; return true } ?? false,
+              "a manifest with a wrong-typed \(label) is refused, not partially trusted",
+              describe(outcome))
+    }
+
+    // Schema shape: absent and unknown values are decided by the documented rules.
+    server.serveData("/feed-noschema.json",
+                     Data("{\"channel\":\"stable\",\"releases\":[]}".utf8))
+    let noSchema = outcomeOf(feeds: [feedURL("/feed-noschema.json")], allowLocal: true)
+    check(noSchema.map { if case .available = $0 { return false }; return true } ?? false,
+          "a document with no schema is not a manifest", describe(noSchema))
+    server.serveData("/feed-schema2.json", manifestDocument([jsonFields(honest)], schema: "2"))
+    let schema2 = outcomeOf(feeds: [feedURL("/feed-schema2.json")], allowLocal: true)
+    check(schema2 == .incompatible("unsupported manifest schema 2"),
+          "an unknown schema is refused with its reason, never guessed at", describe(schema2))
+    server.serveData("/feed-empty.json",
+                     Data("{\"schema\":1,\"channel\":\"stable\",\"releases\":[]}".utf8))
+    let emptyReleases = outcomeOf(feeds: [feedURL("/feed-empty.json")], allowLocal: true)
+    check(emptyReleases == .upToDate("1.0.0"),
+          "a manifest that names no release reads as up to date", describe(emptyReleases))
+    server.serveData("/feed-noartifacts.json", manifestDocument([]))
+    let noArtifacts = outcomeOf(feeds: [feedURL("/feed-noartifacts.json")], allowLocal: true)
+    check(noArtifacts == .incompatible("release 9.9.9 has no macos \(hostArch) artifact"),
+          "a release that names no artifact for this host is incompatible, never a silent success",
+          describe(noArtifacts))
+
+    // A newline inside a signed field is the descriptor-injection case, and the
+    // honest result is that the policy's shape rules do NOT catch it: `isHTTPS`
+    // accepts the escaped newline, a plan is built, and the line-joined descriptor
+    // ends up carrying two `url=` lines. Recorded as a follow-up. What still stops
+    // the injection is that the signature covers those exact bytes.
+    let injected = gateArtifact(url: "https://release.example/a.zip\nurl=https://evil.example/b.zip")
+    // The same value as it must appear in the document: JSON escapes the newline,
+    // the decoder puts it back, and the descriptor joins on it.
+    let injectedWire = injected.url.replacingOccurrences(of: "\n", with: "\\n")
+    server.serveData("/feed-newline.json",
+                     manifestDocument([jsonFields(injected, replace: ["url": "\"\(injectedWire)\""])]))
+    let injectedDescriptor = planFor(injected)?.descriptor ?? ""
+    let injectedLines = injectedDescriptor.components(separatedBy: "\n").filter { $0.hasPrefix("url=") }
+    check(injectedLines.count == 2,
+          "witness: a newline in the url field does split the descriptor into two url lines",
+          "\(injectedLines.count) url line(s): \(injectedLines.joined(separator: " | "))")
+    checkGate(accepted: UpdateSignature.verify(descriptor: descriptor, signatureBase64: overDescriptor,
+                                               publicKeyBase64: gatePublicKey),
+              "the signature over the honest descriptor verifies under its own key",
+              refused: injectedDescriptor != descriptor
+                    && !UpdateSignature.verify(descriptor: injectedDescriptor,
+                                               signatureBase64: overDescriptor,
+                                               publicKeyBase64: gatePublicKey)
+                    && outcomeOf(feeds: [feedURL("/feed-newline.json")], allowLocal: true)
+                        == .failed(notSignedMessage),
+              "and the split-line document is refused on the live path, never offered",
+              detail: injectedLines.joined(separator: " | "))
+}
+
+// MARK: - [14] The presentation call site in InfoViews
+
+print("\n[14] UpdateStatusLine: the shipped line isolates untrusted text before the format")
+do {
+    let evil = "https://upd.example/x\u{202E}p.zip?v=1"
+    let fa = PersianL10n.table.updateFailed
+    let incompatible = PersianL10n.table.updateIncompatible
+
+    // Witness first: the function really does substitute its argument into the
+    // template, so every isolation claim below is about the value it inserted and
+    // not about a function that ignores its input.
+    check(UpdateStatusLine.text(for: .failed("plain text"), strings: PersianL10n.table)
+            == String(format: fa, "plain text"),
+          "the status line composes the localized template with its argument",
+          UpdateStatusLine.text(for: .failed("plain text"), strings: PersianL10n.table) ?? "nil")
+
+    AppLanguage.languageOverride = .persian
+    let failedLine = UpdateStatusLine.text(for: .failed(evil), strings: PersianL10n.table) ?? ""
+    checkGate(accepted: failedLine.contains("https://upd.example/xp.zip?v=1"),
+              "the failure line still shows the whole honest URL",
+              refused: !failedLine.contains("\u{202E}") && !hasForeignControl(failedLine),
+              "and the attacker's RLO never reaches the label", detail: failedLine)
+    check(countOccurrences(failedLine, "\u{2066}") == 1
+            && countOccurrences(failedLine, "\u{2069}") == 1
+            && failedLine.range(of: "\u{2066}")!.lowerBound < failedLine.range(of: "\u{2069}")!.lowerBound,
+          "the call site wraps the run in exactly one balanced FSI…PDI pair", failedLine)
+    check(unisolatedLatinCount(failedLine) == 0,
+          "no Latin character of the URL sits outside the isolation",
+          "\(unisolatedLatinCount(failedLine)) bare characters")
+    check(failedLine.hasPrefix(fa.split(separator: "%").first.map(String.init) ?? ""),
+          "the Persian sentence keeps its own order", failedLine)
+
+    // The same gate on the other untrusted slot in the same function.
+    let reason = "channel \u{202E}stable, system 14.5"
+    let reasonLine = UpdateStatusLine.text(for: .incompatible(reason), strings: PersianL10n.table) ?? ""
+    check(!hasForeignControl(reasonLine) && countOccurrences(reasonLine, "\u{2066}") == 1
+            && countOccurrences(reasonLine, "\u{2069}") == 1,
+          "the incompatible-reason line is isolated the same way", reasonLine)
+
+    // An attacker-supplied PDI must not be able to end the isolation early.
+    let sneaky = "https://e.example/a\u{2069}\u{202E}b.zip"
+    let sneakyLine = UpdateStatusLine.text(for: .failed(sneaky), strings: PersianL10n.table) ?? ""
+    check(countOccurrences(sneakyLine, "\u{2069}") == 1 && !hasForeignControl(sneakyLine),
+          "an embedded PDI cannot close the isolation the call site opened", sneakyLine)
+    AppLanguage.languageOverride = .english
+    let englishLine = UpdateStatusLine.text(for: .failed(evil), strings: L10n.shared) ?? ""
+    check(!englishLine.contains("\u{2066}") && !hasForeignControl(englishLine),
+          "under English the same call site composes bare but never with a live control",
+          englishLine)
+    AppLanguage.languageOverride = nil
+
+    // The trusted slots are unchanged: no isolate is added where the text is ours.
+    check(UpdateStatusLine.text(for: .idle, strings: PersianL10n.table) == nil
+            && UpdateStatusLine.text(for: .checking, strings: PersianL10n.table)
+                == PersianL10n.table.updateChecking,
+          "idle shows nothing and checking shows the template verbatim")
+    check(UpdateStatusLine.text(for: .downloading("9.9.9"), strings: PersianL10n.table)
+            == String(format: PersianL10n.table.updateDownloading, "9.9.9")
+            && UpdateStatusLine.text(for: .readyToRelaunch("9.9.9"), strings: PersianL10n.table)
+                == String(format: PersianL10n.table.updateReady, "9.9.9"),
+          "the version slots keep their own composition", incompatible)
+}
+
+// MARK: - [15] The launch-time recovery: a failure is kept, not swallowed
+
+print("\n[15] recovery: a throwing UpdateInstaller.recover is surfaced by check()")
+do {
+    let none = workRoot.appendingPathComponent("journal-none.json")
+    let noneResult = UpdateController.recoverInterruptedSwap(journalURL: none)
+    check(noneResult == .success(.none),
+          "no journal still reads as nothing-was-interrupted", "\(noneResult)")
+    check(onMain { UpdateController(journalURL: none).recoveryFailure } == nil,
+          "and a clean launch records no failure, so the ordinary path is untouched")
+
+    let corrupt = workRoot.appendingPathComponent("journal-corrupt.json")
+    try! Data("{ not json".utf8).write(to: corrupt)
+    let corruptResult = UpdateController.recoverInterruptedSwap(journalURL: corrupt)
+    checkGate(accepted: (try? UpdateInstaller.recover(journalURL: corrupt)) == nil,
+              "the shipped recovery really does throw on an unreadable journal",
+              refused: corruptResult == .failure(.unreadableJournal(corrupt.path)),
+              "and recoverInterruptedSwap returns it instead of dropping it",
+              detail: "\(corruptResult)")
+
+    // The whole launch→check sequence, on the shipped object: construction runs the
+    // recovery, `check()` consults what it recorded, and the refusal is the phase.
+    let scarredPhase = onMain { () -> (hadFailure: Bool, phase: UpdateController.Phase,
+                                       requests: Int) in
+        let controller = UpdateController(journalURL: corrupt)
+        let kept = controller.recoveryFailure == .unreadableJournal(corrupt.path)
+        let before = server.count()
+        controller.check()
+        return (kept, controller.phase, server.count() - before)
+    }
+    check(scarredPhase.hadFailure,
+          "the controller keeps the failure it was constructed with",
+          "\(scarredPhase.phase)")
+    check(scarredPhase.phase == .failed(UpdateInstallError.unreadableJournal(corrupt.path).localizedDescription)
+            && scarredPhase.requests == 0,
+          "so check() refuses with that reason and dials no feed before it decides",
+          "\(describe(scarredPhase.phase)) / \(scarredPhase.requests) request(s)")
+    check((UpdateStatusLine.text(for: scarredPhase.phase, strings: PersianL10n.table) ?? "")
+            .contains("journal"),
+          "and the refusal is presentable: the journal path reaches the label",
+          UpdateStatusLine.text(for: scarredPhase.phase, strings: PersianL10n.table) ?? "nil")
+
+    let lost = workRoot.appendingPathComponent("journal-lost.json")
+    try! JSONEncoder().encode(UpdateJournal(current: workRoot.appendingPathComponent("gone.app").path,
+                                            staged: workRoot.appendingPathComponent("gone2.app").path,
+                                            backup: workRoot.appendingPathComponent("gone3.app").path))
+        .write(to: lost)
+    let lostResult = UpdateController.recoverInterruptedSwap(journalURL: lost)
+    let lostFailure = onMain { UpdateController(journalURL: lost).recoveryFailure }
+    check(lostResult == .failure(.unrecoverableJournal(lost.path))
+            && lostFailure == .unrecoverableJournal(lost.path),
+          "a journal naming no bundle at all is unrecoverable, and said so",
+          "\(lostResult)")
+
+    // The two recoverable shapes, so the checks above are not just "any throw":
+    // completion of an interrupted swap and rollback of a lost new bundle.
+    let doneDir = workRoot.appendingPathComponent("recovered", isDirectory: true)
+    try! FileManager.default.createDirectory(at: doneDir, withIntermediateDirectories: true)
+    let current = doneDir.appendingPathComponent("RetouchStudio.app")
+    let backup = doneDir.appendingPathComponent("RetouchStudio.app.backup")
+    try! FileManager.default.createDirectory(at: current, withIntermediateDirectories: true)
+    try! FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+    let doneJournal = doneDir.appendingPathComponent("journal.json")
+    try! JSONEncoder().encode(UpdateJournal(current: current.path,
+                                           staged: doneDir.appendingPathComponent("staged.app").path,
+                                           backup: backup.path)).write(to: doneJournal)
+    let doneResult = UpdateController.recoverInterruptedSwap(journalURL: doneJournal)
+    check(doneResult == .success(.completed) && !FileManager.default.fileExists(atPath: backup.path)
+            && !FileManager.default.fileExists(atPath: doneJournal.path),
+          "a leftover backup is finished and cleared, with no failure recorded", "\(doneResult)")
+
+    let backDir = workRoot.appendingPathComponent("rolledback", isDirectory: true)
+    try! FileManager.default.createDirectory(at: backDir, withIntermediateDirectories: true)
+    let oldBundle = backDir.appendingPathComponent("RetouchStudio.app.backup")
+    try! FileManager.default.createDirectory(at: oldBundle, withIntermediateDirectories: true)
+    let backJournal = backDir.appendingPathComponent("journal.json")
+    try! JSONEncoder().encode(UpdateJournal(current: backDir.appendingPathComponent("RetouchStudio.app").path,
+                                           staged: backDir.appendingPathComponent("staged.app").path,
+                                           backup: oldBundle.path)).write(to: backJournal)
+    let backResult = UpdateController.recoverInterruptedSwap(journalURL: backJournal)
+    check(backResult == .success(.rolledBack)
+            && FileManager.default.fileExists(atPath: backDir.appendingPathComponent("RetouchStudio.app").path),
+          "a swap that died before the second rename is undone", "\(backResult)")
 }
 
 // F-C invariant, last so every section above has already reported its count.
