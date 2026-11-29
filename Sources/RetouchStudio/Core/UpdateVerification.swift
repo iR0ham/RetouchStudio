@@ -341,14 +341,6 @@ enum UpdateRedirectPolicy {
         return host
     }
 
-    /// The initial artifact URL must have the shape a download may start from:
-    /// HTTPS with no credentials and no fragment (or loopback HTTP under the
-    /// test opt-in). Reuses the model path's rule object rather than writing a
-    /// second, looser one.
-    static func isAllowedDownloadURL(_ text: String, allowLocalHTTP: Bool) -> Bool {
-        ModelCatalogEntry.isAllowedSource(text, allowLocalHTTP: allowLocalHTTP)
-    }
-
     /// The feed list from an Info.plist dictionary. This is the previous body
     /// of `UpdateController.feedURLs`, moved verbatim so a headless test can
     /// drive it without a bundle; the https filter is the policy.
