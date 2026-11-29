@@ -438,3 +438,167 @@ Runner-side behaviour on a `chmod`-less checkout, GNU `sha256sum` (coreutils) ve
 `sha256sum (Darwin) 1.0`, the Ubuntu/macOS runner images, and Windows are NOT VERIFIED. No live-app, release or
 packaging path was exercised: `release.yml` and its extracted gate body are byte-identical to round 10, so release
 behaviour is unchanged by construction rather than re-tested end to end.
+
+
+---
+
+## Round 13 (2026-11-29) — an out-of-process verification boundary (TASK #250, `sec-hygiene-remed-r13`)
+
+Branch tip after this commit `986c75c`+docs; start commit `b5dcc22c2542112584baa77b8e9aa68ff98c3318`, start tree
+`592a57c7008e4ee4ae0dd23476edf2427c266ba2`. Worktree `/private/tmp/rs-250-remed-r13`. Nothing was pushed, merged,
+tagged or released; GitHub Actions never ran any of this.
+
+### 13.0 What Round 12 actually found, stated without the round-11 framing
+
+`/private/tmp/rs-r12-te/logs/R12-TE-MATRIX-v2.tsv` holds 18 rows whose verdict field matched GREEN: the
+refusal-free baseline `p1-baseline`, one row the log invalidates itself (`p4e-nogit` — "INVALID ROW: PATH still
+contained /usr/bin, git reachable", so git was in fact reachable and nothing was proved), and **16 attacks the
+in-tree gate accepted with its certified literal intact** (`literal_exact=1`, `harness_rc=0`, 33 stdout lines in
+every case except `s3-inject-release` and `p5-quoted-blinded`, which printed 31 lines and still exited 0).
+
+Two statements in the earlier entries of this file have to be corrected before that table can be read honestly.
+
+* **Rounds 8-10 were not CI-green.** `Docs/CI_GATES.md` §4 (its lines 3389-3398) records that the harness lost its
+  owner execute bit in `da45ea8` (round 8), that rounds 9 and 10 were therefore verified by invoking the harness as
+  `bash Tools/test-release-gate.sh`, and that a fresh checkout at mode `100644` fails with **126**. Every green
+  claim in this file for those rounds is a local `bash`-form claim; `ci.yml` runs the exec form. R12's `m1-mode644`
+  is the same attack with no tracked edit at all, and the harness could not see it because it cannot see its own
+  inode. Round 13 closes this twice: `V-A3 harness mode` reads the mode with `os.stat`, and `ci.yml` invokes
+  `./Tools/test-release-gate.sh`, so a 644 checkout dies at the step rather than printing PASS. Two probe rows pin
+  it (`harness-mode-644-detected`, `harness-mode-644-exec-form`, expected rc 126 from the `Permission denied`
+  exec-form refusal).
+* **The laundering floor this file priced is refuted.** Round 10 §4.4 measured u4 = 6 edits and u5 = 7, and round 11
+  §6 repeated "Laundering is priced, not prevented". R12 measured the real floor: **two operations** — one inserted
+  harness line plus one `sha256sum` re-signature — blind the self-census (`p3-scanner-blind`), the per-name contract
+  assertion (`p3-msg-blind`), the payload-class census (`p3-class-blind`), the witness loop (`p3-witness-blind`) and
+  the interpreter-vacuity guard (`p3-ivc-blind`); `p2-stub-signed` and `p2-p3f-repro` need one file write plus the
+  same re-signature. The 6-7 edit estimate is superseded, not tightened, and no number of in-tree text counts
+  restores it: the census only witnesses the file that carries it.
+
+### 13.1 A printed digest is not evidence that checks executed
+
+`Docs/CI_GATES.md:1606` tabulates "production gate code unchanged | the harness prints `release gate body digest:
+sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`", and `Docs/CI_GATES.md:2813` repeats it as
+"unchanged, re-printed by every run below". `Docs/CI_GATES.md:1639` already carries the right caveat — the digest is
+"printed, **not asserted**" — and that caveat is the whole story: a digest that a program computes about itself, and
+prints into the same stdout whose literal `ci.yml` greps, is a *claim inside the output being certified*. It proves
+that the harness reached its final print. It cannot prove that any check before that print executed, because the
+same single line that removes a check also recomputes whatever digest the surviving code prints. The same applies to
+`release gate fixtures: PASS (17 runs, 0 bad)`: asserting that literal in `ci.yml` proves the harness finished, not
+that it looked at anything. Where this file or `Docs/CI_GATES.md` has implied otherwise, read it in that narrower
+sense. Digests become evidence only when something *outside* the mutated artifact compares them with an
+independently stored value — which is precisely what round 13 adds, and no in-tree edit of the harness, the contract
+table or the witnesses can supply it, because they are all in the same tree.
+
+### 13.2 What was built
+
+`Tools/verify-gate.py` (1 162 lines, stdlib only) plus `Tools/gate-probes.tsv` (38 rows, 26 classes). It is invoked
+from the `platform-conformance` job **after** the harness step and prints its own literal
+`gate outer verifier: PASS (N checks, M bad)`, which a later step greps. Its 83 checks decompose as 33 `V-A`
+identity/mode/wiring/table/anchor propositions, 10 `V-B` propositions about the contract reader, 3 `V-C` propositions
+about the executed harness, 3 `V-D` propositions about its own probe table, and 34 executed probe rows (4 further
+rows are `kind=open` and declare what closes them). Nothing in it reads the harness's stdout as proof of anything
+except the shape claims `V-C0` makes about the run *it* started: the boundary re-derives identity from bytes, and
+every behavioural claim comes from a program it launched in a scratch copy.
+
+* `V-A1` computes git blob ids as `sha1(b"blob %d\0" + content)` in Python and compares them with
+  `Tools/release-contract.tsv`. No `git` binary is consulted for identity, which is what closes `p4g-fakegit`
+  structurally: R12's shim answered `git hash-object` from the contract table while the file on disk differed, and a
+  PATH shim cannot lie about arithmetic this file does itself.
+* `V-A2` re-signs nothing and trusts nothing: for each of the five sidecars it requires exactly one line naming its
+  target, equal to the `hashlib` sha256 of the bytes on disk. `V-A3` reads the harness mode with `os.stat`.
+* `V-A7` re-parses `ci.yml` and requires this boundary to be wired unconditionally (`if:` absent,
+  `continue-on-error` absent, no `|| true`/`&& true`/`; true`, the exec line exact, and a later hard `grep` of its
+  literal). A boundary that is not wired is a refusal, so the section cannot rot into decoration.
+* `V-A8` re-derives release.yml's `on:` block — exactly one top-level `on:`, the tag pattern `    tags: ['v*']`, and
+  no `branches:`/`paths:` trigger — which is R12's `p5-quoted-blinded` shape.
+* `V-B0..B4` treat `Tools/ci-contract.py` as untrusted input. `V-B1` compares the 14 rule ids this file derived from
+  workflow bytes with the names the reader printed; `V-B2` mutates a scratch **workflow** six ways and requires the
+  reader to report *that specific rule* bad (a reader that prints 39 `ok` lines for any tree fails here, which is the
+  mechanism behind `reader-canned-faithful`); `V-B3` shows this file's own parser is falsifiable; `V-B4` shows the
+  out-of-band anchor is load-bearing.
+* `V-C0..C2` run the harness, check its output shape, cross-question the interpreter it selected, and require a
+  rewritten identity string to be refused.
+* Identity is deliberately **not** taken from the harness: `RUNNER_PATHS` (14 absolute paths `V-A0` proves present),
+  `EXPECT` literals, `WITNESSES`, `BLOB_KEYS`, `CRITICAL_RULES` and the release-critical subset live in this file, so
+  a contract-table rewrite cannot redefine them; `V-A5` then requires the table to agree.
+* `V-D0..D2` fail if `Tools/gate-probes.tsv` is absent, header-only, shorter than the 38 ids pinned in this file,
+  missing one of the 26 R12 classes, schema-invalid, or anchored on a line that no longer matches exactly once.
+
+Every probe row copies the tree to a scratch directory, applies one anchored mutation, **seals** it (re-pinning the
+blob row and re-signing the sidecars it invalidates) and then requires the mutated program to refuse with a named
+token, a non-zero exit and the certified literal withheld. Sealing is what makes a row mean something: an attacker
+gets re-signing for free under this repository's own rule, so a refusal caused by a stale digest would prove
+nothing. `witness-lie-detected-out-of-band`, `witness-file-deleted` and `sidecars-all-deleted` show the same three
+attacks being caught at the boundary even where the in-tree loop is the layer R12 blinded.
+
+### 13.3 Trust boundary of the new layer, in three lists
+
+**It trusts:** the runner reaching the `platform-conformance` job at all; that `GITHUB_STEP_SUMMARY`/`RUNNER_TEMP`
+write targets exist; the operating system's `stat` and file bytes; the interpreter that executes it (it prints its
+own identity, and `V-C1` cross-questions the harness's choice rather than assuming it); the repository **Variable**
+`vars.GATE_VERIFIER_SHA256` as an out-of-band value, i.e. it trusts the access control on repo settings rather than
+anything in the tree; and the harness's *exit status* only as the thing `V-C0` measures, never as a verdict.
+
+**It verifies:** blob ids of `.github/workflows/ci.yml`, `.github/workflows/release.yml`,
+`Tools/test-release-gate.sh`, `Tools/ci-contract.py`, `Tools/release-contract.tsv` (in-process sha1, no git); the
+five sidecar witnesses against the bytes on disk (in-process sha256, no `shasum`); the harness's on-disk mode and
+`ci.yml`'s exec-form invocation of it; the gate/assert/golden/toolchain/verifier wiring re-derived from YAML text by
+its own parser; agreement between `Tools/release-contract.tsv` and the literals compiled into this file; that
+`Tools/ci-contract.py` is not a canned green printer; that the harness it launches has the documented shape; and 34
+mutated-copy refusals covering the R12 classes.
+
+**It cannot prove:** anything about a GitHub run — no job of this round executed on a runner, so CI status is
+**NOT VERIFIED**, and a locally green boundary is not a required status check. It cannot prove that the *harness's*
+individual checks ran, only that the harness reaches its certified shape and that identity and mode hold; a check
+deleted from the harness while the census, witnesses and this file's own expectations are all updated in one commit
+remains invisible except through review. It cannot detect its own replacement (that is what the Variable is for, and
+the Variable is only as strong as the owner's settings access — `open-self-replacement`). It leaves
+`open-ivc-message-blind` (a canned refusal sentence pre-empting the child guard), `open-census-prose-blind`
+(the payload-class census blinded by one inserted line) and `open-witness-loop-deleted` (the witness loop deleted in
+the harness source) as declared-open rows rather than adding a self-referential check that would read as coverage.
+It has never run on GNU coreutils, on ubuntu-24.04, on a `chmod`-less checkout, or on Windows: all **NOT VERIFIED**.
+
+### 13.4 Numbers this round forced, and the one owner action
+
+`ci.yml` changed in one controlled re-lock chain: blob `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` →
+`9edd9d085d4503159c69175a45cb407fbac18316` (wiring, commit `efcf4c5`) → `fa1f97710f54ada1c3cc312c45fdb2f9e0241b58`
+(anchor, commit `2dca231`), sha256 `a50e21c0f46e1d066722841664b25e927e389157fa4bd7f7ea25b06a20d45f0a`. The insertion
+point is after every line the harness pins by number, so `CI_ANCHOR_PIN` and the anchors
+`gate-run=118 assert=123 golden=128 versions=78 licence=88` stayed byte-exact and exactly one expectation moved:
+`CI_INV_PIN` `steps=56` → `steps=58`, `NEUTRAL-action=16` → `18`. The new assert step uses `grep -q`, not
+`grep -qxF`, because the harness errors on two steps asserting the release-gate literal.
+`.github/workflows/release.yml` is untouched: blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`, sha256
+`fca820ca2241a9374cff70db105a0c70472984ba82d2ca3bb842828466fed344`.
+
+Harness edits were confined to the two authorised items and one commit (`5e880e4`): a missing or non-executable
+`RS_PY_OVERRIDE` now refuses by name instead of falling back silently, and the selected interpreter reports
+implementation, version and `realpath`. The `# @pin` census is **250 rows, unchanged, no row added or removed**; the
+`  exit 1` row necessarily moved **37 → 38** because the new override refusal is itself a `  exit 1`, and the awk
+replay of the pinned census reports `rows=250 corpus=1238 mismatched=0`. Harness blob
+`26fe6650210b1e7c89c4996da90405b2f7eae8db`; `Tools/test-release-gate.sha256` was re-signed in the same commit, as
+were `Tools/ci-workflow.sha256` and `Tools/release-contract.sha256`. The fixture literal and its count —
+`release gate fixtures: PASS (17 runs, 0 bad)`, 17 — are untouched.
+
+Measured on the final tree: `./Tools/test-release-gate.sh` rc 0, 33 stdout lines, 0 stderr bytes, the certified
+literal exactly once, 17 fixtures (`/usr/bin/time -p`: 10.76 s and 12.99 s on two runs);
+`python3 Tools/verify-gate.py` rc 0 with `gate outer verifier: PASS (83 checks, 0 bad)` on two runs timed at 29 s and
+`/usr/bin/time -p` 84.78 s — the spread is the 34 scratch-tree copies, and even the slow figure is inside the
+three-minute budget set for this round. The four Round 12 controls are now executed as rows of this table rather
+than as one-off commands: `xw-second-reader-deleted` (s1b), `witness-emptied` (s4), `empty-reader-guard-deleted`
+(p3f), `rules-count-pin-deleted` (p3g) each report `harness honoured its claim (rc 1, token 'release gate shield
+self-census: this script must co…' or the witness sentence present, 'release gate fixtures: PASS' absent)`.
+
+**Owner action, and the only one:** create repository **Settings → Secrets and variables → Actions → Variables →
+New repository variable** with name `GATE_VERIFIER_SHA256` and value
+
+```
+4a9eab4495b2b56d57f1a45b3b7289a54a9810fe1a9bd122c5293e829ac7af7a
+```
+
+which is `sha256(Tools/verify-gate.py || Tools/gate-probes.tsv)` — the boundary prints its current digest on every
+run, and any change to either file changes it. Until that variable exists the verifier **fails closed**: `V-A6`
+refuses with the exact sentence naming the settings path above, and no PASS literal is printed. Task #251 is
+independently confirming GitHub's `vars.*` rendering semantics (unset `vars.X` expands to an empty string, which this
+implementation already treats as absent rather than as a match); the anchor lives in its own commit `2dca231` so it
+can be revised without touching the rest of the boundary.

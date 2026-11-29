@@ -3437,3 +3437,129 @@ a step to defer. Wall time 8.49 s → 11.52 s (`/usr/bin/time -p`, one run each)
 * **Unobserved environments**: GitHub runner images, GNU coreutils `sha256sum`/`awk`/`grep`, `chmod`-less or
   mode-preservation differences on Windows, and any real release run. All **NOT VERIFIED**; every number above is
   a local macOS 27.2 arm64 measurement.
+
+
+## Out-of-process verification boundary (SEC-HYGIENE round 13) — dated addendum, 2026-11-29
+
+Branch `sec-hygiene-remed-r13`, worktree `/private/tmp/rs-250-remed-r13`, start `b5dcc22c2542112584baa77b8e9aa68ff98c3318`
+(tree `592a57c7008e4ee4ae0dd23476edf2427c266ba2`). Round 13 adds a second verifier that lives **outside** the
+artifact it certifies. Rounds 5-11 kept adding in-tree text counts; Round 12 proved a reviewer cannot see the
+difference between those counts and decoration, so this round stops counting and changes mechanism instead.
+Everything measured below is a local macOS 27.2 arm64 measurement; GitHub Actions never ran it — **NOT VERIFIED**.
+
+### 1. What runs, and in what order
+
+In `.github/workflows/ci.yml`, job `platform-conformance`, immediately after the harness step and its assertion:
+
+```yaml
+- name: Run the outer gate verifier
+  run: |
+    set -euo pipefail
+    python3 Tools/verify-gate.py --expect-integrity "${{ vars.GATE_VERIFIER_SHA256 }}" 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"
+- name: Assert the outer gate verifier verdict
+  run: |
+    set -euo pipefail
+    grep -q 'gate outer verifier: PASS (' "$RUNNER_TEMP/conformance.log"
+```
+
+Both steps are unconditional, `set -euo pipefail` guards the pipeline, and the assertion greps the **verifier's**
+literal, never the harness's. Insertion sits after every line the harness pins by number, so
+`ci inventory: gate-run=118 assert=123 golden=128 versions=78 licence=88` is unchanged and the only moved expectation
+is the step census inside `CI_INV_PIN` (`steps=56` → `58`, `NEUTRAL-action=16` → `18`). The new assertion uses
+`grep -q` rather than `grep -qxF` on purpose: the harness errors when two steps assert the *release-gate* literal, and
+that rule must keep its teeth.
+
+Verdict line format, exit codes: `0` with `gate outer verifier: PASS (N checks, 0 bad)`; `1` with `FAIL (N checks, M bad)`
+and one `BAD  <proposition> -- <evidence>` line per failure; `2` when a required input is missing, naming every
+missing path — an unavailable file, tool or interpreter is never a warning with exit 0.
+
+### 2. Running it locally
+
+```sh
+cd <checkout>
+./Tools/test-release-gate.sh        # 10.76-12.99 s measured here; certified literal must appear exactly once
+python3 Tools/verify-gate.py        # 83 checks; 29 s and 84.78 s on two runs of the same tree
+python3 Tools/verify-gate.py --structure-only             # identity/mode/wiring only, no probe execution
+python3 Tools/verify-gate.py --root <dir>                 # verify an exported tree, not this checkout
+python3 Tools/verify-gate.py --only <id>[,<id>…]          # run selected rows (still prints its own verdict)
+python3 Tools/verify-gate.py --list-probes                # dump the table without executing anything
+python3 Tools/verify-gate.py --logs <dir>                 # keep the per-probe logs instead of deleting them
+```
+
+`Tools/verify-gate.py` is stdlib-only (works on the CPython 3.9.6 that `/usr/bin/python3` is here, and on the 3.15.0
+the harness selects) and prints `interpreter: <implementation> <version> <realpath>` plus
+`integrity: sha256(Tools/verify-gate.py || Tools/gate-probes.tsv) = <hex>` on every run.
+
+### 3. The probe table
+
+`Tools/gate-probes.tsv` is 38 rows × 13 tab-separated columns
+(`id, kind, target, op, anchor, payload, env, seal, expect_rc, expect_token, absent_token, class, capability`;
+`\t` and `\n` are escaped inside cells). For each row the boundary copies the tree to a scratch directory, applies
+**one** mutation, then requires the mutated program to refuse. `kind` picks what runs: `harness`, `reader`,
+`verifier`, `exec` (the `./Tools/…` form, used for the 644 → 126 case) or `open` (a class the boundary declares it
+cannot yet close, which must say `closes via …`). `op` ∈ `none, insert-before, insert-after, delete-lines,
+replace-lines, write-file, append-line, chmod, delete-file, delete-sidecars, env-only, path-stub, git-shim,
+git-shim-tamper, no-python-path`. Anchored ops require **whole-line equality at exactly one position**; zero or
+several hits is a refusal, never a silent no-op, and `V-D2` re-checks every anchor against the current tree so the
+table cannot rot.
+
+`seal` is the column that makes a row mean something: `all`/a list re-pins the workflow blob rows in
+`Tools/release-contract.tsv` and re-signs the sidecars the mutation invalidates. Without sealing, a row would pass
+because a digest went stale — which is the harness refusing an *unsealed* edit, not evidence about behaviour. This
+repository's own rule is that editing a witnessed file means re-signing it in the same commit, so the attacker
+always gets sealing. Expectations are three-part: a named refusal token **and** a non-zero (or exactly-2) exit code
+**and** the certified literal absent, so a canned or truncated output cannot satisfy a row. Two rows are deliberate
+green controls (`verifier-green-control`, `override-real-interpreter`) to prove the mechanism is not simply
+asserting failure. `V-D1` pins the 38 ordered ids and 26 classes, so deleting a row — or a whole class — is itself a
+refusal.
+
+### 4. Renewing the out-of-band anchor
+
+`V-A6` compares the digest above with `vars.GATE_VERIFIER_SHA256` and **fails closed when the variable is unset or
+empty**, printing the owner action. After any change to `Tools/verify-gate.py` or `Tools/gate-probes.tsv`:
+
+1. run `python3 Tools/verify-gate.py --structure-only | grep integrity:` (the digest is computed before any probe
+runs, so this takes seconds) and read the hex;
+2. update repository **Settings → Secrets and variables → Actions → Variables → `GATE_VERIFIER_SHA256`**;
+3. record the new hex in the commit that changed the file.
+
+The value for the head of round 13 is
+`4a9eab4495b2b56d57f1a45b3b7289a54a9810fe1a9bd122c5293e829ac7af7a`.
+This is the only protection in the repository whose anchor is not itself inside the tree it checks, and it is what
+answers R12's `open-self-replacement`: replacing the verifier with a canned PASS printer is undetectable by that
+printer, but it changes the digest, so the job stops. Task #251 is verifying GitHub's `vars.*` rendering semantics
+independently; the anchor is confined to commit `2dca231` so it can be revised on its own.
+
+### 5. What a PASS here does and does not mean
+
+It means: the five identity files hash to what `Tools/release-contract.tsv` pins, computed in-process as
+`sha1(b"blob N\0" + bytes)` with no `git` binary involved; each of the five sidecars holds exactly one line naming
+its target and equal to the `hashlib` sha256 of the bytes on disk; the harness is executable on disk and `ci.yml`
+invokes it in exec form; the gate/assert/golden/toolchain/verifier wiring and release.yml's tag-only `on:` block
+re-derived by this file's own parser hold; `Tools/ci-contract.py` reported the specific rule bad for each of six
+independent workflow mutations and agreed with this file's 14 independently derived rule names on the clean tree;
+and 34 mutations of harness, reader, witnesses, workflow, mode, interpreter and table were each refused out of
+process.
+
+It does **not** mean CI ran, or that individual in-tree checks executed: `release gate fixtures: PASS (17 runs, 0 bad)`
+and the harness's self-printed `release gate body digest: sha256:8cb906b4…` are claims inside the output they certify
+(`Docs/CI_GATES.md:1639` — printed, not asserted). Deleting a check while updating the census, witnesses and this
+file's literals in one coordinated commit stays invisible except through review; that is the residual the round
+declares rather than papers over. `Docs/SECURITY_AUDIT_2026-11.md` §13.3 carries the full trusts / verifies /
+cannot-prove split.
+
+### 6. Open classes and the harness changes this round needed
+
+Four rows are `kind=open` and say so: `self-replacement` (closes via `V-A6` + the repository variable, i.e. owner
+action, not code), `p3-ivc-lie2` (a canned refusal sentence pre-empting the child-vacuity guard), `p3-class-blind`
+(one inserted line blinding the payload-class census) and `s4-loop-deleted` (the witness loop deleted from the
+harness source, blinded scanner and re-signed). Adding a self-referential in-tree check for those would read as
+coverage while resting on the same blindness, so they stay declared.
+
+Harness edits were limited to the two authorised items, in commit `5e880e4`: `RS_PY_OVERRIDE` naming a missing or
+non-executable path is a hard named refusal instead of a silent fallback, and the selected interpreter reports
+implementation, version and `realpath` so the boundary can cross-question it (`V-C1`, `V-C2`). The `# @pin` census
+stays at 250 rows with no row added or removed; the `  exit 1` row moved 37 → 38 because the new override refusal is
+itself an `exit 1`, and the pinned census replays clean (`rows=250 corpus=1238 mismatched=0`). No new `# @pin` row,
+no pin-census growth, fixture literal and count 17 unchanged, `release.yml` byte-identical
+(blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`).
