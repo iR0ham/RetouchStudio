@@ -3483,8 +3483,16 @@ python3 Tools/verify-gate.py --structure-only             # identity/mode/wiring
 python3 Tools/verify-gate.py --root <dir>                 # verify an exported tree, not this checkout
 python3 Tools/verify-gate.py --only <id>[,<id>…]          # run selected rows (still prints its own verdict)
 python3 Tools/verify-gate.py --list-probes                # dump the table without executing anything
-python3 Tools/verify-gate.py --logs <dir>                 # keep the per-probe logs instead of deleting them
+python3 Tools/verify-gate.py --logs <dir>                 # keep the per-probe output even on a green run
 ```
+
+A green run without `--logs` deletes its scratch tree and says so; a refusal always keeps it, because a refusal
+nobody can re-read is worthless. Measured cost of one full run before that teardown existed: about 3.4 MB per
+process, and 1 182 such trees (~4 GB) had accumulated on this host from repeated local invocation. A passing
+top-level run still leaves roughly 15 nested child trees (about 50 MB) that the child process had opened for its
+own oracle copies; they are per-pid, they carry no state the boundary reads back, and on a throwaway runner they
+disappear with the job. That residue is documented rather than swept, because deleting other processes' scratch by
+pattern would touch concurrent runs.
 
 `Tools/verify-gate.py` is stdlib-only (works on the CPython 3.9.6 that `/usr/bin/python3` is here, and on the 3.15.0
 the harness selects) and prints `interpreter: <implementation> <version> <realpath>` plus
@@ -3524,7 +3532,7 @@ runs, so this takes seconds) and read the hex;
 3. record the new hex in the commit that changed the file.
 
 The value for the head of round 13 is
-`4a9eab4495b2b56d57f1a45b3b7289a54a9810fe1a9bd122c5293e829ac7af7a`.
+`7dc618a5bf86375bed205c020eb1aeeca9f61e0eb6e2a93ae485555075acd017`.
 This is the only protection in the repository whose anchor is not itself inside the tree it checks, and it is what
 answers R12's `open-self-replacement`: replacing the verifier with a canned PASS printer is undetectable by that
 printer, but it changes the digest, so the job stops. Task #251 is verifying GitHub's `vars.*` rendering semantics

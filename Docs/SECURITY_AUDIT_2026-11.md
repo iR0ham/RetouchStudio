@@ -593,7 +593,7 @@ self-census: this script must co…' or the witness sentence present, 'release g
 New repository variable** with name `GATE_VERIFIER_SHA256` and value
 
 ```
-4a9eab4495b2b56d57f1a45b3b7289a54a9810fe1a9bd122c5293e829ac7af7a
+7dc618a5bf86375bed205c020eb1aeeca9f61e0eb6e2a93ae485555075acd017
 ```
 
 which is `sha256(Tools/verify-gate.py || Tools/gate-probes.tsv)` — the boundary prints its current digest on every

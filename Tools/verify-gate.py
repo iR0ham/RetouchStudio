@@ -1149,12 +1149,24 @@ def main():
     if nested:
         rep.note("nested run (%s=1): verifier rows are not re-entered" % NEST_ENV)
 
+    def finish(code):
+        """Per-run scratch is $TMPDIR/r13-verify-<pid>. Before this teardown existed, 1 182 of those
+        directories (about 4 GB) piled up on this host, because every nested probe run made one and none
+        ever removed it. A nested run's output is already captured in its parent's log files, so the child
+        keeps nothing; the top level keeps everything on a refusal, because a refusal nobody can re-read is
+        worthless, and keeps everything when --logs asks it to."""
+        if args.logs or (code != 0 and not nested):
+            sys.stdout.write("     logs: %s\n" % logs)
+            return
+        shutil.rmtree(keep, ignore_errors=True)
+        sys.stdout.write("     logs: discarded %s (pass --logs to keep the per-probe output)\n" % keep)
+
     if rep.bad == 0:
         sys.stdout.write("%s (%d checks, 0 bad)\n" % (VERIFIER_PASS, rep.n))
-        sys.stdout.write("     logs: %s\n" % logs)
+        finish(0)
         return 0
     sys.stdout.write("gate outer verifier: FAIL (%d checks, %d bad)\n" % (rep.n, rep.bad))
-    sys.stdout.write("     logs: %s\n" % logs)
+    finish(1)
     return 1
 
 
