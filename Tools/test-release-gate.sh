@@ -101,6 +101,145 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+# --- self-census of this harness (SEC-HYGIENE round 7, TASK #243, R7-6) -------------------------------
+# Every check above is a claim about release.yml, and every claim is a line of text in THIS file. Nothing
+# outside this file reads this file, so the shield is weakest at itself. The Test Engineer measured at
+# 20695fe (drivers /private/tmp/rs-241-bin/mutate241.py, mutate241-new2.py, mutate241-n5b.py; rows
+# n5-if-false-kill-both, n5-conterr-kill-both, n5-move-after-kill-order, n5-job-if-false-kill-ifpin, and
+# the four single deletions cr_guard_exit, the call-site structural block, the run_guard_case message arm,
+# the sha256sum -c --strict shape pin) that removing such a block leaves this script printing
+# `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0 and 0 stderr bytes: no surviving line notices
+# that a line is gone. The YAML key allow-lists added in R7-1 do not help here either -- they live in this
+# same file, and deleting them is the same attack.
+#
+# The table below turns "the mechanism exists" into data instead of habit: one comment row per mechanism,
+# holding a literal fragment and the number of times it must occur in this file. The rows are COMMENTS,
+# not a here-document -- an earlier draft of this block used a here-document, and deleting only its `cat
+# line turned the data rows into shell syntax that made bash exit 0 with NO verdict printed at all (row
+# c-kill-self-census-table, /private/tmp/rs-244-bat/logs/n5r.tsv): a silent observer, the exact failure
+# mode the rest of this file is about. Rows are skipped while scanning, so the table cannot certify its
+# own text. A fragment found zero times names a deleted or rewritten check; a fragment found more times
+# than pinned names a decoy duplicate; a row total that differs from SELF_CENSUS_ROWS_PIN names an edited
+# table. All three refuse by name and exit 1 before a single fixture runs. The pinned total is read by
+# the scanner itself, so the table is checked against the value in this file rather than against a second
+# copy that could drift.
+#
+# Two enforcers, because one cannot vouch for the other: the named-refusal block above prints every
+# mismatch, and `self_certified` is set to yes ONLY when the scanner reported zero mismatches, which the
+# pre-verdict guard below requires before any PASS can print. Delete the printing block and the green
+# literal still cannot print (self_certified stays no); delete the pre-verdict guard and the printing
+# block refuses, because the guard is itself a pinned fragment. Each survives an attack on the other.
+#
+# WHAT THIS DOES NOT DO, stated plainly because it is the part that matters: it cannot know that a
+# mechanism SHOULD exist, and its own rows are inside the file it reads. Measured against this head
+# (battery /private/tmp/rs-244-bat/logs/n5u.tsv, driver /private/tmp/rs-244-bin/ap-n5.py, 20 rows,
+# 0 APPLY-FAIL): every single-block deletion above now refuses by NAME -- including the four round-6
+# greens and the six round-7 blocks -- but one coordinated commit that deletes a pin block, its table
+# rows, and the pinned total together still leaves this file internally consistent. The measured floor
+# is 14 distinct edits across 2 files (row n5-kill-census-full: 1 workflow line, 3 harness spans of
+# 189/10/8 lines, 8 orphaned table rows, the total and its own row) and that row is GREEN, printing the
+# certified literal with the gate step disabled. So this census RAISES the deletion floor from the 3
+# edits round 6 needed to 14 and makes every one-edit deletion loud; it does not close the class and no
+# reading of it should be described as closing the class.
+#
+# A related measured property, because it looks like an escape hatch and is not: deleting the relay
+# below (row c-kill-pin-enforcement) leaves a dangling `fi`, bash 3.2.57 reports a syntax error, and the
+# script still exits 0 -- under `set -euo pipefail` with an EXIT trap, a parse failure is not a nonzero
+# status (minimal repro: a 4-line script with that prelude and that trap, then a stray `fi`). That row
+# therefore prints no verdict at all. It is caught one layer up, not here: ci.yml:121 pipes this script
+# under pipefail and ci.yml:126 asserts the literal in $RUNNER_TEMP/conformance.log, so a run with no
+# verdict fails that step. That is a reading of the frozen workflow, not observed runner behaviour.
+#
+# Closing the coordinated class needs a witness OUTSIDE this file -- the minimum is one ci.yml step that
+# fails when `shasum -a 256 Tools/test-release-gate.sh` disagrees with a digest committed in ci.yml
+# (equivalently a tracked Tools/test-release-gate.sha256 verified there with `sha256sum -c --strict`).
+# ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
+# census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
+# Docs/CI_GATES.md dated 2026-11-29.
+SELF_CENSUS_ROWS_PIN="52"
+# @pin gate_key="$(awk	1
+# @pin gate_sig="$(awk	1
+# @pin pub_key="$(awk	1
+# @pin pub_run_n="$(awk	1
+# @pin JOB_IF_PIN="\${{ always()	1
+# @pin job_if="$(awk	1
+# @pin gate_hdr_n="$(awk	1
+# @pin gate_hdr_at" -gt	1
+# @pin first_code="$(awk	1
+# @pin gate_span="$(awk	1
+# @pin [ "$gate_span_loose" = 0 ]	1
+# @pin grep -q 'set -euo pipefail' "$WORK/gate.sh"	1
+# @pin grep -q 'sha256sum -c --strict' "$WORK/gate.sh"	1
+# @pin grep -q 'is_uploaded_manifest' "$WORK/gate.sh"	1
+# @pin CR_GUARD_MESSAGE='contains CR bytes; refusing'	1
+# @pin cr_guard_status="$(awk	1
+# @pin cr_guard_exit="$(awk	1
+# @pin [ "$cr_guard_status" = ok ]	1
+# @pin [ "$cr_guard_exit" = yes ]	1
+# @pin cr_hits="$(awk	1
+# @pin cr_call="$(awk	1
+# @pin cr_sentence="$(grep -m1 -F	1
+# @pin [ "$cr_sentence" = "$CR_GUARD_MESSAGE" ]	1
+# @pin if [ "$msg" != "$CR_GUARD_MESSAGE" ]; then	1
+# @pin *'"$CR_GUARD_MESSAGE"'*) ;;	1
+# @pin doc_hdr_n="$(awk	1
+# @pin struct_out="$(awk -v s="$job_hdr_at"	1
+# @pin JOB_KEYS_PIN=	1
+# @pin STEP_COUNT_PIN=	1
+# @pin S2_RUN=	1
+# @pin S3_WITH=	1
+# @pin S5_ENV=	1
+# @pin function cmpkeys	1
+# @pin jsub[pkey] = kid	1
+# @pin ssv[step, pkey] = kid	1
+# @pin jval["if-folded"] != if_pin	1
+# @pin function Q(t) { return "\047" t "\047" }	1
+# @pin SELF="$(cd "$(dirname "$0")"	1
+# @pin FIXTURE_NAMES="legit-full	1
+# @pin BADMARK="$WORK/bad.lines"	1
+# @pin bad_mark="$(wc -l < "$BADMARK"	1
+# @pin bad_stream="$(awk '/^BAD /	1
+# @pin ok_names="$(awk '/^ok  /	1
+# @pin run_stream="$(awk '/^ok  / || /^BAD /	1
+# @pin } > "$TALLY"	1
+# @pin tally_bad() {	1
+# @pin tally_ok() {	1
+# @pin SELF_CENSUS_ROWS_PIN="52"	1
+# @pin substr($1, 8)	1
+# @pin if [ -n "$self_err" ]; then	1
+# @pin self_certified=yes	1
+# @pin [ "$self_certified" = yes ]	1
+self_census="$(awk -F'\t' '
+  substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
+  index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
+  { nf++; f[nf] = $0 }
+  END {
+    if (np == 0 || np != rows_pin + 0)
+      printf "ERR\trelease gate shield self-census: this file carries %d table rows and pins the total as %s -- the census table was edited or is unreadable, so nothing this script certifies can be trusted\n", np, (rows_pin == "" ? "nothing" : rows_pin)
+    for (i = 1; i <= np; i++) {
+      c = 0
+      for (j = 1; j <= nf; j++) if (index(f[j], pat[i]) > 0) c++
+      if (c != want[i] + 0) {
+        bad = 1
+        printf "ERR\trelease gate shield self-census: this script must contain [%s] exactly %s time(s) and contains it %d -- a check was deleted, duplicated or rewritten, so no verdict from this script can be trusted\n", pat[i], want[i], c
+      }
+    }
+    if (!bad) printf "VERDICT\tok\n"
+  }' "$SELF")"
+# Empty output means the scanner never completed (awk failed or $SELF was unreadable); `set -euo pipefail`
+# already aborts on that, and an empty value also fails the two TEXT tests below. No arithmetic is used
+# anywhere here, because a numeric test on a mangled value dies inside an `if`, takes the FALSE branch and
+# prints PASS (round-6 PM MUTANT B2, Docs/CI_GATES.md).
+self_err="$(printf '%s\n' "$self_census" | awk -F'\t' '$1 == "ERR" { sub(/^ERR\t/, ""); print }')"
+if [ -n "$self_err" ]; then
+  printf '%s\n' "$self_err" >&2
+  exit 1
+fi
+self_certified=no
+if [ "$(printf '%s\n' "$self_census" | awk -F'\t' '$1 == "VERDICT" { print $2 }')" = ok ]; then
+  self_certified=yes
+fi
+
 
 # --- job-structure pins (SEC-HYGIENE round 6, TASK #232) --------------------------------
 # Rounds 3-5 added pins INSIDE the extraction window, which cannot fix a window-selection
@@ -941,4 +1080,11 @@ fi
 # "0". The text this script prints for a clean tree is unchanged (`PASS (17 runs, 0 bad)`, which the
 # frozen ci.yml literal needs), but it is now a value read back from `$BADMARK` after being asserted
 # equal to two other sources, so no path prints "0 bad" while a detection exists.
+# Round 7 (R7-6), second enforcer: the green literal requires POSITIVE evidence that the self-census
+# above found nothing. Deleting the named-refusal block leaves self_certified at no, so this refuses
+# by name; deleting this line or the block that sets the flag is caught by their pinned fragments. A
+# single unguarded enforcer would be one deletion away from a silent PASS, which is the defect class
+# this whole round is about.
+[ "$self_certified" = yes ] \
+  || { echo "release gate shield self-census: the pre-verdict guard cannot certify that this script still contains the checks it documents, so the matrix result is not a statement about the gate" >&2; exit 1; }
 printf 'release gate fixtures: PASS (%s runs, %s bad)\n' "$RUNS" "$bad_mark"
