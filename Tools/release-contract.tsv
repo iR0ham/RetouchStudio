@@ -8,10 +8,19 @@
 #
 # Values were read off the frozen heads, not written from memory: ci.yml blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176,
 # release.yml blob 3a74d70973469896f1f8e34ac6a7be7aa73a8f74.
+#
+# Dated addendum, 2026-11-29 (SEC-HYGIENE round 13, TASK #250, controlled re-lock): ci.yml is no longer the
+# round-10 head quoted above. Two steps were appended after :135 -- "Run the outer gate verifier" and "Assert
+# the outer gate verifier verdict" -- so ci.yml moved from blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176 (sha256
+# 537eabbc16c620789351f3bba85800e3ed0f56e07d9a5fa23c192d7d01cc88a3) to the ci_blob value in this file, and the
+# witness sidecars plus the harness's CI_INV_PIN step census (56 -> 58 steps, platform-conformance 10 -> 12)
+# moved with it in the same commit. release.yml is byte-identical and every line number the harness pins is
+# still exact: gate-run=118 assert=123 golden=128 versions=78 licence=88, because the insertion point is after
+# the golden-corpus step. Nothing else in this table changed; the rule census stays at 39.
 kind	value	note
 ci_file	.github/workflows/ci.yml	census reads this path relative to the repository root
 release_file	.github/workflows/release.yml	the workflow that actually publishes
-ci_blob	ab5080d1aa3ccd47b1087faf63e00cb3ba485176	git hash-object of .github/workflows/ci.yml as measured on this branch; the identity the round-10 brief freezes and the form GitHub shows for the blob
+ci_blob	9edd9d085d4503159c69175a45cb407fbac18316	git hash-object of .github/workflows/ci.yml as measured on this branch; the identity the round-10 brief freezes and the form GitHub shows for the blob
 rel_blob	3a74d70973469896f1f8e34ac6a7be7aa73a8f74	git hash-object of .github/workflows/release.yml as measured on this branch; same purpose as ci_blob
 ci_job_conformance	platform-conformance	the job the brief calls "Analyze"; no job is named Analyze in this repository
 gate_step_name	Run release gate fixtures	ci.yml:118 -- the only step that executes Tools/test-release-gate.sh

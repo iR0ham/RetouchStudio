@@ -134,6 +134,25 @@ jobs:
             exit 1
           fi
 
+      # Round 13 (TASK #250) adds the outer verification boundary here, deliberately AFTER every line
+      # this repository pins by number (gate-run=118 assert=123 golden=128 versions=78 licence=88), so the
+      # controlled re-lock moves exactly one expectation: the step census. Tools/verify-gate.py is a
+      # different mechanism from the harness rather than more of it: it re-hashes the workflow and tool
+      # bytes inside its own process (no git binary, no shasum), checks the harness mode and the wiring of
+      # the gate step with os.stat, and executes the harness in scratch trees to prove each guard still
+      # refuses. It prints its own literal, so a harness that emits PASS text without checking cannot
+      # satisfy both greps, and it writes only outside the checkout, so the golden-corpus step above still
+      # sees a clean tree.
+      - name: Run the outer gate verifier
+        run: |
+          set -euo pipefail
+          python3 Tools/verify-gate.py 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"
+
+      - name: Assert the outer gate verifier verdict
+        run: |
+          set -euo pipefail
+          grep -q 'gate outer verifier: PASS (' "$RUNNER_TEMP/conformance.log"
+
       - name: Upload gate log
         if: failure()
         uses: actions/upload-artifact@v7

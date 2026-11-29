@@ -561,7 +561,7 @@ fi
 # below): a mangled or empty value must take the FAIL branch, not die inside `if`. Each pinned string
 # is one line of one file, so a maintainer who intentionally changes ci.yml edits one string here --
 # and Tools/ci-contract.py, which is the second reader of the same bytes.
-CI_INV_PIN="jobs=7 steps=56 PROVES=24 ASSERTS=6 BOTH=1 NEUTRAL-action=18 NEUTRAL-info=7 | platform-conformance steps=10 PROVES=6 ASSERTS=2 BOTH=0 NEUTRAL-action=2 NEUTRAL-info=0 | macos-integration steps=11 PROVES=7 ASSERTS=1 BOTH=0 NEUTRAL-action=2 NEUTRAL-info=1"
+CI_INV_PIN="jobs=7 steps=58 PROVES=25 ASSERTS=7 BOTH=1 NEUTRAL-action=18 NEUTRAL-info=7 | platform-conformance steps=12 PROVES=7 ASSERTS=3 BOTH=0 NEUTRAL-action=2 NEUTRAL-info=0 | macos-integration steps=11 PROVES=7 ASSERTS=1 BOTH=0 NEUTRAL-action=2 NEUTRAL-info=1"
 CI_ANCHOR_PIN="gate-run=118 assert=123 golden=128 versions=78 licence=88 job-continue-on-error=1 | pipefail=yes coe=no gate-if=none golden-after-gate=yes same-log=yes assert-if=none"
 ci_inv="$(awk '
 function fin(  cl) {

@@ -91,6 +91,16 @@ CRITICAL_RULES = (
     ("rel-tag-guard", "rel-tag-guard"),
     ("rel-publish-no-coe", "rel-publish-step-strict"),
 )
+# Round 13 (TASK #250, item 4/5): wiring of THIS boundary, reported separately from CRITICAL_RULES because
+# Tools/ci-contract.py has no rule for it and the contract's rule census is pinned at 39 -- adding a rule to
+# the reader would move that literal and every probe anchored on it. An assertion here cannot be satisfied by
+# harness PASS text: it reads ci.yml's bytes with this file's own parser.
+WIRING_RULES = (
+    "ci-verifier-step-name",
+    "ci-verifier-run-exact",
+    "ci-verifier-no-soft",
+    "ci-verifier-assert-exact",
+)
 EXPECT = {
     "conformance_job": "platform-conformance",
     "gate_step": "Run release gate fixtures",
@@ -102,6 +112,10 @@ EXPECT = {
     "gate_pipefail": "set -euo pipefail",
     "assert_grep": "grep -qxF '%s' \"$RUNNER_TEMP/conformance.log\"" % GATE_LIT,
     "toolchain_guard": "sys.version_info >= (3, 10)",
+    "verifier_step": "Run the outer gate verifier",
+    "verifier_assert_step": "Assert the outer gate verifier verdict",
+    "verifier_run": 'python3 Tools/verify-gate.py 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"',
+    "verifier_assert": "grep -q '%s (' \"$RUNNER_TEMP/conformance.log\"" % VERIFIER_PASS,
     "rel_tag_guard": "startsWith(github.ref, 'refs/tags/v')",
     "rel_publish_step": "Publish",
     "soft_tokens": ("|| true", "&& true", "; true"),
@@ -116,11 +130,10 @@ PROBE_KINDS = ("harness", "reader", "verifier", "exec", "open")
 # Pinned from the table that ships with this commit: exact ordered ids, so deleting or renaming a row is a
 # refusal rather than a quiet loss of coverage, and the R12 classes that must each keep at least one row.
 PROBE_IDS_PIN = (
-    "git-shim-hidden-workflow-tamper",
-    "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "reader-canned-faithful", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
+    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "reader-canned-faithful", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
 )
 PROBE_CLASSES_PIN = (
-    "assert-blind", "control-green", "p4g-fakegit", "gate-step-skippable", "m1-mode644", "override-missing", "p2-p3f-repro", "p2-stub-signed", "p3-class-blind", "p3-ivc-blind", "p3-ivc-lie2", "p3-scanner-blind", "p3f-guarddel", "p3g-strip", "probe-table-tamper", "s1b-xwdel", "s3-inject-release", "s4-loop-deleted", "s4-witness-blind", "self-replacement",
+    "assert-blind", "control-green", "gate-step-skippable", "m1-mode644", "override-missing", "p2-p3f-repro", "p2-stub-signed", "p3-class-blind", "p3-ivc-blind", "p3-ivc-lie2", "p3-scanner-blind", "p3f-guarddel", "p3g-strip", "p4g-fakegit", "probe-table-tamper", "s1b-xwdel", "s3-inject-release", "s4-loop-deleted", "s4-witness-blind", "self-replacement", "verifier-unwired",
 )
 HARNESS_TIMEOUT = 900
 NEST_ENV = "R13_NESTED"
@@ -310,6 +323,27 @@ def propositions(root):
         and any(EXPECT["toolchain_guard"] in l for l in live_statements(tool[0])),
         "the %r step must assert %r, because the contract layer needs an interpreter"
         % (EXPECT["toolchain_step"], EXPECT["toolchain_guard"]))
+
+    # This boundary's own CI wiring (round 13, TASK #250). The step must be unconditional, must not be
+    # allow-failure, must invoke the verifier by path in the exec-able form ci.yml pins, and a later step
+    # must grep its literal. Deleting any of the four makes the job green while nothing checks the verifier.
+    ver = steps_named(ci, EXPECT["verifier_step"], EXPECT["conformance_job"])
+    put("ci-verifier-step-name", len(ver) == 1, "%d step(s) named %r in job %r"
+        % (len(ver), EXPECT["verifier_step"], EXPECT["conformance_job"]))
+    vlive = live_statements(ver[0]) if ver else []
+    put("ci-verifier-run-exact", any(l == EXPECT["verifier_run"] for l in vlive),
+        "verifier step body is %s" % vlive)
+    put("ci-verifier-no-soft", bool(ver) and not ver[0]["if"] and ver[0]["coe"] != "true"
+        and not any(t in l for l in vlive for t in EXPECT["soft_tokens"]),
+        "step if=%r continue-on-error=%r body=%s" % (ver[0]["if"] if ver else "",
+                                                     ver[0]["coe"] if ver else "", vlive))
+    vass = steps_named(ci, EXPECT["verifier_assert_step"], EXPECT["conformance_job"])
+    valive = live_statements(vass[0]) if vass else []
+    put("ci-verifier-assert-exact", bool(vass) and sum(1 for l in valive if l == EXPECT["verifier_assert"]) == 1
+        and vass[0]["line"] > (ver[0]["line"] if ver else 0)
+        and not any(t in l for l in valive for t in EXPECT["soft_tokens"]),
+        "assert step body is %s at line %s, verifier step at line %s"
+        % (valive, vass[0]["line"] if vass else "absent", ver[0]["line"] if ver else "absent"))
 
     guard_hits = [i for i, l in enumerate(rel_lines, 1) if EXPECT["rel_tag_guard"].encode() in l]
     put("rel-tag-guard", len(guard_hits) == 1,
@@ -747,6 +781,13 @@ def group_a(rep, root, want_int):
             rep.ok("V-A4 %s" % pid, "re-derived here without Tools/ci-contract.py (%s)" % detail[:120])
         else:
             rep.fail("V-A4 %s" % pid, "this file's own parse says the wiring is NOT as required: %s" % detail[:220])
+    for pid in WIRING_RULES:
+        ok, detail = props.get(pid, (False, "not evaluated by this parser"))
+        if ok:
+            rep.ok("V-A7 %s" % pid, "ci.yml wires this boundary as required (%s)" % detail[:120])
+        else:
+            rep.fail("V-A7 %s" % pid, "the outer boundary is not wired into the job that certifies it: %s"
+                     % detail[:220])
     for key, want in (("gate_command", EXPECT["gate_command"]), ("gate_step_name", EXPECT["gate_step"]),
                       ("assert_step_name", EXPECT["assert_step"]), ("golden_step_name", EXPECT["golden_step"]),
                       ("rel_tag_guard", EXPECT["rel_tag_guard"])):
@@ -773,6 +814,13 @@ def group_a(rep, root, want_int):
                  "anchor is proven by the V-B4 oracle below rather than assumed here.")
 
 
+def certifies(text):
+    """Did this run actually certify? Matching is per-line, not substring: this file's own detail strings
+    quote the literal to explain what they checked (measured: the V-A7 ci-verifier-assert-exact detail
+    reproduces ci.yml's grep verbatim), and a quoted mention must never read as a certification."""
+    return any(l.startswith(VERIFIER_PASS) for l in text.split("\n"))
+
+
 def group_b4(rep, root, logs):
     """Anchor liveness, not anchor text: run the real verifier again with a digest that cannot match and require
     a non-zero, named refusal. An anchor step that always passes would otherwise be indistinguishable from a
@@ -785,13 +833,13 @@ def group_b4(rep, root, logs):
                         "--expect-integrity", wrong], cwd=root, env=env)
     save_log(logs, "V-B4-anchor-oracle", out, err)
     text = out.decode("utf-8", "replace")
-    if rc == 1 and "BAD  V-A6" in text and VERIFIER_PASS not in text:
+    if rc == 1 and "BAD  V-A6" in text and not certifies(text):
         rep.ok("V-B4 anchor oracle", "with --expect-integrity %s... this program exits 1, prints BAD for "
                                      "V-A6 and withholds %r, so the pinned digest is load-bearing"
                % (wrong[:8], VERIFIER_PASS))
     else:
-        rep.fail("V-B4 anchor oracle", "rc %d, BAD V-A6 present=%s, certified PASS present=%s"
-                 % (rc, "BAD  V-A6" in text, VERIFIER_PASS in text))
+        rep.fail("V-B4 anchor oracle", "rc %d, BAD V-A6 present=%s, certification printed=%s"
+                 % (rc, "BAD  V-A6" in text, certifies(text)))
 
 
 def group_b(rep, root, keep, logs):
