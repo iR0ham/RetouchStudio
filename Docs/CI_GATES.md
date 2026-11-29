@@ -2571,11 +2571,22 @@ commit (`21d7a72…`), and no `want` was lowered and no row deleted to reach gre
 ### 3. BEFORE → AFTER: same driver, same mutation, two harness blobs
 
 19 mutations were replayed against the round-8 blob in `/private/tmp/rs-256-bat/logs/before/`
-(`/private/tmp/rs-256-bin/r9-before.py` sha256 `fedb2a8b3a5c…`, TSV sha256 `aac67656081a…`; it imports
-the mutation helpers from the round-9 battery, so a row means the same operation in both legs) and
-against the round-9 blob in `/private/tmp/rs-256-bat/logs/battery/` (TSV sha256 recorded in §6). Only
-the harness under test differs; `release.yml` is the same frozen blob in both trees. `errB` is stderr
-bytes; 0 with a literal means "certified silently".
+(`/private/tmp/rs-256-bin/r9-before.py` sha256 `41ec9838b89de5cbda3e5aac952cc01abcd2b67f53067244ad026e1dce89fb00`,
+TSV sha256 `3c6e2bc8bd7aacaccbf8d939db460f08c40b33564aae065d878e5894abb66602`; it imports the mutation
+helpers from the round-9 battery, so a row means the same operation in both legs) and against the round-9
+blob in `/private/tmp/rs-256-bat/logs/battery/` (TSV sha256 recorded in §6). Only the harness under test
+differs; `release.yml` is the same frozen blob in both trees. `errB` is stderr bytes; 0 with a literal
+means "certified silently".
+
+Dated note, 2026-11-29: this leg ran twice. Run 1 (TSV `aac67656081a…`, kept whole at
+`/private/tmp/rs-256-bat/logs/before-run1/`) used a looser disposition rule than the battery: it called any
+non-zero exit without the literal `REFUSED`. Run 2 uses the battery's exact ordered rules
+(`/private/tmp/rs-256-bat/logs/before-run2-driver.log` `ab55e278895f…`), so `REFUSED` now means
+specifically "the harness died before printing a verdict and wrote a refusal to stderr". Every metric column
+of all 19 rows is byte-identical between the two runs, and so are the per-row `.out`/`.err` files; exactly
+one label moved, `b-v6-chain`, from `REFUSED` to `RED-VERDICT`, because at round 8 that chain did reach the
+fixture verdicts (15 `ok`, 2 `BAD`, 25 stdout lines, 0 stderr bytes) rather than refusing. Nothing else in
+this section changed, and the corrected label is what the last table row now says.
 
 | mutation (both legs) | round 8 `eb1f8447…` | round 9 `ac56e7dd…` |
 | --- | --- | --- |
@@ -2596,14 +2607,17 @@ bytes; 0 with a literal means "certified silently".
 | publish command replaced by `:` (`b-d27`) | `REFUSED`, errB 372 | `REFUSED`, errB 372 |
 | guard dead, fragment live as an executable string | `GREEN+LITERAL`, errB 0 | `GREEN+LITERAL`, errB 0 (residual, §5d) |
 | bad-count gate dead + bytes re-quoted | `GREEN+LITERAL`, errB 0 | `GREEN+LITERAL`, errB 0 (residual, §5d) |
-| the 8-edit v6 chain | `rc 1`, 15 `ok`, 2 `BAD`, literal **absent** | `REFUSED`, errB 422 (static, before any fixture runs) |
+| the same, only the gate dead (`badgate-laundered-only`) | `GREEN+LITERAL`, errB 0 | `GREEN+LITERAL`, errB 0 (residual, §5d) |
+| the 8-edit v6 chain | `RED-VERDICT`: rc 1, 15 `ok`, 2 `BAD`, 25 stdout lines, errB 0, literal **absent** | `REFUSED`, errB 422 (static, before any fixture runs) |
 
-Seven shapes moved from silent certification to a named refusal; eleven were already refused and are
-still refused; two pre-existing laundering residuals are unchanged; nothing that was refused at round 8
-became green at round 9. The v6 row is the one briefing expectation I must state against the brief: the
-chain was **not** green at either head — at round 8 it reached a verdict and lost the literal, and at
-round 9 it is refused statically by the second reader, i.e. earlier and with a sentence naming the
-rewrite. See §5c for what happens when the reader is blinded too.
+Seven shapes moved from silent certification to a named refusal; eight were already refused and are still
+refused with the same or a longer stderr (the counting-loop row's refusal grew from 34 363 to 40 484 bytes
+because R9-2 added rows for it to fail on); one shape that reached a verdict without the literal at round 8
+is now refused statically, earlier; three pre-existing laundering residuals and the pristine control are
+unchanged. Nothing that was refused at round 8 became green at round 9. The v6 row is the one briefing
+expectation I must state against the brief: the chain was **not** green at either head — at round 8 it
+reached a verdict and lost the literal, and at round 9 it is refused statically by the second reader, i.e.
+earlier and with a sentence naming the rewrite. See §5c for what happens when the reader is blinded too.
 
 ### 4. The systematic single-line sweep, replayed after the change
 
@@ -2733,10 +2747,20 @@ than a lock (hole 4), and the fact that `release.yml` never calls this harness �
 | `/private/tmp/rs-256-bin/r9-sweep.sh`, `r9-mutate.py` | `d9ea84abc989fa46ff5f0227e9d4da4454a8e682af3a5defa81975f459e4b3d5`, `277d37ec37ea4c6df10222d052f5c310b5291b0563940012554ee4c459e12611` | the 229-row single-line comment-out sweep |
 | `/private/tmp/rs-256-bat/logs/base/sweep.tsv` | `456bc4b2b784f65b2a5768f62fed368d2d0c3e7e573489f382bf4570dbb78393` | BEFORE sweep, harness `eb1f8447…` |
 | `/private/tmp/rs-256-bin/r9-delta.py` + `logs/delta/delta.tsv`, `driver.log` | `62a009865803dfe217977e21201d4ac7d1dd5c71df5d593726245b44f1fbf3e5`, `c1332db5e5559cb54771093f04fdfcce8f479a441ad560799552bd062ad7fe79`, `9f3206e281ec343d76ed3c1bc4340e1ea6c47d0687ce07a1a88f799696d91bc0` | AFTER replay of the same 229 rows on `ac56e7dd…` |
-| `/private/tmp/rs-256-bin/r9-before.py` + `logs/before/before.tsv` | `fedb2a8b3a5c49665ad76fe3fe55855e92e904c112b98aeb872806ffc1619b39`, `aac67656081a9eb8849362c561b6900329442d390a680885296e54fa0da55d70` | 19 named mutations against the round-8 blob (it asserts the base blob digest before running) |
+| `/private/tmp/rs-256-bin/r9-before.py` + `logs/before/before.tsv` | `41ec9838b89de5cbda3e5aac952cc01abcd2b67f53067244ad026e1dce89fb00`, `3c6e2bc8bd7aacaccbf8d939db460f08c40b33564aae065d878e5894abb66602` | 19 named mutations against the round-8 blob (it asserts the base blob digest before running). Run 1 of the same leg is preserved unchanged at `logs/before-run1/` (TSV `aac67656081a9eb8849362c561b6900329442d390a680885296e54fa0da55d70`); the run-2 console log is `logs/before-run2-driver.log` `ab55e278895f0ddd1733ae8f63c2e6eb0b98585603bd6fdeed733e9adeee2476`. Metrics are identical between runs; §3 explains the single label that moved |
 | `/private/tmp/rs-256-bin/r9-battery.py` | `472a1e87a08c200a8ee24ae3bf75c6f5f70c4bf0fe93802536acc27c50927c28` | the round-9 battery driver (43 rows) |
-| `/private/tmp/rs-256-bat/logs/battery/battery.tsv`, `driver.log` | `564a8cede4534f3d4a96e628d7f06074fba2c00267af2c9a92714e6dfd4f32cf`, `01ff6cb91dc3b0e891551d4a283635f5837c98471e0e7aaf751ca4662b973c5f` | 43 named mutations against the round-9 blob: 31 `REFUSED`, 6 `GREEN+LITERAL`, 3 `RED-VERDICT`, 3 `RC0-NO-LITERAL`, **0** `APPLY-FAIL`, plus per-row `.out` / `.err` / `.apply.log` |
+| `/private/tmp/rs-256-bat/logs/battery/battery.tsv`, `driver.log` | `564a8cede4534f3d4a96e628d7f06074fba2c00267af2c9a92714e6dfd4f32cf`, `8f9599233a0f0578974fc945ff69e494b95d326b1b1b1823ae29add07252d500` | 43 named mutations against the round-9 blob: 31 `REFUSED`, 6 `GREEN+LITERAL`, 3 `RED-VERDICT`, 3 `RC0-NO-LITERAL`, **0** `APPLY-FAIL`, plus per-row `.out` / `.err` / `.apply.log` |
 | `/private/tmp/rs-256-bin/r9-gap.py`, `r9-count.py` | `c55053e82063abc43a1901620a33594765cbd232893f5fb5c9655a42480e2059`, `22d48a94edacbb7811f12bfd54f94603f456f6ee8697998f82d59d32a8da8842` | coverage gap survey and per-fragment `want` measurement used to admit R9-2 rows |
+
+Dated correction, 2026-11-29 (same round): this table first printed
+`01ff6cb91dc3b0e891551d4a283635f5837c98471e0e7aaf751ca4662b973c5f` for the battery `driver.log`. That
+digest belonged to the run before `r_laundered_arm` was rewritten: my first version of that row only
+duplicated `r_laundered_y03` and never widened the allow-list, so it proved nothing about the arm and I
+replaced it, adding the three `del*-plus-flip` rows with it, then re-ran the whole battery. The re-run is
+the table cited above (`564a8ced…` / `8f959923…`), and both the rewritten arm row and the three combination
+rows are in it. The digest is corrected here rather than left as a footnote because an unusable digest in an
+evidence index is itself a defect; nothing about a row's outcome changed between the two runs other than the
+arm row's meaning, and the earlier run's artifacts are not cited anywhere in this addendum.
 
 Every row in every table records `apply_rc` separately from `harness_rc`; stdout and stderr were
 captured to separate files and no battery was ever piped through `tail`. A row that could not be applied

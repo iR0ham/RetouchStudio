@@ -720,9 +720,12 @@ rebase, no push). One file changed in code: `Tools/test-release-gate.sh`.
    single-line neuters that certified silently at round 8 — the census comparison, the census total
    guard, the scanner's verdict emission, the whole-workflow `STATUS\tbad` tail, and hard-coding the
    extracted gate's `exit 1`/`exit 0` measurement — are each refused by name at round 9. Measured
-   before/after on one driver: 7 decision shapes moved from silent certification to a named refusal,
-   11 already-refused shapes are still refused, and 22 of the 56 replayable single-line deletions that
-   used to print the literal now refuse.
+   before/after on one driver: 7 decision shapes moved from silent certification to a named refusal, 8
+   already-refused shapes still refuse, the 8-edit v6 chain moved from a verdict-failure (15 `ok`, 2 `BAD`,
+   literal absent) to a refusal raised before any fixture runs, and 22 of the 56 replayable single-line
+   deletions that used to print the literal now refuse. Those counts come from a second run of the BEFORE
+   leg that uses the battery's own disposition rules verbatim; the first run's table is preserved on disk
+   and `Docs/CI_GATES.md` §3 records the single label that moved and why.
 3. **A second reader, with its limit stated.** The census cannot audit its own reading, so a
    `grep -cF`-based witness block now re-reads the same bytes in a language the census does not police
    and refuses if the six structures it counts are not exactly the six it expects. It is what catches the
