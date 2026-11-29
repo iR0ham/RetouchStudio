@@ -96,8 +96,18 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 # --- extract the shipped step body verbatim (dedent 10 spaces) ---
+# Round 5 (H6) bounds the scan to the named step: once the step header has been seen, the
+# next step header ends the search even if no `run: |` was found. Without that bound a
+# drifted block header (e.g. `run: |-`) let the scan walk on to a LATER step's literal
+# block and certify code that is not the gate — measured green (rc 0, 17 ok lines, the
+# full verdict literal) against a valid-YAML decoy in
+# /private/tmp/rs-231-logs/r5-14b-h6-cross-step-drift.log. With the bound the extraction is
+# empty and the shape pins below refuse by name. Requiring the exact `run: |` header is
+# deliberate, not an accident: `|-`, `>+` and friends change which bytes GitHub executes, so
+# a step whose block header differs is a step this harness cannot claim to have tested.
 awk -v step="      - name: $STEPNAME" '
   $0 == step { want = 1; next }
+  want && !inbody && /^      - / { exit }
   want && /^        run: \|$/ { inbody = 1; next }
   inbody && /^      - / { exit }
   inbody && /^          / { sub(/^          /, ""); print }
