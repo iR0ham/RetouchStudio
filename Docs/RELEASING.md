@@ -418,6 +418,42 @@ Release notes should include:
 - the SHA256 of every archive;
 - a link to `PRIVACY_AUDIT.md` for the network claim.
 
+### 6.2 What round 6 changed about the gate's own test — and did not change (dated 2026-11-29)
+
+SEC-HYGIENE round 6 edited only `Tools/test-release-gate.sh` (the fixture harness that
+`ci.yml:121-126` runs and greps) plus these two documents. `.github/workflows/release.yml`
+is byte-identical to `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`, `.github/workflows/ci.yml`
+to `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`, and the gate step is still `:195-371` with
+the same code-only body digest `8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`
+over 69 lines. So **nothing in §6.1 above changes**: the gate still proves self-consistency
+of one run's `artifacts/` directory, not artifact authenticity, and the trust boundary stays
+"write access to this run's uploaded workflow artifacts, or to the code that produces them".
+
+What did change is how much the *harness* is worth as evidence. Before round 6 it certified
+text found inside an awk window selected by step-name match, so nine single-line edits to
+`release.yml` (`if: false`, `continue-on-error: true`, moving the step after `Publish`, a
+skipped decoy copy of the step, a decoy copy as its own job) left it printing
+`release gate fixtures: PASS (17 runs, 0 bad)` with a clean stderr about a step Actions would
+not execute, or would execute differently. It now certifies the step the runner actually runs:
+a unique step header, gate-before-Publish ordering inside the release job, no step-level
+`if:`/`continue-on-error:`/`env:`/`shell:` and a `[run:]`-only key signature for the gate
+region, a single `run:` key for `Publish`, the release job's folded condition read back
+whole-block, a window that cannot reopen, and a count read-back that fails closed on a
+digit-free, mismatched, duplicated or no-op'd advertisement.
+
+Two limits are honesty requirements for any wording about this gate, both recorded in full in
+`Docs/CI_GATES.md` (round-6 addendum, KL-7 and KL-9):
+
+- Three coordinated edits — add `if: false` to the gate step and delete the two structure
+  assertions that name it — still mint a green matrix over a step that never runs. The
+  measured floor for "certified bytes ≠ executed bytes" is 3, and for "dead CR guard with a
+  green matrix" it is 4. Both need write access to this repository, which is the same
+  boundary §6.1 already names.
+- The harness now *prints* the digest of the body it tested, but nothing asserts it: `ci.yml`
+  is byte-locked, so binding CI to that digest is a filed follow-up (one `grep -qxF` line)
+  that must first be proved stable on a real `ubuntu-24.04` runner. GNU `sha256sum`
+  behaviour, live CI, and packaged or live update acceptance remain **NOT VERIFIED**.
+
 ## 6.5 Signed update feed (prepared, not published)
 
 No feed is published for 1.0.0 and the shipped `Info.plist` contains no

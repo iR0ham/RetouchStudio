@@ -1571,3 +1571,354 @@ proves self-consistency of one run's `artifacts/` directory only, as the trust
 limit at `.github/workflows/release.yml:273-292` already states. And it changes
 no release verdict: this branch has no CI run, no tag, no publish, and the
 app's signing state remains unavailable.
+
+## Release-gate self-protection (SEC-HYGIENE round 6) — dated addendum, 2026-11-29
+
+Round 5 hardened `Tools/test-release-gate.sh` by adding assertions **inside the text
+it extracts**. Round 6 addresses why that could not finish the job: the harness was
+certifying whatever awk found between a step-name match and a block header, which is
+not necessarily the step the runner executes. That is a *window-selection* defect, so
+every pin added inside the window inherited it. The work here is the sourcing
+mechanism plus the documentation of what a sourcing mechanism can never reach; no
+product source, no workflow file and no fixture run changed.
+
+All measurements are on `/bin/bash` 3.2.57(1)-release (arm64-apple-darwin26) with
+one-true awk, BSD `sed`/`grep`. The harness still runs on the runner at
+`.github/workflows/ci.yml:121`; the CI result for this branch is **NOT RUN**, GNU
+`sha256sum` semantics are **NOT VERIFIED (no Linux runner here)**, and release
+readiness remains **BLOCKED** (ad-hoc signing only, no tag, no publish).
+
+### Fact table at the delivered head
+
+| Property | Value | Command |
+| --- | --- | --- |
+| head / tree | `0e5291801b0d43a6811be8e5202f5f990f61b249` / `ab470eb92dd427dfb0371ebc1e91a031800481c4` | `git rev-parse HEAD` / `git rev-parse 'HEAD^{tree}'` |
+| base / branch / worktree | `9d5d423798569ecdaf601b997f36835a3ec30e1b` / `sec-hygiene-remed-r6` / `/private/tmp/rs-235-remed` | `git merge-base HEAD 9d5d423` |
+| gate commits after the base | `98d0ea7` (+210 −13), `d5e1bef` (+11 −7), `0e52918` (+30 −3) — `Tools/test-release-gate.sh` only | `git log --reverse --format='%h %s' 9d5d423..HEAD`, `git diff-tree --no-commit-id --numstat -r <h>` |
+| diffstat vs base | `1 file changed, 242 insertions(+), 14 deletions(-)` | `git diff --stat 9d5d423..HEAD` |
+| harness blob / size | `b4f79758575ff66b6b4a07aa2c75cc3cd02ea9e7`, 631 lines | `git rev-parse HEAD:Tools/test-release-gate.sh`, `wc -l` |
+| frozen: `.github/workflows/ci.yml` | blob `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` (25907 B, 615 lines) | `git rev-parse HEAD:.github/workflows/ci.yml` |
+| frozen: `.github/workflows/release.yml` | blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` (18359 B) | same |
+| frozen: `Tests/run.sh` / `Tests/UpdateNetworkTests.swift` / `Sources/RetouchStudio/Core/UpdateVerification.swift` | `09cd89cc4faaf63c63deb28b959aa4353da5bd2c` / `65e9c3bc173893021b109acf03682fe8eb1cc0a8` / `b624530c23da82d9e36f7df76b6528a6b9b877d9` | same |
+| fixture count unchanged | 17, and the printed verdict matches `ci.yml:126` under `grep -qxF` | `grep -qxF "$(awk -F"'" 'NR==126 {print $2}' .github/workflows/ci.yml)" <pristine stdout>` → MATCHES |
+| pristine run | rc 0, 17 `ok`, 0 `BAD`, 20 stdout lines, **0 stderr bytes** | `/bin/bash Tools/test-release-gate.sh` on a fresh `git archive HEAD` |
+| production gate code unchanged | the harness prints `release gate body digest: sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`, `code_lines=69 raw_lines=175` — the round-5 digest, unchanged | stdout of the pristine run (informational line, see KL-9) |
+| syntax | `bash -n` rc 0 | `/bin/bash -n Tools/test-release-gate.sh` |
+| YAML | both delivered workflows parse; 78 of the 80 battery trees parse under PyYAML 6.0.2 (Python 3.9.6) and ruby 2.6.10's YAML (`Psych::VERSION` printed empty in that runner) — see "Battery invalidity disclosure" | `ruby -ryaml`, `/usr/bin/python3 -c 'import yaml'` |
+
+The three gate commits are the only commits touching code; the docs commit that opens
+this section carries byte-identical `Tools/test-release-gate.sh`, `ci.yml` and
+`release.yml` blobs, so every value above holds at the delivered tip. `git rev-parse
+<commit>:<path>` is the command that proves it.
+
+### Harness anchors, re-derived at this head
+
+| anchor | what it does |
+| --- | --- |
+| `:17` | `# Properties proven (17 runs):` — still the single advertised-count source; `:626` reads it back |
+| `:85`, `:93`, `:102` | `set -euo pipefail`, `STEPNAME`, `WORK=$(mktemp -d)` |
+| `:118-120` | `GATE_HDR` / `PUB_HDR` / `JOB_HDR` — the three literals the structure pins compare |
+| `:121-126` | header **uniqueness**: `gate_hdr_n`, `pub_hdr_n`, each with a named refusal |
+| `:127-135` | line positions and `job_end`; the **ordering** refusal (gate before Publish, both inside the release job) |
+| `:143-152` | step-key deny-list for the gate (`if:`, `continue-on-error:`, `env:`, `shell:`) |
+| `:156-163` | step-key deny-list for Publish (`if:`, `continue-on-error:` only — Publish legitimately carries `env: GH_TOKEN`) |
+| `:172-179` | **key-signature allow-list**: the gate step's 8-space keys must read exactly `[run:]` |
+| `:180-…` | `pub_run_n` — Publish may declare at most one `run:` key |
+| `:195-208` | `JOB_IF_PIN` (six appended clauses) and the folded-`if: >-` read-back refusal; no expression evaluator |
+| `:228-236` | the extractor: `seen`/`!inbody`/`inbody` rules, each boundary tested (4.2) |
+| `:249-259` | span probe: line count, blank count, and the "not indented 10 spaces" refusal |
+| `:270-272` | first **executable** line must be `set -euo pipefail` (comments allowed above it) |
+| `:277-279` | extraction shape pins (`set -euo`, `sha256sum -c --strict`, `is_uploaded_manifest`) |
+| `:289-294` | `CR_GUARD_MESSAGE`, the ≥12-non-whitespace-byte floor, the message-in-body pin |
+| `:312-333` | CR-guard **block** pin: locate `if [[ … \r … ]]`, walk to its `fi`, require ≥3 lines |
+| `:335-340` | the refusal inside that block must be followed immediately by `exit 1` (4.7) |
+| `:353-356` | bidirectional whole-sentence pin, read with `grep -m1 -F` then `sed` |
+| `:389-390` | call-site probes (`cr_hits`, `cr_call`) — awk, never a zero-match grep in `$( )` |
+| `:410` | the filed one-line ci.yml follow-up form (KL-9), as a comment |
+| `:418` | `printf 'release gate body digest: sha256:%s\n'` — printed, **not asserted** |
+| `:598` | the CR fixture call site, unchanged from round 5 |
+| `:606-625` | the dated correction of round 5's false fail-closed comment (4.6) |
+| `:626-631` | fail-closed count read-back, then the `PASS (%s runs, 0 bad)` printf |
+
+### What changed, and how each change was proved (4.1 – 4.9)
+
+Each row states the implementation and the *executed* evidence separately. Row names
+are the driver's; the full table is below.
+
+| scope | implemented at | proved by |
+| --- | --- | --- |
+| 4.1 unique gate header | `:121-126` | `n-hdr-only`, `s-dup-live`, `s-decoy-kill`, `s-decoy-del`, `d-skip-*`, `d-job-*`, `s-rename`, `s-indent` → all refused naming "the gate step header occurs N times" |
+| 4.2 no-concatenation extraction, count read back against a shape | `:228-236`, `:249-259` | `r6-08-window-proof.log`: a duplicated gate step made the round-5 window 350 lines where the executed step is 175; at this head the same tree is refused by 4.1 before extraction, and the window stays 175 |
+| 4.3 refuse step-level `if:` / `continue-on-error:` / relevant `env:` / `shell:` | `:143-152` (deny-list) **and** `:172-179` (allow-list) | `s-if-false`, `s-continueerr`, `n-env-inject`, `n-shell-decl` refused by name; `n-timeout` refused only by the allow-list — the reason both layers exist |
+| 4.4 order assertion inside the release job | `:127-135` | `s-move-after` → "the gate step (:212) is not ordered before Publish (:195) inside the release job (:165..388)"; `n-move-before` stays green (a `Checkout` step ahead of the gate is legal) |
+| 4.5 job-level condition pinned by sourced read-back, not evaluated | `:195-208` | `n-job-if-false`, `n-job-kill`, `n-job-clause` refused; the whole-block fold is compared textually, no GitHub expression semantics invented |
+| 4.6 fail-closed count read-back | `:626-631`, false comment corrected at `:606-625` | `n-digit-free`, `n-count-small`, `c-real-18`, `c-header-gone`, `n-doc-dup` → `FAIL (17 runs executed, header does not document that count)`; `n-run-noop` and `n-runalias` → the same refusal reading `0 runs executed`; `rkl4` is caught one layer earlier, by the call-site pin |
+| 4.7 block-scoped CR-guard pin | `:312-340` | `n-s1-decoy` (live guard deleted + never-called decoy function carrying the sentence and an `exit 1`) → "CR guard block is not uniquely identifiable and closed: no-guard"; `k-a-i`, `k-a-trim`, `pma`, `x-exit0` → "CR guard does not exit" |
+| 4.8 dead citation repointed | the round-5 `/private/tmp/rs-231-mut/s3-x.err` citation keeps its historical note and gains a dated round-6 pointer; new prose cites only logs under `/private/tmp/rs-235-logs/` that this round produced | reading `:266`, `:606-625`, `:374-377` |
+| 4.9 proportionality | +242 −14 across 631 lines (round 5 grew +173); `grep -m1 -F` instead of `grep | head -1`; every new probe is awk | `bash -n` rc 0, pristine stderr 0 bytes |
+
+Column-0 strictness (`:374-377`) was **kept**, deliberately: only a real fixture
+invocation begins at column 0, so a decoy call indented inside a function body cannot
+satisfy the call-site count. The cost is the round-5 KL-5 false-red class: a legal
+reformat that indents a call site would be refused. Refusing a legal change is the
+safer direction for a shield, and the refusal names itself.
+
+### BEFORE → AFTER: the routes that were green at the base head
+
+`9d5d423` (`/private/tmp/rs-235-logs/r6-02-before-battery.log`, 42 rows) versus the
+delivered head (`r6-09-final-battery.log`). Every "was green" row printed
+`release gate fixtures: PASS (17 runs, 0 bad)` with `rc 0`, **0 stderr bytes** and the
+`ci.yml:126` literal matching — i.e. each would have passed on the runner.
+
+| row | decoupling at the base head | at this head |
+| --- | --- | --- |
+| `s-if-false` | `        if: false` under the gate step: the step never runs, the harness certifies its dead text | refused: "the gate step carries 'if:'" |
+| `s-continueerr` | `continue-on-error: true`: a failing gate no longer fails the job | refused: "the gate step carries 'continue-on-error:'" |
+| `s-move-after` | gate moved after Publish: verification happens after the release exists | refused by the ordering pin, with all three line numbers in the message |
+| `d-skip-del`, `d-skip-kill` | a skipped copy of the gate step ahead of the live one, guard deleted/killed | refused: header occurs 2 times |
+| `d-job-del`, `d-job-kill` | the same decoy as a separate `gate-copy` job | refused: header occurs 2 times |
+| `k-repoint3` | 3 coordinated edits ship a dead CR guard with a green matrix | refused: "CR guard block is not uniquely identifiable and closed: no-guard" |
+| PM MUTANT A (`release.yml:195` + `        if: false`) | green at the base head, reproduced by the PM in `/private/tmp/rs-234-pm/pm-r6-probe.log` | refused by the same route as `s-if-false` |
+| PM MUTANT B2 (digit-free `:17`) | green, with only `[: # Properties proven (all runs):: integer expression expected` on stderr | refused: `FAIL (17 runs executed, header does not document that count)` |
+
+### The window-selection proof, measured
+
+`/private/tmp/rs-235-scripts/r6-08-window-proof.sh` →
+`/private/tmp/rs-235-logs/r6-08-window-proof.log`. Round-5 program vs the shipped
+program, and a YAML parser's view of the executed step:
+
+| row | r5 lines | r6 lines | parser view |
+| --- | --- | --- | --- |
+| `ctrl-none` | 175 | 175 | 9067 B, 175 lines |
+| `s-dup-live` | 350 | 175 | refused before extraction |
+| `s-decoy-kill` | 350 | 175 | refused before extraction |
+| `d-skip-kill` | 351 | 176 | refused before extraction |
+| `d-skip-del` | 347 | 176 | refused before extraction |
+| `d-job-del`, `d-job-kill` | 176 | 176 | 8943 B, 171 lines (decoy is in another job) |
+| `s-rename` | 0 | 0 | no matching step |
+| `n-dup-run-key` | 177 | 177 | **78 B, 2 lines** — awk and parser disagree |
+| `n-timeout` | 175 | 175 | refused by the key signature |
+| `rkl5` | 12 | 0 | `run: |-` (round-5 KL-5 route) |
+
+`n-dup-run-key` is the round-6 discovery, found by this battery rather than by the
+brief: appending a second `run: |` key to the gate step is **valid YAML**, a parser
+keeps the last value, and at head `d5e1bef` the harness printed the green literal with
+0 stderr bytes while PyYAML reported the executed program as the 78-byte dead block.
+The fix is `!inbody` in both scan rules (`:228-236`, so the window cannot reopen) plus
+the `[run:]` allow-list (`:172-179`). My round-6 prediction was that the existing
+loose-indent pin would catch it; it did not, and that wrong prediction is recorded here
+rather than removed — the span probe counts the inserted 8-space header as a consumed
+line, so only the allow-list and the reopened-window rule's line count disagreed with
+the parser.
+
+### Battery: 80 rows at the delivered head
+
+Driver `/private/tmp/rs-235-bin/mutate6.py` (sha256 recorded in the log header), runner
+`/private/tmp/rs-235-scripts/run-battery2.sh`. Each row gets a fresh `git archive HEAD`
+tree, the applier verifies its anchor and reads the mutated region back (a failed
+anchor is reported `APPLY-FAIL`, never silently skipped), and the attribution column
+names the layer from the text the harness actually printed. The full 80-row table —
+`ROW / rc / ok / BAD / verdict_or_refusal / ci_lit / caught_by` — is in
+`/private/tmp/rs-235-logs/r6-09-final-battery.log` under `== AFTER battery -- 80 rows at
+head 0e52918`; the rows that matter for the claims above are tabulated here.
+
+### Rows that stay green, and why each one is acceptable
+
+17 of the 80 rows print `PASS (17 runs, 0 bad)`. Each is either a control the brief
+requires to stay green, or a residual this register names:
+
+| green row | reason it is green |
+| --- | --- |
+| `ctrl-none` | pristine control — the harness must certify the shipped tree |
+| `s-comment`, `n-body-comment`, `n-hdr-comment` | benign comment insertions (workflow body, harness above `:17`); §7 requires these green, and `n-body-comment` is the false RED that `d5e1bef` removes |
+| `n-move-before` | a legal `Checkout` step ahead of the gate; ordering only requires gate-before-Publish |
+| `re-kl1`, `rg-kl3` | round-5 KL-1 and KL-3 unchanged: deleting one discovery/defence-in-depth pin alone stays green because the fixture layer still asserts the behaviour (proved by `rstrict` and `k-kl3-rstrict`, 2 `BAD`) |
+| `rh`, `rh-all`, `ri` | a single pin family deleted while the **shipped guard is alive**; no code changed what the runner executes, and the remaining pins plus the fixtures still pass — KL-11 |
+| `rj-kl2`, `rm`, `f-4`, `f-4b` | the 4-edit dead-guard routes — this **is** the KL-2 floor |
+| `c-decoy-before`, `c-decoy-after` | a decoy `# Properties proven (99 runs):` header cannot match the read-back pattern, which searches for the exact advertised string with the executed count in it. This is a deliberate status change: `c-decoy-before` was **red** at the base head (round 5 read the first `^# Properties proven (` line, so an earlier decoy won) and is green here; `c-decoy-after` was green at both. The dangerous case stays red — `n-doc-dup`, a duplicate advertising the *same* count, is refused as `FAIL (17 runs executed, header does not document that count)` because the pattern now matches twice instead of once |
+| `rp-if3` | the 3-edit body-repoint route — KL-7 |
+
+`n-count-zero` is green at rc 0 but prints `PASS (0 runs, 0 bad)` with `ci_lit NO`: it
+does not mint the 17-run literal, so only the frozen `ci.yml:126` grep refuses it. That
+is KL-8, and it is the honest boundary of what a self-counting harness can prove.
+
+### Measured floors at this head
+
+Dead CR guard with a green literal (KL-2), from
+`/private/tmp/rs-235-logs/r6-09-final-battery.log`:
+
+| route | edits | result |
+| --- | --- | --- |
+| `pma` (guard `exit 1` → `:`) | 1 | REFUSED — "CR guard does not exit" |
+| `f-3a` (dead guard + block pin gone + fixture trimmed) | 3 | REFUSED — "CR fixture call site dropped the forbidden verifier diagnostics" |
+| `f-3b` (dead guard + both CR pins gone) | 3 | REFUSED — `FAIL (17 runs, 1 bad)` |
+| `k-repoint3` (block deleted + message repointed + fixture repointed) | 3 | REFUSED — "CR guard block is not uniquely identifiable and closed: no-guard" |
+| `rj-kl2`, `f-4`, `f-4b`, `rm` | 4 | **green** with the `ci.yml:126` literal matching |
+
+Certified bytes ≠ executed bytes (KL-7):
+
+| route | edits | result |
+| --- | --- | --- |
+| `n-dup-run-key` (second `run:` key) | 1 | REFUSED — key signature `[run: run:]` |
+| `rp-name` (harness retargets `STEPNAME` to another step) | 1 | REFUSED — "the gate step (:109) is not ordered before Publish (:372) inside the release job (:165..388)" |
+| `rp-2` (second `run:` key + the key-signature assertion deleted) | 2 | REFUSED by a different layer — "1 body line(s) of the gate step are not indented 10 spaces" |
+| `rp-if2` (`if: false` on the gate + the deny-list assertion deleted) | 2 | REFUSED by the other layer — key signature `[if: run:]` |
+| `rp-if3` (`if: false` + both structure assertions deleted) | 3 | **green** with the `ci.yml:126` literal matching |
+
+Both floors are measured over the routes this battery attacks, not proven over the
+whole edit space.
+
+### Corrected known-limit register (dated 2026-11-29, round 6)
+
+Append-only: round 5's entries above stay as written. Corrections cite the round-5 line
+they correct.
+
+**Correction to KL-2 (round-5 `:1388`, `:1412-1416`, `:1567`) — the floor was three, not
+four.** Round 5 wrote "Three coordinated edits are therefore always caught" and "KL-2 is a
+measured four-edit floor". The tester's route `k-repoint3` refutes that: deleting the guard
+*block*, repointing `CR_GUARD_MESSAGE` onto another real sentence, and repointing the
+fixture's expectation is **three** edits, and it printed `release gate fixtures: PASS (17
+runs, 0 bad)` with `rc 0`, 0 stderr bytes and the `ci.yml:126` literal matching at
+`9d5d423` — row `k-repoint3` of `/private/tmp/rs-235-logs/r6-02-before-battery.log`,
+reproduced independently at the base head in `/private/tmp/rs-234-pm/pm-r6-probe.log`.
+Round 6's block-scoped pin (`:312-340`) is what raises the floor: at
+`0e5291801b0d43a6811be8e5202f5f990f61b249` `k-repoint3` is refused by name and the
+measured floor is **four** coordinated edits (`rj-kl2`, `f-4`, `f-4b`, `rm` green; every
+3-edit probe refused). The Medium severity and the "floor, not proof" caveat stand, and the
+GNU-`sha256sum` **NOT VERIFIED** caveat stands unchanged.
+
+**Reclassification of "Declared bound 1 (body sourcing)".** Round 5's driver filed the
+`s-*` rows under that heading, which described the hole as a one-edit residual of the pin
+set. Wrong classification: at `9d5d423` **seven workflow-only routes** decoupled the
+certified text from the executed step and still printed the green literal — `s-if-false`,
+`s-continueerr`, `s-move-after` (one insertion each) and `d-skip-del`, `d-skip-kill`,
+`d-job-del`, `d-job-kill` (two) — all with `rc 0`, 17 `ok` lines, 0 stderr bytes and
+`ci.yml:126` matching (`/private/tmp/rs-235-logs/r6-02-before-battery.log`, 42 rows, 17 of
+them green). `s-dup-live` and `s-decoy-*` were already red at the base head, which is the
+point: the routes that failed were the ones the *window* disturbed, not the ones the
+*step selection* disturbed. So the harness had **no** binding between name-match and
+executed step, and adding pins inside the window could not create one. This round replaces
+the binding (structure pins + bounded window + read-back) instead of adding window-internal
+pins. The class is therefore no longer "bound 1, open": it is closed for the routes this
+battery attacks, and its remainder is the sourcing floor in KL-7 plus the trust anchor in
+KL-9.
+
+**KL-7 — body-repoint floor: three coordinated edits. Severity Medium.** `rp-if3` adds
+`        if: false` under the gate step and deletes the two structure assertions that would
+name it; the runner then skips the step while the harness still prints the 17-run literal
+and `ci.yml:126` still matches. Two-edit probes on the same class are refused
+(`rp-2`, `rp-if2`), and single-edit probes are refused (`n-dup-run-key`, `rp-name`). This
+is the same *kind* of limit as KL-2: it needs write access to this repository, so it is a
+provenance problem, not a harness bug. Repro (three edits, throwaway tree):
+
+```
+d=$(mktemp -d) && git -C /private/tmp/rs-235-remed archive HEAD | tar -x -C "$d" && cd "$d" && /usr/bin/python3 /private/tmp/rs-235-bin/mutate6.py rp-if3 "$d" && /bin/bash Tools/test-release-gate.sh; printf 'rc=%s\n' "$?"
+```
+
+**KL-8 — a fabricated count survives locally with two harness edits. Severity Low, bounded
+by `ci.yml:126`.** The read-back proves *header ↔ executed-count agreement*, not that
+seventeen fixtures ran: `n-count-zero` no-ops `RUNS=$((RUNS + 1))` and rewrites `:17` to
+`(0 runs)`, then prints `release gate fixtures: PASS (0 runs, 0 bad)` with `rc 0`. It is
+refused only by the frozen literal one layer up. Repro: rows `n-count-zero` and
+`n-runalias` in `/private/tmp/rs-235-logs/r6-09-final-battery.log`.
+
+**KL-9 — the harness prints the tested body digest but nothing asserts it. Severity Low,
+with the follow-up filed.** `ci.yml` is byte-locked for this round, so no external file
+binds CI to the bytes the harness tested. The harness therefore prints, on stdout,
+non-asserted:
+
+```
+release gate body digest: sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3
+```
+
+measured at this head over the 69 code lines (175 raw lines) of the shipped step. **Filed
+follow-up (one line, into the `.github/workflows/ci.yml` conformance step, in a round where
+that file may change):**
+
+```
+grep -qxF 'release gate body digest: sha256:<hex>' "$RUNNER_TEMP/conformance.log"
+```
+
+Adoption requires the digest to be proved stable on a real runner first: Darwin
+`sha256sum` and GNU `sha256sum` were **not shown** to agree here, so the `<hex>` above must
+be re-measured on `ubuntu-24.04` before it is pinned. Until that line exists, KL-7 is the
+cost of write access, and this print is what makes a repoint *detectable in review* rather
+than *blocked in CI*.
+
+**KL-10 — the structure pins are a maintenance coupling. Severity Info.** Three pins bind
+shape that a legitimate change may want to move: the CR-guard block is located by the
+`if [[ … \r … ]]` test shape (`:312-333`), the release job's condition is pinned as six
+literal clauses (`:195-200`), and the gate step's key signature must read exactly `[run:]`
+(`:172-179`). So adding a step-level key such as `timeout-minutes:`, changing the guard's
+test, or editing the job condition must land **in the same PR** as the corresponding harness
+update. `n-timeout` proves the consequence: a legal one-line workflow addition is refused
+with `[run: timeout-minutes: run:]`. This is deliberate — a shield that silently certified a
+step with new keys would be the round-5 defect again — and the refusal names the key, so the
+repair is mechanical.
+
+**KL-11 — the pin set is a redundancy family, so single-pin deletions are green by design.
+Severity Info.** `rh`, `rh-all`, `ri`, `re-kl1`, `rg-kl3` each delete a pin and stay green;
+no individual pin is load-bearing, only the families are. That is why this register reports
+floors (`4` and `3`) rather than "every check is necessary", and why the floors are the
+number a reviewer should re-measure after any change here.
+
+### Two self-corrections this round measured, kept on the record
+
+1. **A false RED I shipped and removed.** At `98d0ea7` the fidelity pin compared
+   `head -1` of the extracted body against `set -euo pipefail`, so a *legal* leading comment
+   inside the run block was refused: row `n-body-comment` in
+   `/private/tmp/rs-235-logs/r6-05-after-battery.log` shows `rc 1` with
+   "the gate step's first executable line is not 'set -euo pipefail'". `d5e1bef` changed the
+   pin to the first non-comment, non-blank line (`:270-272`); `s-comment`, `n-body-comment`
+   and `n-hdr-comment` are green at this head while `n-dedent-drift`, `rkl5`, `n-anchor-def`
+   and `n-anchor-ref` stay red.
+2. **A wrong prediction about my own fix.** Before the r6-06 battery I predicted the existing
+   loose-indent pin would reject a duplicated `run:` key. It did not: the reopen rule consumed
+   the inserted 8-space header, so the span probe saw only 10-space lines and the harness
+   printed the green literal with the parser executing a 78-byte block
+   (`/private/tmp/rs-235-logs/r6-06-after-battery.log`, `r6-08-window-proof.log`). `0e52918`
+   adds `!inbody` and the key-signature allow-list; `rp-2` now shows two independent layers
+   refusing that route.
+
+### Battery invalidity disclosure
+
+80 rows ran, 0 `APPLY-FAIL`. 78 of the 80 trees parse under PyYAML 6.0.2 (3.9.6) and ruby
+psych (2.6.10); `n-anchor-ref` (`run: *gate_body` with no anchor defined) and `s-indent`
+(the step header moved to 7 spaces) are invalid by construction. They are kept because the
+class must be refused whichever way the file arrives, and both are refused — by the fidelity
+pin and by the header-uniqueness pin respectively. The `release.yml` and `ci.yml` in the
+delivered tree parse.
+
+### Command provenance
+
+- `/private/tmp/rs-235-logs/r6-01-baseline-and-open-hole.log` — base-head reproduction of the
+  PM's two mutants.
+- `/private/tmp/rs-235-logs/r6-02-before-battery.log` — 42 rows at `9d5d423` (the BEFORE
+  table), driver sha256 `fd362606c0a51f055553c5ef273ffc6892d76a95030a7d01d3433310a2b5a84f`.
+- `/private/tmp/rs-235-logs/r6-03-extraction-window.log`, `r6-04-applier-preflight.log` — the
+  350-line window measurement and the applier's anchor verification.
+- `/private/tmp/rs-235-logs/r6-05-after-battery.log` (head `98d0ea7`),
+  `r6-06-after-battery.log` (head `d5e1bef`) — the two intermediate passes that found the
+  false RED and the duplicate-key hole. Neither was rewritten.
+- `/private/tmp/rs-235-logs/r6-07-final-battery.log` — 76 rows at `0e52918`. Its section
+  header printed a stale literal "72 rows" copied from `r6-05`; the run itself recorded
+  `row_count=76`. The log is left untouched and the mislabel is recorded in
+  `/private/tmp/rs-235-logs/r6-07-correction.md`.
+- `/private/tmp/rs-235-logs/r6-09-final-battery.log` — **the definitive pass**: 80 rows at
+  the same head `0e52918`, driver sha256 `af419d5ab9630ce22eb0ab03801c17845aa6523a19c906ca0fc261e4cb2df622`,
+  runner sha256 `427ba467c0f33d915bfdc440910929c82530f109973013e7f773258ec5f922c4`. Every one
+  of the 76 shared rows is byte-identical to its `r6-07` line; the four `rp-*` rows are new.
+- `/private/tmp/rs-235-logs/r6-08-window-proof.log` — awk-view vs parser-view table.
+- Scripts: `/private/tmp/rs-235-scripts/{r6-05,r6-06,r6-07,r6-09}-after-battery.sh`,
+  `r6-08-window-proof.sh`; driver `/private/tmp/rs-235-bin/mutate6.py`.
+
+### What this addendum does not claim
+
+It does not close KL-2 or KL-7: both need write access to this repository, which is
+exactly why they stay in the register instead of being declared fixed. It does not certify
+GNU `sha256sum`, `ubuntu-24.04` step semantics, or any live CI result — **NOT RUN** for this
+branch, and the digest in KL-9 must be re-measured on a real runner before it is pinned. It
+does not touch the product: `release.yml`, `ci.yml`, `Tests/run.sh`, the Swift tier and every
+`Sources/` path are byte-identical to the base head, and the fixture count is still 17. It
+claims nothing about live or packaged update acceptance, which remain **NOT VERIFIED**, and
+it changes no release verdict: this branch is unpushed, un-PR'd, untagged and unpublished.
