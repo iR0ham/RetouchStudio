@@ -210,6 +210,243 @@ awk -v hay="$JOB_IF_PIN" 'BEGIN {
   exit (index(hay, "always()") && index(hay, "!cancelled()") && index(hay, "startsWith(github.ref,")) ? 0 : 1
 }' \
   || { echo "release job structure: the pinned condition no longer carries the tag-prefix and cancellation guards it exists to enforce" >&2; exit 1; }
+# Round 7 (R7-1, R7-2, R7-4, R7-5): the pins above read CANONICAL TEXT, and a deny-list cannot be
+# complete because the YAML spelling space is open. Measured by the PM at 20695fe in
+# /private/tmp/rs-242-pm/logs/r7-matrix.tsv -- 11 rows, every one of them harness_rc 0, ok 17,
+# BAD 0, ci.yml literal PRESENT, 0 stderr bytes -- the following all bypassed this harness while a
+# conforming parser still saw the attack: `        "if": false`, `        'if': false`,
+# `        if : false`, `        ? if` + `        : false`, `        <<: { if: false }`,
+# `        "continue-on-error": true` on the gate step; `        "if": always()` on Publish;
+# `    if: always()` (plain and quoted) as a SECOND job-level if:, which overrides the folded
+# condition the JOB_IF_PIN above reads; and `        "if": false` on the version-assert step.
+# The census below therefore inverts the rule (allow-list, fail-closed by construction): it walks
+# the release job's own lines, normalises every key it can resolve (quotes stripped, whitespace
+# around the colon stripped, so the double-quoted, single-quoted and "name :" spellings all fold to
+# the key `if`), and accepts a step
+# or the job ONLY when the normalised key multiset equals the pinned allow-list for that position.
+# Anything outside the allow-list is NAMED in the refusal. Any shape this scanner cannot resolve --
+# a merge key `<<`, an explicit `? key` / `: value` pair, an unterminated or colonless quoted key, a
+# multi-word plain key, a tab in the indentation, an unexpected indentation column -- is itself a
+# refusal, so an unresolvable spelling can never certify a step it was not written to read.
+# R7-4 extends the scope from two steps to ALL FIVE: the release job is censused step by step, in
+# order, with a pinned name, a pinned key set, and the literal value of every key that carries the
+# behaviour (checkout's `uses:`, the version assert's `run:`, download's `with:` children, the gate's
+# block indicator, Publish's `env:` children). R7-2 adds the duplicate-`if:` refusal and the folded
+# value comparison, and R7-5 pins the job's own key set, `name:`, `needs:`, `runs-on:` and the
+# `permissions:` sub-key census, so a fourth job-level spelling of `if:` or an added
+# `permissions: {"actions": write}` is named rather than executed.
+JOB_KEYS_PIN="if name needs permissions runs-on steps timeout-minutes"
+JOB_NAME_PIN="Publish GitHub Release"
+JOB_NEEDS_PIN="[macos-arm64, macos-x86_64, windows-core, windows-app]"
+JOB_RUNSON_PIN="ubuntu-24.04"
+JOB_TIMEOUT_PIN="20"
+JOB_PERM_PIN="contents=write"
+STEP_COUNT_PIN="5"
+S1_KEYS="uses"
+S1_NAME=""
+S1_USES="actions/checkout@v7"
+S2_KEYS="name run"
+S2_NAME="Assert the tag matches the version sources"
+S2_RUN='./Tools/check-versions.sh "${GITHUB_REF_NAME#v}"'
+S3_KEYS="name uses with"
+S3_NAME="Download artifacts"
+S3_USES="actions/download-artifact@v8"
+S3_WITH="merge-multiple=true path=artifacts"
+S4_KEYS="name run"
+S4_NAME="$STEPNAME"
+S4_RUN="BLOCK:|"
+S5_KEYS="env name run"
+S5_NAME="Publish"
+S5_RUN="BLOCK:|"
+S5_ENV="GH_TOKEN=\${{ github.token }}"
+struct_out="$(awk -v s="$job_hdr_at" -v e="$job_end" \
+  -v jk_pin="$JOB_KEYS_PIN" -v jn_pin="$JOB_NAME_PIN" -v needs_pin="$JOB_NEEDS_PIN" \
+  -v runson_pin="$JOB_RUNSON_PIN" -v tmo_pin="$JOB_TIMEOUT_PIN" -v perm_pin="$JOB_PERM_PIN" \
+  -v if_pin="$JOB_IF_PIN" -v npin="$STEP_COUNT_PIN" \
+  -v k1="$S1_KEYS" -v k2="$S2_KEYS" -v k3="$S3_KEYS" -v k4="$S4_KEYS" -v k5="$S5_KEYS" \
+  -v n1="$S1_NAME" -v n2="$S2_NAME" -v n3="$S3_NAME" -v n4="$S4_NAME" -v n5="$S5_NAME" \
+  -v u1="$S1_USES" -v u3="$S3_USES" -v r2="$S2_RUN" -v w3="$S3_WITH" \
+  -v r4="$S4_RUN" -v r5="$S5_RUN" -v e5="$S5_ENV" '
+function Q(t) { return "\047" t "\047" }
+function err(m) { printf "ERR\t%s\n", m }
+function ind(t,  n) { n = match(t, /[^ \t]/); return n - 1 }
+function lstrip(t) { sub(/^[ \t]+/, "", t); return t }
+function rstrip(t) { sub(/[ \t]+$/, "", t); return t }
+function sortsp(t,  n, a, i, j, c, o) {
+  n = split(t, a, " ")
+  for (i = 2; i <= n; i++) { c = a[i]; for (j = i - 1; j >= 1 && a[j] > c; j--) a[j + 1] = a[j]; a[j + 1] = c }
+  o = ""
+  for (i = 1; i <= n; i++) if (a[i] != "") o = o (o == "" ? "" : " ") a[i]
+  return o
+}
+# cmpkeys: multiset equality between what the file says and what this harness certifies.
+function cmpkeys(obs, pin, lab,  i, j, n, m, a, b, oc, pc, uni, us, un, k, ex, la) {
+  n = split(obs, a, " "); m = split(pin, b, " ")
+  for (i = 1; i <= n; i++) if (a[i] != "") oc[a[i]] = oc[a[i]] + 1
+  for (i = 1; i <= m; i++) if (b[i] != "") pc[b[i]] = pc[b[i]] + 1
+  un = 0
+  for (i = 1; i <= n; i++) if (a[i] != "" && !(a[i] in uni)) { uni[a[i]] = 1; us[++un] = a[i] }
+  for (i = 1; i <= m; i++) if (b[i] != "" && !(b[i] in uni)) { uni[b[i]] = 1; us[++un] = b[i] }
+  ex = ""; la = ""
+  for (i = 1; i <= un; i++) {
+    k = us[i]
+    if (oc[k] + 0 > pc[k] + 0) ex = ex (ex == "" ? "" : ", ") Q(k) " appears " (oc[k] + 0) " times"
+    else if (oc[k] + 0 < pc[k] + 0) la = la (la == "" ? "" : ", ") Q(k)
+  }
+  if (ex != "" || la != "") {
+    err(lab " key census is [" sortsp(obs) "], the pinned allow-list is [" sortsp(pin) "] -- not covered: " (ex == "" ? "none" : ex) (la == "" ? "" : ", absent: " la) " (YAML binds the LAST duplicate mapping key, so a key outside the allow-list can override the one this harness reads)")
+    return 1
+  }
+  return 0
+}
+# parse: normalise one mapping line into KEY / VAL / ISBLOCK. Returns 1 when the shape is not
+# resolvable by this census; the refusal has then already been recorded.
+function parse(t, ln,  c, q, cl, after, ci) {
+  KEY = ""; VAL = ""; ISBLOCK = 0
+  if (substr(t, 1, 2) == "? " || t == "?") {
+    KEY = lstrip(rstrip(stripq(lstrip(substr(t, 3)))))
+    err("release.yml:" ln " uses an explicit key mapping (" Q(KEY ? KEY : t) "), which this census does not resolve -- an explicit key is a legal spelling of any step key")
+    return 1
+  }
+  if (substr(t, 1, 2) == ": " || t == ":") {
+    err("release.yml:" ln " is an explicit value entry with no key, which only means something paired with an explicit key")
+    return 1
+  }
+  if (t ~ /^<<([ \t]*:|$)/) {
+    err("release.yml:" ln " is a merge key (<<:), which pulls keys in from somewhere else -- the census cannot say which step keys the runner ends up with")
+    return 1
+  }
+  c = substr(t, 1, 1)
+  if (c == "\"" || c == "\047") {
+    q = c; after = substr(t, 2); cl = index(after, q)
+    if (cl == 0) { err("release.yml:" ln " has an unterminated quoted key starting " c); return 1 }
+    KEY = lstrip(rstrip(substr(after, 1, cl - 1)))
+    after = lstrip(substr(after, cl + 1))
+    if (substr(after, 1, 1) != ":") { err("release.yml:" ln " has a quoted key " Q(KEY) " not followed by a colon"); return 1 }
+    if (KEY == "") { err("release.yml:" ln " has an empty quoted key"); return 1 }
+    VAL = lstrip(rstrip(substr(after, 2)))
+    return 0
+  }
+  ci = index(t, ":")
+  if (ci == 0) { err("release.yml:" ln " is a bare scalar (" Q(lstrip(t)) ") where a mapping key was expected"); return 1 }
+  KEY = rstrip(substr(t, 1, ci - 1))
+  VAL = lstrip(rstrip(substr(t, ci + 1)))
+  if (KEY == "") { err("release.yml:" ln " begins with a colon"); return 1 }
+  if (KEY ~ /[ \t]/) { err("release.yml:" ln " has a multi-word plain key " Q(KEY)); return 1 }
+  return 0
+}
+function stripq(t,  c) {
+  c = substr(t, 1, 1)
+  if (length(t) >= 2 && (c == "\"" || c == "\047") && substr(t, length(t), 1) == c) return substr(t, 2, length(t) - 2)
+  return t
+}
+function isblockind(v) { return (v ~ /^\|([-+]?[0-9]*)$/ || v ~ /^\>([-+]?[0-9]*)$/) }
+{ L[NR] = $0 }
+END {
+  bad = 0; step = 0; r = s + 1
+  while (r < e) {
+    t = L[r]
+    if (t ~ /^[ \t]*$/ || t ~ /^[ \t]*#/) { r++; continue }
+    if (t ~ /^[ ]*\t/) { err("release.yml:" r " indents with a tab, which YAML does not allow in indentation"); r++; continue }
+    i = ind(t); body = substr(t, i + 1)
+    if (i == 4) {
+      if (parse(body, r)) { r++; continue }
+      jk = jk " " KEY
+      if (KEY == "if") nif++
+      if (isblockind(VAL)) {
+        jval[KEY] = "BLOCK:" VAL
+        if (KEY == "if") {
+          fb = ""; r++
+          while (r < e && L[r] !~ /^[ \t]*$/ && ind(L[r]) > 4) { fb = fb (fb == "" ? "" : " ") lstrip(L[r]); r++ }
+          jval["if-folded"] = fb
+        } else { r++; while (r < e && (L[r] ~ /^[ \t]*$/ || ind(L[r]) > 4)) r++ }
+        continue
+      }
+      if (VAL == "") {
+        if (KEY == "steps") { r++; continue }
+        pkey = KEY
+        kid = ""; r++
+        while (r < e && L[r] !~ /^[ \t]*$/ && L[r] !~ /^[ \t]*#/ && ind(L[r]) > 4) {
+          if (ind(L[r]) != 6) { err("release.yml:" r " nests column " ind(L[r]) " under the job-level key " Q(pkey) ", which this census does not resolve"); r++; continue }
+          if (parse(lstrip(L[r]), r)) { r++; continue }
+          if (VAL == "") { err("release.yml:" r " nests a further block under the job-level key " Q(pkey) ", which this census does not resolve"); r++; continue }
+          kid = kid " " KEY "=" VAL; r++
+        }
+        jsub[pkey] = kid
+        continue
+      }
+      jval[KEY] = VAL; r++; continue
+    }
+    if (i == 6) {
+      if (substr(body, 1, 2) != "- ") { err("release.yml:" r " is a 6-space job child (" Q(lstrip(body)) ") that is not a step entry"); r++; continue }
+      step++
+      if (parse(lstrip(substr(body, 3)), r)) { r++; continue }
+      sk[step] = sk[step] " " KEY
+      sv[step, KEY] = VAL
+      if (isblockind(VAL)) { sv[step, KEY] = "BLOCK:" VAL; r++; while (r < e && (L[r] ~ /^[ \t]*$/ || ind(L[r]) > 6)) r++; continue }
+      r++; continue
+    }
+    if (i == 8) {
+      if (step == 0) { err("release.yml:" r " carries a step key before any step header"); r++; continue }
+      if (parse(body, r)) { r++; continue }
+      sk[step] = sk[step] " " KEY
+      if (isblockind(VAL)) {
+        sv[step, KEY] = "BLOCK:" VAL
+        r++
+        while (r < e && (L[r] ~ /^[ \t]*$/ || ind(L[r]) > 8)) r++
+        continue
+      }
+      if (VAL == "") {
+        pkey = KEY
+        kid = ""; r++
+        while (r < e && L[r] !~ /^[ \t]*$/ && L[r] !~ /^[ \t]*#/ && ind(L[r]) > 8) {
+          if (ind(L[r]) != 10) { err("release.yml:" r " nests column " ind(L[r]) " under the step key " Q(pkey) ", which this census does not resolve"); r++; continue }
+          if (parse(lstrip(L[r]), r)) { r++; continue }
+          if (VAL == "") { err("release.yml:" r " nests a further block under the step key " Q(pkey) ", which this census does not resolve"); r++; continue }
+          kid = kid " " KEY "=" VAL; r++
+        }
+        ssv[step, pkey] = kid
+        continue
+      }
+      sv[step, KEY] = VAL; r++; continue
+    }
+    err("release.yml:" r " sits at column " i " inside the release job, which is not a job key (4), a step header (6) or a step key (8)"); r++
+  }
+  if (step + 0 != npin + 0) { err("release job structure: the release job has " step " steps, the pinned census has " npin); bad = 1 }
+  if (cmpkeys(jk, jk_pin, "release job structure: the release job")) bad = 1
+  if (nif + 0 != 1) {
+    err("release job structure: the release job carries " nif " if: keys; YAML keeps the last, so the pinned six-clause condition is not the condition the runner evaluates")
+    bad = 1
+  }
+  if (jval["if-folded"] != if_pin) { err("release job structure: the normalised if: value of the release job is [" (jval["if-folded"] == "" ? "<none>" : jval["if-folded"]) "], not the pinned condition"); bad = 1 }
+  if (jval["name"] != jn_pin) { err("release job structure: the name: of the release job is [" jval["name"] "], expected [" jn_pin "]"); bad = 1 }
+  if (jval["needs"] != needs_pin) { err("release job structure: the needs: of the release job is [" jval["needs"] "], expected [" needs_pin "]"); bad = 1 }
+  if (jval["runs-on"] != runson_pin) { err("release job structure: the runs-on: of the release job is [" jval["runs-on"] "], expected [" runson_pin "]"); bad = 1 }
+  if (jval["timeout-minutes"] != tmo_pin) { err("release job structure: the timeout-minutes: of the release job is [" jval["timeout-minutes"] "], expected [" tmo_pin "]"); bad = 1 }
+  if (sortsp(jsub["permissions"]) != sortsp(perm_pin)) { err("release job structure: the permissions: census of the release job is [" sortsp(jsub["permissions"]) "], expected [" sortsp(perm_pin) "]"); bad = 1 }
+  kp[1] = k1; kp[2] = k2; kp[3] = k3; kp[4] = k4; kp[5] = k5
+  nm[1] = n1; nm[2] = n2; nm[3] = n3; nm[4] = n4; nm[5] = n5
+  for (x = 1; x <= npin; x++) {
+    lab = "release job structure: step " x
+    if (cmpkeys(sk[x], kp[x], lab)) { bad = 1; continue }
+    if (sv[x, "name"] != nm[x]) { err(lab " is named [" sv[x, "name"] "], expected [" nm[x] "] -- the census pins the step names in order"); bad = 1 }
+  }
+  if (sv[1, "uses"] != u1) { err("release job structure: step 1 uses [" sv[1, "uses"] "], expected [" u1 "]"); bad = 1 }
+  if (sv[2, "run"] != r2) { err("release job structure: the version assert runs [" sv[2, "run"] "], expected [" r2 "] -- skipping or replacing it publishes under an unverified tag"); bad = 1 }
+  if (sv[3, "uses"] != u3) { err("release job structure: step 3 uses [" sv[3, "uses"] "], expected [" u3 "]"); bad = 1 }
+  if (sortsp(ssv[3, "with"]) != sortsp(w3)) { err("release job structure: the with: census of the download step is [" sortsp(ssv[3, "with"]) "], expected [" sortsp(w3) "]"); bad = 1 }
+  if (sv[4, "run"] != r4) { err("release job structure: the run: block header of the gate step is [" sv[4, "run"] "], expected [" r4 "]"); bad = 1 }
+  if (sv[5, "run"] != r5) { err("release job structure: the run: block header of the Publish step is [" sv[5, "run"] "], expected [" r5 "]"); bad = 1 }
+  if (sortsp(ssv[5, "env"]) != sortsp(e5)) { err("release job structure: the env: census of the Publish step is [" sortsp(ssv[5, "env"]) "], expected [" sortsp(e5) "]"); bad = 1 }
+  if (bad) { printf "STATUS\tbad\n"; exit }
+  printf "STATUS\tok\n"
+}' "$YML")"
+[ -n "$struct_out" ] \
+  || { echo "release job structure: the structural census produced no verdict for $YML (awk failed), so nothing about the release job is certified" >&2; exit 1; }
+if [ "$(printf '%s\n' "$struct_out" | awk -F'\t' '$1 == "STATUS" { print $2 }')" != "ok" ]; then
+  printf '%s\n' "$struct_out" | awk -F'\t' '$1 == "ERR" { sub(/^ERR\t/, ""); print }' >&2
+  exit 1
+fi
 # --- end job-structure pins ---
 
 # --- extract the shipped step body verbatim (dedent 10 spaces) ---
