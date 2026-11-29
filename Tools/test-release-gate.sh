@@ -304,7 +304,7 @@ SELF_CENSUS_ROWS_PIN="250"
 # @pin tally_bad "BAD $name ($n payload class(es) run,$misses)"	1
 # @pin tally_ok "ok  $name ($n payload class(es) each refused by name)"	1
 # @pin if [ -n "$misses" ]; then	1
-# @pin   exit 1	37
+# @pin   exit 1	38
 # @pin WF_TOPS_PIN="concurrency jobs name on permissions"	1
 # @pin WF_TRIG_PIN="push workflow_dispatch"	1
 # @pin WF_CONC_PIN="cancel-in-progress group"	1
@@ -745,6 +745,25 @@ done
 # paths: RS_PY_OVERRIDE (an operator may point the harness at an interpreter), then PATH `python3`, then the
 # three absolute fallbacks. A candidate is accepted only if it can evaluate a version test, so a stub or a
 # Python 2 on PATH is skipped rather than trusted.
+# Dated addition, 2026-11-29 (round 13, TASK #250, item 6): A BROKEN OVERRIDE IS A FAILURE, NOT A FALLBACK.
+# The round-12 adversarial matrix measured the opposite (row p4-py-override-missing): candidate acceptance in
+# the loop below is `[ -n ] && [ -x ] && version probe`, so an RS_PY_OVERRIDE pointing at a nonexistent path
+# failed the test, hit `continue`, and the run went GREEN on PATH's interpreter. An override that is silently
+# ignored is not an override -- it lets a job name an interpreter that does not exist yet (or that an earlier
+# step was supposed to install) and still be certified as if the operator's choice had been honoured. So when
+# the variable is SET and is not a usable Python 3.8+ interpreter, this run refuses and names it. Three
+# deliberate boundaries: (1) an UNSET or empty override changes nothing, which is the common case and the one
+# the interpreter-vacuity child below relies on -- it clears RS_PY_OVERRIDE precisely so PATH is consulted, and
+# clearing it to empty still takes this branch's `[ -n ]` as false, so that self-test is unaffected; (2) the
+# refusal is checked before the loop, not after, so a usable PATH interpreter cannot rescue a broken override;
+# (3) the version probe here is the same expression the loop uses, so a real interpreter that is merely too old
+# is refused with the same sentence rather than being skipped. This adds exactly one `exit 1` to the file, so
+# the pinned count row for that fragment moves 37 -> 38; no new `# @pin` row is added, because a row that only
+# restates a line I just wrote proves nothing about the line (round-11 conclusion, Docs/CI_GATES.md §7.5).
+if [ -n "${RS_PY_OVERRIDE:-}" ] && { [ ! -x "$RS_PY_OVERRIDE" ] || ! "$RS_PY_OVERRIDE" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; }; then
+  printf 'release gate shield ci contract: RS_PY_OVERRIDE names %s, which is not an executable Python 3.8+ interpreter, so this run refuses rather than substituting an interpreter found elsewhere\n' "$RS_PY_OVERRIDE" >&2
+  exit 1
+fi
 RS_PY=""
 for rs_cand in "${RS_PY_OVERRIDE:-}" "$(command -v python3 2>/dev/null || true)" /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3; do
   [ -n "$rs_cand" ] || continue
@@ -788,7 +807,18 @@ for rs_side in Tools/ci-contract.py Tools/release-contract.tsv; do
     exit 1
   fi
 done
-printf 'release gate shield toolchain: bash %s; sha256sum %s at %s; git %s at %s; python3 %s at %s\n' \
+# Dated addition, 2026-11-29 (round 13, TASK #250, item 6): the toolchain line below reports the interpreter
+# PATH the shell happened to select and the string `-V` prints, which is what the round-11 vacuity self-test
+# greps for. Neither is an identity: `python3` may be a shim or a symlink, and `-V` is whatever that binary
+# chooses to claim. The extra field asks the interpreter, in the same process the contract reader is about to
+# run under, for sys.implementation.name, sys.version_info and os.path.realpath(sys.executable), so a wrapper
+# that reports one thing and resolves to another is visible in the same log line. It is disclosure, not
+# enforcement: an interpreter that lies inside that -c expression is still believed, and a stub that answers
+# the probe with nothing prints the explicit placeholder rather than an empty field. The field is appended
+# after the existing `python3 %s at %s` text so the interpreter-vacuity assertion below keeps matching it.
+rs_ident="$("$RS_PY" -c 'import sys, os; print("%s %s %s" % (sys.implementation.name, ".".join(str(x) for x in sys.version_info[:3]), os.path.realpath(sys.executable)))' 2>/dev/null || true)"
+if [ -z "$rs_ident" ]; then rs_ident="not-reported-by-the-selected-interpreter"; fi
+printf 'release gate shield toolchain: bash %s; sha256sum %s at %s; git %s at %s; python3 %s at %s; python3 identity %s\n' \
   "${BASH_VERSION:-not-bash}" \
   "$("$SHA_BIN" --version 2>&1 | /usr/bin/head -1 || true)" \
   "$SHA_BIN" \
@@ -796,6 +826,7 @@ printf 'release gate shield toolchain: bash %s; sha256sum %s at %s; git %s at %s
   "$GIT_BIN" \
   "$("$RS_PY" -V 2>&1 | /usr/bin/head -1 || true)" \
   "$RS_PY" \
+  "$rs_ident" \
   || true
 
 # --- job-structure pins (SEC-HYGIENE round 6, TASK #232) --------------------------------
