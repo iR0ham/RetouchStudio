@@ -1592,11 +1592,12 @@ readiness remains **BLOCKED** (ad-hoc signing only, no tag, no publish).
 
 | Property | Value | Command |
 | --- | --- | --- |
-| head / tree | `0e5291801b0d43a6811be8e5202f5f990f61b249` / `ab470eb92dd427dfb0371ebc1e91a031800481c4` | `git rev-parse HEAD` / `git rev-parse 'HEAD^{tree}'` |
+| gate head (every measurement below) / tree | `0e5291801b0d43a6811be8e5202f5f990f61b249` / `ab470eb92dd427dfb0371ebc1e91a031800481c4` | `git rev-parse HEAD` / `git rev-parse 'HEAD^{tree}'` |
+| delivered tip / tree | `9c61513ad613c3b51e5691a6ecf93eb1c0e3bb24` / `ec80a5d01d305ac64926a082fd1fc2f27698fd59` | same, after the docs commit |
 | base / branch / worktree | `9d5d423798569ecdaf601b997f36835a3ec30e1b` / `sec-hygiene-remed-r6` / `/private/tmp/rs-235-remed` | `git merge-base HEAD 9d5d423` |
 | gate commits after the base | `98d0ea7` (+210 −13), `d5e1bef` (+11 −7), `0e52918` (+30 −3) — `Tools/test-release-gate.sh` only | `git log --reverse --format='%h %s' 9d5d423..HEAD`, `git diff-tree --no-commit-id --numstat -r <h>` |
-| diffstat vs base | `1 file changed, 242 insertions(+), 14 deletions(-)` | `git diff --stat 9d5d423..HEAD` |
-| harness blob / size | `b4f79758575ff66b6b4a07aa2c75cc3cd02ea9e7`, 631 lines | `git rev-parse HEAD:Tools/test-release-gate.sh`, `wc -l` |
+| diffstat vs base | at the gate head: `1 file changed, 242 insertions(+), 14 deletions(-)`. At the tip: `3 files changed, 629 insertions(+), 14 deletions(-)` — the two documents add `+351` and `+36` with **0** deletions, and `Tools/test-release-gate.sh` is byte-identical at both heads | `git diff --stat 9d5d423..HEAD` |
+| harness blob / size | `b4f79758575ff66b6b4a07aa2c75cc3cd02ea9e7`, 631 lines, sha256 `a8952e4a51e36cafc5c76ae7894a04351cc6c9e7201c3e94ad74c1479383df56` | `git rev-parse HEAD:Tools/test-release-gate.sh`, `wc -l`, `shasum -a 256` |
 | frozen: `.github/workflows/ci.yml` | blob `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` (25907 B, 615 lines) | `git rev-parse HEAD:.github/workflows/ci.yml` |
 | frozen: `.github/workflows/release.yml` | blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` (18359 B) | same |
 | frozen: `Tests/run.sh` / `Tests/UpdateNetworkTests.swift` / `Sources/RetouchStudio/Core/UpdateVerification.swift` | `09cd89cc4faaf63c63deb28b959aa4353da5bd2c` / `65e9c3bc173893021b109acf03682fe8eb1cc0a8` / `b624530c23da82d9e36f7df76b6528a6b9b877d9` | same |
@@ -1909,6 +1910,12 @@ delivered tree parse.
   runner sha256 `427ba467c0f33d915bfdc440910929c82530f109973013e7f773258ec5f922c4`. Every one
   of the 76 shared rows is byte-identical to its `r6-07` line; the four `rp-*` rows are new.
 - `/private/tmp/rs-235-logs/r6-08-window-proof.log` — awk-view vs parser-view table.
+- `/private/tmp/rs-235-logs/r6-10-final-verification.log` — the post-commit re-check at the
+  delivered tip: the five frozen blob identities against the base, `ci.yml` still 615 lines
+  with one `PASS (17 runs, 0 bad)` literal at `:126` and the `:230` network literal intact,
+  `bash -n` rc 0, the pristine `git archive HEAD` run (`rc 0`, 17 `ok`, 0 `BAD`, 0 stderr
+  bytes, `grep -qxF` MATCHES), the printed body digest line, and both delivered workflows
+  parsing under PyYAML 6.0.2 and ruby's YAML (5 jobs).
 - Scripts: `/private/tmp/rs-235-scripts/{r6-05,r6-06,r6-07,r6-09}-after-battery.sh`,
   `r6-08-window-proof.sh`; driver `/private/tmp/rs-235-bin/mutate6.py`.
 
