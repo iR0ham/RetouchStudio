@@ -80,7 +80,8 @@
 # Since round 5 that shortfall is caught here as well (H5): the pre-verdict check
 # compares the executed RUNS with the count advertised in the "Properties proven"
 # line above, so a deleted fixture is a named FAIL from this script rather than
-# only a missing literal in a downstream job.
+# only a missing literal in a downstream job. (Round 6, TASK #232: that comparison is now textual
+# rather than numeric -- see the dated correction beside the verdict at the end of this file.)
 set -euo pipefail
 # Round 5 (H5): capture this script's own absolute path BEFORE changing directories,
 # so the pre-verdict check can re-read its header. `dirname "$0"` plus `pwd` is used
@@ -101,6 +102,92 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# --- job-structure pins (SEC-HYGIENE round 6, TASK #232) --------------------------------
+# Rounds 3-5 added pins INSIDE the extraction window, which cannot fix a window-selection
+# defect: the harness certified text it located by NAME, not the step the runner EXECUTES.
+# Measured at the base head (log /private/tmp/rs-235-logs/r6-02-before-battery.log, row
+# s-if-false): ONE added line `        if: false` under the gate header left this script
+# printing `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0, 17 ok lines and 0 stderr
+# bytes, while ruby psych read the same file back as `step[3] ... if=false publish_index=4` --
+# i.e. Actions skips the checksum gate and Publishes anyway, and ci.yml's required literal is
+# still satisfied. These pins therefore read the file's STRUCTURE: header uniqueness, step-level
+# attributes, step order inside the release job, and the job's own condition.
+# Every probe below is awk, never grep, inside a command substitution: under `set -euo pipefail`
+# a zero-match grep aborts the run before its named message can print (the trap recorded in the
+# H3 note above). BSD awk only; no YAML parser, so the harness keeps running where the gate runs.
+GATE_HDR="      - name: $STEPNAME"
+PUB_HDR="      - name: Publish"
+JOB_HDR="  release:"
+gate_hdr_n="$(awk -v h="$GATE_HDR" '$0 == h { n++ } END { printf "%d", n + 0 }' "$YML")"
+[ "$gate_hdr_n" = 1 ] \
+  || { echo "release job structure: the gate step header occurs $gate_hdr_n times; with anything but exactly one, this harness cannot say which step the runner executes" >&2; exit 1; }
+pub_hdr_n="$(awk -v h="$PUB_HDR" '$0 == h { n++ } END { printf "%d", n + 0 }' "$YML")"
+[ "$pub_hdr_n" = 1 ] \
+  || { echo "release job structure: the Publish step header occurs $pub_hdr_n times, expected 1" >&2; exit 1; }
+gate_hdr_at="$(awk -v h="$GATE_HDR" '$0 == h { print NR; exit }' "$YML")"
+pub_hdr_at="$(awk -v h="$PUB_HDR" '$0 == h { print NR; exit }' "$YML")"
+job_hdr_at="$(awk -v h="$JOB_HDR" '$0 == h { print NR; exit }' "$YML")"
+[ -n "$job_hdr_at" ] || { echo "release job structure: the 'release:' job key is absent from $YML" >&2; exit 1; }
+job_end="$(awk -v s="$job_hdr_at" 'NR > s && /^  [^ ]/ { print NR; exit }' "$YML")"
+[ -n "$job_end" ] || job_end=$(( $(wc -l < "$YML") + 1 ))
+{ [ "$gate_hdr_at" -gt "$job_hdr_at" ] && [ "$pub_hdr_at" -gt "$gate_hdr_at" ] \
+  && [ "$gate_hdr_at" -lt "$job_end" ]; } \
+  || { echo "release job structure: the gate step (:$gate_hdr_at) is not ordered before Publish (:$pub_hdr_at) inside the release job (:$job_hdr_at..$job_end)" >&2; exit 1; }
+# A step-level `if:` skips the step and `continue-on-error:` swallows its refusal; either one
+# on the gate means the bytes this harness tests are not the bytes that decide the release. The
+# gate step is also required to take no `env:` and declare no `shell:`: the body read here is
+# executed as `bash gate.sh`, so a declared shell or an injected variable would change the
+# execution contract this harness is certifying (4.3). Neither key exists today (measured:
+# gate region is :195 header, :196 `run: |`, :197-371 body), so this refuses a regression
+# rather than a legitimate shape.
+gate_key="$(awk -v h="$GATE_HDR" '
+  $0 == h { inr = 1; next }
+  inr && /^      - / { exit }
+  inr && /^        if:/                 { print "if"; exit }
+  inr && /^        continue-on-error:/  { print "continue-on-error"; exit }
+  inr && /^        env:/                { print "env"; exit }
+  inr && /^        shell:/              { print "shell"; exit }
+' "$YML")"
+[ -z "$gate_key" ] \
+  || { echo "release job structure: the gate step carries '$gate_key:', which can make the executed step differ from the certified one" >&2; exit 1; }
+# Publish keeps its legitimate `env: GH_TOKEN`, so only the two skip/tolerate keys are refused
+# there: a step-level `if: always()`-style condition on Publish is the other way to publish with
+# a failing gate.
+pub_key="$(awk -v h="$PUB_HDR" '
+  $0 == h { inr = 1; next }
+  inr && /^      - / { exit }
+  inr && /^        if:/                { print "if"; exit }
+  inr && /^        continue-on-error:/ { print "continue-on-error"; exit }
+' "$YML")"
+[ -z "$pub_key" ] \
+  || { echo "release job structure: the Publish step carries '$pub_key:', which lets publishing run independently of the gate" >&2; exit 1; }
+# The release job's condition (release.yml:173-179) is pinned whole-block, not evaluated: this
+# harness does not implement GitHub's expression semantics and must not pretend to. The block is
+# SOURCED from the file by folding its 6-space continuation lines (the same rule `>-` applies) and
+# compared to the clause list below, so the list cannot drift away from the file silently. Both
+# directions are needed: editing the workflow breaks the equality, editing the clause list breaks
+# the equality the other way, and deleting a clause entirely trips the load-bearing test, which
+# refuses a condition that no longer mentions the tag prefix, always() or !cancelled().
+JOB_IF_PIN="\${{ always() && !cancelled() && startsWith(github.ref, 'refs/tags/v')"
+JOB_IF_PIN="$JOB_IF_PIN && needs['macos-arm64'].result == 'success'"
+JOB_IF_PIN="$JOB_IF_PIN && needs['macos-x86_64'].result == 'success'"
+JOB_IF_PIN="$JOB_IF_PIN && needs['windows-core'].result == 'success'"
+JOB_IF_PIN="$JOB_IF_PIN && (needs['windows-app'].result == 'success'"
+JOB_IF_PIN="$JOB_IF_PIN || needs['windows-app'].result == 'skipped') }}"
+job_if="$(awk -v s="$job_hdr_at" '
+  NR > s && $0 == "    if: >-" { fold = 1; next }
+  fold && /^      [^ ]/ { sub(/^[ \t]+/, "", $0); buf = (buf == "" ? $0 : buf " " $0); next }
+  fold { exit }
+  END { print buf }
+' "$YML")"
+[ "$job_if" = "$JOB_IF_PIN" ] \
+  || { echo "release job structure: the release job's folded 'if: >-' condition is not the pinned condition (read: ${job_if:-<none>})" >&2; exit 1; }
+awk -v hay="$JOB_IF_PIN" 'BEGIN {
+  exit (index(hay, "always()") && index(hay, "!cancelled()") && index(hay, "startsWith(github.ref,")) ? 0 : 1
+}' \
+  || { echo "release job structure: the pinned condition no longer carries the tag-prefix and cancellation guards it exists to enforce" >&2; exit 1; }
+# --- end job-structure pins ---
+
 # --- extract the shipped step body verbatim (dedent 10 spaces) ---
 # Round 5 (H6) bounds the scan to the named step: once the step header has been seen, the
 # next step header ends the search even if no `run: |` was found. Without that bound a
@@ -112,12 +199,46 @@ trap 'rm -rf "$WORK"' EXIT
 # deliberate, not an accident: `|-`, `>+` and friends change which bytes GitHub executes, so
 # a step whose block header differs is a step this harness cannot claim to have tested.
 awk -v step="      - name: $STEPNAME" '
-  $0 == step { want = 1; next }
-  want && !inbody && /^      - / { exit }
-  want && /^        run: \|$/ { inbody = 1; next }
+  $0 == step { if (seen) exit; seen = 1; next }
+  seen && !inbody && /^      - / { exit }
+  seen && /^        run: \|$/ { inbody = 1; next }
   inbody && /^      - / { exit }
   inbody && /^          / { sub(/^          /, ""); print }
 ' "$YML" > "$WORK/gate.sh"
+
+# Round 6 (4.2): the header rule above used to run BEFORE the two terminator rules, so a second
+# identical header REOPENED the window and the "one step body" became a concatenation of two
+# bodies (measured on the tester's s-dup-live file with the round-5 rule order: 350 lines printed
+# for a 175-line step -- /private/tmp/rs-235-logs/r6-03-extraction-window.log). `if (seen) exit`
+# makes a repeat header terminate the scan instead.
+#
+# The window is then proved against the file rather than assumed: the span is re-walked
+# independently, and the extraction must account for exactly that many lines. Two defect classes
+# become visible this way. (1) Concatenation or truncation -- the printed count no longer equals
+# the span. (2) Silent line loss -- a body line indented with fewer than 10 spaces (or a tab) is
+# skipped by the dedent rule above while the runner still executes it, so the certified text and
+# the executed text were not the same program. Blank lines are the one deliberate exception: the
+# dedent drops them and `bash` ignores them, so they are counted but not required.
+gate_span="$(awk -v step="      - name: $STEPNAME" '
+  $0 == step { if (seen) exit; seen = 1; next }
+  seen && !inbody && /^      - / { exit }
+  seen && /^        run: \|$/ { inbody = 1; next }
+  inbody && /^      - / { exit }
+  inbody { n++; if ($0 ~ /^[ \t]*$/) b++; else if ($0 !~ /^          /) loose++ }
+  END { printf "%d %d %d\n", n + 0, b + 0, loose + 0 }
+' "$YML")"
+read gate_span_n gate_span_blank gate_span_loose <<<"$gate_span"
+[ "$gate_span_loose" = 0 ] \
+  || { echo "gate body fidelity: $gate_span_loose body line(s) of the gate step are not indented 10 spaces, so the dedent drops code the runner executes" >&2; exit 1; }
+[ "$(wc -l < "$WORK/gate.sh" | tr -d ' ')" = "$((gate_span_n - gate_span_blank))" ] \
+  || { echo "gate body fidelity: extraction printed $(wc -l < "$WORK/gate.sh" | tr -d ' ') lines for a step span of $gate_span_n ($gate_span_blank blank); the certified text is not the step body" >&2; exit 1; }
+# The dedent removes exactly ten spaces because that is this block's indentation in the file. Block
+# indentation is not decoration: GitHub dedents a literal block by the indentation it DETECTS, so a
+# re-indented step (valid YAML, different bytes handed to the runner) would be certified here with
+# two or four spaces of leading whitespace still attached -- enough to move a `fi`, a `case` arm or
+# a heredoc terminator. Pinning the first extracted line at column 0 names that drift.
+[ "$(head -1 "$WORK/gate.sh")" = "set -euo pipefail" ] \
+  || { echo "gate body fidelity: the extracted body does not begin at column 0 with the step's 'set -euo pipefail', so the dedent no longer matches the block indentation" >&2; exit 1; }
 
 # Shape pins: the extraction must have actually found the gate. If the step
 # is renamed or re-indented, extraction silently yields an empty file and a
@@ -149,7 +270,42 @@ grep -qF "$CR_GUARD_MESSAGE" "$WORK/gate.sh" || { echo "gate body extraction fai
 # accident. Pin the block's shape as well as its words: `exit 1` must follow the
 # refusal immediately. This is a grep over the extracted body, so it holds on every
 # runner regardless of how a host's verifier treats CR bytes.
-grep -A1 -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" | grep -qE '^[[:space:]]*exit 1$' \
+# Round 6 (S1, 4.7) scopes that requirement to the BLOCK. `grep -A1 -F "$CR_GUARD_MESSAGE" |
+# grep -qE '^[[:space:]]*exit 1$'` is an OR over EVERY match of the message, so text presence was
+# mistaken for reachability: the `exit 1` it found did not have to belong to the CR guard. The
+# pin now locates the CR test itself by shape (an `if [[` line whose test carries a literal \r),
+# takes it to the matching `fi` at that indent, and requires the refusal echo to be followed
+# immediately by `exit 1` INSIDE that span. Anchoring on the test rather than on
+# $CR_GUARD_MESSAGE is deliberate: the constant can be repointed by one harness edit (round 5's
+# k-repoint3 route), the shape of the guard cannot be repointed without changing the gate.
+cr_guard_status="$(awk -v blk="$WORK/crguard.txt" '
+  { L[NR] = $0 }
+  END {
+    g = 0
+    for (i = 1; i <= NR; i++) if (L[i] ~ /^[ \t]*if[ \t]+\[\[/ && L[i] ~ /\\r/) g++
+    if (g != 1) { print (g == 0 ? "no-guard" : "many-guards"); exit }
+    e = 0
+    for (i = 1; i <= NR; i++) if (L[i] ~ /^[ \t]*if[ \t]+\[\[/ && L[i] ~ /\\r/) { e = i; break }
+    ind = match(L[e], /[^ \t]/)
+    cnt = 0
+    for (i = e; i <= NR; i++) {
+      if (i > e && match(L[i], /[^ \t]/) <= ind && L[i] ~ /^[ \t]*fi[ \t]*$/) { print "ok"; exit }
+      print L[i] > blk
+      cnt++
+      if (cnt > 40) { print "overlong"; exit }
+    }
+    print "no-fi"
+  }
+' "$WORK/gate.sh")"
+[ "$cr_guard_status" = ok ] \
+  || { echo "gate body extraction failed (CR guard block is not uniquely identifiable and closed: $cr_guard_status)" >&2; exit 1; }
+[ "$(wc -l < "$WORK/crguard.txt" | tr -d ' ')" -ge 3 ] \
+  || { echo "gate body extraction failed (CR guard block is too short to hold a refusal and its exit)" >&2; exit 1; }
+cr_guard_exit="$(awk -v msg="$CR_GUARD_MESSAGE" '
+  prev { print ($0 ~ /^[ \t]*exit 1[ \t]*$/) ? "yes" : "no"; exit }
+  { prev = index($0, msg) ? 1 : 0 }
+' "$WORK/crguard.txt")"
+[ "$cr_guard_exit" = yes ] \
   || { echo "gate body extraction failed (CR guard does not exit)" >&2; exit 1; }
 # Round 5 (H7, found while testing the floor above): a >=12-byte PREFIX of the shipped
 # sentence — 'contains CR bytes' — clears the floor, still matches the gate body under
@@ -159,7 +315,11 @@ grep -A1 -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" | grep -qE '^[[:space:]]*exit 1$
 # the remainder to be exactly the pinned message, so the constant can be neither shorter
 # nor longer than the sentence the gate actually prints. The value comes from the body,
 # so this adds no second copy of the sentence for someone to keep in sync.
-cr_sentence="$(grep -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" | head -1 \
+# Round 6 (NIT, 4.9): `| head -1` closes the pipe after one line, which can leave grep with SIGPIPE
+# and a nonzero status inside the substitution; `grep -m1` stops itself after the first match.
+# Reaching this line with no match at all is already impossible: the whole-message pin above refuses
+# first, so the substitution never carries a grep failure status.
+cr_sentence="$(grep -m1 -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" \
   | sed 's/^[[:space:]]*echo "release: $manifest //; s/" >&2[[:space:]]*$//')"
 [ "$cr_sentence" = "$CR_GUARD_MESSAGE" ] \
   || { echo "gate body extraction failed (CR guard message is not the whole refusal)" >&2; exit 1; }
@@ -184,9 +344,15 @@ cr_sentence="$(grep -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" | head -1 \
 # `^`-anchored shape test cannot match the text of the check that runs it.
 # Second rewrite, same direction: the first structural version used `grep -E` inside a command
 # substitution, and this file runs under `set -euo pipefail`, so a zero-match grep aborted the whole
-# harness BEFORE the named message could print (rc 1, zero stdout, zero stderr, 0 ok lines -- traced
-# in /private/tmp/rs-231-mut/s3-x.err for the renamed-fixture row of /private/tmp/rs-231-logs/r5-20-*.log).
-# The probe therefore uses awk, which exits 0 whether or not it matched, so an absent call site
+# harness BEFORE the named message could print (rc 1, zero stdout, zero stderr, 0 ok lines).
+# Round 6 (S2, 4.8) replaces the file citation that recorded this: the scratch path
+# /private/tmp/rs-231-mut/s3-x.err no longer exists, so the observation now stands on its own
+# inline record plus a surviving log row. That row is s3-callsite-renamed in
+# /private/tmp/rs-231-logs/r5-19-structural-callsite.log ("rc=1 verdict-lines=0 ok=0 BAD=0",
+# "first diagnostic: (none)" -- the silent shape), and r5-20-structural-awk-probe.log records the
+# awk rewrite of the same probe naming the refusal. Durable statement: round-6 addendum of
+# Docs/CI_GATES.md. The probe therefore uses awk,
+# which exits 0 whether or not it matched, so an absent call site
 # reaches the explicit error branch instead of dying silently. The `awk ... exit` form also means no
 # `|| true` is needed anywhere: a real failure still stops the run.
 cr_hits="$(awk '/^(run_guard_case|run_case)[ \t]+crlf-manifest-wrong-digest/{n++} END{printf "%d", n+0}' "$SELF")"
@@ -203,6 +369,24 @@ case "$cr_call" in
   *"'sha256sum:' 'FAILED' ': OK'"*) ;;
   *) echo "CR fixture call site dropped the forbidden verifier diagnostics" >&2; exit 1 ;;
 esac
+
+# Round 6 (6.3): the trust anchor this script CANNOT reach. `.github/workflows/ci.yml` is frozen for
+# this round, so nothing outside this file binds the runner to the digest of the body that was just
+# extracted and tested; renaming the gate step and leaving a decoy body is still a green route, and
+# that is recorded as a known limit rather than fixed here. Printing the digest of the CODE-ONLY
+# extracted body (comment lines stripped, because a comment cannot change what the runner executes)
+# is what makes the follow-up exactly one line in ci.yml's conformance step, of the shape
+#   grep -qxF 'release gate body digest: sha256:<hex>' "$RUNNER_TEMP/conformance.log"
+# whose <hex> is carried in Docs/CI_GATES.md rather than duplicated here. The line below is printed
+# in that exact `-x`-matchable form but is deliberately NOT asserted here: asserting it would put a
+# copy of a value that must be recomputed on every legitimate gate edit inside the file it guards,
+# so the shield would block its own gate. Measured
+# at this head: code_lines 69, raw_lines 175, digest equal to the value recorded in Docs/CI_GATES.md,
+# and identical under awk `[ \t]` and GNU `grep -v '^[[:space:]]*#'` filtering.
+awk '!/^[ \t]*#/' "$WORK/gate.sh" > "$WORK/gate.code"
+printf 'release gate body digest: sha256:%s\n' "$($SHA256SUM "$WORK/gate.code" | awk '{print $1}')"
+printf 'release gate body note (informational, not asserted): code_lines=%s raw_lines=%s\n' \
+  "$(wc -l < "$WORK/gate.code" | tr -d ' ')" "$(wc -l < "$WORK/gate.sh" | tr -d ' ')"
 
 ARM_M=RetouchStudio-1.0.0-arm64.dmg.sha256
 X86_M=RetouchStudio-1.0.0-x86_64.dmg.sha256
@@ -394,10 +578,23 @@ fi
 # matrix that is smaller or larger than the documented one. The `|| DOCUMENTED_RUNS=""`
 # fallback does not soften anything: an unreadable header line leaves the value empty,
 # which takes the FAIL branch below with the word "nothing" in it.
-DOCUMENTED_RUNS="$(grep -m1 '^# Properties proven (' "$SELF" | sed 's/[^0-9]*\([0-9][0-9]*\).*/\1/')" || DOCUMENTED_RUNS=""
-if [ -z "$DOCUMENTED_RUNS" ] || [ "$RUNS" -ne "$DOCUMENTED_RUNS" ]; then
-  printf 'release gate fixtures: FAIL (%s runs executed, header documents %s)\n' \
-    "$RUNS" "${DOCUMENTED_RUNS:-nothing}"
+# Dated correction, 2026-11-29 (round 6, TASK #232, PM MUTANT B2): the final sentence of the note
+# above is FALSE for one input class, so the code under it is replaced rather than kept. Extracting
+# the count into a variable and comparing it with `[ "$RUNS" -ne "$DOCUMENTED_RUNS" ]` is not
+# fail-closed, because a numeric test on a mangled value does not take the FAIL branch: with the
+# header rewritten digit-free (`# Properties proven (all runs):`) the `sed` handed the test a
+# non-numeric string, `[` died with rc 2, an `if` treats that as FALSE, and the script went on to
+# print `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0 and 17 ok lines. The only trace was
+# an unlabeled shell diagnostic on stderr ("integer expression expected"), which nothing downstream
+# reads. Reproduced by the PM at the base head in /private/tmp/rs-234-pm/pm-r6-probe.log (MUTANT B2)
+# and re-confirmed in /private/tmp/rs-235-logs/r6-01-baseline-and-open-hole.log. The replacement
+# compares TEXT, never numbers, so there is no arithmetic that can die: the count this script is
+# about to print must appear verbatim in this file's header, and appear exactly once. Zero matches
+# (digit-free, 16-vs-17 mismatch, or fixtures that no-op the counter to 0) and two matches (a decoy
+# duplicate of the header line) both refuse by name before the green literal can be printed.
+doc_hdr_n="$(awk -v pat="# Properties proven ($RUNS runs):" 'index($0, pat) { n++ } END { printf "%d\n", n + 0 }' "$SELF")"
+if [ "$doc_hdr_n" != 1 ]; then
+  printf 'release gate fixtures: FAIL (%s runs executed, header does not document that count)\n' "$RUNS"
   exit 1
 fi
 printf 'release gate fixtures: PASS (%s runs, 0 bad)\n' "$RUNS"
