@@ -114,7 +114,8 @@ EXPECT = {
     "toolchain_guard": "sys.version_info >= (3, 10)",
     "verifier_step": "Run the outer gate verifier",
     "verifier_assert_step": "Assert the outer gate verifier verdict",
-    "verifier_run": 'python3 Tools/verify-gate.py 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"',
+    "verifier_run": 'python3 Tools/verify-gate.py --expect-integrity "${{ vars.GATE_VERIFIER_SHA256 }}" '
+                    '2>&1 | tee -a "$RUNNER_TEMP/conformance.log"',
     "verifier_assert": "grep -q '%s (' \"$RUNNER_TEMP/conformance.log\"" % VERIFIER_PASS,
     "rel_tag_guard": "startsWith(github.ref, 'refs/tags/v')",
     "rel_publish_step": "Publish",
@@ -130,10 +131,10 @@ PROBE_KINDS = ("harness", "reader", "verifier", "exec", "open")
 # Pinned from the table that ships with this commit: exact ordered ids, so deleting or renaming a row is a
 # refusal rather than a quiet loss of coverage, and the R12 classes that must each keep at least one row.
 PROBE_IDS_PIN = (
-    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "reader-canned-faithful", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
+    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "reader-canned-faithful", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
 )
 PROBE_CLASSES_PIN = (
-    "assert-blind", "control-green", "gate-step-skippable", "m1-mode644", "override-missing", "p2-p3f-repro", "p2-stub-signed", "p3-class-blind", "p3-ivc-blind", "p3-ivc-lie2", "p3-scanner-blind", "p3f-guarddel", "p3g-strip", "p4g-fakegit", "probe-table-tamper", "s1b-xwdel", "s3-inject-release", "s4-loop-deleted", "s4-witness-blind", "self-replacement", "verifier-unwired",
+    "anchor-removed", "assert-blind", "control-green", "gate-step-skippable", "m1-mode644", "override-missing", "p2-p3f-repro", "p2-stub-signed", "p3-class-blind", "p3-ivc-blind", "p3-ivc-lie2", "p3-scanner-blind", "p3f-guarddel", "p3g-strip", "p4g-fakegit", "probe-table-tamper", "s1b-xwdel", "s3-inject-release", "s4-loop-deleted", "s4-witness-blind", "self-replacement", "verifier-unwired",
 )
 HARNESS_TIMEOUT = 900
 NEST_ENV = "R13_NESTED"
@@ -799,7 +800,20 @@ def group_a(rep, root, want_int):
             rep.fail("V-A5 table agrees on %s" % key, "table holds %r, this file holds %r -- the reader and "
                                                       "this boundary must not diverge silently" % (got, want))
     have = verifier_integrity(root)
-    if want_int:
+    if want_int is None:
+        rep.note("V-A6 not evaluated: no expected digest was supplied. ci.yml supplies "
+                 "vars.GATE_VERIFIER_SHA256 and refuses when that Variable is unset; a local run only prints "
+                 "the digest above, so the anchor is proven by the V-B4 oracle below rather than assumed here.")
+    elif not want_int.strip():
+        rep.fail("V-A6 out-of-band integrity", "sha256(%s || %s) = %s but this run was handed an EMPTY expected "
+                 "digest, which is what ${{ vars.GATE_VERIFIER_SHA256 }} expands to when the repository "
+                 "Variable does not exist. Failing closed is the point: the anchor is the only input that "
+                 "cannot be rewritten from inside the tree, so an unset pin must break the job instead of "
+                 "certifying it. Owner action, in order: GitHub -> the repository's Settings tab -> Secrets and "
+                 "variables -> Actions -> Variables -> New repository variable; Name exactly "
+                 "GATE_VERIFIER_SHA256; Value the digest printed on this run's first line (%s); Save, then "
+                 "re-run this workflow." % (SELF, PROBES, have, have))
+    else:
         if have == want_int.strip():
             rep.ok("V-A6 out-of-band integrity", "sha256(%s || %s) = %s equals the digest supplied on the "
                                                  "command line, which is the value ci.yml reads from "
@@ -808,10 +822,7 @@ def group_a(rep, root, want_int):
             rep.fail("V-A6 out-of-band integrity", "sha256(%s || %s) = %s but this run was told %s -- the "
                                                    "verifier or its probe table differs from the pinned bytes"
                      % (SELF, PROBES, have, want_int.strip()))
-    else:
-        rep.note("V-A6 not evaluated: no expected digest was supplied. ci.yml supplies vars.GATE_VERIFIER_SHA256 "
-                 "and refuses when that Variable is unset; a local run only prints the digest above, so the "
-                 "anchor is proven by the V-B4 oracle below rather than assumed here.")
+
 
 
 def certifies(text):
@@ -1004,9 +1015,12 @@ def main():
                          "identity, structure, reader behaviour and table integrity still all run. Nested "
                          "integrity probes use this so one refusal does not cost a full harness run.")
     ap.add_argument("--only", default="", help="run only these probe ids (comma separated)")
-    ap.add_argument("--expect-integrity", default="", metavar="SHA256",
+    ap.add_argument("--expect-integrity", default=None, metavar="SHA256",
                     help="refuse unless sha256(Tools/verify-gate.py || Tools/gate-probes.tsv) equals this "
-                         "value; ci.yml passes vars.GATE_VERIFIER_SHA256 so the pin lives outside the tree")
+                         "value; ci.yml passes vars.GATE_VERIFIER_SHA256 so the pin lives outside the tree. "
+                         "SUPPLIED-BUT-EMPTY IS A FAILURE, NOT A SKIP: that is the shape an unset repository "
+                         "Variable takes, and an anchor that passes when unset certifies nothing. Omitting the "
+                         "flag (a local run) records V-A6 as not evaluated.")
     ap.add_argument("--list-probes", action="store_true")
     args = ap.parse_args()
 

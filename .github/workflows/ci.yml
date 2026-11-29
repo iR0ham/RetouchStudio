@@ -146,7 +146,7 @@ jobs:
       - name: Run the outer gate verifier
         run: |
           set -euo pipefail
-          python3 Tools/verify-gate.py 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"
+          python3 Tools/verify-gate.py --expect-integrity "${{ vars.GATE_VERIFIER_SHA256 }}" 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"
 
       - name: Assert the outer gate verifier verdict
         run: |
