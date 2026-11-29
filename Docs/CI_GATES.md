@@ -1336,6 +1336,14 @@ Every `Tools/test-release-gate.sh:NNN` citation in this section was produced by
 | `:397-402` | documented-runs equality check (H5) |
 | `:403` | the `PASS (%s runs, 0 bad)` printf |
 
+That head row is the first gate commit, not the round tip. Every commit after
+`359072b` in this round is doc-only and carries the identical
+`Tools/test-release-gate.sh`, `.github/workflows/ci.yml` and
+`.github/workflows/release.yml` blobs, so each property in the table above holds at
+whatever the delivered tip is; `git rev-parse <commit>:<path>` is the command that
+proves it, and it is the reason the tables below name their measured heads instead of
+"the final head".
+
 Gate-side anchors used below: `.github/workflows/release.yml:195` (step name),
 `:196` (`run: |`), `:341-344` (the CR guard block), `:342` (the refusal),
 `:343` (`exit 1`), `:345` (`sha256sum -c --strict`), `:185`
