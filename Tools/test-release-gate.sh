@@ -67,7 +67,15 @@
 # `sha256sum -c` form passed with rc 0 (measured before the gate existed;
 # see Docs/CI_GATES.md). If this script ever reports fewer runs than this
 # header lists, or prints no verdict, the ci.yml grep fails the job.
+# Since round 5 that shortfall is caught here as well (H5): the pre-verdict check
+# compares the executed RUNS with the count advertised in the "Properties proven"
+# line above, so a deleted fixture is a named FAIL from this script rather than
+# only a missing literal in a downstream job.
 set -euo pipefail
+# Round 5 (H5): capture this script's own absolute path BEFORE changing directories,
+# so the pre-verdict check can re-read its header. `dirname "$0"` plus `pwd` is used
+# instead of BASH_SOURCE so the recipe stays valid on bash 3.2 with no extensions.
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 YML=".github/workflows/release.yml"
@@ -309,6 +317,20 @@ run_guard_case crlf-manifest-wrong-digest "$c" "$CR_GUARD_MESSAGE" 'sha256sum:' 
 
 if [ "$BAD" -ne 0 ]; then
   printf 'release gate fixtures: FAIL (%s runs, %s bad)\n' "$RUNS" "$BAD"
+  exit 1
+fi
+# Round 5 (H5): the header above advertises the run count that the ci.yml literal pins,
+# but until now nothing inside this script compared it with what actually executed. With
+# a fixture call deleted, the matrix printed its own verdict for 16 runs and only the
+# downstream grep noticed. Read the advertised count back out of this file's header --
+# the single source stays there, this adds no second copy -- and refuse to certify a
+# matrix that is smaller or larger than the documented one. The `|| DOCUMENTED_RUNS=""`
+# fallback does not soften anything: an unreadable header line leaves the value empty,
+# which takes the FAIL branch below with the word "nothing" in it.
+DOCUMENTED_RUNS="$(grep -m1 '^# Properties proven (' "$SELF" | sed 's/[^0-9]*\([0-9][0-9]*\).*/\1/')" || DOCUMENTED_RUNS=""
+if [ -z "$DOCUMENTED_RUNS" ] || [ "$RUNS" -ne "$DOCUMENTED_RUNS" ]; then
+  printf 'release gate fixtures: FAIL (%s runs executed, header documents %s)\n' \
+    "$RUNS" "${DOCUMENTED_RUNS:-nothing}"
   exit 1
 fi
 printf 'release gate fixtures: PASS (%s runs, 0 bad)\n' "$RUNS"
