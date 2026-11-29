@@ -104,11 +104,15 @@ final class UpdateController: ObservableObject {
     }
 
     /// The byte ceiling `checkOutcome` applies to a fetched manifest. Named so the
-    /// documented cap has one owner instead of a literal in a guard.
-    static let maxManifestBytes = 1_048_576
+    /// documented cap has one owner instead of a literal in a guard. `nonisolated`
+    /// because `checkOutcome` is `nonisolated async`: as MainActor state these two
+    /// constants turned every evaluation of the cap into an implicit actor hop,
+    /// which is a needless round-trip in the app and a deadlock for any caller
+    /// that parks the main thread while awaiting the outcome.
+    nonisolated static let maxManifestBytes = 1_048_576
     /// The refusal the cap produces. It is the sentence the About panel showed
     /// before this constant existed and it has not changed.
-    static let manifestTooLargeMessage = "The update manifest is larger than 1 MB."
+    nonisolated static let manifestTooLargeMessage = "The update manifest is larger than 1 MB."
 
     private func performCheck() async {
         phase = await Self.checkOutcome(feeds: Self.feedURLs,
