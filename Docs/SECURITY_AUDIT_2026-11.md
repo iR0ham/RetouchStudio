@@ -216,3 +216,93 @@ which rows it names — do not adjust numbers until it stops complaining.
 * Whether the contract's 39 rules are *sufficient* — the batteries show each tested sabotage is refused, not
   that no untested class exists. `m11`/`m14` (`Docs/CI_GATES.md` §1.7) are the standing counter-example of
   that gap, found by looking for it rather than by the battery.
+
+---
+
+## Entry — 2026-11-29, SEC-HYGIENE round 10: commit record and post-commit replay
+
+Append-only follow-up to the entry above. It adds facts that did not exist when that entry was written (the
+commits, the fsck result, the replay of the documented commands against a committed tree) and corrects one
+sentence of it. Nothing in this addendum closes or widens the residual list above.
+
+### What was committed
+
+Two ordinary commits on `sec-hygiene-remed-r10`, parented on the round-9 accepted head
+`b7fd2f421fc63141b58c7c0441c380a317920179` (verified with `git merge-base --is-ancestor`):
+
+* `35ee1b3` — `SEC-HYGIENE r10 (M1-M4): give the release gate outside witnesses` — 8 files under `Tools/`,
+  995 insertions, 3 deletions.
+* `619a59a34858b4eb5a7346457a76629d9552b0a1` (tree `57e85b6d3c2a38178147d8468ec5315f9573aca7`) —
+  `SEC-HYGIENE r10 (M5 + audit): record what the layers prove, and the green run that defeats them` — 3 files
+  under `Docs/`, 818 insertions, **0 deletions**, so every round-5 to round-9 section of `Docs/CI_GATES.md` and
+  `Docs/RELEASING.md` is untouched and the whole round-10 text is appended.
+
+**Correction to the entry above**, which said "The commit that adds this file **is** the round-10 head". It is
+not: the tooling landed first and this file landed in the second commit, so the round-10 head is the
+documentation commit and contains both halves. The rest of that sentence — read it with
+`git log -1 --format='%H %s'` on the branch — still works.
+
+The branch has **no upstream and no remote-tracking ref**; `git status -sb` prints only
+`## sec-hygiene-remed-r10`. Nothing was pushed, tagged, released, downloaded, signed, GC'd or pruned, no Keychain
+access and no GUI launch happened, and the changed-file list for the whole round
+(`git diff --name-status b7fd2f421..HEAD`) contains only the eleven paths above — no Swift, test, workflow or
+`UpdateNetworkTests` file, which is the check that another member's work was not touched.
+
+### `git fsck --connectivity-only`, measured after the commits
+
+`/opt/homebrew/bin/git fsck --connectivity-only` in this worktree: exit status **0**, one line of output —
+`dangling blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391`. That SHA is git's empty blob, so there are no missing
+objects and no corruption; the dangling entry is almost certainly mine, written into the shared object store by
+an early version of the laundering driver before `blob_id()` was changed from `git hash-object -w <path>` to the
+non-writing `git hash-object <path>` that `Tools/test-release-gate.sh:725` actually uses. It is unreachable and
+harmless, and it was deliberately **not** pruned: `git gc`/`git prune` would rewrite state shared with other
+worktrees of this repository.
+
+### The five maintainer commands, replayed against the committed tree
+
+The entry above lists commands; they were run again from an extracted commit rather than from the working tree,
+so a maintainer has evidence about the history and not just about my scratch directory:
+
+```sh
+git archive 619a59a Tools .github Docs | tar -x -C /private/tmp/rs-256-bat/r10-headarch
+```
+
+* Command 1 (the gate): exit **0**, **32** stdout lines, **0** stderr bytes, stdout sha256
+  `525da56b091d5826c5e9d7124995ba95c79bc622b49bf1165354dd5de7e401a4` — byte-identical to `run14.out` and
+  `run15.out`, and to the run of `35ee1b3`'s tree extracted the same way (`logs/r10/committed-run.out`). Three
+  extractions, one archived tree each, one digest: the green run is reproducible from git objects alone.
+* Command 2 (the second reader, standalone): ends `CI CONTRACT: PASS (39 rules, 0 bad)` with the per-rule lines
+  printed, including `contract: table-pins-ci-blob ok` and `contract: table-pins-rel-blob ok`.
+* Command 3 (the witnesses): five `OK` lines, one per witnessed path, under `--strict` from the archive root.
+* Command 4 (the identity): `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` and
+  `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` — the required heads, equal to the `ci_blob` / `rel_blob` rows of
+  the committed `Tools/release-contract.tsv`.
+* Command 5 (the review aid): prints `no one-line always-true rule`, as expected at this head.
+* The re-signature loop, run as written on a tree with **no** edit: all five witnesses came back unchanged
+  (`STABLE b59cb745…`, `dfd05229…`, `87e985a1…`, `1b7c58d2…`, `245df156…`), which is the proof that each witness
+  file already holds exactly the single-line `sha256sum` output for its member and that the documented loop is
+  idempotent rather than silently destructive.
+
+### Committed blob digests, for reference
+
+The three documentation blobs as committed in `619a59a`: `Docs/CI_GATES.md`
+`91cc82a45fac021f23c5ee80a8ddf3c1ba32ab52628255914f3f572844b74a0d` (3 295 lines; this replaces the "see the commit
+diff" placeholder in the entry's artifact table, and its new §7 is an evidence index whose own digests are only
+the first 16 characters of files in `/private/tmp`, which §7 states rather than hides), `Docs/RELEASING.md`
+`c174c511d3d908b511c0907faf501a27a757d9023ee43a11b06ea254f5066228` (924 lines), and this file
+`747866197a153ec5e447f064399d3003d144da6d6bf89eb68d1ab273eb22ebaf` (218 lines). No digest of the addendum you are
+reading is quoted here: it can only be measured after this file is committed, and by then the quoted value would
+belong to the previous commit — run `git hash-object Docs/SECURITY_AUDIT_2026-11.md` for the current one.
+
+The tooling blobs are the same in `35ee1b3` and `619a59a` and equal the values in the entry's artifact table:
+`Tools/test-release-gate.sh` `db1777b8ceb1252ea204bc932c278947f5633481dfbb39ad003125889fa8ba7d`,
+`Tools/ci-contract.py` `1508e810f29a75d3a2eda31d6a010819cf41f2e620039a82ebeed5f03970b061`,
+`Tools/release-contract.tsv` `6c95895586a0a68b8cf686f643a84e51aaa6e3434cc46431960c3e61d3832bd7`.
+
+### One more measured row, added because the entry above claimed it without a durable artifact
+
+The no-Python battery was re-run at the final harness blob: 6 rows, `failing: 0`, table
+`/private/tmp/rs-256-bat/logs/r10/nopy-battery.tsv` (`24f93aadba545f9f…`). Its per-case `.out`/`.err` files are
+**not** durable — `r10-nopy.py` rebuilds its scratch tree before every row, so only the last case survives on
+disk — which is why the printed matrix is now recorded as the artifact and why `Docs/CI_GATES.md` §7 says so
+instead of pointing at a directory that does not exist.
