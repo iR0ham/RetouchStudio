@@ -232,13 +232,17 @@ read gate_span_n gate_span_blank gate_span_loose <<<"$gate_span"
   || { echo "gate body fidelity: $gate_span_loose body line(s) of the gate step are not indented 10 spaces, so the dedent drops code the runner executes" >&2; exit 1; }
 [ "$(wc -l < "$WORK/gate.sh" | tr -d ' ')" = "$((gate_span_n - gate_span_blank))" ] \
   || { echo "gate body fidelity: extraction printed $(wc -l < "$WORK/gate.sh" | tr -d ' ') lines for a step span of $gate_span_n ($gate_span_blank blank); the certified text is not the step body" >&2; exit 1; }
-# The dedent removes exactly ten spaces because that is this block's indentation in the file. Block
-# indentation is not decoration: GitHub dedents a literal block by the indentation it DETECTS, so a
-# re-indented step (valid YAML, different bytes handed to the runner) would be certified here with
-# two or four spaces of leading whitespace still attached -- enough to move a `fi`, a `case` arm or
-# a heredoc terminator. Pinning the first extracted line at column 0 names that drift.
-[ "$(head -1 "$WORK/gate.sh")" = "set -euo pipefail" ] \
-  || { echo "gate body fidelity: the extracted body does not begin at column 0 with the step's 'set -euo pipefail', so the dedent no longer matches the block indentation" >&2; exit 1; }
+# Block indentation is not decoration: GitHub dedents a literal block by the indentation it DETECTS,
+# so a re-indented step (valid YAML, different bytes handed to the runner) would be certified here
+# with two or four spaces of leading whitespace still attached -- enough to move a `fi`, a `case` arm
+# or a heredoc terminator. Round 6 pinned this by requiring the FIRST extracted LINE to be
+# `set -euo pipefail`; measured in /private/tmp/rs-235-logs/r6-05-after-battery.log that made a
+# legitimate comment inserted at the top of the run block (row n-body-comment) a false RED. The
+# assertion is therefore on the first line that is not a comment or blank, which is the actual
+# executed statement, and it is exact equality so a stray leading space still refuses.
+first_code="$(awk '!/^[ \t]*#/ && !/^[ \t]*$/ { print; exit }' "$WORK/gate.sh")"
+[ "$first_code" = "set -euo pipefail" ] \
+  || { echo "gate body fidelity: the gate step's first executable line is not 'set -euo pipefail' (read: ${first_code:-<no body extracted>}), so the block was dedented at the wrong width or is not the shipped gate" >&2; exit 1; }
 
 # Shape pins: the extraction must have actually found the gate. If the step
 # is renamed or re-indented, extraction silently yields an empty file and a
