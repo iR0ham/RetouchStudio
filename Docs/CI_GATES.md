@@ -2788,3 +2788,508 @@ is labelled `APPLY-FAIL` and never counted as a rejection — both legs ran with
   delete there), no keychain, credential helper, token or SecurityAgent state was touched, no GUI app was
   launched, and nothing was downloaded. The 2.0.0 release-readiness statement in `Docs/RELEASING.md`
   §6.1 is unchanged by this round.
+
+---
+
+## CI enforcement outside the harness (SEC-HYGIENE round 10) — dated addendum, 2026-11-29
+
+Round-10 brief: *"Close the gap between 'the gate refuses' and 'CI would notice'."* Rounds 7-9 made
+`Tools/test-release-gate.sh` refuse loudly when its own logic is sabotaged, but every one of those
+refusals is only worth what `ci.yml` makes it worth, and nothing in this repository had ever read
+`ci.yml`. This round adds the reader. Scope discipline stayed: `ci.yml` and `release.yml` are
+byte-identical to the required heads at every commit below, release behaviour is unchanged, and the
+owner's checkout was not written to.
+
+### Provenance (all measured on this host, macOS 27.2 arm64, `/bin/bash` 3.2.57(1)-release, BSD awk 20200816, BSD grep 2.6.0-FreeBSD, `/sbin/sha256sum` = "sha256sum (Darwin) 1.0")
+
+| artefact | value |
+| --- | --- |
+| branch / base | `sec-hygiene-remed-r10` from accepted round-9 head `b7fd2f421fc63141b58c7c0441c380a317920179` |
+| worktree | `/private/tmp/rs-256-remed-r10` (linked worktree of `/private/tmp/rs-203-docs`; never the owner's checkout) |
+| `.github/workflows/ci.yml` | blob `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`, sha256 `537eabbc16c620789351f3bba85800e3ed0f56e07d9a5fa23c192d7d01cc88a3`, 615 lines — verified byte-identical before and after every battery row |
+| `.github/workflows/release.yml` | blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`, sha256 `fca820ca2241a9374cff70db105a0c70472984ba82d2ca3bb842828466fed344`, 387 lines — untouched |
+| harness at base | sha256 `ac56e7dd19a8dcfbcd0cf9ef0d9673d51ed1a36235ad86f9458ef9351d9690c1`, 1718 lines, 178 `# @pin` rows — identical to the accepted head, verified before editing |
+| harness after M1 | sha256 `04758c4520270bddddc74366ccdb5f916f747c16dcc422be8815f95ac7487beb`, 1887 lines, 200 `# @pin` rows |
+| gate body digest | `sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3` — unchanged, re-printed by every run below |
+| gate body note | `code_lines=69 raw_lines=175` — unchanged |
+| fixture stream | 17 `ok` lines, same names, same order — byte-identical |
+| baseline stdout | round 9 `1eeb78647bbdf5218e8d71b5c64ddf80d07bcdfe2a38cbaba5e78cc8692ae8e2` → round 10 `4a591e5eeccde2d7c28b32b4766d40c6ab83184cd2965db9f19fd69f85730704`; `diff` between them is exactly the 7 inventory lines inserted at the head, nothing else |
+| baseline stderr | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` (empty) at both heads |
+| M1 driver / matrix | `/private/tmp/rs-256-bin/r10-invmut.py` sha256 `52fa9d26f6f335da9883989451f118171f8b9c8b0bc8cd54e9b3f77d7dfc6b70`; `matrix-m1.tsv` `b2c6124b05dc4887f0d3b4699b8c4b2c6f9f93e5de78d822ca412db9ba0513bc`; `driver.log` `2e427d84d062f3af4f98b18b6e3573ab163f9467b2a93ccf0ebd3e8a4f04b53b` |
+| python first pass (superseded) | `/private/tmp/rs-256-bin/r10-inventory.py` → `logs/r10/inventory.tsv` `f11a03d65c42d4044ad48cec4bec5c555d61f14d460ac39183b7e75427eff4b6`; kept as evidence of the first reading, not as the enforced one (§1.2) |
+
+### 1. M1 — what `ci.yml` enforces today, measured
+
+#### 1.1 The three briefing claims, checked instead of repeated
+
+| claim | verdict | evidence |
+| --- | --- | --- |
+| "there is no job named `Analyze` in the required workflow" | **TRUE** | `/usr/bin/grep -rn 'Analyze' .github/` returns nothing (exit 1) across `ci.yml`, `release.yml`, `m3-packaged-acceptance.yml`. The seven `ci.yml` jobs and their display names are `studioscore-boundary`/"StudioCore Boundary" (`:29`/`:30`), `platform-conformance`/"Platform-neutral Conformance" (`:64`/`:65`), `macos-integration`/"macOS Integration" (`:145`/`:146`), `worker-lock-closure`/"Worker Lock Closure" (`:275`/`:276`), `worker-payload-bundle`/"Worker Payload Bundle" (`:354`/`:355`), `windows-core`/"Windows StudioCore" (`:475`/`:476`), `windows-app`/"Windows App" (`:542`/`:543`). The job the brief calls `Analyze` is `platform-conformance`; the job it calls "macOS App" is `macos-integration` — `ci.yml` has no macOS *App* build job, the app-build jobs (`macos-arm64`, `macos-x86_64`, `release`) are in `release.yml`. Census rows below use the real keys. |
+| "no dispatch is possible without a push because `ci.yml:10-18` has no `workflow_dispatch`" | **FALSE as stated** | `ci.yml:19` is `  workflow_dispatch:`, inside the same `on:` block that starts at `:3`. The quoted range `:10-18` is the `push:` subtree only. Manual dispatch is therefore possible on the frozen workflow, and a dispatch does run the seven jobs. What the range does prove is a different thing and is worth keeping: `push:` lists `v1-macos-delivery`, `m5-cross-platform-core`, `'ci/**'` and **deliberately omits `main`** (comment at `:11-14`), so pushing `main` starts no CI run at all; and `pull_request.branches` at `:9` is `[main, develop, 'w5-**']`, which filters the PR **base**, so a PR whose base is some other branch runs nothing. Whether GitHub treats these contexts as *required* for merge is server state this round cannot read: **NOT VERIFIED**. |
+| "which steps currently assert a literal from the harness, and does any of them check the harness's exit code?" | **one asserts; and yes, the exit code does reach the job — but through a different step** | Exactly one step in the repository reads this harness's verdict: `ci.yml:123-126` `Assert the release gate verdict`, whose whole body is `grep -qxF 'release gate fixtures: PASS (17 runs, 0 bad)' "$RUNNER_TEMP/conformance.log"`. It cannot see the harness's status at all. The status is checked one step earlier: `:118-121` `Run release gate fixtures` sets `set -euo pipefail` at `:120` and only then pipes the script through `tee -a` at `:121`, so pipefail preserves the left-hand status and a non-zero harness exit fails that step. Both facts are now printed by the harness (`pipefail=yes`) and pinned; deleting either line is a named refusal (§1.6, rows m1, m2, m4, m16). |
+
+#### 1.2 Method, and why the enforced reader is awk and not python
+
+The classification the brief asks for is a *capability* question, not a topic question: if the check a
+step is supposed to perform were broken or deleted, would this step fail? The harness applies exactly
+five predicates, in this order, per step of `ci.yml`:
+
+1. the step carries `uses:` → `NEUTRAL-action` (checkout, setup, upload — no release assertion);
+2. otherwise, `runs` = its `run:` text matches `.\/(Tools|Tests)\/`, `python3`, `worker/tools`,
+   `.ps1` or `git status`; `asserts` = its text matches `grep -q`, `-Pattern` or `verdict in @(`;
+3. `runs && asserts` → `BOTH`; `runs` → `PROVES`; `asserts` alone → `ASSERTS`; neither →
+   `NEUTRAL-info`.
+
+`PROVES` is therefore a statement about the step *being able* to fail the job; it is not a statement
+that the underlying script is correct. `ASSERTS` is the weak class: it can only notice a word, and a
+deleted producer with a surviving grep is indistinguishable from a passing run. That asymmetry is the
+reason this census is pinned: the harness now refuses if the mix moves.
+
+The first pass was a python script (`r10-inventory.py`), and its numbers differed from the table below
+on three steps (`:78` was mis-read because the pass ignored inline `run:` values; `PROVES`/`ASSERTS`
+were split differently because it also treated `.sh`, `$(tr -d` and `$(sha256sum` as "runs repo code").
+The enforced rule is the awk one, and the python artifact is kept only as evidence of how the rule was
+arrived at — a maintainer comparing the two should expect the differences, not a mismatch to fix. The
+round-10 M2 contract is written as a *second reader of the same bytes* against these pinned strings, so
+the awk layer and the python layer have to agree before either is believed.
+
+#### 1.3 The census, as the harness prints and pins it
+
+`jobs=7 steps=56 PROVES=24 ASSERTS=6 BOTH=1 NEUTRAL-action=18 NEUTRAL-info=7`, plus
+`job-continue-on-error=1` (`worker-payload-bundle` at `:358`) and six `if: failure()` upload steps.
+
+| job | steps | PROVES | ASSERTS | BOTH | NEUTRAL-action | NEUTRAL-info |
+| --- | --- | --- | --- | --- | --- | --- |
+| `studioscore-boundary` | 5 | 1 | 1 | 0 | 2 | 1 |
+| `platform-conformance` | 10 | 6 | 2 | 0 | 2 | 0 |
+| `macos-integration` | 11 | 7 | 1 | 0 | 2 | 1 |
+| `worker-lock-closure` | 6 | 0 | 0 | 1 | 3 | 2 |
+| `worker-payload-bundle` | 9 | 7 | 0 | 0 | 1 | 1 |
+| `windows-core` | 7 | 2 | 1 | 0 | 3 | 1 |
+| `windows-app` | 8 | 1 | 1 | 0 | 5 | 1 |
+
+#### 1.4 The two focal jobs, with file line numbers
+
+| `ci.yml` line | step | class | note |
+| --- | --- | --- | --- |
+| 69 | Check out | NEUTRAL-action | `actions/checkout@v7` |
+| 72 | Record toolchain | PROVES | `:75` asserts `sys.version_info >= (3, 10)` — the interpreter gate round-10 M2 depends on |
+| 78 | Assert the macOS and Windows version sources agree | PROVES | `run: ./Tools/check-versions.sh`, inline, no pipe |
+| 88 | Assert the licence records match the worker table | PROVES | `--check` plus two regenerations and a digest comparison (`:92-98`) |
+| 100 | Run conformance gate | PROVES | pipefail + `tee` |
+| 105 | Assert the conformance verdicts | ASSERTS | two `grep -qx` literals |
+| **118** | **Run release gate fixtures** | **PROVES** | **the only step that executes this harness; `:120` pipefail, `:121` `tee -a`** |
+| **123** | **Assert the release gate verdict** | **ASSERTS** | **the only step that reads this harness's literal** |
+| **128** | **Assert the golden corpus is unchanged** | **PROVES** | **`git status --porcelain` non-empty → exit 1; this is the anchor round-10 M3/M4 use** |
+| 137 | Upload gate log | NEUTRAL-action | `if: failure()` |
+
+| `ci.yml` line | step | class | note |
+| --- | --- | --- | --- |
+| 150 | Check out | NEUTRAL-action | |
+| 153 | Record toolchain | NEUTRAL-info | no repo code, no literal |
+| 160 | Run bundle notice and helper-runtime contract regressions | PROVES | |
+| 168 | Run DMG sidecar regressions | PROVES | the shell-regression suite round 10 does not touch |
+| 176 | Build the pinned source runtime | PROVES | |
+| 186 | Create the hashed worker environment | PROVES | |
+| 192 | Run the worker regressions | PROVES | |
+| 197 | Run StudioCore gate | PROVES | |
+| 202 | Run engine, model and runtime suites | PROVES | |
+| 209 | Assert every suite reported a verdict | ASSERTS | 17 patterns, `NOT run` refuses |
+| 244 | Upload suite log | NEUTRAL-action | `if: failure()` |
+
+#### 1.5 What the harness now enforces about `ci.yml`
+
+`Tools/test-release-gate.sh:462-590` (round-10 M1 block, banner at `:462`) reads `$ROOT/.github/workflows/ci.yml` and
+refuses with `release gate shield ci inventory: ...` on stderr, exit 1, before any fixture runs, if:
+
+* the file is unreadable (`:494-496`), which is the whole of the "not a checked fact" sentence;
+* any of the 242 self-census rows moved (`CI_INV_PIN`, `CI_ANCHOR_PIN`, and the rows added this round;
+  `SELF_CENSUS_ROWS_PIN` 178 → 200 at the M1 stage → **242** at this head, `:182` with its own row at `:234`,
+  and the `  exit 1` fragment pin 29 → **31**);
+* the step census disagrees with `CI_INV_PIN` (§1.3);
+* the release-gate wiring disagrees with `CI_ANCHOR_PIN`: gate run step at 118, assert step at 123,
+  golden step at 128, version step at 78, licence step at 88, and six properties — `pipefail=yes`,
+  `coe=no`, `gate-if=none`, `golden-after-gate=yes`, `same-log=yes`, `assert-if=none`;
+* the literal the workflow greps is not the literal this script prints. The string is read out of
+  `ci.yml` by the inventory step and re-compared at `:1882-1886`, after `RUNS` and the bad marker
+  exist, as text. That closes a hole the brief did not name: until now nothing anywhere compared
+  `ci.yml:126`'s hand-written literal with this file's output format, so the two could drift apart in
+  one ordinary commit and every check in both files would stay green.
+
+The seven informational lines (`ci inventory: ...` ×6 plus `ANALYZE STEP INVENTORY: PASS`) are the
+extended no-change baseline: they are the first 7 lines of `logs/r10/baseline10.out` (an M1-stage run, sha256
+`4a591e5e…`), and `diff` against the round-9 baseline shows nothing else changed. That diff was re-measured
+rather than assumed: `git archive b7fd2f421 Tools .github Docs` was extracted, the round-9 harness run inside
+it, and its 20-line stdout (`logs/r10/round9-replay.out`, sha256 `1eeb78647bbdf5218e8d71b5c64ddf80d07bcdfe2a38cbaba5e78cc8692ae8e2`,
+0 stderr bytes) is byte-identical to the baseline round 9 recorded in the Provenance block above. Against the
+final green run (`logs/r10/run15.out`, sha256 `525da56b091d5826c5e9d7124995ba95c79bc622b49bf1165354dd5de7e401a4`,
+32 lines, 0 stderr bytes) the whole round-10 delta is **12 added lines, 0 removed or reworded**: the 7 lines
+above, 2 workflow-identity lines, 1 toolchain line, 1 per-rule cross-check line and `CI CONTRACT: PASS
+(39 rules, 0 bad)`.
+
+#### 1.6 M1 battery — 18 rows, every one editing only `ci.yml`, 0 APPLY-FAIL
+
+| row | mutation | outcome | caught by |
+| --- | --- | --- | --- |
+| m0-pristine | none | GREEN (control) | — |
+| m1-del-assert-step | delete `ci.yml:123-126` (the brief's first mutation) | REFUSED-named | `no step asserts the release-gate literal` |
+| m2-del-run-step | delete `ci.yml:118-121` (the brief's second mutation) | REFUSED-named | `no step runs ./Tools/test-release-gate.sh` |
+| m3-gate-coe | add step-level `continue-on-error: true` to the gate step | REFUSED-inventory | `coe=yes` + anchor lines moved |
+| m4-gate-no-pipefail | delete `:120` | REFUSED-inventory | `pipefail=no` |
+| m5-literal-drift | rewrite `:126` to grep `PASS (17 runs, 999 bad)` | REFUSED-literal | the new end-of-file literal comparison |
+| m6-extra-step | add an informational step | REFUSED-inventory | census `steps=57` |
+| m7-golden-before-gate | move the golden step above the gate step | REFUSED-inventory | `golden-after-gate=no` |
+| m8-ci-file-deleted | remove `ci.yml` | REFUSED-inventory | `is not readable from the repository root` |
+| m9-log-split | assert step greps `other.log` | REFUSED-inventory | `same-log=no` |
+| m10-assert-noop | assert body → `:` | REFUSED-named | `no step asserts the release-gate literal` |
+| m11-assert-commented | assert body → comment, line count identical | **GREEN** | nothing — §1.7 |
+| m12-gate-output-discarded | `tee -a log` → `> /dev/null 2>&1` | REFUSED-inventory | `same-log=no` |
+| m13-golden-step-deleted | delete `:128-135` | REFUSED-named | `no golden-corpus step` |
+| m14-assert-inert-same-line | assert body → `: # grep -qxF '<LIT>' …` | **GREEN** | nothing — §1.7 |
+| m15-gate-if-false-no-shift | `:120` → `        if: false` (round 6's release.yml attack, line-preserving) | REFUSED-inventory | `gate-if=false`, `pipefail=no` |
+| m16-gate-coe-no-shift | `:120` → `        continue-on-error: true` | REFUSED-inventory | `coe=yes`, `pipefail=no` |
+| m17-assert-if-false-no-shift | `:125` → `        if: false` | REFUSED-inventory | `assert-if=false` |
+
+Sixteen of eighteen mutations are refused, and every refusal is a named sentence about the workflow, not
+an absent literal. Counts: `REFUSED-inventory=10`, `REFUSED-named=4`, `REFUSED-literal=1`, GREEN=3 (the
+control plus the two §1.7 rows).
+
+#### 1.6b The same battery replayed against the FINAL round-10 harness — dated 2026-11-29, 17/18 refused
+
+The table above measured the M1-stage harness (`04758c45…`), so its two GREEN rows were a statement about
+that stage only. The driver (`/private/tmp/rs-256-bin/r10-invmut.py`, `HARNESS_SHA` retargeted to the final
+blob, `HARNESS_SHA_M1` kept as the previous pin) was replayed unchanged against
+`Tools/test-release-gate.sh` at `db1777b8…`; matrix `/private/tmp/rs-256-bat/logs/r10-mut/matrix.tsv` (18
+rows, 0 APPLY-FAIL), driver log `rerun-final.driver.log`. Every row's `harness_rc` is unchanged except the
+three that were GREEN at M1:
+
+| row | M1-stage outcome | final-head outcome | first refusal at the final head |
+| --- | --- | --- | --- |
+| m5-literal-drift | REFUSED (literal comparison) | REFUSED, earlier | `release gate shield sidecar mismatch: Tools/ci-workflow.sha256 does not verify the bytes on disk` |
+| m11-assert-commented | **GREEN — leak** | REFUSED | same `sidecar mismatch` sentence |
+| m14-assert-inert-same-line | **GREEN — leak** | REFUSED | same `sidecar mismatch` sentence |
+| m0-pristine (control) | GREEN | GREEN | — |
+
+So the two laundering leaks §1.6 recorded are closed at this head, and they are closed by the layer the brief
+asked for: a line-preserving `ci.yml` edit that every counting reader finds invisible still changes the bytes,
+and the byte witness is the thing that fails. The inventory layer itself still does not see them — all three
+rows print `ci inventory: …` normally — which is why the witnesses were added rather than the census extended.
+
+#### 1.7 What M1 does not close, stated before it can be over-read
+
+* **m11 and m14 are the round-9 laundering class, one layer up.** Making the assert step inert while
+  leaving the text `grep -qxF '<LIT>'` inside the same line (as a comment, or after a `:`) keeps the
+  step count, the class, the line numbers, the anchors and the extracted literal all identical, so this
+  census cannot see it. The only thing that fails then is GitHub's own execution of a step that does
+  nothing — and the golden-corpus step does not notice either, because no file changed. This is the same
+  residual round 9 registered for the harness's own corpus ("byte laundering into inert executable
+  statements") and round 10 does not fix it; the fix candidate is unchanged (refuse on any `:`-prefixed
+  or comment-shaped statement inside a run body) and it re-semantics every rule in the workflow, so it
+  is registered, not attempted here.
+  **Correction, dated 2026-11-29, written after §1.6b and §4.4 measured the final head: that sentence was true
+  of the M1-stage harness and is half true of this round's deliverable.** The census still cannot see the class,
+  but the harness no longer has to: replaying the battery at `db1777b8…` refused m11 and m14 with the
+  `sidecar mismatch` sentence, because laundering requires editing `ci.yml`, and editing `ci.yml` invalidates
+  `Tools/ci-workflow.sha256`. What survives is the escalated form, and §4.4 measures it instead of speculating
+  about it: re-signing that witness is refused by the TSV blob pin (u2), retargeting the pin is refused by the
+  contract (u3), and forcing the six `ci-assert-*` conditions to `True` with the module re-signed reaches a
+  **green run** (u4). So this round prices the attack at six tracked-file edits — every one a visible weakening
+  of a named check in `Tools/`, all of them in one PR diff — and does not make it impossible.
+* The census pins **positions**, and positions are a maintenance cost by design: any intentional
+  `ci.yml` change moves `CI_INV_PIN`/`CI_ANCHOR_PIN` and the harness refuses until both are updated in
+  the same commit. That is the point (the workflow becomes a reviewed artifact), but it does mean a
+  legitimate workflow edit now needs `ci.yml`, the harness and this document moved together, with no
+  automated helper for the rewrite: the pinned strings must be re-derived from the new workflow by
+  running the harness and reading what it prints, not by hand-editing a number until it matches.
+* Step-level YAML that my line-anchored rules do not look at — a folded `run: >`, a `run: |-`, a
+  `with:` map, an `env:` key that changes what a step tests — is invisible to the predicates above.
+  `ci.yml` as frozen uses none of them for the release-gate wiring (checked by hand, `:118-135`), which
+  is why `m*` rows are enough for this head and not a claim about arbitrary future YAML.
+* Runner behaviour stays unobserved: the census is a reading of the workflow file under bash 3.2 on
+  macOS 27.2 arm64. Whether `ubuntu-24.04`'s GNU awk, GNU grep and GNU `sha256sum` classify identically
+  is **NOT VERIFIED** locally; the same gap round 9 recorded, extended.
+
+### 2. M2 — the second reader: `Tools/ci-contract.py`
+
+§1.7's `m11`/`m14` rows are the reason this section exists: a line-anchored census certifies an inert
+step whose bytes still look correct. The round-10 closure is a reader that evaluates **statements**, not
+lines, and that shares no parsing logic with `awk`.
+
+* `Tools/ci-contract.py`, 520 lines, sha256 `1508e810f29a75d3a2eda31d6a010819cf41f2e620039a82ebeed5f03970b061`,
+  standard library only (`argparse`, `ast` is not used; `fnmatch`, `os`, `re`, `sys`). It is invoked by the
+  harness near end of file with `--root "$ROOT"` and `--expect-literal "<the literal this run prints>"` and
+  prints one `contract: <id> ok` line per rule plus `CI CONTRACT: PASS (39 rules, 0 bad)`. Exit status:
+  `0` all rules good, `1` at least one rule bad, `2` the file could not be read or parsed. Every bad rule
+  writes `release gate shield ci contract: <id> -- <detail>` to stderr.
+* The 39 rule ids, in evaluation order: `ci-gate-step-exists`, `ci-gate-step-strict`, `ci-gate-step-runs`,
+  `ci-gate-step-pipefail`, `ci-gate-step-tees-log`, `ci-assert-step-exists`, `ci-assert-step-executable`,
+  `ci-assert-literal-exact`, `ci-assert-flag-anchored`, `ci-assert-step-hard`, `ci-assert-after-gate`,
+  `ci-golden-step-exists`, `ci-golden-test-live`, `ci-golden-refusal-reachable`, `ci-golden-after-gate`,
+  `ci-version-step-live-exists`, `ci-version-step-live`, `ci-licence-step-live-exists`, `ci-licence-step-live`,
+  `ci-toolchain-gates-python`, `rel-gate-step-exists`, `rel-gate-step-strict`, `rel-strict-verify-present`,
+  `rel-manifest-glob-computed`, `rel-manifest-count-not-hardcoded`, `rel-allow-list-count`,
+  `rel-allow-list-matches-uploads`, `rel-manifest-emptiness-refusal`, `rel-tag-guard`,
+  `rel-result-and-cancel-guards`, `rel-version-step-exists`, `rel-version-step-live`,
+  `rel-publish-step-exists`, `rel-publish-step-strict`, `rel-notes-guard-negative`,
+  `rel-notes-refusal-reachable`, `rel-publish-command`, `table-pins-ci-blob`, `table-pins-rel-blob`.
+* Coverage against the brief's list: the gate step exists and is neither `continue-on-error` nor
+  conditionally skipped; a later step asserts its output; the asserted literal is **exactly** the literal the
+  harness prints (passed in on the command line, so the two files cannot drift); the licence-evidence,
+  version-agreement and golden-corpus steps exist with live `run:` bodies; the golden step is positioned
+  after the gate step; the release job's gate step exists, is strict, and its refusal conditions are
+  reachable; the `is_uploaded_manifest()` allow-list membership is **computed from the publish body**
+  rather than written down — `rel-manifest-glob-computed` and `rel-manifest-count-not-hardcoded` fail if a
+  count is hardcoded, and `rel-allow-list-count` compares the executed-artifact count against the
+  allow-list; the Publish `if:` contains both the tag-name guard and the non-development gate.
+  Two briefing corrections, verified rather than repeated: the allow-list has **four** members, not three
+  (`ReleaseArtefacts.swift` is unchanged this round), and the sentence the round-10 brief attributed to
+  `Docs/RELEASING.md:729-730` ("the contract cannot be disabled by editing one line") is **not in that
+  file** — see §6.4c of `Docs/RELEASING.md` for what those lines actually say and for the testable
+  replacement claim.
+* The rule data is shared, not duplicated: 61 lines of `Tools/release-contract.tsv`
+  (sha256 `6c95895586a0a68b8cf686f643a84e51aaa6e3434cc46431960c3e61d3832bd7`) hold the step names, the
+  refusal markers, the `is_uploaded_manifest` member list and the two frozen workflow blob ids. `one()`
+  raises unless a key matches **exactly one** row, so a duplicated or deleted data row is a refusal, not a
+  silent first-wins.
+
+How the layer is wired into the verdict, and what each part costs to evade, is measured in §4 below.
+
+### 3. M3/M4 — five witnesses and two blob pins
+
+The harness now refuses **before any fixture runs** unless all of the following hold, in this order:
+
+1. `sha256sum` is reachable. `SHA_BIN` is resolved with `command -v` and falls back to a deliberately
+   nonexistent path so the `[ ! -x ]` test below is the only way through; absence prints
+   `release gate shield sidecar mismatch: no sha256sum binary was reachable …` and exits 1.
+2. Each of `Tools/test-release-gate.sha256`, `Tools/ci-contract.sha256`,
+   `Tools/release-contract.sha256`, `Tools/ci-workflow.sha256`, `Tools/release-workflow.sha256` exists,
+   carries **exactly one line** and **exactly one mention** of the file it is supposed to cover, and then
+   verifies against the bytes on disk under `( cd "$ROOT" && "$SHA_BIN" -c --strict "$sc" )`. The shape
+   test is not decoration: the probe below measured that an **empty** manifest exits `0`, so a truncated or
+   redirected witness would otherwise certify nothing while reporting success.
+3. `git` is reachable and `git hash-object` of each workflow equals the `ci_blob` / `rel_blob` row of
+   `Tools/release-contract.tsv`: `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` for `.github/workflows/ci.yml`,
+   `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` for `.github/workflows/release.yml`. A third reader of the same
+   fact, in a form `sha256sum -c` cannot be laundered into matching.
+4. A Python ≥ 3.8 is reachable through `RS_PY_OVERRIDE`, then `PATH python3`, then
+   `/usr/bin/python3`, `/usr/local/bin/python3`, `/opt/homebrew/bin/python3`. **This is a deliberate
+   fail-closed choice and it is a new hole**: with no interpreter the contract layer cannot run, and rather
+   than certify an unchecked workflow the harness prints
+   `release gate shield ci contract: no Python 3.8+ interpreter was found …` and exits 1. The alternative —
+   skip the contract silently — is what §1.7 calls a laundering shape, and `ci.yml:72-75` already documents
+   that the Analyze job's toolchain is expected to provide python3 (`ci-toolchain-gates-python` asserts that
+   the job still installs it). Nothing outside this repository has been observed doing either; the runner
+   behaviour is **NOT VERIFIED**.
+5. A single toolchain line records what was actually present at run time, so a host that quietly lost a
+   binary is visible in the log: measured here as
+   `release gate shield toolchain: bash 3.2.57(1)-release; sha256sum sha256sum (Darwin) 1.0 at /sbin/sha256sum; git git version 2.56.0 at /opt/homebrew/bin/git; python3 Python 3.15.0 at /opt/homebrew/bin/python3`.
+
+`sha256sum -c --strict` was **probed, not assumed**, on this host:
+`/private/tmp/rs-256-bin/r10-shaprobe.sh`, log sha256
+`2e7fda4a0c17a4e8bc66081334b6a812f2219d871053941ab93d24d1f6db379b`, 15 rows, all AS-EXPECTED. The rows that
+changed the design: a modified member fails (2); a listed file that is absent fails **with and without**
+`--strict` (5, 6), which is why `--ignore-missing` is never used (7 shows it would pass); an unknown flag is
+rejected outright (8); a malformed manifest line is a warning with rc `0` **without** `--strict` and a
+refusal **with** it (10 vs 9) — so `--strict` is load-bearing, and stripping a digest off a sidecar line
+would otherwise turn the witness into a no-op; an empty manifest exits `0` (11); rewriting digest and bytes
+together still verifies (12), which is the residual floor; a manifest cannot truthfully name itself (13);
+listed paths resolve from the verify CWD and may escape the directory holding the manifest (14, 15), which
+is why the harness cds to `$ROOT` and lists repository-root-relative paths. Ubuntu/GNU coreutils behaviour
+is **NOT VERIFIED**; the harness's comment used to assert parity and now cites this probe instead.
+
+### 4. Measured batteries for the three new layers
+
+#### 4.1 Sidecar and laundering battery — 20 rows, scratch copies only
+`/private/tmp/rs-256-bin/r10-sidecarmut.py`, matrix `logs/r10-sidecar/../r10/sidecar-battery.tsv` and
+`logs/r10-bat/<row>.out|.err`. Every row runs a fresh copy of `Tools/` + the two workflows under
+`/private/tmp/rs-256-bat/r10-sidecar`; the source tree is re-hash-checked after the run and was unchanged.
+
+| row | mutation | result | first refusal |
+| --- | --- | --- | --- |
+| p0 | pristine scratch copy | GREEN (control) | — |
+| q1-q5 | delete each of the five witnesses | REFUSED ×5 | `sidecar mismatch: … is absent` |
+| q6-q7 | truncate a witness to zero bytes | REFUSED ×2 | `must carry exactly one digest line` |
+| q8 | point `ci-contract.sha256` at `release-contract.tsv` | REFUSED | `1 line(s) with 0 mention(s) of it` |
+| q9 | widen a witness to a second member | REFUSED | `2 line(s) with 1 mention(s)` |
+| q10-q12 | append a comment to the module / the harness / `ci.yml` | REFUSED ×3 | `does not verify the bytes on disk (exit 1)` |
+| q13 | tamper `ci.yml` **and** re-sign its witness | REFUSED | `workflow identity: … hashes to blob [f59eacf2…] while Tools/release-contract.tsv pins [ab5080d1…]` |
+| q14 | comment-only edit to the module **and** re-sign | **GREEN** | nothing — §5 |
+| q15 | delete 3 complete rules (ast-located) **and** re-sign | REFUSED | `the contract summary reads [36 rules, 0 bad] where this script pins [39 rules, 0 bad]` |
+| q16 | replace the module with a 5-line stub printing the pinned summary, re-sign | REFUSED | `no "contract: ci-gate-step-exists ok" line was printed` |
+| q17 | force one rule's condition to `True`, keep the id and the count, re-sign | **GREEN** | nothing — §5 |
+| b1 | **the brief's two-edit bypass**: delete `ci.yml:123-126` **and** the harness's contract invocation, nothing else | REFUSED | `self-census: … must contain [  exit 1] exactly 31 time(s) and contains it 26` |
+| b2 | delete `Tools/test-release-gate.sh` | REFUSED rc 127 | the interpreter cannot find it — in CI the run step at `ci.yml:121` fails the same way |
+
+q16 is the reason the per-rule-name block exists: that row measured **GREEN** before
+`release gate shield ci contract: %s per-rule lines reported, %s release-critical rule(s) confirmed by name`
+was added, and refuses at this head. Eight rule ids are named in the harness, and the number of
+`contract: ` lines must equal the total the module's own summary claims.
+
+#### 4.2 No-Python battery — 6 rows, 6/6 as expected
+`/private/tmp/rs-256-bin/r10-nopy.py`: n1 no interpreter anywhere → REFUSE; n2 PATH python3 is python2, a
+later fallback is 3.x → GREEN (the fallback list is real, not decorative); n3 every candidate stubbed →
+REFUSE; n4 `RS_PY_OVERRIDE` rescues a scratch copy whose listed fallbacks are dead → GREEN; n5 the override
+is itself < 3.8 → REFUSE; n6 control → GREEN.
+
+#### 4.3 The escalation ladder — 9 mutations, never green
+`/private/tmp/rs-256-bin/r10-ladder.py`, table `logs/r10/ladder.tsv`. Row 1 is the brief's mutation; each
+following row pays the next edit the harness demands.
+
+| # | mutation set | result | refusing layer |
+| --- | --- | --- | --- |
+| 1 | delete `ci.yml:123-126` | REFUSED | `no step asserts the release-gate literal` |
+| 2 | + re-sign `Tools/ci-workflow.sha256` | REFUSED | same |
+| 3 | + rewrite the TSV `ci_blob` row and re-sign | REFUSED | same |
+| 4 | + delete the inventory literal prints (both), paste the measured census and wiring into `CI_INV_PIN`/`CI_ANCHOR_PIN`, re-sign | REFUSED | the inventory check itself — after these edits the run exits 1 printing **nothing**, which is still a red step |
+| 5 | control, no further edit | REFUSED | same |
+| 6 | + hardcode `ci_gate_literal` so the final cross-check compares the harness with itself | REFUSED | `self-census: … [ci_gate_literal="$(printf '%s\n' "$ci_inv" \| awk -F'\t' '$1 == "LITERAL"] … contains it 0` |
+| 7 | + force all six `ci-assert-*` rules to always-pass, re-sign | REFUSED | same |
+| 8 | + (repeat of 7's state) | REFUSED | same |
+| 9 | + delete the extractor's census pin row and lower the census total | REFUSED | `the contract summary reads [34 rules, 0 bad] where this script pins [39 rules, 0 bad]` |
+
+The honest reading of that table, which is the answer to the round-10 question: **deleting the ci.yml
+assertion no longer "fails nothing"**. One deletion is refused by name, and the bypass walked through nine
+mutations across five tracked files (`ci.yml`, `Tools/test-release-gate.sh`, `Tools/ci-contract.py`,
+`Tools/release-contract.tsv`, and the four witnesses that must be re-signed) without reaching a green run.
+Every one of those edits is a visible deletion or weakening of a named check inside `Tools/`, and the
+golden-corpus step at `ci.yml:128-135` guarantees the re-signed witnesses appear in the same PR diff. What
+the ladder does **not** prove is impossibility: the attacker in rows 6-9 is fighting a table whose rows are
+plain text, and a patient rewrite of the table can be made internally consistent. That is §5.
+
+#### 4.4 The laundering class escalated and carried to its end — 6 rows, **a green run exists**
+
+`/private/tmp/rs-256-bin/r10-launder.py`, table `/private/tmp/rs-256-bat/logs/r10/launder-battery.tsv`,
+per-row `/private/tmp/rs-256-bat/logs/r10-launder/<row>.{out,err}`. §4.3 deletes the assert step. This battery
+launders it instead — the same line count, the same step name, the same literal text on the same line, zero
+executable effect (`grep -qxF …` → `: # grep -qxF …`) — and then pays every layer that objects, one row per
+payment. Rows are cumulative; "files" is the count of tracked files the attacker must edit or re-sign.
+
+| row | paid edit | result | refusing layer (first sentence) | files |
+| --- | --- | --- | --- | --- |
+| u0 | none (control) | GREEN | — | 1 |
+| u1 | launder the assert body | REFUSED | `release gate shield sidecar mismatch: Tools/ci-workflow.sha256 does not verify the bytes on disk` | 1 |
+| u2 | + re-sign `Tools/ci-workflow.sha256` | REFUSED | `release gate shield workflow identity: … hashes to blob [adb43153…] while Tools/release-contract.tsv pins [ab5080d1…]` | 2 |
+| u3 | + retarget the TSV `ci_blob` row and re-sign the table | REFUSED | `release gate shield ci contract: … ci-assert-literal-exact -- expected exactly one statement equal to "grep -qxF '<LIT>' …", found 0 of 1 executable line(s)` plus `ci-assert-flag-anchored`, `CI CONTRACT: FAIL (39 rules, 2 bad)` | 4 |
+| u4 | + force all six `ci-assert-*` conditions to `True` (ast-located) and re-sign the module | **GREEN** | nothing — rc 0, `CI CONTRACT: PASS (39 rules, 0 bad)`, 0 stderr bytes | 6 |
+| u5 | + delete two rules the harness does not name and lower its rule-count pin (and its census row), re-sign the harness | **GREEN** | nothing — rc 0, 39→37 consistent everywhere | 7 |
+
+This is the round's most important negative result, and it is reported rather than hidden: **the laundering
+class is not closed.** What the new layers buy is a price, not an impossibility — one invisible edit becomes
+six coordinated edits across four content files (`ci.yml`, `Tools/ci-contract.py`, `Tools/release-contract.tsv`,
+`Tools/test-release-gate.sh`) plus their three witnesses, every one of which is a visible weakening of a named
+check in `Tools/`, and `ci.yml:128-135` forces all of them into the same PR diff. u3 is where the second reader
+earns its keep: the census, the inventory and both byte witnesses are satisfied by then, and only the
+statement-level contract notices that no executable `grep -qxF` is left. u4 defeats it precisely the way §5
+predicted — by editing a **condition**, which no in-tree artifact can see, because a predicate that always holds
+is indistinguishable from a predicate that was never weakened.
+
+### 5. What round 10 leaves open, named before it can be over-read
+
+* **q14 and q17 measured GREEN, and they are the residual.** A comment-only edit to the module with its
+  witness re-signed is invisible (correct: the rules did not change), and forcing a rule's condition to
+  `True` with the witness re-signed is also invisible — the count pin and the name pin both still match.
+  Rule **conditions** are witnessed by review and by nothing else; no in-tree artifact can see a predicate
+  that always holds. The same limit round 9 stated for the census applies one layer up.
+* **The witnesses are not themselves witnessed.** `sha256sum -c --strict` proves that a sidecar matches the
+  bytes next to it; probe row 12 proves a coordinated digest+bytes rewrite verifies, and row 13 proves a
+  manifest cannot name itself. The only things watching the sidecars are `git` and `ci.yml:128-135`, which
+  is why this document calls them *reviewer-visible* rather than tamper-proof.
+* **The Python dependency is a real availability risk introduced this round**, in the safe direction: no
+  interpreter, or one below 3.8, and the gate refuses rather than certifying. `ci-toolchain-gates-python`
+  exists so a future `ci.yml` that stops providing python3 is caught at the same time.
+* **The laundering class is priced, not closed — §4.4 measures it end to end.** Two layers now stand between a
+  one-line launder and a green run. The byte witness refuses the edit itself (§4.4 row u1, and §1.6b's replay of
+  m11/m14), and the second reader refuses the *result* once the witness has been paid: rows
+  `h1-assert-commented`, `h2-assert-inert-colon` and `x1`–`x3` of
+  `/private/tmp/rs-256-bat/logs/r10-contr/matrix-contract.tsv` (sha256 `511cfd97…`) print `REFUSED-rules` with
+  first bad rule `ci-assert-literal-exact` (`x3-assert-or-true` additionally names `ci-assert-flag-anchored` and
+  `ci-assert-step-hard`). Those are the same classes §1.5's holes matrix
+  (`/private/tmp/rs-256-bat/logs/r10-holes/matrix.tsv`) measured **GREEN** at the M1 stage — `h1 h2 h4 h5 h6 h7
+  h10`, all seven refused here. Yet §4.4 row u4 forces the six `ci-assert-*` conditions to `True`, re-signs the
+  module, and **runs green in six file edits**. A predicate that always holds is byte-identical to a predicate
+  nobody weakened, so no in-tree artifact can see it; what the round buys is a price and a PR diff, not an
+  impossibility. Two qualifications about the artifact, dated 2026-11-29: the matrix holds only the driver's
+  **contract leg** (`python3 Tools/ci-contract.py` alone, 22 rows = 1 GREEN control + 21 refused) — the
+  harness-leg response to the same mutations is §4.1 rows q10-q17 and §4.3 row 9, which run
+  `Tools/test-release-gate.sh` — and the matrix was replayed after the final harness edit and came out
+  **byte-identical**, which is the determinism evidence for the second reader.
+* **Positions are pinned, so legitimate workflow edits now cost three files in one commit**: `ci.yml`,
+  `Tools/release-contract.tsv` (blob row), the harness (both `*_PIN` strings) and every witness re-signed.
+  There is no helper; the values must be re-derived by running the harness and reading what it prints.
+* Nothing here was observed on a runner. `ci.yml` and `release.yml` are byte-identical to the required heads
+  (`ab5080d1…`, `3a74d709…`), release behaviour is unchanged (17 fixtures, gate-body digest
+  `sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`, note `code_lines=69
+  raw_lines=175`), and **CI, Ubuntu, Windows and live-app behaviour are NOT VERIFIED**.
+
+### 6. What a maintainer has to do, and the commands
+
+Ordinary `ci.yml` changes are the only routine case, and the sequence is:
+
+```sh
+./Tools/test-release-gate.sh                      # reads its own refusals: they print the measured values
+python3 Tools/ci-contract.py --root . \
+  --expect-literal 'release gate fixtures: PASS (17 runs, 0 bad)'   # second reader, standalone
+```
+
+Then paste the measured strings the harness names, update the `ci_blob`/`rel_blob` rows of
+`Tools/release-contract.tsv`, and re-sign every witness the change touched:
+
+```sh
+for pair in "Tools/test-release-gate.sha256 Tools/test-release-gate.sh" \
+            "Tools/ci-contract.sha256 Tools/ci-contract.py" \
+            "Tools/release-contract.sha256 Tools/release-contract.tsv" \
+            "Tools/ci-workflow.sha256 .github/workflows/ci.yml" \
+            "Tools/release-workflow.sha256 .github/workflows/release.yml"; do
+  set -- $pair; /sbin/sha256sum "$2" > "$1"
+done
+```
+
+Never add `--ignore-missing` to the verify call and never widen a witness past one member: probe rows 7 and
+the q9 refusal explain both, in that order. `RS_PY_OVERRIDE=/path/to/python3 ./Tools/test-release-gate.sh` is
+the documented escape hatch when a host's `python3` is not the interpreter you want the contract to run
+under; it is still subject to the ≥ 3.8 test (battery row n5).
+
+*(Dated 2026-11-29, superseding the numbers §1.5 carried when it was first written: at the M1 stage of this
+same round `SELF_CENSUS_ROWS_PIN` was `200` — up from round 9's `178` — and the `  exit 1` fragment pin was
+`29`. M2-M4 added 42 further rows, so §1.5 now reads **242** rows at `:182`, its own pin row at `:234`, and
+`  exit 1` → **31** at `:307`. The sentence itself was corrected in place rather than left stale, because a
+maintainer follows §1.5 to edit the table; the round-9 sections elsewhere in this file keep their own
+contemporaneous counts and are not touched.)*
+
+### 7. Evidence index for the round-10 layers, dated 2026-11-29
+
+Everything below is local evidence produced on macOS 27.2 arm64 with bash 3.2.57 and BSD awk/grep. None of it
+was observed on a runner, and the logs live under `/private/tmp` (not committed) — the digests are the durable
+reference, so re-run the driver if a table needs to be regenerated.
+
+| artifact | sha256 | what it proves |
+| --- | --- | --- |
+| `Tools/test-release-gate.sh` | `db1777b8ceb1252ea204bc932c278947f5633481dfbb39ad003125889fa8ba7d` | 2 124 lines, 242 census rows; the reader that refuses |
+| `Tools/ci-contract.py` | `1508e810f29a75d3a2eda31d6a010819cf41f2e620039a82ebeed5f03970b061` | 520 lines, 39 rules, stdlib only |
+| `Tools/release-contract.tsv` | `6c95895586a0a68b8cf686f643a84e51aaa6e3434cc46431960c3e61d3832bd7` | 61 lines, incl. `ci_blob` / `rel_blob` |
+| five `.sha256` witnesses | `b59cb745…`, `dfd05229…`, `87e985a1…`, `1b7c58d2…`, `245df156…` | one digest line each, naming one member |
+| `.github/workflows/ci.yml` | `537eabbc16c620789351f3bba85800e3ed0f56e07d9a5fa23c192d7d01cc88a3` | frozen; blob `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` |
+| `.github/workflows/release.yml` | `fca820ca2241a9374cff70db105a0c70472984ba82d2ca3bb842828466fed344` | frozen; blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` |
+| green run, final harness | `525da56b091d5826c5e9d7124995ba95c79bc622b49bf1165354dd5de7e401a4` (32 lines) + 0 stderr bytes | `run15.out`, byte-identical to `run14.out` |
+| round-9 baseline, replayed from git | `1eeb78647bbdf5218e8d71b5c64ddf80d07bcdfe2a38cbaba5e78cc8692ae8e2` (20 lines) + 0 stderr | the 12-add/0-remove proof of §1.5 |
+| witness battery | `logs/r10/sidecar-battery.tsv` `4b39aff89b706f67…`, `logs/r10/battery-part2.tsv` `591650c69cc69453…`, per-row `logs/r10-bat/` (48 files) | 20 unique rows: 17 refused, 3 green (§4.1) |
+| contract battery | `logs/r10-contr/matrix-contract.tsv` `511cfd97cd774b1b919bb79c6c559285d4512a916b3c5126ad2186ad958b1a13` | 22 rows: 21 refused / 1 control; replayed byte-identical (§5) |
+| laundering escalation | `logs/r10/launder-battery.tsv` `5ce67d53f3346cff…`, per-row `logs/r10-launder/` | u1-u3 refused, **u4-u5 green** (§4.4) |
+| escalation ladder | `logs/r10/ladder.tsv` `bd7ad7a6ae9a06c2…` | 9 mutations, none green (§4.3) |
+| M1 replay at the final blob | `logs/r10-mut/matrix.tsv` `a65c597001c76298…`, `logs/r10-mut/rerun-final.driver.log` `4c97c26f8c7539d3…` | 18 rows, 0 APPLY-FAIL, m5/m11/m14 closed (§1.6b) |
+| M1 inventory | `logs/r10/inventory.tsv` `f11a03d65c42d404…` | the PROVES / ASSERTS / NEUTRAL classification with line numbers (§1.4) |
+| M1-stage baseline | `logs/r10/baseline10.out` `4a591e5eeccde2d7…` (27 lines) | the 5-add/0-remove midpoint diff (§1.5) |
+| `sha256sum -c --strict` probe | `logs/r10-sha-probe.log` `2e7fda4a0c17a4e8bc66081334b6a812f2219d871053941ab93d24d1f6db379b` | 15 rows, all as expected (§3) |
+| no-Python battery | `logs/r10/nopy-battery.tsv` (6 rows, `failing: 0`, re-measured 2026-11-29 at the final harness blob) | the fail-closed interpreter branch is real (§4.2) |
+
+Two honest caveats about the evidence itself. First, `/private/tmp/rs-256-bat/r10-nopy/out/` keeps only the
+**last** case's `.out`/`.err`: `r10-nopy.py` rebuilds its scratch tree before every row, so the durable record
+for n1-n5 is the printed matrix that is now saved as `logs/r10/nopy-battery.tsv`, not a per-row file. Second,
+the truncated digests in this table are the first 16 hex characters of files in `/private/tmp`, which is
+ephemeral by design; a maintainer who needs the tables again re-runs the driver rather than trusting them.
+
+Drivers: `/private/tmp/rs-256-bin/r10-{inventory,invmut,holes,contrmut,sidecarmut,ladder,launder,nopy}.py` and
+`r10-shaprobe.sh`. Every battery copies the harness inputs into its own scratch directory under
+`/private/tmp/rs-256-bat/`, runs the harness there, and re-checks `git status --porcelain` in the source
+afterwards; the re-run above left this checkout's status byte-identical, and `/Users/roham/RetouchStudio` was
+never written to.
