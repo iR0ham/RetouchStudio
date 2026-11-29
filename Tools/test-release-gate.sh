@@ -56,6 +56,12 @@
 #                  a third argument that is missing, empty, or merely different, so the
 #                  case cannot be redirected at a lookalike string the gate never prints
 #                  (round 5, H2).
+#   P11d the CR fixture's call site is read back out of this file by SHAPE -- the single line
+#                  that starts at column 0 with `run_guard_case`/`run_case crlf-manifest-wrong-digest`
+#                  -- and must assert the pinned constant plus the forbidden verifier diagnostics, so
+#                  the guard case cannot be rewritten as a bare exit-code check without a named
+#                  refusal (round 5, H3). The residual -- deleting this check together with the
+#                  call site -- is registered in Docs/CI_GATES.md with its measured floor.
 #
 # Both ends of the P11 coupling are pinned (SEC-HYGIENE round 4, SHOULD-FIX-2,
 # dated 2026-11-28): the extracted gate body must still carry the guard's own message,
@@ -157,6 +163,46 @@ cr_sentence="$(grep -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" | head -1 \
   | sed 's/^[[:space:]]*echo "release: $manifest //; s/" >&2[[:space:]]*$//')"
 [ "$cr_sentence" = "$CR_GUARD_MESSAGE" ] \
   || { echo "gate body extraction failed (CR guard message is not the whole refusal)" >&2; exit 1; }
+# Round 5 (H3): the pins above read the GATE, and nothing read this file's own CR fixture.
+# Three coordinated lines were therefore enough to ship a dead guard and a green matrix --
+# delete the guard block from release.yml, repoint CR_GUARD_MESSAGE at a different refusal that
+# really is in the body, and rewrite the call site as a bare `run_case ... nonzero` -- measured
+# in /private/tmp/rs-231-logs/r5-17-mutation-ladder.log, row k5: `release gate fixtures: PASS
+# (17 runs, 0 bad)`, rc 0, 17 ok lines. The bare-nonzero route survives every pin precisely
+# because a nonzero rc is what the Darwin verifier accident produces anyway (row a of
+# /private/tmp/rs-231-logs/r5-02-falsify-pristine.log). Pin the call site itself so that
+# degrading the fixture is a named refusal instead of a silent one. This does NOT close H3 in
+# general: deleting this pin together with the call site is still an available edit, and that is
+# recorded as a known limit with its measured floor. What changes is that every route to a green
+# dead guard now requires deleting a check whose sentence says what it protects.
+# The FIRST attempt at this check was itself unfalsifiable and had to be rewritten: it used
+# `grep -qF '<the call site, verbatim>' "$SELF"`, and that pattern occurs inside the check searching
+# for it, so the grep matched its own line and a severed call site still passed. Measured in
+# /private/tmp/rs-231-logs/r5-18-h3-after.log, rows k5p and s-callsite-only: three edits, and even
+# one, printed `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0 and 17 ok lines. Anchor on
+# structure instead: only a real invocation begins at column 0 with run_guard_case/run_case, so a
+# `^`-anchored shape test cannot match the text of the check that runs it.
+# Second rewrite, same direction: the first structural version used `grep -E` inside a command
+# substitution, and this file runs under `set -euo pipefail`, so a zero-match grep aborted the whole
+# harness BEFORE the named message could print (rc 1, zero stdout, zero stderr, 0 ok lines -- traced
+# in /private/tmp/rs-231-mut/s3-x.err for the renamed-fixture row of /private/tmp/rs-231-logs/r5-20-*.log).
+# The probe therefore uses awk, which exits 0 whether or not it matched, so an absent call site
+# reaches the explicit error branch instead of dying silently. The `awk ... exit` form also means no
+# `|| true` is needed anywhere: a real failure still stops the run.
+cr_hits="$(awk '/^(run_guard_case|run_case)[ \t]+crlf-manifest-wrong-digest/{n++} END{printf "%d", n+0}' "$SELF")"
+cr_call="$(awk '/^(run_guard_case|run_case)[ \t]+crlf-manifest-wrong-digest/{print; exit}' "$SELF")"
+if [ "$cr_hits" != "1" ]; then
+  echo "CR fixture call site is not exactly one invocation (found $cr_hits)" >&2
+  exit 1
+fi
+case "$cr_call" in
+  *'"$CR_GUARD_MESSAGE"'*) ;;
+  *) echo "CR fixture call site no longer asserts the pinned message" >&2; exit 1 ;;
+esac
+case "$cr_call" in
+  *"'sha256sum:' 'FAILED' ': OK'"*) ;;
+  *) echo "CR fixture call site dropped the forbidden verifier diagnostics" >&2; exit 1 ;;
+esac
 
 ARM_M=RetouchStudio-1.0.0-arm64.dmg.sha256
 X86_M=RetouchStudio-1.0.0-x86_64.dmg.sha256
