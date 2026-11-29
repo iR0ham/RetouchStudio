@@ -566,6 +566,128 @@ What round 7 did **not** achieve, stated as limits rather than as follow-ups:
   evidence. GNU `sha256sum` semantics, live CI, live and packaged update acceptance remain
   **NOT VERIFIED**.
 
+### 6.4 What round 8 changed, and what it still cannot prove (dated 2026-11-29)
+
+Append-only addendum. Nothing above is deleted or re-worded, because each claim was true of the
+file as round 7 wrote it; four of them were wider than what round 7 actually pinned, and they are
+quoted and bounded below rather than corrected in place.
+
+Scope of this round: `Tools/test-release-gate.sh` and these two documents.
+`.github/workflows/release.yml` (blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`),
+`.github/workflows/ci.yml` (blob `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`), `Tests/run.sh`,
+`Tests/UpdateNetworkTests.swift` and `Sources/RetouchStudio/Core/UpdateVerification.swift` are
+byte-identical to `c286c4d`, proven by `git rev-parse` at the round-8 head and recorded in
+`Docs/CI_GATES.md`. No Swift, no build, no app-code change, no CI behaviour change, nothing pushed,
+tagged, merged, opened or published.
+
+At the round-8 head the harness is 1647 lines carrying 151 `# @pin` rows (table `:183-333`, pinned
+row total at `:182`), sha256 `eb1f844752775cbccecc01e425327b88db2f93042848777422fb87d926265a04`,
+and its baseline output is unchanged in kind: `rc 0`, exactly 17 `^ok` lines, 0 `^BAD` lines, 20
+stdout lines, **0 stderr bytes**, and the frozen literal
+`release gate fixtures: PASS (17 runs, 0 bad)`. The gate body digest it prints is still
+`sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`. The fixture count did not
+move: R8-4's per-class payload discrimination runs inside the existing `extra-unlisted-payload`
+slot, so there is no 18th run.
+
+The four over-broad sentences, and their bounds:
+
+1. `:499` — "No step key is matched as literal text any more, so the bypass space is closed by
+   construction rather than by enumeration." That construction covered the *step keys of the release
+   job*, which is the only region the round-7 walk entered. Independent re-measurement at
+   `c286c4d` refused none of the shapes outside it: an inserted or appended second job
+   (`m2-insert-job`, `m2-append-job`), `on.push.tags` widened to `*` (`c-tags`), workflow
+   `permissions:` widened (`c-perm`), a workflow-level `env:` (`c-env-inject`), job `defaults:`
+   (`c-defaults-arch64`, `c-defaults-python`), `continue-on-error:` in the Windows core job
+   (`c-conterr-wincore`), `if: true` on `windows-app` (`c-if-true-windows-app`), the upload glob
+   widened (`c-glob-widen`, `release.yml:60`) and a build command replaced by a no-op
+   (`c-build-noop`, `:52`). Round 8 widens the walk to the whole file: top-level key set,
+   `on.push.tags`, workflow-level `permissions:`, "no workflow-level `env:` and no `jobs.*.defaults:`",
+   the job-name multiset, "exactly one job contains `gh release create`", "`continue-on-error:`
+   appears nowhere", the verbatim `windows-app` `if:` value, and the upload-path/build-command
+   values. All 11 rows now refuse by name, and every comparison is over text, never over an
+   arithmetic result — the round-6 lesson that a numeric test on a mangled value takes the false
+   branch and prints PASS.
+2. `:524-527` — "deleting a guard block, rewriting its text, or rewriting this census's own table
+   makes the script refuse in its own name instead of silently certifying less." True for the blocks
+   round 7 listed there. Seven single-line deletions were measured green at `c286c4d` (exit 0, the
+   certified literal, 0 stderr bytes): `h-kill-runcounter`, `h-kill-badtally`, `h-kill-oktally`,
+   `h-kill-fixturecensus`, `h-kill-badcountgate`, `h-kill-hdrreadback`, `h-kill-crosschecks-all`.
+   Round 7 pinned the blocks that *write* the markers and counters and assumed the lines that *read*
+   them. Round 8 pins those conditions and the FAIL sentences they print, and pins the compared
+   **values** as well (`WF_*_PIN="…"`, `PUB_HDR="      - name: Publish"`, `GATE_EXIT1_PIN="8"`,
+   `GATE_EXIT0_PIN="0"`), which turns "constant deleted" into a named missing fragment instead of a
+   `set -u` death and "constant rewritten" into a table-versus-file disagreement. All seven rows now
+   refuse with the named missing fragment, for example
+   `release gate shield self-census: this script must contain [if [ "$RUNS" != "$run_stream" ]; then]`
+   followed by `exactly 1 time(s) and contains it 0 -- a check was deleted, duplicated or rewritten`,
+   with the fragment different per row.
+3. `:530` and `:534` — "all 11 PM bypass rows refuse by name", "the deletion family gives 17
+   refusals of 20 rows". Those are counts over round-7 row sets produced by round-7 drivers at the
+   round-7 head; they are not a bound on the bypass space, and the round-7 battery's own two greens
+   and one no-verdict row are registered below §6.3. The round-8 numbers to read alongside them are
+   `r8-final.tsv` (72 rows, sha256 `c84cb6bd57f8a525ca1a6e63e096e8ff04245ee0c9bd1da99750e18f337d007d`):
+   68 rows refuse by name, 2 refuse with a verdict line and no literal, 2 are green controls
+   (`ctrl-none` and a comment-only insertion), 0 rows failed to apply.
+4. `:554` — the "`rc 0` with no verdict" limit is unchanged by round 8 and is not claimed as fixed.
+   An edit that breaks bash parsing still exits 0 printing nothing, and only `ci.yml:126` asserting
+   the PASS literal makes the step red. What round 8 adds is adjacent and narrower: the extracted
+   gate body is censused for its own fatal refusals (8 `exit 1`, 0 `exit 0`, both pinned), so the
+   `probe-y03exit` shape — the sweep's fatal `exit 1` rewritten to `exit 0` — is named before any
+   fixture runs (`… the extracted gate carries 7 fatal exit-one statements, the pinned count is 8 …`).
+
+Three mechanisms in this file are new rather than widened, and each is falsified in the round-8
+battery by deletion, duplication and neutralisation rows:
+
+- The Publish step body is read out of the frozen file and asserted part by part (`:1047-1087`,
+  header constant at `:380`): the `gh release create "$GITHUB_REF_NAME" artifacts/*` command, the
+  `--title` flag, the `--notes-file` flag, the fatal missing-notes guard, and `set -euo pipefail` as
+  the first executed line, in the pinned step order. At `c286c4d` a no-op publish (`b-d27`) and the
+  three-line deletion that carried the release name (`b-d31`) both left the harness green with an
+  unchanged gate-body digest. The harness does **not** execute this body: `gh` is never invoked, no
+  release is created, no network is touched.
+- Unlisted-payload discrimination is proven per artefact class by running the extracted gate once
+  per class inside the existing slot (`run_class_slot()` `:1443-…`, call at `:1511`). Seven payloads
+  are seeded — `stray.bin`, `-arm64.dmg`, `-x86_64.dmg`, `-windows-x64.zip`, `-windows-x64.msi`,
+  `-x64.zip`, `-x64.msi` — and each gate run must exit non-zero **and** name that payload; a class
+  the gate accepts is a `BAD` line that lists it. The task named `-x64.zip`/`-x64.msi`; the shipped
+  generator writes `-windows-x64.…`, so both spellings are seeded rather than one. The runtime probe
+  that proves the discrimination is real (not a grep over text) is `pm-r8-probe.sh`, and it is the
+  reason this class cannot be closed by assertion text alone: widening `is_uploaded_manifest` makes
+  the matching *payload* self-exempt at `release.yml:317`, so the gate exits 0 on an unchecked
+  binary — measured `rc 0` with no refusal at `c286c4d`, measured `rc 1` with the named refusal at
+  this head, and measured `rc 0` again with `SMUGGLE=none` at both.
+- The upload↔allow-list sync rule ties `WF_MANI_PIN` to the upload glob and to the arms of
+  `is_uploaded_manifest`. `n-allowlist-ladder` is where a coordinated widening dies, naming
+  `the uploaded manifest 'RetouchStudio-*-arm64.dmg.sha256' is not an is_uploaded_manifest arm`.
+  Deepening that ladder until every static pin is satisfied (`n-y03-coord5`, five edits) is caught
+  only by executing the extracted gate: it prints two `BAD` lines naming the payloads the gate
+  accepted — (wrapped for page width; the first `BAD` line is a single physical line)
+
+  ```text
+  BAD extra-unlisted-payload (7 payload class(es) run, accepted-stray.bin
+    accepted-RetouchStudio-9.9.9-arm64.dmg accepted-RetouchStudio-9.9.9-x86_64.dmg
+    accepted-RetouchStudio-9.9.9-windows-x64.zip accepted-RetouchStudio-9.9.9-windows-x64.msi
+    accepted-RetouchStudio-9.9.9-x64.zip accepted-RetouchStudio-9.9.9-x64.msi)
+  BAD dotfile-payload: rc=0 expected nonzero
+  ```
+
+  and then the verdict `release gate fixtures: FAIL (fixture census is […], the pinned list is […])`
+  because those two fixtures lost their `ok` lines. That is the strongest evidence in this round that
+  R8-4 is a check and not a comment.
+
+Trust boundary, restated because round 8 does not move it: this harness proves the *internal
+consistency* of the `artifacts/` directory that the same job produced, under the workflow shape the
+harness itself read from the frozen file. It does not authenticate anything. It has no key, no
+signature check and no independent view of the artifact store; a gate that is happy about a
+directory of files it made seconds earlier in the same job is a self-check, not an attestation. An
+attacker who can rewrite `Tools/test-release-gate.sh` can already rewrite the code that runs before
+it. The value of the pins is that they make a *silent* narrowing loud for the honest maintainer and
+the reviewing teammate, and the residual classes that need a witness outside this file — coordinated
+guard-plus-pin rewrites, the absent CI-side digest assertions over the harness and over the gate body
+digest `sha256:8cb906b4…`, and the multi-edit ladder route — are listed with their measured floors
+in `Docs/CI_GATES.md` (dated 2026-11-29 residual list). They are **BLOCKED**, not fixed: each needs a
+write to `ci.yml`, which this round has byte-locked.
+
 ## 6.5 Signed update feed (prepared, not published)
 
 No feed is published for 1.0.0 and the shipped `Info.plist` contains no

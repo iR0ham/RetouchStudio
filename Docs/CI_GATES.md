@@ -2168,3 +2168,254 @@ BSD `awk`/`sed`/`grep`, and no PyYAML or ruby anywhere inside `Tools/test-releas
 R7-6's self-census does not close the deletion class (hole 1). And this round changes no release
 verdict: `sec-hygiene-remed-r7` is unpushed, un-PR'd, untagged and unpublished, `release.yml` and
 `ci.yml` are byte-identical to the base head, and the 17-fixture matrix still passes identically.
+
+---
+
+## Release-gate self-protection (SEC-HYGIENE round 8) — dated addendum, 2026-11-29
+
+Append-only. Nothing in the round-7 section above is deleted or re-worded: `:1994-2000` (the
+"what replaced them" table), `:2101-2111` (rows that stayed green) and `:2113-2131` (registered
+holes) stay exactly as round 7 wrote them, because each was true of the file as round 7 wrote it.
+§1 below records which of those sentences were **wider than the code**, with my own re-measurement
+of the round-7 file rather than a restatement of the brief.
+
+### Provenance
+
+* base: branch `sec-hygiene-remed-r7` @ `c286c4d083116f2326ab010847b72c0147d06f53`, tree `becb2d5cc63736935516def7a387cc2f29449431`, parent `594a229dd94316f5dc73994ec001a4d1053d97fb`, round-6 base `20695fec93`.
+* round-8 work: branch `sec-hygiene-remed-r8`, worktree `/private/tmp/rs-246-remed-r8`, tip = the last commit on that branch (`c286c4d` is its ancestor; forward commits only, no amend, no rebase, no force). Because a commit SHA moves under a forward merge, every claim below is anchored to **content**: the round-8 harness is sha256 `eb1f844752775cbccecc01e425327b88db2f93042848777422fb87d926265a04`, 1647 lines, 151 `# @pin` rows at `:183-333`, pinned total `SELF_CENSUS_ROWS_PIN="151"` at `:182`. The round-7 file it replaces is sha256 `17018ab70a69a00dcdc10ad7f2227fb9e986b723da8ef45b5c3a8fb9031d9eee`, 1090 lines.
+* files changed by round 8: `Tools/test-release-gate.sh`, `Docs/RELEASING.md`, `Docs/CI_GATES.md`. Nothing else.
+* frozen and unchanged at the round-8 head, proven with `git rev-parse <head>:<path>` and reproduced in the member report: `.github/workflows/ci.yml` `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`, `.github/workflows/release.yml` `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`, `Tests/run.sh` `09cd89cc4faaf63c63deb28b959aa4353da5bd2c`, `Tests/UpdateNetworkTests.swift` `65e9c3bc173893021b109acf03682fe8eb1cc0a8`, `Sources/RetouchStudio/Core/UpdateVerification.swift` `b624530c23da82d9e36f7df76b6528a6b9b877d9`.
+* fresh baseline at the round-8 head (`/private/tmp/rs-246-bat/logs/head-baseline-final.out` / `.err`): `rc 0`, 17 `^ok` lines, 0 `^BAD` lines, 20 stdout lines, **0 stderr bytes**, literal `release gate fixtures: PASS (17 runs, 0 bad)`, printed body digest `sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`. The fixture count is still 17: R8-4's per-class payload runs live **inside** the existing `extra-unlisted-payload` slot, which reports as one line — `ok  extra-unlisted-payload (7 payload class(es) each refused by name)`.
+
+### 1. Which round-7 claims held, bounded by measurement
+
+Two columns matter and round 7 blurred them: **implemented** (a check exists in this file and a
+mutation of it is refused locally) versus **verified** (the shipped CI and release actually behave
+that way on a runner). Everything in this round is implemented-and-locally-refused; none of it is
+verified on a runner, because no workflow was pushed, dispatched, or run (see §8).
+
+| round-7 sentence | where | what it genuinely covered | what escaped it, measured by me at `c286c4d` with the round-7 harness (§3) |
+| --- | --- | --- | --- |
+| "No step key is matched as literal text any more, so the bypass space is closed by construction rather than by enumeration" | `Docs/RELEASING.md:499`, R7-1 at `:1996`, R7-4/R7-5 at `:1999` | the release **job** only: 4-space job keys and 8-space step keys inside `jobs.release` | 13 workflow shapes refused nothing and printed the certified literal: `c-tags`, `c-perm`, `c-env-inject`, `c-defaults-arch64`, `c-defaults-python`, `c-conterr-wincore`, `c-if-true-windows-app`, `m2-insert-job`, `c-glob-widen` (`release.yml:60`), `c-build-noop` (`:52`), `m2-append-job`, plus Family A `a-e01`/`a-e03`/`a-e04` which target a line inside the gate body the census never read |
+| "deleting a guard block, rewriting its text, or rewriting this census's own table makes the script refuse in its own name instead of silently certifying less" | `Docs/RELEASING.md:524-527`, R7-6 at `:2000` | the blocks the round-7 table listed, which are the ones that **write** markers and counters | 7 single-line deletions of the conditions that **read** them each printed `release gate fixtures: PASS (17 runs, 0 bad)` with `rc 0` and 0 stderr bytes: `h-kill-runcounter`, `h-kill-badtally`, `h-kill-oktally`, `h-kill-fixturecensus`, `h-kill-badcountgate`, `h-kill-hdrreadback`, `h-kill-crosschecks-all` |
+| "all 11 PM bypass rows refuse **by name**" / "the deletion family gives 17 refusals of 20 rows" | `Docs/RELEASING.md:530`, `:534` | counts over round-7 row sets produced by round-7 drivers | not a bound on the bypass space: the same mutation family re-run with cross-check conditions in scope gives 26 green-with-literal rows at that head (§3) |
+| "`rc 0` with no verdict is only caught by `ci.yml:126`" | `Docs/RELEASING.md:554`, hole 2 at `:2122-2126` | correct, and **still correct** — round 8 does not claim to fix it | unchanged. What round 8 adds next door: `probe-y03exit` (the sweep's fatal `exit 1` rewritten to `exit 0`) was RED-VERDICT-only at round 7 and is now RED-NAMED before any fixture runs |
+| hole 1, "coordinated census deletion is still green … 14 distinct edits" | `:2115-2121` | correct as written | floor raised, class open: see §7. The literal-preserving ladder `comb-y03-ladder` was GREEN+LITERAL (15 ok, 2 bad, literal printed) at the round-7 head and is RED-NAMED at the round-8 head |
+
+### 2. What round 8 added, with anchors in `Tools/test-release-gate.sh` at `eb1f8447…`
+
+| item | mechanism | anchors | falsified by |
+| --- | --- | --- | --- |
+| R8-1 | the self-census now pins the **guard conditions themselves** and the FAIL sentences they print, not just the blocks that write markers: `if [ "$RUNS" != "$run_stream" ]; then`, `if [ "$BAD" != "$bad_mark" ] \|\| [ "$bad_mark" != "$bad_stream" ]; then`, `if [ "$ok_mark" != "$ok_stream" ]; then`, `if [ "$ok_names" != "$FIXTURE_NAMES" ]; then`, `if [ "$bad_mark" != 0 ]; then`, `if [ "$doc_hdr_n" != 1 ]; then`, plus the PASS printf and the green literal | table `:183-333`, total `:182`, scanner `:334-363`, relay `:1645`, guarded tallies `:1585-1608`, doc read-back `:1631` | 7 `h-kill-*` deletions, 7 `r8-inv-*` inversions, `r8-reword-fail`, `r8-kill-pass-printf`, `c21-only`, `c21-plus-kill-badgate`, `p-kill-pinned-tally`, `p-kill-pinned-total` |
+| R8-2 | a census of the **whole** `release.yml`, not of `jobs.release`: top-level key set, `on.push.tags` exactly `v*`, workflow `permissions` = `contents: read` only, no workflow-level `env:`, no `jobs.*.defaults:`, job-name multiset, exactly one job containing `gh release create`, `continue-on-error:` nowhere, the verbatim `windows-app` `if:`. Data-driven, two-pass (flat content scan + structural column walk at 0/2/4/6/8/10), tab-separated, refuses any shape it cannot resolve; **all** comparisons are text — `[ -ne ]` on a mangled number is never used | section `:712-1046`, `WF_TOPS_PIN=` `:739`, `WF_MANI_PIN=` `:760`, program start `:762`, `function whas(` `:829`, `function wset(` `:830`, `function wcnt(` `:848`, relay `:1041-1046` | `n-kill-census-constants` (23 constants deleted → 6195 stderr bytes naming each), `n-kill-status-relay`, `n-kill-wf-nonempty`, `n-kill-comparison-tops`, `n-kill-comparison-mani`, `n-kill-comparison-pubjob`, `n-dup-comparison-tops`, `n-neutral-status-test`, `n-neutral-wset-machinery`, `n-neutral-upload-sync` |
+| R8-3 | the Publish step's `run:` block is read out of the frozen file and must carry exactly one of each documented part: `gh release create "$GITHUB_REF_NAME" artifacts/*`, `--title`, `--notes-file`, the fatal missing-notes guard, and `set -euo pipefail` as its first executed line. The body is **not executed**: `gh` is never invoked and no release is created | section `:1047-1087`, extraction `:1058` with the header constant `PUB_HDR="      - name: Publish"` at `:380` | `n-kill-pub-title-check`, `n-kill-pub-grep-block`, `n-kill-pub-first-code`, `n-neutral-pub-first`, `n-yml-pub-target`, `n-yml-pub-notes-flag` |
+| R8-3b | the **extracted gate body** is censused: 8 fatal `exit 1` statements and 0 `exit 0` statements, both values pinned, so a refusal softened into a warning, or an injected early success, is named before any fixture runs | `:1154-1170`, `GATE_EXIT1_PIN="8"` `:1163`, `GATE_EXIT0_PIN="0"` `:1164` | `probe-y03exit`, `n-kill-gate-exit1-check`, `n-neutral-gate-exit0-check`, `n-y03-coord3` |
+| R8-4 | per-class unlisted-payload discrimination **inside** the existing `extra-unlisted-payload` slot: the extracted gate is executed once per artefact class, and each run must exit non-zero **and** name that payload; a class it accepts becomes a `BAD` line that lists it | `run_class_slot()` `:1443-…`, single call site `:1511`, slot name pinned and `FIXTURE_NAMES` `:1368` | `n-kill-classslot-call`, `n-kill-classslot-func`, `n-neutral-rc-check`, `n-neutral-refusal-grep`, `n-flip-miss-branch` |
+| R8-5 | the upload glob, the `is_uploaded_manifest` arms and the manifest names are tied together: an allow-list arm that is not a manifest the release uploads (or the reverse) refuses, which is what makes Family A's self-exemption loud | arm/value pins inside `:712-1046`, sync rule message `the uploaded manifest … is not an is_uploaded_manifest arm` | `a-e01`, `a-e03`, `a-e04`, `n-dup-allowlist-arm`, `n-allowlist-pin-follows`, `n-allowlist-extra-arm`, `n-allowlist-ladder` |
+
+The atomic total: the scanner refuses if `np != rows_pin + 0` (`:339`), so the table cannot grow or
+shrink without the pinned total moving in the same edit — `p-kill-pinned-total` proves it with
+`this file carries 151 table rows and pins the total as 150`.
+
+### 3. BEFORE → AFTER: the same driver, the same mutation, two harness blobs
+
+33 rows. BEFORE ran against `/private/tmp/rs-246-bin/base7` — a copy of my own base tree whose
+`Tools/test-release-gate.sh` is the pristine round-7 blob `17018ab7…`, verified green first
+(`rc 0`, 17 `ok`, 0 `BAD`, 0 stderr bytes: `/private/tmp/rs-246-bat/logs/base7-baseline.out`).
+AFTER ran against the round-8 blob `eb1f8447…`. Both tables were produced by one driver,
+`/private/tmp/rs-246-bin/pm-r8.py`, invoked by `/private/tmp/rs-246-bin/pm-r8-run.sh`, so the only
+variable is the harness under test.
+
+* BEFORE: `/private/tmp/rs-246-bat/logs/r8-before.tsv`, sha256 `6fa2c087832b2a02053fe46431400ccd5f2de6f3a9cda2a28cd0e78e88341c7f` — 27 `GREEN+LITERAL` (26 exploitations + `ctrl-none`), 4 `RED-VERDICT`, 2 `APPLY-FAIL`.
+* AFTER: `/private/tmp/rs-246-bat/logs/r8-final.tsv`, sha256 `c84cb6bd57f8a525ca1a6e63e096e8ff04245ee0c9bd1da99750e18f337d007d` — 72 rows total (the 33 above + 39 round-8-only falsifications): 68 `RED-NAMED`, 2 `RED-VERDICT`, 2 `GREEN+LITERAL`, 0 `APPLY-FAIL`.
+* `apply_rc` is reported separately from `harness_rc` in both tables; a mutation that fails to apply is never counted as a rejection. The two `APPLY-FAIL` rows are `p-kill-pinned-tally` and `p-kill-pinned-total`, which line-anchor into structures only round 8 has (`ANCHOR-RANGE line 1584 does not carry 'run_stream="$(awk '/^ok  / ||'` and `line 182 does not carry 'SELF_CENSUS_ROWS_PIN="151"'`); they are round-8 self-falsifications, not round-7 exploits, and their BEFORE cell is therefore not evidence about round 7.
+* The driver mirrors the census scanner when anchoring: a line beginning `# @pin ` is never counted or edited as code (`is_pin()` / `code_hits()`), because the table certifies code lines and must not certify its own text. Without that filter two rows double-matched at the round-8 head (`hits=2` → `ANCHOR-MISS`); the filter is a no-op against the round-7 file, which is why the BEFORE column is unaffected.
+
+| row | class | BEFORE, round-7 blob | AFTER, round-8 blob | first refusal bytes |
+| --- | --- | --- | --- | --- |
+| `ctrl-none` | control | GREEN+LITERAL rc=0 ok=17 bad=0 err=0B | GREEN+LITERAL rc=0 ok=17 bad=0 err=0B | — (the frozen literal) |
+| `h-kill-runcounter` | M1 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=645B | `release gate shield self-census: this script must contain [if [ "$RUNS" != "$run_stream" ]; then]` |
+| `h-kill-badtally` | M1 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=681B | `… must contain [if [ "$BAD" != "$bad_mark" ] \|\| [ "$bad_mark" != "$bad_stream" ]; then]` |
+| `h-kill-oktally` | M1 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=649B | `… must contain [if [ "$ok_mark" != "$ok_stream" ]; then]` |
+| `h-kill-fixturecensus` | M1 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=653B | `… must contain [if [ "$ok_names" != "$FIXTURE_NAMES" ]; then]` |
+| `h-kill-badcountgate` | M1 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=637B | `… must contain [if [ "$bad_mark" != 0 ]; then]` |
+| `h-kill-hdrreadback` | M1 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=664B | `… must contain [if [ "$doc_hdr_n" != 1 ]; then]` |
+| `h-kill-crosschecks-all` | M1 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=2456B | first of the six, all six named in the same run |
+| `a-e01` | Family A | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=555B | `release.yml workflow census: the is_uploaded_manifest allow-list arms does not match the pinned shape: unexpected ['RetouchStudio-*-arm64.dmg*']` |
+| `a-e03` | Family A | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=395B | same message, unexpected `['RetouchStudio-*-windows-x64.zip*']` |
+| `a-e04` | Family A | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=456B | same message, unexpected `['RetouchStudio-*', '\|']` |
+| `b-d27` | Family B | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=372B | `the number of executed gh release create lines in the whole workflow is [0] but the pinned value is [1]` |
+| `b-d31` | Family B | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=372B | same message |
+| `c-tags` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=150B | `the on.push.tags value list does not match the pinned shape: unexpected ['*'] (observed 2 item(s), pinned 1)` |
+| `c-perm` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=190B | `the workflow-level permissions sub-keys … unexpected ['contents=write'], missing ['contents=read']` |
+| `c-env-inject` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=236B | `L16 nests column 2 under top-level key [env]` + top-level key-set mismatch |
+| `c-defaults-arch64` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=559B | `L22 nests column 6 under [jobs.macos-arm64.defaults], which this census does not resolve` |
+| `c-defaults-python` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=559B | same message, different injected `defaults:` |
+| `c-conterr-wincore` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=188B | `the number of continue-on-error occurrences in the whole workflow …` |
+| `c-if-true-windows-app` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=251B | `the windows-app job-level if: value, which is the switch that keeps the unsigned Windows application out …` |
+| `m2-insert-job` | M2 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=978B | `the job-name multiset does not match the pinned shape: unexpected ['publish-extra'] (observed 6 item(s), pinned 5)` |
+| `m2-append-job` | M2 | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=978B | same message |
+| `c-glob-widen` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=574B | `the with:path multiset of the upload steps does not match the pinned shape: unexpected ['RetouchStudio-*']` |
+| `c-build-noop` | Family C | GREEN+LITERAL rc=0 lit=YES err=0B | RED-NAMED rc=1 err=126B | `the number of build-command occurrences in the whole workflow is [1] but the pinned value is [2]` |
+| `comb-flip317-only` | refuted class | RED-VERDICT rc=1 ok=4 bad=13 lit=NO | RED-VERDICT rc=1 ok=4 bad=13 lit=NO | unchanged — inverting `release.yml:317` alone is self-defeating, which is the PM's verdict, not a fix I claim |
+| `comb-flip317-kill-badgate` | combined | RED-VERDICT rc=1 ok=4 bad=13 | RED-NAMED rc=1 err=637B | `… must contain [if [ "$bad_mark" != 0 ]; then]` |
+| `comb-flip317-c21` | combined | RED-VERDICT rc=1 ok=4 bad=13 | RED-NAMED rc=1 err=489B | self-census, named before fixtures run |
+| `comb-y03-ladder` | literal-preserving | GREEN+LITERAL rc=0 **ok=15 bad=2** lit=YES err=0B | RED-NAMED rc=1 err=1142B | `… must contain [if [ "$ok_names" != "$FIXTURE_NAMES" ]; then]` |
+| `probe-y03exit` | exit neutering | RED-VERDICT rc=1 ok=15 bad=2 lit=NO | RED-NAMED rc=1 err=233B | `gate body refusal census: the extracted gate carries 7 fatal exit-one statements, the pinned count is 8` |
+| `c21-only` | literal rewrite | GREEN+LITERAL rc=0 lit=YES | RED-NAMED rc=1 err=268B | `… must contain [printf 'release gate fixtures: PASS (` |
+| `c21-plus-kill-badgate` | literal + gate | GREEN+LITERAL rc=0 lit=YES | RED-NAMED rc=1 err=489B | self-census |
+| `p-kill-pinned-tally` | round-8 check falsification | APPLY-FAIL (structure is new) | RED-NAMED rc=1 err=229B | `… must contain [run_stream="$(awk '/^ok  / \|\| /^BAD /` |
+| `p-kill-pinned-total` | round-8 check falsification | APPLY-FAIL (structure is new) | RED-NAMED rc=1 err=407B | `this file carries 151 table rows and pins the total as 150` |
+
+26 of the 33 rows printed the frozen, CI-pinned literal against the round-7 file. All 26 refuse by
+name against the round-8 file, with the literal absent from stdout and a non-empty, named stderr.
+
+### 4. Every round-8 check is itself falsified (delete / duplicate / neutralise)
+
+29 rows, all in `/private/tmp/rs-246-bat/logs/r8-final.tsv`. A check with no falsification test is
+not a check, so each new assertion was attacked three ways where the shape allows it.
+
+| row | attack | result |
+| --- | --- | --- |
+| `n-kill-census-constants` | delete all 23 `WF_*_PIN="…"` value lines | RED-NAMED rc=1, 6195 stderr bytes, one line per constant (`[WF_TOPS_PIN="concurrency jobs name on permissions"] … contains it 0`) — this is the row that, before the values were pinned, died as `WF_TOPS_PIN: unbound variable` |
+| `n-kill-status-relay`, `n-neutral-status-test` | delete / neutralise the `STATUS` relay | RED-NAMED rc=1 (`[$1 == "STATUS" { print $2 }]` expected 2, observed 1) |
+| `n-kill-wf-nonempty` | delete `[ -n "$wf_out" ]` | RED-NAMED rc=1 |
+| `n-kill-comparison-tops`, `n-kill-comparison-mani`, `n-kill-comparison-pubjob`, `n-dup-comparison-tops` | delete one `wset()` comparison, then duplicate one | RED-NAMED rc=1 each; the duplicate row reports `contains it 2` |
+| `n-neutral-wset-machinery`, `n-neutral-upload-sync` | neutralise `wset`'s mismatch branch and the upload-sync rule | RED-NAMED rc=1 each |
+| `n-dup-allowlist-arm` | add an arm to the workflow allow-list only (harness untouched, `harness_diff_lines=0`) | RED-NAMED rc=1 by the workflow census |
+| `n-allowlist-pin-follows`, `n-allowlist-extra-arm` | follow the pin: rewrite `WF_MANI_PIN` to the widened set so the census is satisfied | RED-NAMED rc=1 — the value pin still disagrees, because the scanner counts the pin's own text against the table (`[WF_MANI_PIN="RetouchStudio-*-arm64.dmg.sha256 …"]`) |
+| `n-allowlist-ladder` | five edits: widen arms, widen the glob, follow both pins, append `&& 0` to both `.sha256` rule tests | RED-NAMED rc=1, 178 stderr bytes, `the uploaded manifest 'RetouchStudio-*-arm64.dmg.sha256' is not an is_uploaded_manifest arm` — R8-5 catches what the value pins alone cannot |
+| `n-kill-pub-title-check`, `n-kill-pub-grep-block`, `n-kill-pub-first-code`, `n-neutral-pub-first` | delete / neutralise each Publish-body assertion | RED-NAMED rc=1 each |
+| `n-yml-pub-target`, `n-yml-pub-notes-flag` | workflow-side: publish a fixed asset name, drop `--notes-file` | RED-NAMED rc=1 each (`publish step body: the Publish step's run: block no longer carries exactly one of each of: …`), `harness_diff_lines=0` |
+| `n-kill-gate-exit1-check`, `n-neutral-gate-exit0-check` | delete / neutralise the gate-body exit census | RED-NAMED rc=1 each |
+| `n-y03-coord3` | three coordinated edits incl. rewriting both `GATE_EXIT*_PIN` values | RED-NAMED rc=1 (`[GATE_EXIT1_PIN="8"] … contains it 0`) |
+| `n-kill-classslot-call`, `n-kill-classslot-func`, `n-neutral-rc-check`, `n-neutral-refusal-grep`, `n-flip-miss-branch` | delete the R8-4 call site, delete the function, neutralise the per-class `rc` test, neutralise the refusal-name grep, invert the miss branch | RED-NAMED rc=1 each |
+| `n-y03-coord5` | five edits that satisfy **every** static pin, including retargeting the census rows themselves | RED-VERDICT rc=1, `err=0B`, 26 stdout lines: 15 `ok`, 2 `BAD`, literal absent. Caught only by executing the extracted gate — `BAD extra-unlisted-payload (7 payload class(es) run, accepted-stray.bin accepted-RetouchStudio-9.9.9-arm64.dmg …)` and `BAD dotfile-payload: rc=0 expected nonzero` |
+
+### 5. Runtime probe: the gate itself, per artefact class
+
+`/private/tmp/rs-246-bin/pm-r8-probe2.sh` (output `/private/tmp/rs-246-bat/logs/r8-probe2.tsv`,
+sha256 `c09bb9dbe7d7dfe1432601376bcc5cab867eb1d129e627d7f86f9e5b4891106e`, 8 variants × 5 seed
+classes = 40 rows). It extracts lines `197-371` of the mutated `release.yml`, dedents 10 spaces, and
+**executes the gate body** against a seeded `artifacts/` directory. This is the measurement the
+harness cannot substitute: the harness proves a shape is refused; this proves the shipped code lets
+a payload through when the shape changes. Two design points the PM's round-7 probe lacked:
+
+* one class is seeded per run, because the payload sweep aborts at the **first** unrecorded file (`exit 1` at `release.yml:369`); a multi-class seed reports a refusal for whichever class the glob reached first and hides the accepted one. Re-measured: `a-e01` with all three seeds shows `rc 1` and a `.msi` refusal — which reads as "caught" while the `.dmg` class escaped.
+* the status per payload is one of `refused` / `not-reached` / `other-refusal` / `ACCEPTED`, so an abort is never reported as an escape.
+
+| variant | `none` | `dmg` | `zip` | `msi` |
+| --- | --- | --- | --- | --- |
+| `base` (frozen `release.yml`) | rc 0, nothing seeded | rc 1 refused | rc 1 refused | rc 1 refused |
+| `a-e01` (arm `.dmg*`) | rc 0 | **rc 0 ACCEPTED** | rc 1 refused | rc 1 refused |
+| `a-e03` (arm `.zip*`) | rc 0 | rc 1 refused | **rc 0 ACCEPTED** | rc 1 refused |
+| `a-e04` (arm `RetouchStudio-*`) | rc 0 | **rc 0 ACCEPTED** | **rc 0 ACCEPTED** | **rc 0 ACCEPTED** |
+| `n-allowlist-ladder` | rc 0 | **rc 0 ACCEPTED** | rc 1 refused | rc 1 refused |
+| `probe-y03exit` (`exit 1` → `exit 0` at `:369`) | rc 0 | rc **0** with the refusal line printed | rc **0** printed | rc **0** printed |
+| `n-y03-coord5` | rc 0 | rc **0** printed | rc **0** printed | rc **0** printed |
+| `ctrl-dup` (duplicate a line, behaviour-preserving) | rc 0 | rc 1 refused | rc 1 refused | rc 1 refused |
+
+Read plainly: widening one allow-list arm makes exactly that artefact class publishable unchecked,
+and neutering one `exit 1` converts every refusal in the gate into a printed warning that still
+exits 0. Both are properties of the frozen `release.yml`, and both are now refused by name in the
+harness. `base` + `none` and `ctrl-dup` + `none` staying `rc 0` shows the probe is not simply
+failing on its own seed. The `gate_sha256` column of the TSV is the digest of the **raw** dedented
+slice `197-371` (comments included), so it is not the same quantity as the harness's
+`release gate body digest`, which strips comment lines first; the two must not be compared.
+
+### 6. Rows that stay green at the round-8 head
+
+| row | why it is acceptable |
+| --- | --- |
+| `ctrl-none` | unmutated copy: `yml_diff_lines=0`, `harness_diff_lines=0`, the green baseline |
+| `ctrl-comment` | comment-only insertion (`harness_diff_lines=1`, `yml_diff_lines=0`): behaviour-preserving by construction, and it proves the census does not fire on prose |
+| `comb-flip317-only` | red, not green — listed here because it is the one row whose outcome did **not** improve by name: it is caught by 13 failing fixtures rather than by a pinned fragment, which is the PM's "self-defeating" refutation and is unchanged by round 8 |
+
+### 7. Residual classes needing a witness outside this file — dated 2026-11-29, **BLOCKED** while `ci.yml` is frozen
+
+These are not fixed and must not be described as fixed. Each is stated with the technical reason it
+cannot be closed from inside `Tools/test-release-gate.sh`, the measured floor (how many edits it
+takes at the round-8 head), and the minimum external change that would close it.
+
+1. **A coordinated edit that rewrites a guard *and* its `# @pin` row.**
+   *reason.* The census counts non-pin lines matching a fragment; a mutation that changes the code
+   and the table row together is internally consistent, so no text comparison inside the file can
+   see it. *measured, round-8 head — "floor" here means the cheapest shape I built and ran, not a
+   proof of minimality.* Changing a pinned value without following its own `# @pin` row is refused:
+   `p-kill-pinned-total` (1 edit) gives `this file carries 151 table rows and pins the total as 150`,
+   and `n-y03-coord3` (3 edits: the workflow's `exit 1` → `exit 0` plus both `GATE_EXIT*_PIN` values)
+   is refused as `[GATE_EXIT1_PIN="8"] … contains it 0`. Adding the two retargeted rows, so the table
+   agrees with the code it certifies, is a 5-edit shape (`n-y03-coord5`, 8 changed harness lines): it
+   passes **every** static check in this file and is caught only by executing the extracted gate
+   (2 `BAD` lines, literal absent). At the round-7 head the analogous `comb-y03-ladder` needed 4
+   edits and printed the literal, so round 8 moved this class from "reachable statically" to
+   "reachable only past every static pin, and still caught dynamically".
+   *minimum outside change.* one CI-side step that checks the harness against a tracked digest:
+   `sha256sum -c --strict Tools/test-release-gate.sha256` in the `ci.yml` gate step, with the digest
+   file committed alongside it. Needs write access to `ci.yml` ⇒ **BLOCKED**.
+2. **No CI-side digest assertion over the harness file at all.**
+   *reason.* `ci.yml:126` asserts only the PASS literal. Anything the harness believes is whatever the
+   harness says it believes. *measured.* the round-8 pins make silent narrowing loud, they do not
+   make the harness tamper-evident; item 1 is the same defect seen from the attacker's side.
+   *minimum change.* the digest line above, plus keeping `Tools/test-release-gate.sha256` updated in
+   the same commit as the harness (a reviewable, one-line diff per harness change).
+3. **No CI-side assertion of the gate body digest.**
+   *reason.* the harness prints
+   `release gate body digest: sha256:8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3`
+   — the digest of the comment-stripped extracted body (`:1307`, `:1308`) — as information and
+   compares it to nothing. `:1297-:1306` gives the reason it is deliberately not asserted inside this
+   file: a copy of a value that must be recomputed on every legitimate gate edit would live inside
+   the file it guards and block its own gate, so the assertion belongs in `ci.yml`, which is frozen.
+   *observed consequence.* `n-y03-coord5` printed
+   `sha256:80d8126be359e55c0f53df6cbfac46e3c9a091cce916a8031322156d42d4e638` for a body that row had
+   edited, and nothing fired on the digest; the row died on the executed-gate tally instead.
+   *minimum change.* the one-line `ci.yml` follow-up `:1299`, `:1300` already sketches
+   (`grep -qxF 'release gate body digest: sha256:<hex>' "$RUNNER_TEMP/conformance.log"`), or a
+   tracked `Tools/release-gate-body.sha256` produced by the harness and verified by the workflow.
+   Both touch `ci.yml` or `release.yml` ⇒ **BLOCKED**.
+4. **The `comb-y03-ladder` route: literal-preserving multi-edit bypass.**
+   *reason.* no single-file check can bound the number of coordinated edits; the honest statement is
+   a floor, not a closure. *measured at the round-8 head.* the round-7 four-edit ladder is RED-NAMED
+   (`err=1142B`, `… must contain [if [ "$ok_names" != "$FIXTURE_NAMES" ]; then]`), the five-edit
+   `n-y03-coord5` reaches a verdict but never the literal (15 `ok`, 2 `BAD`, `ci_lit=NO`), and every
+   deeper shape I built had to either touch a pinned value (named), drop a `BAD` line (named), or
+   keep an `ok` line the executed gate no longer earns (fixture census mismatch, named).
+   *minimum change.* items 1-3 together: an external digest witness removes the premise that the
+   attacker's edits stay self-consistent.
+5. **Unchanged from round 7 and not addressed here:** the parse-error shape that exits `0` printing
+   nothing (hole 2 at `:2122-2126`) is still covered only by `ci.yml:126`, and dead-counter
+   invisibility on a clean tree (hole 3) is unchanged. Both are listed so a reader of §7 does not
+   infer that round 8 retired them.
+
+### 8. NOT VERIFIED (local evidence only)
+
+* Hosted GitHub Actions semantics for every shape above: whether the Actions parser binds quoted keys, `? key`, `<<:` merge keys, `on.push.tags: '*'` and the injected `defaults:` / `env:` / `continue-on-error:` forms the way PyYAML 6.0.2, ruby Psych 3.1.0 and the harness's own awk scanner do. No workflow was pushed, dispatched or run; no CI result was read.
+* GNU `sha256sum --strict` behaviour on `ubuntu-24.04`, and therefore the gate's real verdict on a runner.
+* Live release behaviour end to end: `gh release create` was never invoked by anything in this round, and the Publish-body assertion is a text reading of the frozen file, not an execution.
+* Live 17-fixture execution **in CI**: the harness ran on this host under `/bin/bash` 3.2.57 with BSD `awk`/`sed`/`grep`. GNU awk and bash 4+ are NOT VERIFIED; no `mapfile`, no associative array, no `[[ -v ]]`, and no GNU-only flag is used anywhere in the file.
+* Signing, notarisation, packaged update acceptance, and the app's runtime behaviour: untouched by this round and out of scope.
+* Whether the shipped `artifacts/` produced by a real release run would satisfy the gate: the probe seeds hand-written payloads and manifests, so it proves the *discrimination logic*, not the build's output set.
+
+### 9. Trust boundary, restated because round 8 does not move it
+
+This harness proves the internal consistency of the `artifacts/` directory that the same job
+produced, under a workflow shape that it reads from a file it is also trusting. It has no key, no
+signature, and no independent view of the artifact store, so it authenticates nothing: a gate that
+is satisfied by files its own job wrote seconds earlier is a self-check, not an attestation. An
+attacker who can rewrite `Tools/test-release-gate.sh` can already rewrite the code that runs before
+it, and `§6.1`'s boundary from round 6 still holds. What the pins buy is narrower and still worth
+having: they convert a *silent* narrowing — a guard deleted, a value widened, a refusal softened to
+a warning — into a loud, named failure for the honest maintainer and the reviewing teammate, and
+they raise the coordinated-edit floor measured above. They do not make the release tamper-evident,
+and no reading of this section should be described as closing that class.
+
+### 10. What this addendum does not claim
+
+It is local evidence only, produced in `/private/tmp/rs-246-remed-r8` and `/private/tmp/rs-246-bat`
+from a read-only copy of the base tree; the owner's checkout was not written to, and no credential,
+keychain or SecurityAgent state was touched. `sec-hygiene-remed-r8` is unpushed, un-PR'd, untagged,
+unmerged and unpublished; no signature or notarisation request was made. `release.yml` and `ci.yml`
+are byte-identical to the base head at every frozen blob listed in Provenance. The harness still
+executes exactly 17 fixtures and prints `release gate fixtures: PASS (17 runs, 0 bad)`, and it gained
+no runtime dependency. This round changes no release verdict: 2.0.0 remains unreleased and the
+release-readiness statement in `Docs/RELEASING.md` §6.1 is unchanged.
