@@ -1916,6 +1916,14 @@ delivered tree parse.
   `bash -n` rc 0, the pristine `git archive HEAD` run (`rc 0`, 17 `ok`, 0 `BAD`, 0 stderr
   bytes, `grep -qxF` MATCHES), the printed body digest line, and both delivered workflows
   parsing under PyYAML 6.0.2 and ruby's YAML (5 jobs).
+- `/private/tmp/rs-235-logs/r6-11-final-tip-verification.log` — the identity checks re-run
+  at the branch tip, after the doc-only corrections listed by
+  `git log --format='%h %s' 0e52918..HEAD`. It records `git rev-parse` for the harness and
+  the five frozen paths at the tip *and* at `0e52918`, porcelain status, the final diffstat
+  against the base, `bash -n` rc 0, and a fresh pristine `git archive HEAD` run with the
+  `grep -qxF` check against `ci.yml:126`. Every value equals the `r6-10` one, which is what
+  the fact table's tip-independence claim rests on: those commits change only `Docs/`, so no
+  measurement above is head-dependent.
 - Scripts: `/private/tmp/rs-235-scripts/{r6-05,r6-06,r6-07,r6-09}-after-battery.sh`,
   `r6-08-window-proof.sh`; driver `/private/tmp/rs-235-bin/mutate6.py`.
 
