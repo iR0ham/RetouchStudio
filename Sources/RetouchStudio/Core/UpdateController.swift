@@ -202,7 +202,13 @@ final class UpdateController: ObservableObject {
         }
     }
 
-    private func performInstall(_ plan: UpdatePlan) async {
+    /// The install sequence `installAvailableUpdate()` spawns. Internal rather than
+    /// private so a headless suite can drive this exact function with a plan of its
+    /// own and watch the controller's published phase: the admission call site below
+    /// is the thing a check must be able to break, and a test that only called
+    /// `installAdmission` directly would keep passing if the call were deleted.
+    /// Nothing else about it changes — same staging parent, same journal, same order.
+    func performInstall(_ plan: UpdatePlan) async {
         // Staging beside the installed bundle keeps the final rename on one
         // volume; a cross-volume move is a copy that a crash can interrupt.
         let parent = Bundle.main.bundleURL.deletingLastPathComponent()
