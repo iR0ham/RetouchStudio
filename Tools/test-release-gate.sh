@@ -331,10 +331,21 @@ SELF_CENSUS_ROWS_PIN="151"
 # @pin PUB_HDR="      - name: Publish"	1
 # @pin GATE_EXIT1_PIN="8"	1
 # @pin GATE_EXIT0_PIN="0"	1
+# Dated note, 2026-11-29 (SEC-HYGIENE round 9, TASK #256, R9-1). The corpus rule below used to be
+# `{ nf++; f[nf] = $0 }`: EVERY line that is not a `# @pin ` row was a witness, prose comments included.
+# That made the table certify the presence of TEXT, not of CODE, and the Test Engineer's round-8 battery
+# measured the cheapest route the difference opens (rows cr-m1-publishblock and cr-m1-publishblock+b-d27,
+# /private/tmp/rs-246-bat/logs/r8-final.tsv: both rc 0, 17 ok, 0 BAD, certified literal): delete the whole
+# Publish-body assertion block, then append inert `# census-witness: ...` sentences carrying the fragments
+# those rows count. The rows were satisfied by prose while the checks they stand for were gone. Prose is
+# now excluded from the corpus, so a witness must be a line the script can execute. The rule counts the
+# same 151 wants it counted before (measured on this head with /private/tmp/rs-256-bin/r9-count.py
+# --audit: 151 rows, corpus 1497 lines under the round-8 rule against 962 code lines, divergent rows 0),
+# which is why no `want` and no total moves in this commit.
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
-  { nf++; f[nf] = $0 }
+  { t = $0; sub(/^[ \t]+/, "", t); if (substr(t, 1, 1) == "#") next; nf++; f[nf] = $0 }
   END {
     if (np == 0 || np != rows_pin + 0)
       printf "ERR\trelease gate shield self-census: this file carries %d table rows and pins the total as %s -- the census table was edited or is unreadable, so nothing this script certifies can be trusted\n", np, (rows_pin == "" ? "nothing" : rows_pin)
