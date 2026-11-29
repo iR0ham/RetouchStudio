@@ -49,6 +49,9 @@
 #                  output. Without these, a gate that only WARNS still passes,
 #                  because the nonzero rc then comes from the verifier tripping
 #                  over the CR-bearing file name — an accident, not the guard.
+#   P11b the pinned message must be the WHOLE refusal sentence, read back out of the
+#                  extracted body, so narrowing CR_GUARD_MESSAGE to a prefix of it is
+#                  red as well as emptying it (round 5, H7).
 #
 # Both ends of the P11 coupling are pinned (SEC-HYGIENE round 4, SHOULD-FIX-2,
 # dated 2026-11-28): the extracted gate body must still carry the guard's own message,
@@ -120,6 +123,18 @@ grep -qF "$CR_GUARD_MESSAGE" "$WORK/gate.sh" || { echo "gate body extraction fai
 # runner regardless of how a host's verifier treats CR bytes.
 grep -A1 -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" | grep -qE '^[[:space:]]*exit 1$' \
   || { echo "gate body extraction failed (CR guard does not exit)" >&2; exit 1; }
+# Round 5 (H7, found while testing the floor above): a >=12-byte PREFIX of the shipped
+# sentence — 'contains CR bytes' — clears the floor, still matches the gate body under
+# grep -F, and quietly narrows what the CR fixture asserts (measured in
+# /private/tmp/rs-231-logs/r5-05-sf2-after.log, row trunc-pre). Make the pin
+# bidirectional: strip the refusal's own scaffolding from the extracted body and require
+# the remainder to be exactly the pinned message, so the constant can be neither shorter
+# nor longer than the sentence the gate actually prints. The value comes from the body,
+# so this adds no second copy of the sentence for someone to keep in sync.
+cr_sentence="$(grep -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" | head -1 \
+  | sed 's/^[[:space:]]*echo "release: $manifest //; s/" >&2[[:space:]]*$//')"
+[ "$cr_sentence" = "$CR_GUARD_MESSAGE" ] \
+  || { echo "gate body extraction failed (CR guard message is not the whole refusal)" >&2; exit 1; }
 
 ARM_M=RetouchStudio-1.0.0-arm64.dmg.sha256
 X86_M=RetouchStudio-1.0.0-x86_64.dmg.sha256
