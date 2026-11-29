@@ -290,6 +290,25 @@ gate's own on any platform. Two consequences are worth recording precisely:
   `tr -d '\r' < "$manifest" | ` stage — which leaves awk with no input file —
   gives `FAIL (17 runs, 11 bad)` (log `…/70-suite-break-tr.log`; the same mutation
   scored 10 bad at `3181d93`, before the CR message assertion existed).
+  *(Round-5 SF-3 correction, dated 2026-11-29, executed at head `359072b`. The FIRST of those two
+  controls no longer reproduces in the form written above, and it already did not when the sentence
+  was committed: `/private/tmp/rs-227-logs/pm-r4-verify.log` section 2, case `M2`, records
+  `rc=1`, `ok=0 bad=0`, `early_exit=1` and the single line `gate body extraction failed (CR guard)`.
+  Deleting the guard block now aborts the harness before any fixture runs, because the extraction pin
+  installed in round 4 sits at `Tools/test-release-gate.sh:142` and greps the extracted body for the
+  guard's own message. Re-measured at this head (`/private/tmp/rs-231-logs/r5-22-sf3-reproduction.log`,
+  case `s2-guard-deleted`): rc 1, zero stdout lines, zero `ok` lines, NO verdict line, and exactly one
+  line on stderr — `gate body extraction failed (CR guard)`. So `FAIL (17 runs, 1 bad)` and
+  `crlf-manifest-wrong-digest: output lacks 'contains CR bytes'` stay above as the record of the
+  revision where `…/70-suite-no-guard.log` was produced, and must not be read as current behaviour.
+  Post-fix behaviour is a named preflight refusal, which is stronger detection than one fixture
+  message (a dead guard can no longer be masked by a verifier accident) but is not a fixture BAD.
+  The SECOND control does still reproduce exactly: deleting the whole `tr -d '\r' < "$manifest" | `
+  stage prints `release gate fixtures: FAIL (17 runs, 11 bad)` with 11 `BAD` lines (same log, case
+  `s6-no-tr`), and the `cat` form of both sites, of the shape site alone, and of the sweep site alone
+  each still print `PASS (17 runs, 0 bad)` with rc 0 (cases `s3-both-cat`, `s4-shape-cat`,
+  `s5-sweep-cat`). The claimed inertness of the `tr` sites is therefore real; only the guard-deletion
+  figure moved.)*
 - The correct-digest-CRLF case remains **not** a fixture. It is now assertable on
   either platform, but adding it moves the run count to 18 and the literal in
   `.github/workflows/ci.yml:126` must move in the same commit; that workflow file

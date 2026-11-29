@@ -962,6 +962,23 @@ Consequences worth repeating:
   `cat` mutation was re-run at `341b9e8` in the form that preserves awk's input file and still
   printed `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0
   (`/private/tmp/rs-227-logs/r4-18-nit2b.log`, section 3, case `h1`).)*
+  *(Round-5 SF-3 correction, dated 2026-11-29, executed at head `359072b`. "None of the figures above
+  move" held for the `cat` mutations and did **not** hold for the guard-deletion figure quoted a
+  little earlier in this same addendum. Re-measured locally
+  (`/private/tmp/rs-231-logs/r5-22-sf3-reproduction.log`): both-sites `cat` still prints
+  `release gate fixtures: PASS (17 runs, 0 bad)` with rc 0 (case `s3-both-cat`), as do the
+  shape-site-only and sweep-site-only variants (cases `s4-shape-cat`, `s5-sweep-cat`), and deleting
+  the whole `tr -d '\r' < "$manifest" | ` stage still prints `FAIL (17 runs, 11 bad)` (case
+  `s6-no-tr`). What moved: deleting the CR guard block no longer turns exactly one fixture BAD
+  (`FAIL (17 runs, 1 bad)`, `crlf-manifest-wrong-digest: output lacks 'contains CR bytes'`). It now
+  aborts at the round-4 extraction pin `Tools/test-release-gate.sh:142` and prints a single stderr
+  line `gate body extraction failed (CR guard)` with rc 1, zero `ok` lines and no verdict line at all
+  (case `s2-guard-deleted`). `/private/tmp/rs-227-logs/pm-r4-verify.log` section 2, case `M2`, had
+  already recorded that abort (`ok=0 bad=0 early_exit=1`) when the figure above was written, so this
+  is a late correction and not a new discovery; the old figures stay above as the record of the
+  revision they were measured at. Full round-5 self-protection work, including the measured edit
+  floor and the registered limits, is in the section "Release-gate self-protection (SEC-HYGIENE
+  round 5)" at the end of this document.)*
 - This addendum changes no release-readiness verdict. Signing is ad-hoc only
   and release readiness stays BLOCKED; the point of the section is that a green
   publish gate is not evidence of authentic artifacts.
@@ -1255,3 +1272,253 @@ head against 597 at `fd2ce021`; the release-gate fixtures run in the
 `Platform-neutral Conformance` job on `ubuntu-24.04` (`ci.yml:66`), invoked at
 `ci.yml:121` by the step at `ci.yml:118` and asserted by the literal at
 `ci.yml:126`; and the CI result for this branch remains **NOT RUN**.
+
+## Release-gate self-protection (SEC-HYGIENE round 5) — dated addendum, 2026-11-29
+
+Round 4 closed by pinning the shipped checksum gate hard enough that a **single**
+edit could silence its CR guard while the fixture matrix still printed its green
+verdict. Round 5 hardens `Tools/test-release-gate.sh` against that class and
+records what is still open. Everything below was executed on
+`/bin/bash` 3.2.57(1)-release (arm64-apple-darwin26) in this clone; the harness
+itself runs on the runner at `.github/workflows/ci.yml:121`, and the CI result
+for this branch is **NOT RUN**. Release readiness is unchanged and remains
+**BLOCKED** (ad-hoc signing only); nothing here licenses a publish.
+
+### Non-goal proofs at the committed head
+
+| Property | Value | Command |
+| --- | --- | --- |
+| head / tree | `359072b556ccbe2413293eeeab0faa0227910416` / `6c5c6d6e5d98b4dec396375ec683a9aca9b3ea2c` | `git rev-parse HEAD` / `git rev-parse 'HEAD^{tree}'` |
+| `.github/workflows/ci.yml` untouched | blob `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`, 615 lines | `git hash-object .github/workflows/ci.yml` |
+| `.github/workflows/release.yml` untouched | blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` | `git hash-object .github/workflows/release.yml` |
+| production gate code unchanged | code-only body digest `8cb906b470f300f95a8e9d0583a38602c142e9259a56a507285663c3f1163da3` over 69 lines | extract the step body, drop `#` comment lines, `sha256sum` |
+| fixture count unchanged | 17 | `grep -c 'PASS (17 runs, 0 bad)' .github/workflows/ci.yml` → 1 |
+| CI literals unmoved | `ci.yml:126` `release gate fixtures: PASS (17 runs, 0 bad)`, `ci.yml:230` `'UPDATE NETWORK TESTS: PASS \(83 checks\)'` | `grep -n 'release gate fixtures: PASS\|UPDATE NETWORK TESTS: PASS' .github/workflows/ci.yml` |
+| harness size | 403 lines, sha256 `48a80a7b5ad546224cb4a492eb323a69734a9558671bf0b9d59f49d9f30a69f9` | `wc -l`, `shasum -a 256` on `Tools/test-release-gate.sh` |
+| syntax | `bash -n` rc 0 under `/bin/bash` 3.2.57 | `/bin/bash -n Tools/test-release-gate.sh` |
+| YAML still parses | 5 jobs | `/usr/bin/ruby -ryaml -e 'p YAML.load_file(".github/workflows/release.yml")["jobs"].keys'` |
+
+Commits, oldest first, each touching only `Tools/test-release-gate.sh`
+(`git log --reverse --format='%h parent=%p %s' 7530d85..HEAD` plus
+`git diff-tree --no-commit-id --numstat -r <h>`):
+
+| commit | parent | subject | +/- |
+| --- | --- | --- | --- |
+| `48e284b` | `7530d85` | test(release): prove the CR guard exits instead of only speaking | +54 −15 |
+| `2a460da` | `48e284b` | test(release): refuse a decorative CR guard message constant | +11 −4 |
+| `024b720` | `2a460da` | test(release): pin the CR guard constant to the whole refusal sentence | +15 −0 |
+| `258b374` | `024b720` | test(release): refuse a matrix that is not the size it advertises | +22 −0 |
+| `05f1b3a` | `258b374` | test(release): make the CR fixture assert the pinned constant, not just any string | +18 −7 |
+| `fd4c57c` | `05f1b3a` | test(release): bound the extractor to the named gate step | +10 −0 |
+| `359072b` | `fd4c57c` | test(release): read the CR fixture's own call site back by shape | +46 −0 |
+
+### Harness anchors, re-derived at this head
+
+Every `Tools/test-release-gate.sh:NNN` citation in this section was produced by
+`grep -n` or a line-addressed read on the committed file, not carried over.
+
+| anchor | content |
+| --- | --- |
+| `:17` | `# Properties proven (17 runs):` — the single source `:397` reads |
+| `:84` | `set -euo pipefail` |
+| `:92` | `STEPNAME="Verify every checksum before publishing"` |
+| `:114-120` | the bounded awk extractor; `:116` is the step-header bound |
+| `:125-127` | extraction shape pins (`set -euo`, `--strict`, `is_uploaded_manifest`) |
+| `:137` | `CR_GUARD_MESSAGE='contains CR bytes; refusing'` |
+| `:138-141` | non-whitespace ≥12-byte message floor (SF-2) |
+| `:142` | message-in-body pin, also the guard-deletion tripwire |
+| `:152-153` | exit-after-refusal pin (H1(i)) |
+| `:162-165` | bidirectional whole-sentence pin (H7) |
+| `:192-205` | CR fixture call-site shape check (H3) |
+| `:285-295` | `run_guard_case()`; `:290-293` is the message-equality branch |
+| `:306`, `:349`, `:360` | first `run_case`, the `uppercase-digest` case, the last plain case |
+| `:383` | `run_guard_case crlf-manifest-wrong-digest "$c" "$CR_GUARD_MESSAGE" 'sha256sum:' 'FAILED' ': OK'` |
+| `:397-402` | documented-runs equality check (H5) |
+| `:403` | the `PASS (%s runs, 0 bad)` printf |
+
+Gate-side anchors used below: `.github/workflows/release.yml:195` (step name),
+`:196` (`run: |`), `:341-344` (the CR guard block), `:342` (the refusal),
+`:343` (`exit 1`), `:345` (`sha256sum -c --strict`), `:185`
+(`contents: write`).
+
+### AC2 mutation table, executed on the final head
+
+Driver `/private/tmp/rs-231-scripts/r5-24-ac2-driver.py`; log
+`/private/tmp/rs-231-logs/r5-28-ac2-final.log` (14 rows: pristine plus a–m; the
+driver verified 12 mutation anchors against the final head before executing, and
+records for every row the rc, the verdict line, the `ok`/`BAD` counts, the
+detecting layer and the exact refusal text; the earlier
+`/private/tmp/rs-231-logs/r5-24-ac2-probe.log` is an aborted partial run
+superseded by that file, and `/private/tmp/rs-231-logs/r5-24-ac2-probe2.log` is
+the same battery at the same harness bytes). `detected by` distinguishes the
+preflight **extraction pins** from the **fixture/verdict assertion** layer.
+
+| row | mutation | rc | verdict line | detected by |
+| --- | --- | --- | --- | --- |
+| — | pristine | 0 | `PASS (17 runs, 0 bad)`, 17 `ok` | n/a |
+| a | gate `exit 1` → `:` (warn-only guard) | 1 | none printed | extraction pin `:152-153` |
+| b | whole guard block deleted | 1 | none printed | extraction pin `:142` |
+| c | `CR_GUARD_MESSAGE=' '` | 1 | none printed | message floor `:138-141` |
+| d | `CR_GUARD_MESSAGE='e'` | 1 | none printed | message floor `:138-141` |
+| e | `run_guard_case` message branch deleted | 0 | `PASS (17 runs, 0 bad)` | nothing (KL-1) |
+| f | expected-message argument dropped at the call site | 1 | none printed | call-site check `:192-205` |
+| g | `--strict` extraction pin deleted | 0 | `PASS (17 runs, 0 bad)` | nothing (KL-3) |
+| h | exit-after-refusal pin deleted alone | 0 | `PASS (17 runs, 0 bad)` | nothing |
+| i | call-site check deleted alone | 0 | `PASS (17 runs, 0 bad)` | nothing |
+| j | 4 edits: guard warn-only + pins `:152-153` gone + fixture args trimmed + `:192-205` gone | 0 | `PASS (17 runs, 0 bad)` | nothing (KL-2) |
+| k | a + h only | 1 | `FAIL (17 runs, 1 bad)` | fixture assertion (`sha256sum:` diagnostic present) |
+| l | a + h + forbidden-diagnostic args dropped | 1 | none printed | call-site check `:192-205` |
+| m | l + `:192-205` deleted | 0 | `PASS (17 runs, 0 bad)` | nothing (KL-2) |
+
+Rows k and l are the reason the round-5 shield is stronger than round 4's: the
+output-shape assertion (H1(ii)) catches a warn-only guard **independently** of
+the exit pin, and the call-site check catches a fixture degraded to
+message-only. Three coordinated edits are therefore always caught; the guard can
+only be killed together with the fixture and the two pin families at once.
+
+### Known-limit register (dated 2026-11-29)
+
+Each entry states severity and one copy-pasteable command that demonstrates it.
+The commands operate on a throwaway `git archive` of this head, so they can be
+run without touching a working tree. All outcomes are local; on the runner the
+fixtures run under GNU `sha256sum`, which is **NOT VERIFIED** here.
+
+**KL-1 — H2 residual. Severity Low.** The mandatory-message branch inside
+`run_guard_case` (`:290-293`) is defence in depth: deleting it alone leaves the
+matrix green, because the call-site check (`:192-205`) already requires the CR
+case to pass `"$CR_GUARD_MESSAGE"`, so the fixture keeps asserting the real
+sentence. Closing this further would need a second assertion of the function
+body's text, which is the self-match class in KL-6a.
+
+```
+d=$(mktemp -d) && git -C /private/tmp/rs-231-remed archive HEAD .github/workflows/release.yml Tools/test-release-gate.sh | tar -x -C "$d" && cd "$d" && awk 'NR<290 || NR>293' Tools/test-release-gate.sh > t && mv t Tools/test-release-gate.sh && /bin/bash Tools/test-release-gate.sh; printf 'rc=%s\n' "$?"
+```
+
+Measured: 17 `ok` lines, `release gate fixtures: PASS (17 runs, 0 bad)`, `rc=0`
+(`/private/tmp/rs-231-logs/r5-26-documented-commands.log`, `KL-1`).
+
+**KL-2 — H3 floor. Severity Medium.** The minimum edit set that ships a **dead**
+CR guard with a green matrix is **four coordinated edits** (rows j and m): make
+the shipped guard warn-only, delete the exit-after-refusal pin, trim the CR
+fixture's forbidden-diagnostic arguments, and delete the call-site shape check.
+Any three of those four is refused by name. This is a floor, not a proof: it is
+measured on Darwin `sha256sum (Darwin) 1.0`, where the warn-only guard still
+exits nonzero through the verifier's own filename lookup; a GNU `sha256sum` that
+tolerates a trailing CR would make the CR fixture's nonzero expectation fail at
+row j/m instead, which is **NOT VERIFIED (needs real CI)**.
+
+```
+d=$(mktemp -d) && git -C /private/tmp/rs-231-remed archive HEAD .github/workflows/release.yml Tools/test-release-gate.sh | tar -x -C "$d" && cd "$d" && awk 'NR==343{print "              :"; next} {print}' .github/workflows/release.yml > t && mv t .github/workflows/release.yml && awk 'NR==383{print "run_guard_case crlf-manifest-wrong-digest \"$c\" \"$CR_GUARD_MESSAGE\""; next} NR<192 || NR>205 {print}' Tools/test-release-gate.sh > t && mv t Tools/test-release-gate.sh && awk 'NR<152 || NR>153' Tools/test-release-gate.sh > t && mv t Tools/test-release-gate.sh && /bin/bash Tools/test-release-gate.sh; printf 'rc=%s\n' "$?"
+```
+
+Measured: the guard block reads `:` where `:343` said `exit 1`, 17 `ok` lines,
+`PASS (17 runs, 0 bad)`, `rc=0` (same log, `KL-2`).
+
+**KL-3 — H4 residual: discovery pins are cosmetic. Severity Low.** A pin whose
+only job is to prove the extraction found the gate cannot itself be pinned
+without infinite regress, so deleting any **one** of them stays green: the
+`--strict` discovery pin at `:126` (row g) and the exit-after-refusal pin at
+`:152-153` (row h). What is *not* cosmetic is the semantic layer underneath —
+the `--strict` behaviour is exercised by the fixtures, and dropping `--strict`
+from the gate turns two fixtures BAD (`FAIL (17 runs, 2 bad)`, measured as row
+`g2-strictedit` in `/private/tmp/rs-231-logs/r5-20-structural-awk-probe.log`).
+
+```
+d=$(mktemp -d) && git -C /private/tmp/rs-231-remed archive HEAD .github/workflows/release.yml Tools/test-release-gate.sh | tar -x -C "$d" && cd "$d" && awk 'NR==126{next} {print}' Tools/test-release-gate.sh > t && mv t Tools/test-release-gate.sh && /bin/bash Tools/test-release-gate.sh; printf 'rc=%s\n' "$?"
+```
+
+Measured: `PASS (17 runs, 0 bad)`, `rc=0` (same log, `KL-3`). Two further H4
+claims were checked rather than assumed: no pin in the harness greps
+`.github/workflows/release.yml` directly (only the awk extractor reads `$YML`,
+so the pins all see the extracted body), and no executable line contains
+`|| true` (the single occurrence is prose in a comment at `:191`).
+
+**KL-4 — H5 residual. Severity Low, bounded by `ci.yml:126`.** The run count is
+now self-checked (`:397-402` refuses a matrix whose executed size differs from
+the documented `:17`, including a deleted header line — rows h5a–h5e in
+`/private/tmp/rs-231-logs/r5-09-h5.log`, and the pre-fix behaviour in
+`/private/tmp/rs-231-logs/r5-09b-h5-falsify-prehead.log`, which printed
+`PASS (16 runs, 0 bad)` with `rc 0`). What remains is that the harness cannot
+pin the *CI literal*: two edits (delete a `run_case` call, lower the documented
+count) still pass locally. The refusal lives one layer up, at
+`.github/workflows/ci.yml:126`, which is byte-locked for this round, so the
+shortened matrix fails the `grep -qxF` on the runner. Locally:
+
+```
+d=$(mktemp -d) && git -C /private/tmp/rs-231-remed archive HEAD .github/workflows/release.yml Tools/test-release-gate.sh | tar -x -C "$d" && cd "$d" && awk 'NR==349{next} {print}' Tools/test-release-gate.sh > t && mv t Tools/test-release-gate.sh && awk 'NR==17{sub(/\(17 runs\)/,"(16 runs)")} {print}' Tools/test-release-gate.sh > t && mv t Tools/test-release-gate.sh && /bin/bash Tools/test-release-gate.sh; printf 'rc=%s\n' "$?"
+```
+
+Measured: 16 `ok` lines, `release gate fixtures: PASS (16 runs, 0 bad)`, `rc=0`
+(same log, `KL-4`) — and that string is not what `ci.yml:126` accepts.
+
+**KL-5 — H6 disposition: bounded, with an accepted false-red cost. Severity Info.**
+The round-4 hole was that the extractor could walk past a drifted block header
+and certify a *later* step's literal block: `/private/tmp/rs-231-logs/r5-14b-h6-cross-step-drift.log`
+measured that as **green** (`PASS (17 runs, 0 bad)`, `rc 0`, 17 `ok` lines) on a
+valid YAML file. The reviewer's proposed mechanism (a stray comment line above
+`run: |`) was tested separately and does **not** reproduce: comment lines between
+the step header and the block header leave the extraction correct
+(`/private/tmp/rs-231-logs/r5-13-h6-extraction-matrix.log`, and the `cmt*`/`blank-in-body`
+variants in `/private/tmp/rs-231-logs/r5-15-h6-after.log`). The fix is the bound
+at `:116`, which turns the drift case into an empty extraction refused by name.
+The cost is deliberate and stated: a block header that is not exactly `run: |`
+is a step whose executed bytes differ from what this harness tested, so the
+harness refuses it even though the file is valid YAML — a false-red on a legal
+change, which is the safer direction. The same strictness applies to the step
+header (`$0 == step`), so a trailing comment on the `- name:` line is refused too
+(row `v6-name-comment` in `/private/tmp/rs-231-logs/r5-15-h6-after.log`), and
+`v5-strip-chomping` there is the `run: |-` case measured red.
+
+```
+d=$(mktemp -d) && git -C /private/tmp/rs-231-remed archive HEAD .github/workflows/release.yml Tools/test-release-gate.sh | tar -x -C "$d" && cd "$d" && awk 'NR==196{print "        run: |-"; next} {print}' .github/workflows/release.yml > t && mv t .github/workflows/release.yml && /usr/bin/ruby -ryaml -e 'YAML.load_file(".github/workflows/release.yml"); puts "yaml-valid"' && /bin/bash Tools/test-release-gate.sh; printf 'rc=%s\n' "$?"
+```
+
+Measured: `yaml-valid`, then `gate body extraction failed (set -euo)`, `rc=1`
+(same log, `KL-5`).
+
+**KL-6 — two harness-authoring limits, found while closing H3. Severity Info,
+but they are the reason round 5's first two attempts were wrong.**
+
+- **KL-6a — a self-matching pin proves nothing.** The first version of the
+  call-site check used `grep -qF '<the call site, verbatim>' "$SELF"`. The
+  pattern occurred *inside the pin line itself*, so the pin could never fail:
+  rows `k5p` and `s-callsite-only` in
+  `/private/tmp/rs-231-logs/r5-18-h3-after.log` printed
+  `PASS (17 runs, 0 bad)` with `rc 0` and 17 `ok` lines against a degraded
+  fixture. The check is now shape-based (column-0 `run_guard_case`/`run_case`
+  prefix, then `case` content tests) rather than text-grepped. Minimal repro of
+  the class:
+
+```
+d=$(mktemp -d); f="$d/probe.sh"; printf "%s\n" "#!/bin/bash" "grep -qF 'PINTEXT alpha' \"\$0\" || { echo refused; exit 1; }" "echo pin-passed" > "$f"; grep -n PINTEXT "$f"; /bin/bash "$f"; printf 'rc=%s\n' "$?"
+```
+
+  Measured: the pin's own line is the only occurrence, and the script prints
+  `pin-passed` with `rc=0` — the assertion is unfalsifiable by construction.
+
+- **KL-6b — `set -euo pipefail` plus a zero-match `grep` in `$( )` aborts
+  silently.** The first structural rewrite probed with `grep -E` in a command
+  substitution. A zero-match grep returned 1, the assignment failed, and the
+  whole harness died **before** its own named message could print: `rc 1`, zero
+  stdout, zero stderr, 0 `ok` lines (traced in
+  `/private/tmp/rs-231-mut/s3-x.err`, row `s3-callsite-renamed` of
+  `/private/tmp/rs-231-logs/r5-19-structural-callsite.log`). A red with no name
+  is indistinguishable from an unrelated crash, so the probe now uses `awk`,
+  which exits 0 whether or not it matched, and every failure has an explicit
+  branch with a message. Repro:
+
+```
+set -euo pipefail; d=$(mktemp -d); : > "$d/f"; v="$(grep -c nope "$d/f")"; echo unreachable
+```
+
+  Measured: `rc=1` with **no output at all** — `unreachable` never prints.
+
+### What this addendum does not claim
+
+It does not make the shield unfalsifiable: KL-2 is a measured four-edit floor,
+and KL-1/KL-3/KL-4 are single- or two-edit greens. It does not certify anything
+about GNU `sha256sum`, the real runner, or artifact authenticity — the gate
+proves self-consistency of one run's `artifacts/` directory only, as the trust
+limit at `.github/workflows/release.yml:273-292` already states. And it changes
+no release verdict: this branch has no CI run, no tag, no publish, and the
+app's signing state remains unavailable.
