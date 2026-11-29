@@ -179,7 +179,7 @@ trap 'rm -rf "$WORK"' EXIT
 # ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="151"
+SELF_CENSUS_ROWS_PIN="178"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -231,7 +231,7 @@ SELF_CENSUS_ROWS_PIN="151"
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
-# @pin SELF_CENSUS_ROWS_PIN="151"	1
+# @pin SELF_CENSUS_ROWS_PIN="178"	1
 # @pin if [ "$RUNS" != "$run_stream" ]; then	1
 # @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
 # @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
@@ -342,6 +342,33 @@ SELF_CENSUS_ROWS_PIN="151"
 # same 151 wants it counted before (measured on this head with /private/tmp/rs-256-bin/r9-count.py
 # --audit: 151 rows, corpus 1497 lines under the round-8 rule against 962 code lines, divergent rows 0),
 # which is why no `want` and no total moves in this commit.
+# @pin if (bad) { printf "STATUS\tbad\n"; exit 0 }	1
+# @pin if (bad) { printf "STATUS\tbad\n"; exit }	1
+# @pin printf "STATUS\tbad\n"	2
+# @pin printf "STATUS\tok\n"	2
+# @pin bad = 1	45
+# @pin werr(	34
+# @pin err("release	32
+# @pin return 1	23
+# @pin exit 1; }	30
+# @pin tally_bad "BAD 	6
+# @pin printf "ERR\trelease gate shield self-census: this file carries	1
+# @pin printf "ERR\trelease gate shield self-census: this script must contain	1
+# @pin if (!bad) printf "VERDICT\tok\n"	2
+# @pin gate_exits="$(awk '	1
+# @pin if (index($0, "exit 1")) e1++; if (index($0, "exit 0")) e0++	1
+# @pin index($0, "--notes-file") { nf++ }	1
+# @pin index($0, "exit 1") { x1++ }	1
+# @pin read pub_title pub_notes pub_setpub pub_noteguard pub_exit1	1
+# @pin [ "$(wc -l < "$WORK/gate.sh")" -ge 40 ]	1
+# @pin grep -qF "$CR_GUARD_MESSAGE" "$WORK/gate.sh"	1
+# @pin if [ "$rc" != 0 ]; then tally_bad "BAD $name: rc=$rc expected 0"	1
+# @pin if [ "$rc" = 0 ]; then tally_bad "BAD $name: rc=0 expected nonzero"	1
+# @pin /usr/bin/grep -v 'WITNESS-LOCAL[[:space:]]*$'	1
+# @pin | /usr/bin/grep -cF --	6
+# @pin [ "$XW_SEEN" = "$XW_EXPECT_PIN" ]	1
+# @pin XW_EXPECT_PIN="1 1 1 1 1 1"	1
+# @pin printf 'release gate shield census witness:	1
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
@@ -372,6 +399,39 @@ self_certified=no
 if [ "$(printf '%s\n' "$self_census" | awk -F'\t' '$1 == "VERDICT" { print $2 }')" = ok ]; then
   self_certified=yes
 fi
+# --- census-core witness read by grep, not by the scanner (round 9, TASK #256, R9-3) -----------
+# The self-census above is implemented in the awk program whose output it reads, so no row of its own
+# table can prove that the program still compares anything: a pinned line rewritten into a tautology
+# is still a pinned line that exists. The round-8 PM battery measured exactly that (rows
+# pinscanner+n-343, pinscanner+n-scan344, n-scan344 alone: rc 0, 17 ok, 0 BAD, zero stderr bytes, the
+# certified literal printed) -- rewriting `if (c != want[i] + 0)` into `if (0)` leaves every row
+# satisfied, because the loop then counts without judging. This block is a second reader of the same
+# bytes, written in a language the census does not police, and it runs unconditionally before a single
+# fixture is seeded. A fragment that leaves the code corpus names the rewrite instead of passing.
+# What it does NOT buy, stated because the next reader will be tempted to over-read it: any in-file
+# check can be deleted, so the pair is MUTUAL surveillance and not a fixed point. Deleting this block
+# refuses by name only because the rows appended below pin its shape; deleting those rows with it
+# moves the pinned total and the scanner refuses; rewriting the scanner, this block, those rows and
+# the total together in one commit is internally consistent and stays green -- that class is not
+# reachable from inside this file at all. Docs/CI_GATES.md carries it as a dated residual with the row
+# names that measure it, next to the only outside closure that would work: a digest witness in the
+# byte-frozen .github/workflows/ci.yml, which is BLOCKED because ci.yml is byte-locked here and a
+# push needs the owner's credentials.
+# Counting with grep -cF, never -E: BSD ERE does not treat alternation the way the round-8 control
+# assumed, and a control row measured on it was invalid (measured with /usr/bin/grep (BSD grep, GNU
+# compatible) 2.6.0-FreeBSD on macOS 27.2 arm64).
+xw_code="$(/usr/bin/grep -v '^[[:space:]]*#' "$SELF" | /usr/bin/grep -v '^[[:space:]]*$' | /usr/bin/grep -v 'WITNESS-LOCAL[[:space:]]*$')" # WITNESS-LOCAL
+xw_a="$(printf '%s\n' "$xw_code" | /usr/bin/grep -cF -- 'for (j = 1; j <= nf; j++) if (index(f[j], pat[i]) > 0) c++' || true)" # WITNESS-LOCAL
+xw_b="$(printf '%s\n' "$xw_code" | /usr/bin/grep -cF -- 'if (c != want[i] + 0) {' || true)" # WITNESS-LOCAL
+xw_c="$(printf '%s\n' "$xw_code" | /usr/bin/grep -cF -- 'if (np == 0 || np != rows_pin + 0)' || true)" # WITNESS-LOCAL
+xw_d="$(printf '%s\n' "$xw_code" | /usr/bin/grep -cF -- 'if (substr(t, 1, 1) == "#") next' || true)" # WITNESS-LOCAL
+xw_e="$(printf '%s\n' "$xw_code" | /usr/bin/grep -cF -- 'if (!bad) printf "VERDICT\tok\n"' || true)" # WITNESS-LOCAL
+xw_f="$(printf '%s\n' "$xw_code" | /usr/bin/grep -cF -- 'substr($0, 1, 7) == "# @pin "' || true)" # WITNESS-LOCAL
+XW_SEEN="$xw_a $xw_b $xw_c $xw_d $xw_e $xw_f"
+XW_EXPECT_PIN="1 1 1 1 1 1"
+[ "$XW_SEEN" = "$XW_EXPECT_PIN" ] \
+  || { printf 'release gate shield census witness: six fixed-string greps over the executable lines of this file read %s where the pinned reading is %s -- the self-census scanner cannot certify its own comparison, so this is the second reader, and it found the scanner rewritten, a comparison deleted, or this block edited. Positions are counting-loop, comparison, total-guard, corpus-rule, verdict-emission, pin-rule.\n' "$XW_SEEN" "$XW_EXPECT_PIN" >&2; exit 1; }
+
 
 
 # --- job-structure pins (SEC-HYGIENE round 6, TASK #232) --------------------------------
