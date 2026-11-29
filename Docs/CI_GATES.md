@@ -1658,6 +1658,22 @@ are the driver's; the full table is below.
 | 4.8 dead citation repointed | the round-5 `/private/tmp/rs-231-mut/s3-x.err` citation keeps its historical note and gains a dated round-6 pointer; new prose cites only logs under `/private/tmp/rs-235-logs/` that this round produced | reading `:266`, `:606-625`, `:374-377` |
 | 4.9 proportionality | +242 −14 across 631 lines (round 5 grew +173); `grep -m1 -F` instead of `grep | head -1`; every new probe is awk | `bash -n` rc 0, pristine stderr 0 bytes |
 
+*(Dated correction 2026-11-29, round 7. Rows 4.3, 4.5 and 4.8 above overstate what they bought, and the
+measurements are in the round-7 addendum at the end of this file. 4.3 refuses step-level `if:` **for one
+spelling**: both of its layers matched canonical literal text, so `        "if": false`,
+`        'if': false`, `        if : false`, an explicit `? if` / `: false` pair and `<<: { if: false }`
+each left the harness printing `release gate fixtures: PASS (17 runs, 0 bad)` over 0 stderr bytes with the
+`ci.yml:126` literal matching — reproduced independently at the round-6 tip tree in
+`/private/tmp/rs-244-bat/logs/pm11-r6tip.tsv` (12 rows, 12 green, 0 apply failures) and by the PM in
+`/bin/bash /private/tmp/rs-242-pm/r7-run.sh`. 4.5 reads only the **first** `    if: >-`; YAML binds the
+**last** duplicate key, so a second job-level `if:` of any spelling bypassed it (`j-dup-if-always`,
+`j-dup-if-quoted` green there). 4.8's "new prose cites only logs under `/private/tmp/rs-235-logs/`" is
+false as counted: the round-6 doc diff adds 34 `/private/tmp/…` citations in 22 unique paths across 6
+roots (21 `rs-235-logs`, 5 `rs-235-scripts`, 3 `rs-235-bin`, 2 `rs-234-pm`, 2 `rs-235-remed`, 1
+`rs-231-mut`), and the delivered file holds 75 occurrences in 55 paths across 12 roots, 44 of them outside
+`rs-235-`. The rows are quoted verbatim and left in place because this document is an append-only ledger;
+this marker is the correction, not an edit of the evidence.)*
+
 Column-0 strictness (`:374-377`) was **kept**, deliberately: only a real fixture
 invocation begins at column 0, so a decoy call indented inside a function body cannot
 satisfy the call-site count. The cost is the round-5 KL-5 false-red class: a legal
@@ -1942,3 +1958,213 @@ does not touch the product: `release.yml`, `ci.yml`, `Tests/run.sh`, the Swift t
 `Sources/` path are byte-identical to the base head, and the fixture count is still 17. It
 claims nothing about live or packaged update acceptance, which remain **NOT VERIFIED**, and
 it changes no release verdict: this branch is unpushed, un-PR'd, untagged and unpublished.
+
+## Release-gate self-protection (SEC-HYGIENE round 7) — dated addendum, 2026-11-29
+
+Round 6 claimed the harness "certifies the step the runner actually runs". It did not: every
+step-level and job-level refusal matched **canonical literal text**, so a YAML-equivalent
+spelling bypassed the refusal while the frozen `ci.yml:126` literal still matched and the verdict
+still printed `PASS (17 runs, 0 bad)`. The PM reproduced 11 such rows; all 11 are now refused, and
+the refusals are measured at the final head below, not asserted. This addendum records what was
+bypassable, what replaced it, the tables that prove it, and the holes that survive.
+
+### Provenance
+
+- Worktree `/private/tmp/rs-244-remed`, branch `sec-hygiene-remed-r7`, base `20695fec93c55ac304fe51178ae4a4efd457c851`
+  (the round-6 tip). Round-7 code commits: `926320c` (R7-1/R7-2/R7-4/R7-5 job+step census),
+  `1a195dd` (R7-3 self-certified tallies), `594a229` (R7-6 shield self-census). Harness blob
+  `b4f79758575ff66b6b4a07aa2c75cc3cd02ea9e7` (631 lines) → `68303a1241a68ae04b9aff87a5991bc4668d2ae3`
+  (1090 lines); `git diff --numstat 20695fec93..594a229` = `468 9 Tools/test-release-gate.sh` and
+  nothing else, i.e. the three code rounds touched one file; the round-7 doc commit that follows
+  changes only `Docs/`.
+- Frozen and byte-identical base → head, proved with `git rev-parse <rev>:<path>`:
+  `.github/workflows/ci.yml` `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`,
+  `.github/workflows/release.yml` `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`,
+  `Tests/run.sh` `09cd89cc4faaf63c63deb28b959aa4353da5bd2c`,
+  `Tests/UpdateNetworkTests.swift` `65e9c3bc173893021b109acf03682fe8eb1cc0a8`,
+  `Sources/RetouchStudio/Core/UpdateVerification.swift` `b624530c23da82d9e36f7df76b6528a6b9b877d9`.
+  Fixture count is still 17; release behaviour is unchanged because no release input changed.
+- Tree snapshots used for measurement (`Tools/test-release-gate.sh` sha256 prefix in parentheses):
+  `/private/tmp/rs-244-bat/base-r6tip` from `git archive 20695fec93` (`a8952e4a`, the true round-6 tip,
+  equal to the PM's `/private/tmp/rs-240-pm/base`), and `/private/tmp/rs-244-bat/head594` from
+  `git archive 594a229` (`17018ab7`).
+
+### What replaced them, with anchors at this head
+
+| round-7 item | mechanism | head anchors |
+| --- | --- | --- |
+| R7-1 | normalised step-key **allow-list**: every 8-space line inside the release job is parsed to a normalised key (`"k":`, `'k':`, `k :`, `? k`, `<<:` all collapse or refuse), and the sorted key multiset must equal the pinned set for that step; unresolvable shapes refuse instead of defaulting to "fine" | pins `:377-400`, scanner `:401-588` (`parse()` `:443`, explicit-key refusal `:447`, merge-key refusal `:455`, generic census refusal `:436`) |
+| R7-2 | duplicate `if:` cannot hide: the job's own key multiset is censused, so a second `if:` of any spelling shows as `[if if …]` and refuses; the folded condition value is read whole-block and compared to the pinned string | `:436` via `:377` `JOB_KEYS_PIN`, value pin `:347` |
+| R7-3 | `BAD` is self-certified: every bad line is written to `$WORK/bad.lines` **and** echoed, the printed count comes from `wc -l` on the marker, and counter / marker / captured-stdout must agree; PASS additionally requires an empty marker and a fixture-name census equal to the pinned list | `:848-862` (`BADMARK`, `OKMARK`, `TALLY`, `tally_bad()`), disagreement `:1034`, fixture census `:1044`, pre-verdict guard `:1088` |
+| R7-4/R7-5 | the census covers **every** step and every job-level key, not just the two the round-6 text named: 5 steps pinned by name and per-step key signature (`{uses}` / `{name, run}` / `{name, uses, with}` / `{name, run}` / `{name, run, env}`), the exact `Assert the tag…` run line, the `download-artifacts` `path:`/`merge-multiple:` pins, the `env:` pins, and job `needs:` / `permissions:` sub-keys / `runs-on:` / `timeout-minutes:` values | `:377-400`, step count `:554`, per-step pins `:569-575`, `needs:` and `permissions:` and `runs-on:`/`timeout-minutes:` messages inside `:401-588` |
+| R7-6 | shield self-census: a pinned table of 52 `# @pin <fragment>\t<count` rows is scanned against `$SELF` itself, so deleting an assertion is a named refusal rather than a silent green | block `:104-240`, rows pin `:159`, scanner `:212`, `self_err` `:233`, flag `:238/:240`, relay guard `:1088` |
+
+The round-6 layers were kept, not replaced, and still fire: deny-list `:282-291` (gate step carries
+`if:`), `:302` (Publish carries `if:`), signature check `:311-318`, header-uniqueness and ordering
+pins. `pm32.tsv` rows `gate-if-false`, `gate-continueerr`, `gate-env`, `gate-shell`, `pub-if-false`,
+`comb-if-cont` each name one of those round-6 messages at this head.
+
+### BEFORE → AFTER, all at hash-verified trees (12-field TSV: `row apply_rc harness_rc ok bad ci_lit stdout_lines stderr_bytes verdict_or_refusal yml_delta harness_delta first_stderr`)
+
+| family (table under `/private/tmp/rs-244-bat/logs/`) | rows | at `20695fec93` refused / green / rc0-no-literal / apply-fail | at `594a229` refused / green / rc0-no-literal / apply-fail | sha256 |
+| --- | --- | --- | --- | --- |
+| PM 11 bypass rows + control (`pm11-r6tip.tsv` → `pm12v.tsv`) | 12 | 0 / 12 / 0 / 0 | 11 / 1 / 0 / 0 | `c8a1de34…a4e4` → `3cadb126…e0f5` |
+| same 11 rows through **the PM's own** driver, re-pathed only (`logs-pm-replay/r7-matrix.tsv`) | 11 | — (the PM's own `logs/r7-matrix.tsv` is the round-6 reproduction) | 11 refused at head, `harness_rc` 1, `ci_lit` NO, 0 apply-fail | `f8459994…5a68` |
+| job-level keys (`ap-j5.py`, `j5f-r6tip.tsv` → `j5f.tsv`) | 20 | 1 / 19 / 0 / 0 | 17 / 3 / 0 / 0 | `4f322948…99f2` → `e0afac3d…6585` |
+| tester rows re-anchored by content (`ap-m241.py`, `m241-r6tip.tsv` → `m241r2v.tsv`) | 23 | 13 / 3 / 7 / 0 | 23 / 0 / 0 / 0 | `3eb780a9…a51c` → `013c50e9…1d44` |
+| deletion family (`ap-n5.py`, `n5-r6tip.tsv` → `n5uv.tsv`) | 18 → 20 | 3 / 7 / 2 / 6 | 17 / 2 / 1 / 0 | `815e2bd1…e780` → `ff743a06…1797` |
+| PM round-6 matrix, delegated to the PM's driver (`pm32.tsv`, base results `/private/tmp/rs-240-pm/logs7b`, `logs7c`) | 32 at base → 33 at head (I add `guard-message-only`) | 27 refused, 5 green | 30 refused, 3 green, 0 apply-fail, **0 refused→green** | `4c65dea7…9fa7` |
+| tester dead-counter family (`ap-n2.py`, `n2h.tsv`) | 11 | (engineering battery at an intermediate revision, `n2.tsv` `64780c59…`, not final-head evidence) | 9 refused, 2 green, 0 apply-fail | `52db793b…8e71` |
+| NIT N4 probes (`ap-n4.py`, `n4-tip.tsv` → `n4-r7.tsv`) | 3 | 3 / 0 / 0 / 0 | 3 / 0 / 0 / 0 — tables byte-identical | `a610c174…9144` |
+
+Transition audit (programmatic, keyed on row name): the only changes across families are
+green → refused or unchanged; **no row moved refused → green**. Pristine control: `git archive`
+of both tips run bare (`/private/tmp/rs-244-bat/r6tip.out`, `r7tip.out`) are byte-identical
+(`6fd9e20c1f2a779aa1e7ad2e559f1d7dfc6cb322a150f0ea12c48b0a06712606`), `rc 0`, 17 `ok` lines,
+0 `BAD` lines, 0 stderr bytes (`e3b0c442…`), and the `ci.yml:126` literal still matches.
+
+Full SHA-256 of every table quoted above, in `/private/tmp/rs-244-bat/`:
+`logs/pm11-r6tip.tsv` c8a1de344e22ca39090ac7d4b4749ef2bbe118559aab15720a81a09b4a57a4e4,
+`logs/pm12v.tsv` 3cadb126b4b6f5710f7a304c33d69b32273d80025d396d4618bf0660d276e0f5,
+`logs/pm12.tsv` f463d41b765afb7862841b0dd7d6403ec1b3cffc8299a403f680e89d6d368c79,
+`logs/j5f-r6tip.tsv` 4f322948b5f8a4e9ea21c9e8561b0c2fc9a48210c0ae15942ca1904a0f6999f2,
+`logs/j5f.tsv` e0afac3d79c39a5bda1795ed499b230b2d931498aed8fba579fc3bfefe6a6585,
+`logs/m241-r6tip.tsv` 3eb780a9a40385139916279e17ac4f858d1ddcfc3453f7f4859f76daa66da51c,
+`logs/m241r2v.tsv` 013c50e91da3ad6db6b5c1f77f790d4c433d21e7912eae4a200eb556c6241d44,
+`logs/n5-r6tip.tsv` 815e2bd166c9f6b60e94f372bb416a08e4fc3a3bac7c2de1156091ceba31e780,
+`logs/n5uv.tsv` ff743a0679418704bc8c0db8339e7ebc5e5c682cab25f69ad22f1911dee71797,
+`logs/pm32.tsv` 4c65dea7fc96427126870bd57a58a329db0dc390cd9ca9ff80e44bd0bf4b9fa7,
+`logs/n2h.tsv` 52db793b67502c4c2ff83aec43d2c33a165620bf8849325e54ceabbe308a8e71,
+`logs/n4-tip.tsv` = `logs/n4-r7.tsv` a610c174aa2bf05a380582ee4190dbdfa524791735e16eb171653ccaf3ac9144,
+`logs-pm-replay/r7-matrix.tsv` f8459994eda58dad4d22fd4a7712cf5dc7effde9b5fc45c6364c8515e8f95a68,
+`r6tip.out` = `r7tip.out` = `r6.out` = `r7.out` 6fd9e20c1f2a779aa1e7ad2e559f1d7dfc6cb322a150f0ea12c48b0a06712606,
+`r6tip.err` = `r7tip.err` e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.
+
+Every route the reviewer named for R7-5 refuses **by name** at this head: `j-needs-cut`
+("the `needs:` of the release job is […]"), `j-perm-actions`, `j-perm-idtoken`, `j-perm-quoted`
+(`      "contents": admin`, refused by the permissions sub-key census), `j-env`, `j-cone`,
+`j-defaults` ("nests a further block under the job-level key 'defaults'"), plus `j-perm-del`,
+`j-runson` (pinned `runs-on: ubuntu-24.04`), `j-timeout`, `j-if-dup-plain`, `j-if-dup-quoted`,
+`j-if-quoted-fold`, `s-if-quoted-step`, `r-checkout-if-false` and `r-checkout-del`. Values are
+compared raw while key names are quote-normalised, on purpose: `contents: "write"` therefore refuses
+(`j-perm-quoted-value`), which is a fail-closed asymmetry, not a parser gap.
+
+### Reproduction
+
+```sh
+mkdir -p /private/tmp/rs-244-bat/base-r6tip /private/tmp/rs-244-bat/head594
+git -C /private/tmp/rs-244-remed archive 20695fec93 | tar -x -C /private/tmp/rs-244-bat/base-r6tip
+git -C /private/tmp/rs-244-remed archive 594a229   | tar -x -C /private/tmp/rs-244-bat/head594
+# the PM's own 11-row reproduction, only BASE/OUT/MUT re-pathed (diff is 3 lines):
+/bin/bash /private/tmp/rs-244-bin/pm-r7-run-head.sh      # 7737c56b083facad…
+# any family, one row per invocation, tables in $3.tsv:
+/bin/bash /private/tmp/rs-244-bin/run-battery.sh <tree> <applier> /private/tmp/rs-244-bat/logs/<name> <row>…
+/usr/bin/awk -F'\t' -f /private/tmp/rs-244-bin/sum.awk /private/tmp/rs-244-bat/logs/<name>.tsv
+( cd /private/tmp/rs-244-bat/head594 && /bin/bash Tools/test-release-gate.sh )
+```
+
+Drivers (sha256, first 16): `run-battery.sh` `59a7852cb9c0f947`, `sum.awk` `9a5fb82c1305a50e`,
+`ap-pm11.py` `7e24a9b2841eb41b`, `ap-pm32.py` `9b3ad2571177d1a9` (delegates to the untouched PM
+driver `/private/tmp/rs-240-pm/pm-mutate.py` `03b718224b3d805b`), `ap-j5.py` `ec24580b8e335401`,
+`ap-m241.py` `f8d741b833d9d046`, `ap-n5.py` `1519824ee341bb38`, `ap-n2.py` `2a48d025a523dd07`,
+`ap-n4.py` `d0705cf50e04bc08`, `gen-selfcensus.py` `c748a1659f93eb8c`. PM assets used unmodified:
+`r7-mutate.py` `782a98a197a80fbf`, `r7-run.sh` `bcce83a68930b7ad`, `logs/r7-matrix.tsv` `c170419ad08b4e60`.
+
+### Reviewer NITs, measured rather than accepted
+
+- **N1** — round-6 `Docs/RELEASING.md:432-437` says "nine single-line edits to `release.yml`".
+  Measured: **seven** workflow-only routes were green at the round-6 tip (`s-if-false`,
+  `s-continueerr`, `s-move-after`, `d-skip-del`, `d-skip-kill`, `d-job-del`, `d-job-kill`), and only
+  **two** of them are the single-line insertions that phrasing implies (`/private/tmp/rs-235-bin/mutate6.py:391-392`);
+  `s-move-after` is a multi-line move and each `d-*` route is two edits (decoy-block insertion plus
+  guard kill or deletion). Corrected by dated marker in `Docs/RELEASING.md` §6.2.
+- **N2** — the round-6 row 4.8 prose (`Docs/CI_GATES.md:1658`) claims new prose cites only
+  `/private/tmp/rs-235-logs/`. Measured: the round-6 doc diff (`git diff 0e52918 20695fec93 -- Docs/`)
+  cites `/private/tmp/…` paths **34** times, **22** unique paths, across **6** roots
+  (`rs-231-mut`, `rs-234-pm`, `rs-235-bin`, `rs-235-logs`, `rs-235-remed`, `rs-235-scripts`); the
+  delivered file at `20695fec93` holds **75** occurrences, **55** unique paths, **12** roots, **44**
+  occurrences outside `rs-235-*`. Corrected inside the dated marker above the round-6 table.
+- **N3** — the round-6 claim that an absent PyYAML/ruby makes `Psych::VERSION` "print empty" is false
+  here: `/usr/bin/ruby -e 'require "yaml"; puts RUBY_VERSION, Psych::VERSION'` measures
+  `2.6.10` / `3.1.0` on this machine, so the probe would print a version, not nothing.
+- **N4** — round-6 `:207-208` collapsed three distinct causes into one sentence. Measured at this
+  head (`n4-r7.tsv`), all three refuse, and the sentence is **still** ambiguous:
+  `n4-fold-literal` (`    if: >-` → `    if: |-`) and `n4-fold-none` (`→    if: >`) both print
+  `… folded 'if: >-' condition is not the pinned condition (read: <none>)` — identical text, so the
+  operator cannot tell a re-formatting from a value that failed to parse; only `n4-cond-clause`
+  (`!cancelled()` → `!cancelled`) prints a value, showing the weakened re-folded clause
+  (`:347`). Deletion of a pinned job key is refused one layer earlier by the census, which names the
+  missing key (`j-perm-del` → `absent: 'permissions'`, `:436`); by that rule an absent `if:` would print
+  `absent: if`, but that specific row was **not measured**. The three N4 tables are byte-identical
+  base → head, so the wording is unchanged and remains a legibility defect, not a bypass.
+
+### Rows that stay green at this head, and why each is acceptable
+
+| row | class | can it change a published release? |
+| --- | --- | --- |
+| `ctrl-none` (5 tables) | control: unmutated tree copy | no — it is the green baseline |
+| `j-needs-quoted` | spelling-only (`"needs":`), key multiset unchanged | no — same parsed mapping |
+| `j-comment` | comment-only insertion | no |
+| `bad-never-incremented`, `n2-bad-never`, `n2-bad-never-all7` | dead counter on a clean tree: no fixture fails, so counter / marker / stream all read 0 and agree | no in isolation; the combination that matters is refused (`bad-neutralize-plus-flip`, `n2-bad-never-plus-flip`, `n2-bad-never-all7-plus-flip`, `n2-bad-never-marker-blind` → `FAIL (bad tally disagrees: counter=0 marker=1 captured-stream=1)`) |
+| `checkout-step-if-false` | PM driver mis-anchor: measured insertion at `release.yml:27`, inside `macos-arm64`, not the release job | no — that job then fails and `needs:` stops the release job; the release-job checkout route (`r-checkout-if-false`, `r-checkout-del`) refuses |
+| `n5-kill-census-full` | **registered hole**, see below | no locally-observed route, but uncertified |
+| `c-kill-pin-enforcement` | syntax-error class: `line 234: syntax error near unexpected token 'fi'`, `rc 0`, **no verdict line** | no — with no PASS line `ci.yml:126` fails, so CI is red; the coverage lives outside the harness |
+
+### Registered holes at this head (not fixed here, not hidden)
+
+1. **Coordinated census deletion is still green.** `n5-kill-census-full` (14 distinct edits across
+   `Tools/test-release-gate.sh` and the pinned table) prints `PASS (17 runs, 0 bad)`. The self-census
+   protects *named fragments* that remain in the file; deleting a fragment **and** its `# @pin` row
+   together is consistent with the table it reads, so R7-6 cannot refuse it. This is the exact limit
+   the brief asked me to state plainly: the self-census does **not** solve the deletion class.
+   Durable fix is external → **BLOCKED**: a tracked digest of the harness (e.g.
+   `Tools/test-release-gate.sha256`) witnessed by `ci.yml`, which needs write access to `ci.yml`.
+2. **`rc 0` with no verdict** is only caught by `ci.yml:126`, which is frozen in this round. The
+   neighbouring shape is safe but ugly: `n5-kill-self-census-coordinated` deletes an enforcer **and**
+   leaves its relay, which dies as `Tools/test-release-gate.sh: line 375: struct_out: unbound
+   variable` — a real `rc 1`, so the step is red, but it is a shell diagnostic rather than a named
+   refusal. Both classes are measured, not inferred.
+3. **Dead counters** (`bad-never-incremented` family) are inert but invisible on a clean tree; only a
+   real failure plus a neutralised tally is detectable, and that combination is refused.
+4. **`needs:` is a guard, not a lock.** `download-artifact@v8` reads the *current* run, so cutting
+   `needs:` would remove the guarantee that the gate ran before publishing rather than remove the
+   artifacts. The census now pins `needs:`'s presence and value, so this remains a caveat, not a hole.
+
+### Rows I could not replay, and why
+
+- The 6 `n5` rows that reported APPLY-FAIL at the round-6 tip (`d-tally-crosschecks`,
+  `d-struct-census`, `c-kill-one-pin-row`, `c-kill-pin-enforcement`, `c-lower-row-total-only`,
+  `c-kill-all-pin-rows`) cannot exist there: they delete structures (the tallies, the job census, the
+  `# @pin` table) that round 6 did not have. They were re-anchored and applied at this head
+  (`n5uv.tsv`, 0 apply-fail). Their round-6 equivalents are the 7 green rows in `n5-r6tip.tsv`.
+- `n2.tsv` (`64780c5988e3459c`) is an engineering battery run against an intermediate round-7
+  revision; its line-number anchors no longer address the final head, so it is **not** cited as
+  final-head evidence. The 11 rows that survive as content-anchored mutations were re-run at
+  `594a229` as `n2h.tsv`; the other 30 classes are covered by `pm32.tsv` at the head.
+- The tester's original `/private/tmp/rs-232-bin/mutate.py` was left untouched, and its
+  line-addressed rows were re-expressed by content in `ap-m241.py`; where the tester's row expected a
+  specific line number, only the addressing changed, never the mutation.
+
+### Self-disclosure: two of my own measurement errors this round
+
+1. My first "base" snapshots (`/private/tmp/rs-244-bat/base`, `base-r7`) were exported **after** the
+   round-7 code commits, so tables labelled "base"/"-r6" (`pm11-base.tsv`, `n4-r6.tsv`) were actually
+   runs against the new harness. Detected by hashing `Tools/test-release-gate.sh` in each tree
+   (`17018ab7` where `a8952e4a` was expected). All BEFORE tables quoted above were re-produced from
+   `git archive 20695fec93`; the mislabelled files stay on disk as superseded.
+2. `n5u.tsv` (`1082bee5…`) came from an intermediate revision — its shell diagnostics name
+   `line 219` / `line 360`, which at the final head are `line 234` / `line 375`. It is superseded by
+   `n5uv.tsv` (`ff743a06…`).
+
+### What this addendum does not claim
+
+It is local evidence only. The YAML shapes are proven against the grammar plus two local parsers
+(PyYAML 6.0.2 on Python 3.9.6, and the awk scanner in the harness); **whether the hosted GitHub
+Actions parser accepts quoted keys, explicit `? key` mappings and `<<:` merge keys in a step or job
+mapping is NOT VERIFIED** — no workflow was dispatched, no CI result was read, and none of the
+numbers above is a CI claim. GNU `sha256sum --strict` semantics on `ubuntu-24.04` remain NOT VERIFIED
+for the same reason. The harness gained no runtime dependency: it still uses `/bin/bash` 3.2.57,
+BSD `awk`/`sed`/`grep`, and no PyYAML or ruby anywhere inside `Tools/test-release-gate.sh`.
+R7-6's self-census does not close the deletion class (hole 1). And this round changes no release
+verdict: `sec-hygiene-remed-r7` is unpushed, un-PR'd, untagged and unpublished, `release.yml` and
+`ci.yml` are byte-identical to the base head, and the 17-fixture matrix still passes identically.

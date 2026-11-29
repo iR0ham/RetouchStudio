@@ -441,6 +441,23 @@ region, a single `run:` key for `Publish`, the release job's folded condition re
 whole-block, a window that cannot reopen, and a count read-back that fails closed on a
 digit-free, mismatched, duplicated or no-op'd advertisement.
 
+*(Dated correction 2026-11-29, round 7: the sentence **"It now certifies the step the runner
+actually runs"** is false as written and is superseded by §6.3 below. Round 6's new refusals
+compared canonical literal text, so YAML-equivalent spellings of the same step key walked past
+them while the harness still printed `release gate fixtures: PASS (17 runs, 0 bad)` with 0 stderr
+bytes and the frozen `ci.yml:126` literal matched. The PM reproduced 11 such rows; the load-bearing
+one is a single quoted line — `        "if": false` under `Assert the tag matches the version
+sources` (`release.yml:188`) — which skips the version assertion on a real `v*` tag push and leaves
+the gate green. Exact reproduction: `/bin/bash /private/tmp/rs-242-pm/r7-run.sh`, table
+`/private/tmp/rs-242-pm/logs/r7-matrix.tsv`. The claim holds only of the round-7 census, and even
+that is bounded in the ways §6.3 names. A second overstatement in the same paragraph: "**nine**
+single-line edits" measures as **seven** workflow-only routes at the base head — `s-if-false`,
+`s-continueerr`, `s-move-after`, `d-skip-del`, `d-skip-kill`, `d-job-del`, `d-job-kill` — and only two
+of those seven (`/private/tmp/rs-235-bin/mutate6.py:391-392`) are the single-line insertions that
+sentence implies: `s-move-after` is a multi-line move, and each `d-*` route is two edits (a decoy
+block insertion plus a guard kill or deletion). The
+round-6 addendum in `Docs/CI_GATES.md` already said seven; §6.2 did not.)*
+
 Two limits are honesty requirements for any wording about this gate, both recorded in full in
 `Docs/CI_GATES.md` (round-6 addendum, KL-7 and KL-9):
 
@@ -453,6 +470,101 @@ Two limits are honesty requirements for any wording about this gate, both record
   is byte-locked, so binding CI to that digest is a filed follow-up (one `grep -qxF` line)
   that must first be proved stable on a real `ubuntu-24.04` runner. GNU `sha256sum`
   behaviour, live CI, and packaged or live update acceptance remain **NOT VERIFIED**.
+
+### 6.3 What round 7 changed, and what it still cannot prove (dated 2026-11-29)
+
+Round 7 re-ran round 6's falsification against round 6's own tip (`20695fec93`) and confirmed the
+refutation this section had to carry: the harness refusals for step and job keys compared **canonical
+literal text**, so YAML-equivalent spellings bypassed them while the baseline verdict still printed
+`release gate fixtures: PASS (17 runs, 0 bad)` over 0 stderr bytes and the frozen `ci.yml:126` literal
+matched. Eleven bypasses were measured green at that tip — quoted keys (`"if": false`,
+`'if': false`), a space before the colon (`if : false`), an explicit key pair (`? if` / `: false`), a
+merge key (`<<: { if: false }`), `"continue-on-error": true`, `"if": always()` on `Publish`, a second
+job-level `if:` (plain and quoted, which YAML resolves last-wins against the first that round 6 read),
+the quoted `if:` on `Assert the tag matches the version sources`, and a neutralised `BAD` counter
+combined with a flipped expectation. Every spelling is named rather than trusted: `        if: false`,
+`        "if": false`, `        'if': false`, `        if : false`, an explicit key pair, `<<: { if: false }`,
+`        "continue-on-error": true`, `        "if": always()` on `Publish`. The load-bearing single edit is
+`        "if": false` under `Assert the tag matches the version sources` (`release.yml:188`), which skips
+the version assertion on a real `v*` tag push while the gate stays green. That is the exact
+single-edit class §6.2 claimed to have closed.
+
+What round 7 replaced, all in `Tools/test-release-gate.sh` (`.github/workflows/release.yml` and
+`.github/workflows/ci.yml` stay byte-identical to `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` and
+`ab5080d1aa3ccd47b1087faf63e00cb3ba485176`):
+
+- one structural census of the release job (`:377-400` pins, `:401-588` awk scanner, `:584-588` relay)
+  enumerating 4-space job keys and 8-space step keys, quote-normalising keys, comparing a **multiset**
+  against the pinned set, and refusing any shape it cannot resolve (explicit key, merge key,
+  unterminated quote, multi-word plain key, tab indentation). No step key is matched as literal text
+  any more, so the bypass space is closed by construction rather than by enumeration; the two
+  round-6 layers stay in place and still fire — the deny-list (round-6 `:143-152`, here `:282-291`) and the
+  `[run:]`-only allow-list (round-6 `:172-179`, here `:311-318`), each observed refusing at this head:
+  `gate-if-false`, `gate-continueerr`, `gate-env`, `gate-shell`, `pub-if-false`, `comb-if-cont` in
+  `/private/tmp/rs-244-bat/logs/pm32.tsv`.
+- every step of the release job certified, not just the gate: pinned step count, pinned step-name
+  allow-list, per-step normalised key-set signature, the assert-tag `run:` literal, the artifact
+  `with:` children (`path=artifacts`, `merge-multiple=true`), the `Publish` `env:` children
+  (`GH_TOKEN=${{ github.token }}`), plus job-level `name`, `needs`, `runs-on`, `timeout-minutes` and
+  the `permissions:` sub-map — which closes the reviewer's `j-needs-cut`, `j-perm-actions`,
+  `j-perm-idtoken`, `j-perm-quoted`, `j-env`, `j-cone`, `j-defaults` family. A second job-level `if:`
+  of any spelling is now refused, and the folded condition is compared as a normalised value, so the
+  duplicate-key class in §6.2's job paragraph is closed too.
+- self-certified tallies (`:848-862`, `:1034`): every BAD line is written to `$WORK/bad.lines` and the
+  printed bad-count comes from `wc -l` on that marker, cross-checked against the `^BAD ` lines in the
+  captured stream and against `RUNS`; PASS now requires an empty marker, a matching `ok.lines` count,
+  the pinned fixture-name set, the pinned run-line count and the advertised `# Properties proven`
+  header. Measured on the same mutation at both tips: neutralising `BAD=$((BAD+1))` and flipping one
+  expectation printed `release gate fixtures: PASS (17 runs, 0 bad)` with `rc 0` at `20695fec93` while a
+  `BAD` line sat in the same stdout (`pm11-r6tip.tsv`, row `bad-neutralize-plus-flip`: `ok=16 bad=1`,
+  literal matched), and prints `release gate fixtures: FAIL (bad tally disagrees: counter=0 marker=1
+  captured-stream=1)` with `rc 1` at this head (`pm12.tsv`, same row). A dead counter, a dead marker
+  writer, a deleted fixture call or a flipped expectation now
+  disagree with something other than a constant.
+- a shield self-census (`:104-240`, 52 `# @pin` rows, pinned row total at `:159`, enforced twice — the
+  named refusal at `:233-240` and the pre-verdict positive-evidence guard at `:1088`): deleting a
+  guard block, rewriting its text, or rewriting this census's own table makes the script refuse in
+  its own name instead of silently certifying less.
+
+Measured at this head, with per-row tables, SHA-256s and reproduction commands in
+`Docs/CI_GATES.md` (round-7 addendum): all 11 PM bypass rows refuse **by name**
+(`/private/tmp/rs-244-bat/logs/pm12.tsv`, `f463d41b…`), the job-level family refuses 17 of 20 rows
+(`j5f.tsv`, `e0afac3d…`; its 3 greens are the no-op control and two spelling-equivalence controls
+`j-needs-quoted` and `j-comment`), the 33-row PM round-6 matrix gives 30 refusals and 3 explained greens
+(`pm32.tsv`, `4c65dea7…`), the deletion family gives 17 refusals of 20 rows (`n5u.tsv`, `1082bee5…`; its two
+greens and one no-verdict row are registered below and in the addendum), and the tester's 23
+line-number-anchored rows re-anchored by content all refuse (`m241r2.tsv`, `013c50e9…`, 0 apply failures).
+The pristine harness output is byte-identical to round 6's (`/private/tmp/rs-244-bat/r7.out`
+sha `6fd9e20c…`, same as `r6.out`; stderr empty; `rc 0`; 17 `ok`, 0 `BAD`).
+
+What round 7 did **not** achieve, stated as limits rather than as follow-ups:
+
+- The census proves the workflow *shape* the harness tested, under a local parser's reading of YAML.
+  Whether the hosted Actions parser binds `"if": false`, `'if': false`, `if : false`, `? if`/`: false`
+  and `<<: { if: false }` exactly as PyYAML 6.0.2 and ruby Psych `3.1.0` do is **NOT VERIFIED**; no
+  workflow was pushed, dispatched or run for this round.
+- Deleting the census together with its enforcement relay — 14 distinct edits across 2 files
+  (1 workflow line, 3 harness spans of 189/10/8 lines, 8 orphaned table rows, the pinned total and its
+  own row) — is still **GREEN** (row `n5-kill-census-full`). The self-census raises the deletion floor
+  from round 6's 3 edits to 14; it does not close the deletion class, and no self-referential script
+  can. Closing it needs a witness outside the file: one `sha256sum -c --strict` line against a tracked
+  `Tools/test-release-gate.sha256` in the frozen `ci.yml` gate step, which is **BLOCKED** because
+  `ci.yml` is byte-locked for this round.
+- A harness edit that breaks bash parsing exits **0** and prints no verdict (row
+  `c-kill-pin-enforcement`: `syntax error near unexpected token 'fi'` at `:219`, empty stdout,
+  `rc 0`). Under `set -euo pipefail` with an `EXIT` trap that is a real bash behaviour, so the only
+  thing that turns it into a CI failure is `ci.yml:126` asserting the PASS literal — a status code
+  alone would not. That coverage is a reading of the frozen workflow text, not an observed runner
+  result.
+- `BAD`-only mutations on an otherwise clean tree can still pass while they are dead code
+  (`bad-never-incremented`, `n2-bad-never`, `n2-bad-never-all7`): with nothing to count, a neutralised
+  counter agrees with its markers. Every paired row that creates a real disagreement
+  (`bad-neutralize-plus-flip`, `n2-bad-never-all7-plus-flip`, `n2-bad-never-marker-blind`) refuses with
+  the three-way counts named. Registered as a hole, not as a fix.
+- Release readiness is unchanged by this round: the gate still proves self-consistency of one run's
+  `artifacts/` directory, §6.1's trust boundary still holds, and nothing here is CI or release
+  evidence. GNU `sha256sum` semantics, live CI, live and packaged update acceptance remain
+  **NOT VERIFIED**.
 
 ## 6.5 Signed update feed (prepared, not published)
 
