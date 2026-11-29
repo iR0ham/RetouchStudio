@@ -1344,11 +1344,13 @@ Gate-side anchors used below: `.github/workflows/release.yml:195` (step name),
 ### AC2 mutation table, executed on the final head
 
 Driver `/private/tmp/rs-231-scripts/r5-24-ac2-driver.py`; logs
-`/private/tmp/rs-231-logs/r5-28-ac2-final.log` (14 rows: pristine plus a–m) and
-`/private/tmp/rs-231-logs/r5-29-ac2-final.log` (the identical battery re-run after
-the gate commits, with the byte-identity proof above), so no row depends on which
-of these heads runs it; the driver verified 12 mutation anchors against the
-executed head before running, and records for every row the rc, the verdict line,
+`/private/tmp/rs-231-logs/r5-28-ac2-final.log` (14 rows: pristine plus a–m),
+`/private/tmp/rs-231-logs/r5-29-ac2-final.log` and
+`/private/tmp/rs-231-logs/r5-35-ac2-tip.log` (the identical battery re-run after the
+gate commits, and again at head `f002da5`, whose header records that head, its tree and
+the three workflow/harness blobs), so no row depends on which head runs it; the driver
+verified 12 mutation anchors against the executed head before running, and records for
+every row the rc, the verdict line,
 the `ok`/`BAD` counts, the detecting layer and the exact refusal text; the earlier
 `/private/tmp/rs-231-logs/r5-24-ac2-probe.log` is an aborted partial run
 superseded by those files, and `/private/tmp/rs-231-logs/r5-24-ac2-probe2.log` is
@@ -1517,27 +1519,34 @@ set -euo pipefail; d=$(mktemp -d); : > "$d/f"; v="$(grep -c nope "$d/f")"; echo 
 
 ### Command provenance for the register (same date)
 
-The register's commands were executed twice, and both logs are kept:
+The register's commands were executed four times, and all four logs are kept:
 
 - `/private/tmp/rs-231-logs/r5-26-documented-commands.log` — first pass, at
   `359072b`, with KL-1, KL-2, KL-3, KL-4, KL-5 as predicted.
-- `/private/tmp/rs-231-logs/r5-30-documented-commands-final.log` and
-  `/private/tmp/rs-231-logs/r5-33-documented-commands-tip.log` — the same five
-  commands re-run against `git archive HEAD` after the register was committed, and
-  again at the round tip. The re-runs are head-independent by construction:
-  `Tools/test-release-gate.sh` is blob `b9900dbb451eab19e506039210965a9a64a28a7a`,
-  `.github/workflows/ci.yml` is `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` and
-  `.github/workflows/release.yml` is `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` at
-  `359072b`, at `42aa54d` and at every later tip, so later doc-only commits cannot
-  change any measured outcome. `git rev-parse <c>:Tools/test-release-gate.sh` is
-  the command that proves it.
+- `/private/tmp/rs-231-logs/r5-30-documented-commands-final.log` (head `42aa54d`) and
+  `/private/tmp/rs-231-logs/r5-33-documented-commands-tip.log` (head `5611b77`) — the
+  same five commands re-run against `git archive HEAD` after the register was committed,
+  and again at the then-round tip.
+- `/private/tmp/rs-231-logs/r5-36-documented-commands-delivered.log` (head `f002da5`, the
+  head at which the AC2 battery above was re-run) — the same five commands against the
+  delivered tree, with KL-1, KL-2, KL-3 `GREEN-AS-PREDICTED`, KL-4
+  `LOCAL-GREEN-AS-PREDICTED` and KL-5 again printing `yaml-valid`,
+  `gate body extraction failed (set -euo)`, `rc=1` under the runner mislabel below.
 
-Two honesty notes about those runners. KL-5's row is labelled `MISMATCH` in both
-logs for a reason that is *not* a doc error: the runner read `$?` after a
+These re-runs are head-independent by construction:
+`Tools/test-release-gate.sh` is blob `b9900dbb451eab19e506039210965a9a64a28a7a`,
+`.github/workflows/ci.yml` is `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` and
+`.github/workflows/release.yml` is `3a74d70973469896f1f8e34ac6a7be7aa73a8f74` at
+`359072b`, at `42aa54d` and at every later tip, so later doc-only commits cannot
+change any measured outcome. `git rev-parse <c>:Tools/test-release-gate.sh` is
+the command that proves it.
+
+Two honesty notes about those runners. KL-5's row is labelled `MISMATCH` in every
+driver pass for a reason that is *not* a doc error: the runner read `$?` after a
 `printf`, so it recorded the printf's status (0) instead of the harness's. The
 captured output is the evidence, and it is exactly what the entry claims —
 `yaml-valid`, then `gate body extraction failed (set -euo)`, then the printed
-`rc=1`. KL-6a and KL-6b initially showed `rc=2` in the same runner because their
+`rc=1`. KL-6a and KL-6b show `rc=2` in the same runner (again in `r5-36`) because their
 commands were single-quoted there, so `$( )` reached `bash -c` escaped and became
 a syntax error; the published forms were then executed verbatim and are logged in
 `/private/tmp/rs-231-logs/r5-31-kl6-repro.log`, which also records the control
