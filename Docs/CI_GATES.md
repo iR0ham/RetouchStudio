@@ -1513,6 +1513,29 @@ set -euo pipefail; d=$(mktemp -d); : > "$d/f"; v="$(grep -c nope "$d/f")"; echo 
 
   Measured: `rc=1` with **no output at all** — `unreachable` never prints.
 
+### Command provenance for the register (same date)
+
+The register's commands were executed twice, and both logs are kept:
+
+- `/private/tmp/rs-231-logs/r5-26-documented-commands.log` — first pass, at
+  `359072b`, with KL-1, KL-2, KL-3, KL-4, KL-5 as predicted.
+- `/private/tmp/rs-231-logs/r5-30-documented-commands-final.log` — the same five
+  commands re-run against `git archive HEAD` at the final head `42aa54d`, so the
+  published commands are proven against the tree they are published in.
+
+Two honesty notes about those runners. KL-5's row is labelled `MISMATCH` in both
+logs for a reason that is *not* a doc error: the runner read `$?` after a
+`printf`, so it recorded the printf's status (0) instead of the harness's. The
+captured output is the evidence, and it is exactly what the entry claims —
+`yaml-valid`, then `gate body extraction failed (set -euo)`, then the printed
+`rc=1`. KL-6a and KL-6b initially showed `rc=2` in the same runner because their
+commands were single-quoted there, so `$( )` reached `bash -c` escaped and became
+a syntax error; the published forms were then executed verbatim and are logged in
+`/private/tmp/rs-231-logs/r5-31-kl6-repro.log`, which also records the control
+that shows what the abort hides: the same KL-6b probe without `set -e` continues
+and prints `would-have-continued v=0`. A driver-level mislabel is a runner defect
+and is corrected by re-execution, not by loosening an expectation.
+
 ### What this addendum does not claim
 
 It does not make the shield unfalsifiable: KL-2 is a measured four-edit floor,
