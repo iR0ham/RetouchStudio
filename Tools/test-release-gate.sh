@@ -42,6 +42,13 @@
 #                  expectation therefore no longer depends on how a host's
 #                  `sha256sum` treats a trailing CR (added 2026-11-28; the
 #                  guard and the message assertion landed the same day).
+#   P11a the refusal must actually stop the step (round 5, H1): the extracted
+#                  body is required to carry `exit 1` on the line immediately
+#                  after the refusal, and the CR case fails if any verifier
+#                  diagnostic (`sha256sum:`, `FAILED`, `: OK`) reaches its
+#                  output. Without these, a gate that only WARNS still passes,
+#                  because the nonzero rc then comes from the verifier tripping
+#                  over the CR-bearing file name — an accident, not the guard.
 #
 # Both ends of the P11 coupling are pinned (SEC-HYGIENE round 4, SHOULD-FIX-2,
 # dated 2026-11-28): the extracted gate body must still carry the guard's own message,
@@ -95,6 +102,17 @@ grep -q 'is_uploaded_manifest' "$WORK/gate.sh" || { echo "gate body extraction f
 CR_GUARD_MESSAGE='contains CR bytes; refusing'
 [ -n "$CR_GUARD_MESSAGE" ] || { echo "CR guard message is empty" >&2; exit 1; }
 grep -qF "$CR_GUARD_MESSAGE" "$WORK/gate.sh" || { echo "gate body extraction failed (CR guard)" >&2; exit 1; }
+# Round 5 (H1, from the independent refutation of round 4): the sentence is not the
+# shield — the refusal has to stop the step. Measured in
+# /private/tmp/rs-231-logs/r5-02-falsify-pristine.log: rewriting ONLY the shipped
+# `exit 1` to `:` left this harness printing `PASS (17 runs, 0 bad)` with rc 0,
+# because the gate then still exits nonzero when `sha256sum` chokes on the
+# CR-bearing file name, so both of the CR fixture's expectations were met by an
+# accident. Pin the block's shape as well as its words: `exit 1` must follow the
+# refusal immediately. This is a grep over the extracted body, so it holds on every
+# runner regardless of how a host's verifier treats CR bytes.
+grep -A1 -F "$CR_GUARD_MESSAGE" "$WORK/gate.sh" | grep -qE '^[[:space:]]*exit 1$' \
+  || { echo "gate body extraction failed (CR guard does not exit)" >&2; exit 1; }
 
 ARM_M=RetouchStudio-1.0.0-arm64.dmg.sha256
 X86_M=RetouchStudio-1.0.0-x86_64.dmg.sha256
@@ -131,8 +149,8 @@ mkmac() { # <dir>  macOS-only legitimate layout (windows-app skipped)
 
 RUNS=0
 BAD=0
-run_case() { # <name> <dir> <zero|nonzero> [expected-substring]
-  local name="$1" dir="$2" exp="$3" msg="${4:-}" rc=0 out
+run_case() { # <name> <dir> <zero|nonzero> [expected-substring] [forbidden-substring...]
+  local name="$1" dir="$2" exp="$3" msg="${4:-}" rc=0 out f shape=''
   # NOTE: the assignment is on its own line so `set -e` cannot abort the
   # script when the gate exits nonzero — the nonzero rc IS the expectation.
   out="$( cd "$dir" && LC_ALL=C bash "$WORK/gate.sh" 2>&1 )" || rc=$?
@@ -146,20 +164,37 @@ run_case() { # <name> <dir> <zero|nonzero> [expected-substring]
   if [ -n "$msg" ] && ! printf '%s\n' "$out" | grep -qF "$msg"; then
     echo "BAD $name: output lacks '$msg'"; echo "$out"; BAD=$((BAD+1)); return
   fi
-  echo "ok  $name (rc=$rc${msg:+, message matched})"
+  # Round 5 (H1): arguments from the fifth on are diagnostics that must NOT appear.
+  # An expected message plus a nonzero rc only proves the step failed *somewhere*;
+  # a gate whose guard warns instead of exiting satisfies both by accident. Naming
+  # the verifier's own tokens turns "the guard refused" into an assertion instead
+  # of an inference. These tokens are safe to forbid: none of them is ever printed
+  # by the gate (measured — `FAILED` and `: OK` occur nowhere in release.yml, and
+  # the single `sha256sum:` occurrence is inside a comment, which is never
+  # executed), so a real guard refusal can never trip this check on any runner.
+  if [ "${#@}" -gt 4 ]; then shape=', guard-only refusal'; fi
+  for f in "${@:5}"; do
+    if printf '%s\n' "$out" | grep -qF "$f"; then
+      echo "BAD $name: output carries the '$f' diagnostic, so the named gate block was not what refused"
+      echo "$out"; BAD=$((BAD+1)); return
+    fi
+  done
+  echo "ok  $name (rc=$rc${msg:+, message matched}${shape})"
 }
 
 # run_guard_case is the CR fixture's harness: an expected message is MANDATORY, so the
 # case can never degrade into a bare exit-code check. A missing or empty third argument
 # is tallied as a BAD run, which keeps the run count at 17 and turns the verdict red
-# instead of silently shrinking what is asserted.
-run_guard_case() { # <name> <dir> <expected-message>
+# instead of silently shrinking what is asserted. Arguments from the fourth on are the
+# forbidden diagnostics described above and are forwarded untouched, so the refusal and
+# its exclusions travel together as one assertion set (round 5, H1).
+run_guard_case() { # <name> <dir> <expected-message> [forbidden-substring...]
   local name="$1" dir="$2" msg="${3:-}"
   if [ -z "$msg" ]; then
     RUNS=$((RUNS + 1)); BAD=$((BAD+1))
     echo "BAD $name: the CR fixture must assert the gate's own refusal message"; return
   fi
-  run_case "$name" "$dir" nonzero "$msg"
+  run_case "$name" "$dir" nonzero "$msg" "${@:4}"
 }
 
 # P0 legitimacy
@@ -231,20 +266,24 @@ run_case no-manifests "$c" nonzero "contains no *.sha256 manifest"
 # own refusal message through run_guard_case, so the message is required rather than
 # optional here (SHOULD-FIX-2, 2026-11-28: the shared CR_GUARD_MESSAGE is also pinned
 # against the extracted gate body above, which makes guard-removal and assertion-removal
-# two independently red mutations). Two refusals cover this input: the CR
-# guard refuses any manifest containing a CR byte before a verifier is reached
-# (so the direction of the digest no longer matters, and no platform's CR
-# handling is part of the expectation), and the wrong digest would be refused
-# even without the guard, because stripping the CR makes the digest mismatch and
-# keeping it makes the file name not exist. Both were measured on macOS 27.2
-# arm64 (`sha256sum (Darwin) 1.0`) on 2026-11-28; GNU `sha256sum` CR handling
-# was never measured locally and is no longer load-bearing for this case.
+# two independently red mutations). Round 5 (H1) closes the remaining reading: it is not
+# enough that the step failed, the case must show WHICH block refused it. The guard exits
+# before any verifier runs, so this fixture now requires the refusal message AND the
+# absence of every verifier diagnostic. Round 4 justified the input by "two refusals cover
+# this input" — the guard, plus a digest that fails either way. That justification is
+# dropped: the second refusal only happens because `sha256sum (Darwin) 1.0` reads the CR
+# as part of the file name, and an expectation that leans on another tool's accident
+# cannot notice the guard being switched off (measured:
+# /private/tmp/rs-231-logs/r5-02-falsify-pristine.log).
+# The forbidden tokens are safe to forbid: the gate never prints them on its refusal path
+# (measured at this head — `FAILED` and `: OK` occur nowhere in
+# .github/workflows/release.yml, and its one `sha256sum:` occurrence is inside a comment).
 c="$WORK/crlf-wrong"; mkcase "$c"
 ( cd "$c/artifacts" && h=$(hexof "$ARM_P") && { case "$h" in
     0*) wrong="1${h#?}" ;;
     *)  wrong="0${h#?}" ;;
   esac; printf '%s  %s\r\n' "$wrong" "$ARM_P" > "$ARM_M"; } )
-run_guard_case crlf-manifest-wrong-digest "$c" "$CR_GUARD_MESSAGE"
+run_guard_case crlf-manifest-wrong-digest "$c" "$CR_GUARD_MESSAGE" 'sha256sum:' 'FAILED' ': OK'
 
 if [ "$BAD" -ne 0 ]; then
   printf 'release gate fixtures: FAIL (%s runs, %s bad)\n' "$RUNS" "$BAD"
