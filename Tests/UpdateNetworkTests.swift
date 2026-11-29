@@ -50,10 +50,10 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // in CI; this constant makes the suite itself fail loudly on any machine.
 //
 // Round 13 (sec-hygiene-r13-net, 2026-11-29) added the tier-truth sections
-// [9]..[15] plus the `checkGate` helper, which contributes two checks per gate
+// [9]..[16] plus the `checkGate` helper, which contributes two checks per gate
 // (a live-input witness and the refusal) so a gate cannot be turned into an
 // unconditional pass without moving this number. Measured on the round-13 tree:
-// the 82 sites below became 170. Control K-HOLLOW (see the round 13 log) shows
+// the 82 sites below became 175, and the printed total is 176. Control K-HOLLOW (see the round 13 log) shows
 // what the pin does and does not catch: replacing one whole `checkGate` call
 // with a single `check(true, …)` exits 1, while swapping a `check` body for
 // `check(true, …)` in place leaves the count untouched and is NOT caught — the
@@ -64,7 +64,7 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // in the same commit, then re-run the suite and prove the pin against its own
 // log. The number below is the count BEFORE the invariant check itself runs,
 // so the printed total is this value + 1.
-let checksBeforeInvariant = 170
+let checksBeforeInvariant = 175
 
 // F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
 // unbounded, so "the detached task never signals" was not a test failure — it
@@ -439,6 +439,21 @@ let notSignedMessage = "The update manifest is not signed by the release key."
 /// for `UpdateController`'s own synchronous state machine).
 func onMain<T>(_ body: @MainActor () -> T) -> T {
     MainActor.assumeIsolated(body)
+}
+
+/// Drain the main actor until `settled` says it is done, or the deadline passes.
+/// `check()` and `performInstall(_:)` hand their work to `Task`s on the main actor,
+/// so waiting for them with a semaphore would deadlock the actor that has to run
+/// them — the shape of bug `runBlocking` exists to avoid, inverted. Pumping the
+/// runloop is what the app does while the same work is in flight. Returns false on
+/// timeout, which callers report as a failed check rather than as a verdict.
+@MainActor func pump(until timeout: TimeInterval = 10, _ settled: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if settled() { return true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+    return settled()
 }
 
 /// Drive the shipped check pipeline. It cannot throw — every failure becomes a
@@ -1864,6 +1879,71 @@ do {
     check(backResult == .success(.rolledBack)
             && FileManager.default.fileExists(atPath: backDir.appendingPathComponent("RetouchStudio.app").path),
           "a swap that died before the second rename is undone", "\(backResult)")
+}
+
+// MARK: - [16] The shipped call sites, not just the functions they name
+
+print("\n[16] call sites: check() and performInstall are the code the app runs")
+do {
+    let bundleParent = Bundle.main.bundleURL.deletingLastPathComponent()
+    func stagingSiblings() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: bundleParent.path)) ?? [])
+            .filter { $0.hasPrefix(".retouch-update-") }
+    }
+    let requestsBefore = server.count()
+
+    // The offer button's own path. `check()` is what AboutView calls; it spawns
+    // `performCheck`, which is what calls `checkOutcome` with the compiled-in feed
+    // list. This bundle configures no feed, so the honest terminal phase is the
+    // documented empty-feed refusal — reachable only by running the wiring. A
+    // `performCheck` that stopped calling `checkOutcome` leaves the phase at
+    // `.checking`: a different answer, not a quieter one.
+    let drivenPhase = onMain { () -> UpdateController.Phase in
+        let controller = UpdateController(journalURL: workRoot
+            .appendingPathComponent("call-site-journal.json"))
+        controller.check()
+        return pump(until: 10, { controller.phase != .idle && controller.phase != .checking })
+            ? controller.phase : .failed("pump timed out")
+    }
+    check(drivenPhase == .failed(L10n.current.updateFeedMissing),
+          "the About panel's own check reaches checkOutcome and lands on the feed refusal",
+          describe(drivenPhase))
+
+    // The install path's call site, on the shipped object, with a plan the policy
+    // accepts and the release key does not. `performInstall` is the function
+    // `installAvailableUpdate()` spawns, and admission is its first statement.
+    // Delete that one line and this same input moves on to create a staging
+    // directory and dial `https://127.0.0.1:1` — refused at connect, never sent out
+    // of the machine — so the phase it ends on names a socket instead of a key.
+    let hostile = planFor(gateArtifact(
+        url: "https://127.0.0.1:1/RetouchStudio-9.9.9.zip",
+        signature: sign("a descriptor nobody signed")))
+    check(hostile != nil,
+          "witness: that install input is a plan the policy itself will accept",
+          hostile.map { "plan for \( $0.release.version)" } ?? "policy refused it, so the check below decides nothing")
+    let installPhase = hostile.map { plan in
+        onMain { () -> UpdateController.Phase in
+            let controller = UpdateController(journalURL: workRoot
+                .appendingPathComponent("install-journal.json"))
+            Task { await controller.performInstall(plan) }
+            return pump(until: 20, { controller.phase != .idle })
+                ? controller.phase : .failed("pump timed out")
+        }
+    } ?? .failed("no plan")
+    let admissionMessage = UpdateInstallError
+        .unpackFailed("the artifact signature no longer verifies").localizedDescription
+    check(installPhase == .failed(admissionMessage),
+          "performInstall refuses an unbacked plan at its admission call site, in its own words",
+          describe(installPhase))
+    let installText = describe(installPhase)
+    check(stagingSiblings().isEmpty && !installText.contains("127.0.0.1")
+            && !installText.lowercased().contains("download"),
+          "and it refuses before staging or fetching anything: the words are the key's, not a socket's",
+          "\(stagingSiblings().joined(separator: ",")) / \(installText)")
+
+    check(server.count() == requestsBefore,
+          "neither call site asked the fixture server for anything",
+          "\(server.count() - requestsBefore) request(s)")
 }
 
 // F-C invariant, last so every section above has already reported its count.
