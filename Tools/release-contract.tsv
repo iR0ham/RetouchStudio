@@ -22,10 +22,20 @@
 # while the harness, its CI_INV_PIN and every pinned line number are untouched. An unset repository Variable
 # expands to an empty string, and Tools/verify-gate.py treats supplied-but-empty as a named refusal: the anchor
 # fails closed. The step census is unchanged because the edit replaced one line inside an existing step.
+# Dated addendum, 2026-11-30 (SEC-HYGIENE round 14, TASK #260, the entry point became a checked proposition):
+# ci.yml moved again. "Run the outer gate verifier" now (a) resolves sha256sum from two absolute candidates
+# instead of PATH, (b) hashes a nine-file gate surface -- Tools/verify-gate.py, Tools/gate-probes.tsv, both
+# workflows and all five sidecars -- instead of round 13's two files, and (c) names /usr/bin/python3 as the
+# interpreter and demands the same path from --require-interpreter. "Assert the outer gate verifier verdict"
+# now matches the verdict with an anchored `grep -qE` on whole lines instead of round 13's substring `grep -q`,
+# which round-13 acceptance showed can never fail because the step echoes its own pattern. Two steps were
+# already counted, so 58 steps / platform-conformance 12 is unchanged and every harness line number stays exact
+# (gate-run=118 assert=123 golden=128 versions=78 licence=88). rel_blob stays byte-identical; the sidecars and
+# the out-of-band digest move with this row and are republished in Docs/CI_GATES.md, dated addendum "Round 14".
 kind	value	note
 ci_file	.github/workflows/ci.yml	census reads this path relative to the repository root
 release_file	.github/workflows/release.yml	the workflow that actually publishes
-ci_blob	1bc52cae2da678a41b39c3d8835ea7e73ddfbced	git hash-object of .github/workflows/ci.yml as measured on this branch; the identity the round-10 brief freezes and the form GitHub shows for the blob
+ci_blob	ff615f5717e2e28d0a340ebf39d542e52129e0e8	git hash-object of .github/workflows/ci.yml as measured on this branch; the identity the round-10 brief freezes and the form GitHub shows for the blob
 rel_blob	3a74d70973469896f1f8e34ac6a7be7aa73a8f74	git hash-object of .github/workflows/release.yml as measured on this branch; same purpose as ci_blob
 ci_job_conformance	platform-conformance	the job the brief calls "Analyze"; no job is named Analyze in this repository
 gate_step_name	Run release gate fixtures	ci.yml:118 -- the only step that executes Tools/test-release-gate.sh

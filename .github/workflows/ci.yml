@@ -148,7 +148,7 @@ jobs:
       # verifier prints in its own diagnostics, (b) `set -euo pipefail` was deleted from the step below,
       # (c) the verifier or its assert step was made `continue-on-error: true`, and (d) the interpreter was
       # resolved through PATH. Every line here is a proposition Tools/verify-gate.py re-reads with its own
-      # parser (V-A9), so removing any one of them is a named refusal rather than a quieter job:
+      # parser (V-A7), so removing any one of them is a named refusal rather than a quieter job:
       # the gate-surface digest is computed by the shell (a different mechanism from the file it hashes),
       # the anchor arrives as step env (never interpolated into the command line), the interpreter is an
       # absolute path from RUNNER_PATHS, the verifier's exit status is captured and re-raised, and the

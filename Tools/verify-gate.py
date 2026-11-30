@@ -93,7 +93,7 @@ REQUIRED_INPUTS = IDENTITY_FILES + tuple(w for w, _ in WITNESSES) + (PROBES, SEL
 # Everything the OUT-OF-BAND anchor has to cover: the two programs that decide, the two workflows that run them,
 # and the five witnesses that describe the other files. Round 13 anchored only sha256(SELF || PROBES), which
 # round-13 acceptance showed leaves the entry point itself (ci.yml) and both workflows free to be edited while
-# the pinned digest still matched. Order is part of the digest and must equal the ci.yml for-list (V-A9
+# the pinned digest still matched. Order is part of the digest and must equal the ci.yml for-list (V-A7
 # ci-gate-surface-list), because that shell loop is the second mechanism computing the same value.
 GATE_SURFACE = (SELF, PROBES, CIYML, RELYML) + tuple(w for w, _ in WITNESSES)
 # The harness invokes these by absolute path (round 10/11 measurement). All exist on ubuntu-24.04 and on this
@@ -213,6 +213,29 @@ PROBE_CLASSES_PIN = (
 )
 HARNESS_TIMEOUT = 900
 NEST_ENV = "R13_NESTED"
+# Round 14, finding F9's "four classes never executed". A pinned class has to be evidenced by SOMETHING that
+# actually ran, and V-E0 measures which kind of evidence each class has:
+#   * an executed mutation row (the normal case), or
+#   * an in-process detector named here, whose check ids V-E0 requires to have printed in this run, or
+#   * a declared residual, whose reason V-E0 prints on every run and which must also carry a kind=open row.
+# Anything else is a refusal. The point is that "we cover this class" stops being prose in a comment and
+# becomes an accounting this program fails when it cannot pass.
+CLASS_DETECTORS = {
+    "p3-ivc-lie2": ("V-C1 interpreter identity", "V-C2 identity lie oracle"),
+}
+CLASS_RESIDUAL = {
+    "self-replacement": "the judge cannot be its own witness. Mitigation, not detection: ci.yml compares an "
+                        "out-of-band digest over the nine-file gate surface with a second mechanism (its own "
+                        "shell loop), and a repository Variable is out-of-band to the tree rather than an "
+                        "independent trust root.",
+    "p3-class-blind": "no refusal is available here on purpose: this boundary reads no harness prose as a "
+                      "guarantee, so rewording a census sentence changes nothing. The load-bearing evidence for "
+                      "the census is the three executed census-* rows.",
+    "s4-loop-deleted": "deleting the harness witness loop trips the harness's own text census before the loop "
+                       "matters, so no single row can reach the property. The same bytes are verified "
+                       "independently by V-A2 with hashlib (row witness-lie-detected-out-of-band), which is why "
+                       "the loop is redundant rather than unprotected.",
+}
 
 
 # ---------------------------------------------------------------- byte helpers
@@ -1118,6 +1141,54 @@ def group_b5(rep, root, logs, nested):
                                               "by V-E3 before it speaks" % "; ".join(seen))
 
 
+def group_e0(rep, rows, executed, printed, complete):
+    """Coverage accounting, measured against this run rather than against a comment (round-14 finding F9).
+    `executed` is the set of classes whose mutation row really ran; `printed` is every check id this run
+    emitted. A class needs one of the three forms of evidence described on CLASS_DETECTORS, and a certifying
+    run refuses if it has none."""
+    problems, by_row, by_detector, residuals = [], [], [], []
+    for cls in PROBE_CLASSES_PIN:
+        if cls in executed:
+            by_row.append(cls)
+            continue
+        dets = CLASS_DETECTORS.get(cls)
+        if dets is not None:
+            missing = [d for d in dets if d not in printed]
+            if not missing:
+                by_detector.append(cls)
+                continue
+            if not complete:
+                rep.note("coverage: class %s leans on %s, which a flag-reduced run may not have executed"
+                         % (cls, ", ".join(dets)))
+                continue
+            problems.append("class %s names detectors %s, but %s printed no check line in this run"
+                            % (cls, ", ".join(dets), ", ".join(missing)))
+            continue
+        why = CLASS_RESIDUAL.get(cls)
+        if why is not None:
+            if not any(r["class"] == cls and r["kind"] == "open" for r in rows):
+                problems.append("class %s is declared a residual but no kind=open row documents it, so the "
+                                "disclosure exists only in this program's constants" % cls)
+            residuals.append(cls)
+            continue
+        if not complete:
+            rep.note("coverage: class %s is evidenced only by rows this flag did not run" % cls)
+            continue
+        problems.append("class %s has no executed row, no executed detector and no declared residual, so the "
+                        "suite claims coverage it cannot show" % cls)
+    for cls in residuals:
+        rep.note("residual: %s -- %s" % (cls, CLASS_RESIDUAL[cls]))
+    if problems:
+        rep.fail("V-E0 coverage census", "; ".join(problems))
+    else:
+        rep.ok("V-E0 coverage census", "%d class(es) evidenced by a mutation row that ran here, %d by "
+                                       "in-process detectors that printed (%s), %d declared as residuals and "
+                                       "printed above, 0 without evidence -- %d of %d probe row(s) are "
+                                       "disclosure-only and never execute"
+               % (len(by_row), len(by_detector), ", ".join(by_detector) or "none", len(residuals),
+                  sum(1 for r in rows if r["kind"] == "open"), len(rows)))
+
+
 def group_b(rep, root, keep, logs):
     rc, out, err = run([sys.executable, os.path.join(root, READER), "--root", root,
                         "--expect-literal", GATE_LIT], cwd=root)
@@ -1431,6 +1502,7 @@ def main():
         group_c(rep, root, keep, logs)
 
     ran = skipped_harness = skipped_open = 0
+    executed = set()
     for r in rows:
         if args.only and r["id"] not in args.only.split(","):
             continue
@@ -1449,6 +1521,7 @@ def main():
         t0 = time.time()
         exec_probe(rep, root, r, logs, keep)
         ran += 1
+        executed.add(r["class"])
         rep.note("%s: %.1f s" % (r["id"], time.time() - t0))
     if skipped_open:
         rep.note("%d row(s) of kind=open record an uncovered class and are never executed" % skipped_open)
@@ -1457,6 +1530,10 @@ def main():
                  % skipped_harness)
     if nested:
         rep.note("nested run (%s=1): verifier rows are not re-entered" % NEST_ENV)
+    group_e0(rep, rows, executed,
+             set(l[5:].split(" -- ")[0] for l in rep.lines
+                 if l.startswith("ok   ") or l.startswith("BAD  ")),
+             not (args.structure_only or args.only or nested))
     group_b5(rep, root, logs, nested)
 
     def finish(code):
