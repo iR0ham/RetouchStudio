@@ -735,3 +735,105 @@ settings action on an authenticated session, so it is not taken here.
   rows still depend on `V-D2` anchor freshness.
 - **The owner's checkout** `/Users/roham/RetouchStudio` (four pre-existing dirty entries) was never written to, read
   as evidence, or used to run anything; `/private/tmp/rs-r12-te` was treated as read-only.
+
+## Round 14 continued (2026-11-30) — closure sub-round, TASK #263, same branch, append-only
+
+Nothing above is rewritten. This section records what the closure delta changed, which of §14.4's and §14.5's
+sentences it supersedes, and the one finding (#265a) that the delta could not close in-tree.
+
+### 14.6 What moved, and the corrected anchor value
+
+Eight gate-surface-adjacent files, `+103/−22` on top of `d8dbe919019dad399f6c3c919ace16383f61b095`
+(tree `9a5cbd324aa0d7be10831fdebe10302be1810ba3`): `.github/workflows/ci.yml` 21/1, `Tools/verify-gate.py` 17/2,
+`Tools/gate-probes.tsv` 4/3, `Tools/test-release-gate.sh` 57/12, and the four one-line witness/contract pins
+(`Tools/ci-workflow.sha256`, `Tools/release-contract.sha256`, `Tools/test-release-gate.sha256`,
+`Tools/release-contract.tsv` row 38 → ci blob `2bdc68d1ce05ee0a3b6667db32308412dafe5462`).
+
+**The §14.4 procedure now yields a different digest, and §14.4's number is not wrong — it belongs to the commit it
+names.** At `d8dbe91` the loop returns `a33179887fb98f1bce97bc711fdfc940bedcdfa958ad58c805d3817e183159ca`; the
+closure tree returns
+**`a43c0fa738826e2a7213aa7e979715c9d9d8e374336438137e8740dd98e68dab`**, computed twice by independent mechanisms as
+§14.4 requires: the shell loop above (0.02 s, no verifier run) and the verifier's own
+`integrity: sha256(gate surface) = a43c0fa7… over 9 file(s)` line, emitted by `V-A6` inside
+`/usr/bin/python3 Tools/verify-gate.py --expect-integrity a43c0fa7… --require-interpreter /usr/bin/python3`
+→ **rc 0**. The owner re-pins `GATE_VERIFIER_SHA256` to the value the leader accepts, which does not exist yet; until
+it does, the boundary fails closed.
+
+Three sentences above are superseded for this tree, and only for it:
+
+- §14.4's `Tools/test-release-gate.sh` is *no longer* untouched. It is now sha256 `891015e6237be8856d55641db4c22ee01a690cd2d0dd4db9ba27150a02556c4b`,
+  blob `b3af3aca7794d673aff9b2c57482e7b879ba2dab`, 2 306 lines. It is still not in `GATE_SURFACE` (it never was — the
+  *witness* `Tools/test-release-gate.sha256` is), so editing it moves the digest only through that witness, which is
+  re-signed in the same commit.
+- §14.4's `PASS (105 checks, 0 bad)` is now `PASS (106 checks, 0 bad)`. 106 stays a **derived** count (`rep.n`), never
+  a literal: the probe table went 49 → **50 rows** (`29 verifier + 16 harness + 1 exec + 4 open`), with
+  **36 classes** and **50 capabilities** unchanged in kind count, verified by the verifier's own `V-D1` line rather
+  than by a hand census. `Tools/ci-contract.py` still reports `CI CONTRACT: PASS (39 rules, 0 bad)`;
+  `./Tools/test-release-gate.sh` still reports `release gate fixtures: PASS (17 runs, 0 bad)` on exactly one line with
+  17 `ok`, and its `# @pin` self-census passes at a pinned total that moved **250 → 254**: four new fragments were
+  added (`pub_first_code="$(/usr/bin/awk`, `for gate_opt in errexit nounset pipefail; do`,
+  `case ":${SHELLOPTS:-}:" in *":$gate_opt:"*) ;; *) gate_opts_missing="$gate_opts_missing $gate_opt" ;; esac`,
+  `release gate shield live shell options:`) and one pre-existing row's count moved (`exit 1; }` 30 → 31, because the
+  live-options guard is a new `exit 1; }`).  Those rows are anti-tamper for the new code, not the detector: the
+  detection of the briefed mutation is the live `SHELLOPTS` test, whose executed refusal text is quoted in
+  `Docs/CI_GATES.md` §9.8 and whose B07 capture comparison against the unmutated head is in the same section.
+- §14.5's "the 45 rows" is 50 rows for this tree; everything else in §14.5 still stands, including the residue figures.
+
+### 14.6.1 D3b is OPEN, and the reason is structural, not unfinished work
+
+`continue-on-error` neutralisation cannot be closed inside this repository. Executed at this head, through the
+behavioural CI simulator rather than by reading the YAML: case **`A06-coe-all-four-with-forge`** — the forged
+conformance entry script plus `continue-on-error: true` on all four release-gate steps — ends
+**`job=success` at both trust tiers while `Run release gate fixtures`, `Assert the release gate verdict`,
+`Run the outer gate verifier` and `Assert the outer gate verifier verdict` all exit 1**; the recomputed tier even
+prints `gate outer verifier: FAIL (106 checks, 20 bad)` with 10 named refusals, and the job is still green
+(refusal volume is not delivery). At `d8dbe91` the strongest tree-side construction #265a could land — a conclusion
+escalation step, re-pinned census, re-signed witnesses — was defeated by one line in each of three ways:
+**`E03-defeat-coe-on-escalation`** (`continue-on-error` on the escalation step itself),
+**`E04-defeat-absent-escalation`** (delete the step), **`E05-defeat-false-if`** (`if: false`) — GREEN at both tiers in
+all three, while **`E02`** (construction + the same discard attack) is RED and **`E06`** (construction modelled without
+trusting the `conclusion`/`outcome` split) stays RED. So the construction has real value against an *incomplete* attack
+and none against an *aware* one.
+
+Re-executed at this closure tree rather than at `d8dbe91`, same simulator, same fixtures, witnesses re-signed per
+shape, and the three defeats reproduce with the mechanism visible step by step. `E03` carries
+`continue-on-error: true` on the escalation step itself (`fai1` with `coe=true`), `E04` has no escalation step at all
+(seven steps instead of eight), `E05` skips it (`if: false`, one skipped step) — and in all three the four gate steps
+still exit 1, `verifier.log` still holds `gate outer verifier: FAIL (106 checks, 20 bad)`, and the job is still green.
+`E02` and `E06`, where the escalation step is present and not discardable, are red at both tiers with
+`first_bad=Fail the job on a discarded gate step`. This is why the closure is out of tree: the gate already names the
+defect in 20 rules and four non-zero exit codes; only the translation of those exit codes into the job conclusion is
+outside the repository's reach.
+
+What the same runs cost in tree, measured rather than estimated: the escalated shapes are not free to land here. The
+construction's own builder re-pins the step census (`CI_INV_PIN`, `Tools/test-release-gate.sh:588`, `steps=58` plus
+the three per-job counts) the way a merged PR would, but not the numeric line anchors (`CI_ANCHOR_PIN`, `:589`,
+`gate-run=118 assert=123 golden=128 … job-continue-on-error=1`), and inserting a step into the gate window moves
+those. So the anchor guard is what fires: the harness exits 1 with 593 bytes reading
+`release gate shield ci inventory: the release-gate wiring reads [gate-run=118 assert=125 golden=132 …] where this
+script pins […]`, and 20 outer rules then go bad in cascade. Landing an escalation step
+therefore means re-pinning both constants, which is an anchored-file change, which means a new nine-file digest and a
+fresh owner re-pin. That is a decision for the next round, not something this sub-round could fold in without
+destroying the attribution of every row in this section.
+
+**Out-of-tree requirement, stated without inventing a settings dependency:** the property "no gate step may be
+discarded" must be enforced by something the workflow text cannot weaken — the mapping from step outcomes to the job
+conclusion is owned by the runner, and the adversary in this model edits the same YAML file that would contain the
+defence. What GitHub can actually enforce there is being enumerated separately; this document claims no branch
+protection, required-reviewer, ruleset or environment capability, and `ci.yml` gains no dependency on one.
+
+### 14.6.2 NOT VERIFIED (round 14 continued)
+
+- **Still no CI.** Every number in this section comes from local execution on macOS: bash 3.2.57 (arm64),
+  CLT Python 3.9.6, `/sbin/sha256sum` because `/usr/bin/sha256sum` does not exist here. The job has never run on
+  `ubuntu-24.04` with GNU coreutils, and the SIGPIPE class this sub-round removes is a load-and-kernel-buffer
+  phenomenon, so its *absence* is proven locally only up to the sample: 500 whole-harness runs at `jobs=8` with
+  0 events, plus a 256 KiB-padded harness 8/8 green.
+- **Simulator, not runner.** `continue-on-error`, `if:` and the conclusion→outcome mapping are modelled by
+  #265a's `job17.run_job`, which was patched in *my copy of the pack* to take the certified anchor and the subject
+  base from the environment (`R14_CERTIFIED_ANCHOR`, `R14_SUBJECT_BASE`, `R14_SUBJECT_HEAD`) so the same shape could be
+  run against two trees. The pack itself was left untouched; its instruments were hashed before use.
+- **Instrument caveat worth carrying into the next round:** `job17` derives `needle_new`, `needle_old`,
+  `verdict_lines` and `refusal_lines` from `conformance.log` only. Since the shipped assert step now reads
+  `verifier.log`, those four fields describe the *old* assert target on this tree; job outcome, step exit codes,
+  `verifier_log_bytes` and the captured logs are unaffected, and only the outcome columns are used as evidence here.

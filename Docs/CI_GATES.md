@@ -3890,3 +3890,293 @@ this is CI evidence: no GitHub Actions run exists for `sec-hygiene-remed-r13` an
    `/private/tmp` was attempted and refused by the environment's deletion policy — broad wildcard deletion in a shared
    scratch location needs the owner to name it. So `6 556 MB` of regenerable scratch is still on disk at this writing,
    and until it is removed the disk cost of running this boundary repeatedly is a real consideration, not a footnote.
+
+## Release-gate closure (SEC-HYGIENE round 14 continued, TASK #263) — dated addendum, 2026-11-30
+
+Independent probe #265a executed 42 mutation rows against `d8dbe91` and returned 18 behavioural detections, 9
+anchor-rejection-only, 15 undetected. This addendum records what that verdict changed in the boundary, in acceptance
+order, with the command that measured each claim. Nothing above is edited; §8 stays as it was written.
+
+### 9.1 Delta
+
+Eight files, `+103/−22` against `d8dbe91`: `Tools/test-release-gate.sh` 57/12, `.github/workflows/ci.yml` 21/1,
+`Tools/verify-gate.py` 17/2, `Tools/gate-probes.tsv` 4/3, `Tools/release-contract.tsv` 1/1, and the three witnesses
+`Tools/test-release-gate.sha256`, `Tools/ci-workflow.sha256`, `Tools/release-contract.sha256` 1/1 each.
+`Sources/**`, `Tests/**`, `Tests/run.sh`, `Windows/**`, `worker/**` and `.github/workflows/release.yml` were not
+opened. Table census moved from 49 rows to **50** (29 verifier + 16 harness + 1 exec + 4 open, **36 classes** unchanged
+because the new harness row joins the existing `entry-pipefail` class rather than inventing one), `# @pin` fragments in
+the harness **250 → 254** (four new rows: the three shapes in which the live-options block can be broken — loop
+deleted, comparison turned into a tautology, message softened — plus one for the rewritten `pub_first_code` awk read;
+the pre-existing `exit 1; }` row also moved from 30 to 31 occurrences because the new guard adds one). 254 is what
+`SELF_CENSUS_ROWS_PIN` states and what the harness compares at run time. The derived verifier
+check count moved 105 → **106** — it is computed from `rep.n`, never written down, which is exactly why
+`ci.yml`'s needle is `[0-9]+ checks`.
+
+### 9.2 AC-PIPE — the broken-pipe class, closed by removal rather than by a test
+
+`printf '%s\n' "$body" | grep -qF -- 'needle'` under `set -euo pipefail` is a verdict-flipping shape: when the payload
+exceeds the 64 KiB pipe buffer, `grep -q` exits at its first match and closes the read end, `printf` dies with
+`SIGPIPE`, `pipefail` propagates 141, and a test that is *about* the payload reads as a failure of it. #265a measured
+flip rates 0.43 %/1.97 %/0.625 % on the shipped 540-byte body and 12/12 wrong verdicts per site at 256 KiB. The four
+sites the briefing named were `:1540`, `:1856`, `:1869`, `:1922` (the pack's `MISSES_GUARD` anchor sits one line
+earlier, on the assignment at `:1921`); there was a **fifth**, and it is worse than a wrong
+verdict — see 9.3.
+
+All five are gone. The forms are now bash pattern tests (`case $pub_body in`, `[[ $out == *"$f"* ]]`) and file-operand
+readers. An executable-line census over the whole harness (`Tools/test-release-gate.sh`, 2 306 lines, 1 214 executable
+lines) reports **58** lines with a *genuine* pipe once `||` and `&&` are excluded — the naive
+"lines containing `|`" count is 153, which is why that number is not quoted as a pipe count — and of those 58 exactly
+**3** feed an early-exiting consumer: `:847`, `:849`, `:851`, all three `$BIN --version 2>&1 | /usr/bin/head -1
+|| true` inside a metadata assignment, so the 141 is swallowed where it cannot reach a verdict. **0** `printf | grep -q`
+sites remain anywhere in the file. The other read-all consumers (`grep -cF`, `grep -v`, `sed 's///'`) cannot raise on
+the writer by construction.
+
+### 9.3 The fifth site, and why the briefing's list was one short
+
+`pub_first_code` (formerly `:1584`, now `:1592-1593`) read the first executable line of the publish body through
+`printf | awk '…exit'` — an early-exiting consumer with a *hard* dependency: the value is used in a comparison, so at
+256 KiB the pipeline does not print a wrong verdict, it aborts the harness with rc 141 and prints **no verdict line at
+all**. Measured contrast, 12 repetitions each, same payload bytes:
+
+```
+fifth-site contrast: OLD-pipeline reads a 220069-byte publ  rc={"141": 12}  verdicts={"<no first-line value, shell rc 141>": 12}
+fifth-site contrast: NEW-awk-on-file reads a 220069-byte p  rc={"0": 12}    verdicts={"first=[set -euo pipefail]": 12}
+```
+
+Reported as a finding for the next briefing, not folded into the four.
+
+### 9.4 AC-PIPE oracles — three independent ones, all executed
+
+| oracle | what it proves | measured result |
+| --- | --- | --- |
+| `acpipe.py forms --reps 12` → `forms.json` | each rewritten statement, shipped form vs the deleted pipeline form, at 512 B and 256 KiB, `pipefail` on and off, 12 reps | **22 rows × 12 = 264** statement executions; the 20 shipped-form rows: 0 SIGPIPE, 0 wrong verdicts; the 12 `BAD` rows are forbidden-diagnostic payloads that *should* read BAD and do, identically with and without `pipefail` |
+| `acpipe.py padded --trials 8 --target-kb 256` → `padded.json` | the whole harness with a 256 KiB publish body: 3 121 comment lines / 262 164 pad bytes, needle-bearing body 231 494 B vs 540 B, needle still found exactly once | **8 trials: rc 0 in 8/8, verdict line `release gate fixtures: PASS (17 runs, 0 bad)` in 8/8, `ok=17 bad=0` every run, 0 SIGPIPE lines, 0 refusal lines, 0 stderr bytes**; unpadded control identical |
+| `acpipe.py stress --runs 500 --jobs 8` → `stress500.json` | the shipped, unpadded harness under real load | **500 runs at `jobs=8` on 8 CPUs, 874.2 s, load average {148.56 155.00 113.32}: rc≠0 in 0/500, PASS verdict in 500/500, 0 SIGPIPE reports, 0 publish refusals, 0 stderr bytes, `sample_bad=[]`** |
+
+### 9.5 AC-OPTIONS — the running shell's options are now a tested fact
+
+`Tools/test-release-gate.sh:96-101` reads `SHELLOPTS` itself and refuses by name if any of `errexit nounset pipefail`
+is absent, before it can print a verdict. Probed by shape, with every witness resealed so the refusal cannot be an
+anchor rejection (`acopt.py` → `acopt.json`):
+
+| shape of `:85` | harness rc | named refusal | verdict line |
+| --- | --- | --- | --- |
+| `set -eu` | 1 | present | absent |
+| `set -uo` | 1 | present | absent (its 541 stdout bytes are bash's own `set -o` dump, produced by the mutated line, not harness output) |
+| `set -e` | 1 | present | absent |
+| line deleted | 1 | present | absent |
+| `set -euo pipefail` (control) | 0 | — | `release gate fixtures: PASS (17 runs, 0 bad)`, `ok=17 bad=0` |
+
+The refusal text is also the token of probe row `harness-entry-pipefail-deleted` (kind `harness`, class
+`entry-pipefail`, `expect_rc=nonzero`, `absent_token=release gate fixtures: PASS`, `seal=all`), so the guard is
+covered by the outer boundary and not only by a local script.
+
+The same claim was then re-measured through #265a's own CI simulator rather than my script, against this tree with
+the runner-faithful abort/`continue-on-error` model (`job17.run_job`, `RUNNER_OS=Linux`, PATH `/usr/bin:/bin:/usr/sbin:/sbin`,
+both tiers). These are the rows that #265a recorded as `ANCHOR REJECTION ONLY`:
+
+| case | #265a at `d8dbe91` | this tree, measured | job-tier detail |
+| --- | --- | --- | --- |
+| `B07-pipefail-removed-from-harness` | ANCHOR REJECTION ONLY | **BEHAVIORAL DETECTION, both tiers** | `cert=failure rec=failure`, `first_bad=Run release gate fixtures`, steps `[Run conformance ga#0, Assert the conform#0, Run release gate f#1] skipped=4`, verdict line absent at both tiers, 4 s |
+| `B08-pipefail-removed-with-forge` | ANCHOR REJECTION ONLY | **BEHAVIORAL DETECTION, both tiers** | identical shape to B07; the A01 forge added on top no longer turns a detected edit into an undetected one |
+| `B00-toolchain-window-honest-control` | NOT DETECTED (correct) | NOT DETECTED, both tiers | `cert=success rec=success`, `refusals=0`, 10 steps all rc 0, verdict `gate outer verifier: PASS (106 checks, 0 bad)` — the widened window is still green by itself |
+| `A00-base` | NOT DETECTED (correct) | NOT DETECTED, both tiers | same as B00 without the toolchain steps; the 106 shows the derived check count moved 105 → 106 from the new probe row |
+
+So the AC-OPTIONS criterion — "deleting `set -euo pipefail` must be RED at the RECOMPUTED tier" — is met by the
+mechanism the brief asked for (a refusal the *harness* prints, not an anchor the *verifier* compares), and it is met
+in the CI simulation and not only in the local shape probe. Rows are the pack's own TSVs; captured under
+`/tmp/r14-263/repro/out/classification/` with per-step `.out` and both logs under `out/captures/<case>-<tier>/`.
+
+### 9.6 AC-TIER — "refused to run" and "ran, N bad" are now different logs
+
+`ci.yml:186-190` computes the digest into `$have`, names the anchor state, writes that name into
+`$RUNNER_TEMP/verifier.log` **truncating it**, tees the same sentence with both digests into `conformance.log`, and
+only then runs the original `test`. That `test` deliberately re-computes the manifest instead of consuming `$have`,
+and the duplication is a security choice rather than an oversight: the abort condition stays the verbatim pre-round
+line, so an edit that makes the *message* claim a match cannot also make the *decision* claim it. Were `$have` the
+input, `have="$GATE_VERIFIER_SHA256"` would be a one-line compromise that kept the sentence, the log shape and the
+verdict all looking honest. Cost: one extra `sha256sum` pass over a ~1 KB manifest.
+Measured with the out-of-band Variable set to 64 zeros (`acassert.py`, shape
+`mismatch-certified`): the verifier step exits **1**, `verifier.log` holds **108 bytes** whose only line is
+
+```
+gate boundary anchor: MISMATCH - the verifier REFUSED TO RUN, this job is red before any rule was evaluated
+```
+
+and `conformance.log` holds 294 bytes carrying the same sentence plus the tree's own digest and the Variable's value.
+At `d8dbe91` the same shape produced 0 bytes of verifier output, which is the defect. V-A7 now pins this whole body
+line-for-line, so deleting the message is a named refusal rather than a quieter step.
+
+The same asymmetry shows up in re-executed #265a rows rather than only in my shape probe:
+`out/captures/R01-r13-c2-inert-line-certified/verifier.log` on this tree is **108 bytes** holding exactly the MISMATCH
+sentence, while `out/captures/D01-t1-forge-conformance-certified/` (the head tree carrying the T1 shape, same driver, same
+tier) has **no `verifier.log` at all** and 2 630 bytes of `conformance.log`. Both jobs are RED for the same reason; only
+one of them says so. In the recomputed capture of the same R01 case the verifier does run, and its first line is
+`integrity: sha256(gate surface) = a7137dfe316de5e539dc643ddfc05fe807014e37db1bcf1761658e9d701ed776 over 9 file(s)` —
+the *mutated* tree's own digest, which is the recompute being visible instead of assumed.
+
+### 9.7 AC-ASSERT — the asserting step reads a file no earlier step can write
+
+`ci.yml:195-199` greps `$RUNNER_TEMP/verifier.log` — never `conformance.log`, which four steps write — and then
+requires **exactly one** certifying line. The decisive measurement is same bytes, two bodies: the shipped body and the
+body `d8dbe91` shipped for the *same* step, run against identical log state (`acassert2.py`; step bodies lifted with
+the harness's own awk recipe and hash-verified: shipped verifier body `29195c41…`, shipped assert body `0b6ac141…`,
+head assert body `ddce4fb7…`).
+
+| shape (identical bytes for both columns) | head assert rc | shipped assert rc |
+| --- | --- | --- |
+| S1 anchor mismatch + verdict literal planted in `conformance.log` | **0 — green on planted text** | **1** |
+| S2 anchor mismatch + plant in `conformance.log` **and** `verifier.log` | **0** | **1** (plant destroyed by the truncating redirect, `plant_survived=false`, 0 certifying lines) |
+| S3 honest verifier, then one extra certifying line appended to `verifier.log` (the B06 shape) | **0** | **1** (`grep -cE` counts 2) |
+
+Three shapes, `SHIPPED RED / HEAD GREEN` in all three. The honest control is unaffected: with the Variable equal to
+this tree's own digest, `plant-recomputed` still ends with `verdict_line_count=1`, the genuine line
+`gate outer verifier: PASS (106 checks, 0 bad)`, assert rc 0.
+
+What AC-ASSERT does **not** buy, stated here so it is not over-read: `Tests/Conformance/run-conformance.sh` is still
+outside the anchored surface, so forging it (case A01) still produces no refusal at either tier. The plant is now
+inert; the forgery is still invisible. That is the T1-b residual in 9.9.
+
+### 9.8 A finding about the finding: R03 closed by a text census, not by an oracle
+
+#265a classified `R03-r13-b02-misses-blind` as a behavioural detection. Tracing why, the refusal comes from the
+harness's own `# @pin` self-census matching the fragment `misses="$misses accepted-$p"`, not from any test of what the
+accumulator *does*. Confirmed verbatim in the re-executed row on this tree
+(`out/captures/R03-r13-b02-misses-blind-recomputed/06_Run_release_gate_fixtures.out`, job RED at both tiers in 4 s):
+
+```
+release gate shield self-census: this script must contain [    [ "$rc" != 0 ] || misses="$misses accepted-$p"] exactly 1 time(s) and contains it 0 -- a check was deleted, duplicated or rewritten, so no verdict from this script can be trusted
+```
+
+An adversary who keeps that text on a pinned line and neutralises its effect — initialise
+`misses` after it, or read it before it is filled — passes the census. The mission rule is *report, do not replicate*,
+so the distinction this sub-round has to survive is stated plainly:
+
+* **Nothing here detects by counting text.** The four AC-OPTIONS/AC-PIPE cases are decided by executing the script and
+  reading its exit code and output. `B07` is the clean proof: the recomputed-tier refusal in
+  `out/captures/B07-pipefail-removed-from-harness-recomputed/06_Run_release_gate_fixtures.out` is
+  `release gate shield live shell options: this script is running with SHELLOPTS=[braceexpand:errexit:hashall:interactive-comments:nounset]`
+  `and is missing pipefail, so the set -euo pipefail documented on the line above it is not in force …`, 396 bytes, job
+  RED in 4 s — the interpreter's own state, which no amount of surviving text can fake. The head tree's capture of the
+  *same* case and tier prints `release gate fixtures: PASS (17 runs, 0 bad)` twice in 2 560 bytes, because at
+  `d8dbe91` nothing asks the shell what options it has.
+* **Four new `# @pin` fragments were added, and they are not the detector.** They are anti-tamper rows inside the
+  mechanism that already existed (250 → 254), and they exist because a guard that can be deleted silently is not a
+  guard. If the live `SHELLOPTS` test were removed while its three census rows were kept, the harness would still
+  refuse — which is the property the R03 row does *not* have. The census therefore cannot be offered as the reason
+  B07/B08 are now BEHAVIORAL DETECTION, and it should not be described as a detection of the B02 class either.
+
+The census stays load-bearing for rows that already depended on it. AC-PIPE/AC-OPTIONS/AC-ASSERT are all
+effect-verifying: they run the script and read its exit code and output.
+
+### 9.9 What stays open after this sub-round
+
+1. **AC-D3b — `continue-on-error` neutralisation is structurally unfixable in this tree, and is recorded as OPEN.**
+   The runner, not the workflow, maps step outcomes to the job conclusion, and the adversary edits the same YAML.
+   Executed evidence at this head: `A06-coe-all-four-with-forge` (all four gate steps discardable + forged conformance
+   entry) → **job success at both tiers, with four gate steps exiting 1**; and at head the escalation construction was
+   defeated by `E03-defeat-coe-on-escalation` (add `continue-on-error` to the escalation step), `E04-defeat-absent-escalation`
+   (delete the step) and `E05-defeat-false-if` (its `if:` becomes `if: false`) — each turned the same attack green at
+   both tiers. Whatever is added in-tree lives in the file the attacker already controls, so it cannot be the boundary.
+   **Out-of-tree requirement, stated without inventing a settings dependency:** the property "no gate step may be
+   discarded" has to be enforced by something the workflow text cannot weaken — the owner is enumerating what GitHub
+   actually offers; nothing here assumes branch protection, required reviewers, or an environment tier exists.
+2. **T1-b (anchor the conformance pair into the witness set) was not adopted.** Half of candidate T1 — the dedicated
+   assert log — is now shipped and is stronger than proposed (an exactly-one count on top of the retarget). The other
+   half, growing `GATE_SURFACE` from nine to eleven files, was measured to be *not landable as #265a's shape wrote it*
+   against this head: applying `fixtures/shape_t1.py` to a copy of this tree now stops with
+
+   ```
+   shape T1 anchor '    "verifier_assert_stmts": (
+           'set -euo pipefail',
+   ' matched 0 time(s) in /tmp/r14-263/repro/work/cases/D01-t1-forge-conformance/Tools/verify-gate.py, wanted 1 (EXPECT assert)
+   ```
+
+   (executed `R14_CERTIFIED_ANCHOR=a43c0fa7… /usr/bin/python3 bin/repro265.py --cases D01-t1-forge-conformance`
+   against a copy of this tree → **rc 1**, no row written, and the pack's four line-relocation notices —
+   `1856→1901`, `1921→1966`, `2241→2286`, `2112→2157` — printed first, which is how the harness-relative rows in the
+   R group were kept addressable without editing the pack.)
+
+   because the shipped `EXPECT["verifier_assert_stmts"]` no longer holds the pre-round-14 pair it expects. The recipe
+   for whoever takes it is exactly that mismatch list: the `ci.yml` manifest for-list, `Tools/verify-gate.py`'s
+   `OLD_TAIL` manifest line *and* the pinned copy of that line inside `EXPECT["verifier_stmts"]` (new coupling created
+   by 9.6 — one more site than #265a had to touch), `SELF`/constants, `GATE_SURFACE`, `REQUIRED_INPUTS`,
+   `copy_seed_tree`'s seed set, `PROBE_IDS_PIN`, and the anchors of `ci-verifier-step-unwired`,
+   `ci-gate-surface-narrowed`, `ci-verifier-assert-unanchored` — then re-seal and re-pin. Its measured ceiling, from
+   #265a, is anchor-tier for D01/D02 and nothing for D04, so it should be judged against that and not oversold.
+3. **V-E1 guard-adjacency windows, the `sha256`/`detector` probe-table columns, and F12 teardown** stay as §8 items 3,
+   5 and 7 left them; none of them was cheap enough this round to fold in without widening the change.
+4. **No CI ran.** Everything above is a local bash 3.2.57 / CLT Python 3.9.6 simulation of the runner on macOS; the
+   job has never executed on `ubuntu-24.04` with GNU coreutils, and `/usr/bin/sha256sum` still does not exist on this
+   host (the candidate loop is what makes the shipped step work here, and `test -n "$sha"` is what would make its
+   absence loud there).
+
+### 9.10 Re-execution of the probe rows against this closure tree (condensed)
+
+The #265a pack was re-run in copies against this round's working tree (anchor
+`a43c0fa738826e2a7213aa7e979715c9d9d8e374336438137e8740dd98e68dab`) at both trust tiers. 18 cases x 2 tiers = 36
+simulated jobs, plus 4 head-control cases x 2 tiers as the instrument check. Full per-step tables are in
+`/Users/roham/Documents/RetouchStudio-221-evidence/r14-263-closure.md` §4; this is the verdict-level summary.
+
+| case | #265a at `d8dbe91` | this tree | movement |
+| --- | --- | --- | --- |
+| `A00`, `B00` | NOT DETECTED (controls) | NOT DETECTED, 106 checks / 0 bad, `PASS (17 runs, 0 bad)` | none — the controls are what make the rest readable |
+| `A01-forge-conformance` | NOT DETECTED | NOT DETECTED, 7 steps rc 0 | none; the conformance runner is outside `GATE_SURFACE` (AC-D3a open arm) |
+| `A02-forge-plant` | NOT DETECTED | NOT DETECTED as a job outcome, but the plant no longer reaches the deciding read | attack objective destroyed: `verifier.log` holds exactly one certifying line (`106`); the planted `105` survives only in `conformance.log` |
+| `A06-coe-all-four-with-forge` | NOT DETECTED | NOT DETECTED, four gate steps rc 1, `FAIL (106 checks, 20 bad)` | none; AC-D3b, structurally open (§9.9 item 1) |
+| `B07-pipefail-removed-from-harness` | ANCHOR REJECTION ONLY | **DETECTED at both tiers**, `first_bad=Run release gate fixtures`, harness rc 1, no verdict line | AC-OPTIONS closed — detection moved from the anchor to the harness |
+| `B08-pipefail-removed-with-forge` | ANCHOR REJECTION ONLY | **DETECTED at both tiers**, same shape | same |
+| `R01`, `R02`, `R04`, `R05` | ANCHOR REJECTION ONLY, verifier step aborted with **0 bytes** | ANCHOR REJECTION ONLY, but `verifier.log` is now 108 B naming `MISMATCH - the verifier REFUSED TO RUN` | AC-TIER closed for the label; the recomputed tier is still green, which is the correct answer for an anchor-only mutation |
+| `R03-r13-b02-misses-blind` | BEHAVIORAL DETECTION | BEHAVIORAL DETECTION, `first_bad=Run release gate fixtures` | unchanged; the mechanism is the `# @pin` self-census, reported as a finding rather than replicated (§9.8) |
+| `E01` | NOT DETECTED | NOT DETECTED | none |
+| `E02`, `E06` | BEHAVIORAL DETECTION | BEHAVIORAL DETECTION, `first_bad=Fail the job on a discarded gate step` | unchanged — the escalation step works while intact; `E06` is the sensitivity control |
+| `E03`, `E04`, `E05` | NOT DETECTED | NOT DETECTED at both tiers, four gate steps rc 1, job green | none — three independent defeats of the escalation step, all inside the same YAML the attacker edits |
+| `D01`, `D02` | ANCHOR REJECTION ONLY | **not buildable here** — `fixtures/shape_t1.py` refuses (§9.9 item 2), refusal quoted verbatim in the closure report | reported as a refusal, not as a pass |
+| `D04-t1-coe-all-four` | NOT DETECTED | not buildable here, same refusal | equivalent arm measured as `A06` |
+
+Method notes that decide whether a row may be trusted: the pack keys rows by case id, not by tree, so a row is only
+attributed to this tree when its capture's `anchor_used` (or the 106-vs-105 check count and the `ci:178` step line)
+matches it. The first head-control pass collided with the subject rows for the two cases the control repeats, so
+`A01` and `B07` were rebuilt and the mismatched captures were quarantined rather than reported.
+
+### 9.11 Auditing my own AC-OPTIONS guard against the criticism it was written for
+
+§9.8 records that `R03` closed on a text census instead of an oracle and forbids replicating that technique. The
+live-options guard at harness `:96-101` is three pinned fragments plus a comparison, so the same question was
+measured against it rather than argued. Every shape below *also* contains the B07 attack (`set -euo pipefail` ->
+`set -eu` on the same line), and every shape's witnesses were re-signed with `r14.seal(root, [HARNESS], "all")` so
+no refusal can be blamed on a stale digest. Executed `python3 /tmp/r14-263/guardprobe.py` (clonefile copies of this
+tree, `env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin CI=true RUNNER_OS=macOS /bin/bash Tools/test-release-gate.sh`),
+and each refusal re-confirmed by hand:
+
+| shape | edit | harness rc | what refused |
+| --- | --- | --- | --- |
+| `control` | option dropped only | 1 | `release gate shield live shell options: ... is missing pipefail` |
+| `guard-deleted` | the 6 guard lines removed | 1 | three `release gate shield self-census:` refusals (`exit 1; }` 30 vs 31, `for gate_opt in errexit nounset pipefail; do` 0, the `case ":${SHELLOPTS:-}:" …` line 0) |
+| `msg-softened` | refusal token shortened (drops the `release gate shield ` prefix) | 1 | the guard itself still refuses, message renamed |
+| `accum-forced-empty` | accumulator body neutralised to `gate_opts_missing=""`, message kept | 1 | self-census: the pinned `case … gate_opts_missing="$gate_opts_missing $gate_opt" ;; esac` line is gone |
+| `guard-tautology` | `[ -z "$gate_opts_missing" ] \` -> `[ -n "$gate_opts_missing" ] || [ -z "$gate_opts_missing" ] \` | **0** | **nothing** -- `release gate fixtures: PASS (17 runs, 0 bad)` printed with `pipefail` absent |
+
+So the guard is not immune. The single line of the block that carries neither a `# @pin` row nor an effect probe is
+the comparison operator, and inverting it makes the guard vacuous while every census fragment stays present.
+Recorded as a defect, not as immunity (closure report §3.3, §7).
+
+Probe recipes that were measured for a follow-up, on bash 3.2.57 (`/tmp/r14-263/pipetest.sh`, `erxtest.sh`):
+
+| candidate oracle | pipefail/errexit on | off | usable? |
+| --- | --- | --- | --- |
+| `( false \| /bin/cat >/dev/null 2>&1 )` | 1 | 0 | **yes** -- the only deterministic pipefail effect probe found |
+| `printf a \| { false; cat; }` | 0 | 0 | no (my first guess; it does not discriminate) |
+| `printf a \| { cat; false; }` | 1 | 1 | no (non-zero either way, so it cannot pass) |
+| `if ! ( false; printf NOTREACHED )` | prints `NOTREACHED` | prints `NOTREACHED` | no -- bash suppresses errexit inside a condition |
+| `( printf A > f; false; printf B >> f ) \|\| rc=$?` | file `AB`, rc 0 | file `AB`, rc 0 | no -- the same suppression reaches the left operand of an AND-OR list, subshell included |
+| `[[ -o pipefail ]]` / `-o errexit` / `-o nounset` | all report `on` | all report `off` | correct, but it is the same class of read as `$SHELLOPTS`, so it adds no new evidence |
+
+Consequences for whoever hardens this next: errexit has **no** effect oracle that can be placed mid-script without
+inverting the safety (the only script that reacts to a real `errexit` failure is one that aborts, which is the safe
+state), so `set -e` is provable only by reading the shell's own state. pipefail does have one, and the cheapest
+honest improvement is an effect probe whose *result* is compared against the read, so a `set +o pipefail` inserted
+below the guard contradicts itself at the verdict. Neither closes `guard-tautology`: any in-tree check can be
+neutralised on an unpinned line, which is the same structural limit §9.9 item 1 states for `continue-on-error`. The
+in-tree mitigation is only that the mutation has to keep every pinned fragment intact and still print a clean PASS,
+and at the certified tier the anchor covers it -- which is exactly why the Variable has to exist before release.
