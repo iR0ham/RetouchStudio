@@ -206,13 +206,19 @@ PROBE_KINDS = ("harness", "reader", "verifier", "exec", "open")
 # Pinned from the table that ships with this commit: exact ordered ids, so deleting or renaming a row is a
 # refusal rather than a quiet loss of coverage, and the R12 classes that must each keep at least one row.
 PROBE_IDS_PIN = (
-    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "ci-verifier-status-swallowed", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
+    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "ci-verifier-status-swallowed", "anchor-covers-harness-body", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
 )
 PROBE_CLASSES_PIN = (
-    "p4g-fakegit", "p3-scanner-blind", "s4-witness-blind", "s1-del-witness", "s2-del-sidecars", "p2-stub-signed", "p3-msg-blind", "p2-p3f-repro", "s3-inject-release", "p5-quoted-blinded", "override-missing", "p3-ivc-blind", "m1-mode644", "gate-step-skippable", "assert-blind", "verifier-unwired", "anchor-removed", "entry-pipefail", "step-continue-on-error", "assert-continue-on-error", "unanchored-needle", "path-interpreter", "anchor-interpolated", "surface-narrowed", "status-swallowed", "switch-disclosure", "s1b-xwdel", "p3f-guarddel", "p3g-strip", "control-green", "probe-table-tamper", "p3-ivc-lie2", "self-replacement", "p3-class-blind", "s4-loop-deleted",
+    "p4g-fakegit", "p3-scanner-blind", "s4-witness-blind", "s1-del-witness", "s2-del-sidecars", "p2-stub-signed", "p3-msg-blind", "p2-p3f-repro", "s3-inject-release", "p5-quoted-blinded", "override-missing", "p3-ivc-blind", "m1-mode644", "gate-step-skippable", "assert-blind", "verifier-unwired", "anchor-removed", "entry-pipefail", "step-continue-on-error", "assert-continue-on-error", "unanchored-needle", "path-interpreter", "anchor-interpolated", "surface-narrowed", "status-swallowed", "anchor-transitive-harness", "switch-disclosure", "s1b-xwdel", "p3f-guarddel", "p3g-strip", "control-green", "probe-table-tamper", "p3-ivc-lie2", "self-replacement", "p3-class-blind", "s4-loop-deleted",
 )
 HARNESS_TIMEOUT = 900
 NEST_ENV = "R13_NESTED"
+# A probe row that sets this gets the PARENT's own gate-surface digest handed to its nested run as
+# --expect-integrity. That is what turns round-13's C2 (an inert statement inserted into the harness, every
+# witness re-signed) into a measured refusal instead of a claim in a comment: the child must reject the tree it
+# is shown even though every in-tree witness agrees with it. The value comes from gate_surface_digest(root)
+# here, never from a string stored in the table, so the digest keeps exactly one in-tree producer.
+ANCHOR_ENV = "R13_ANCHOR_PINNED"
 # Round 14, finding F9's "four classes never executed". A pinned class has to be evidenced by SOMETHING that
 # actually ran, and V-E0 measures which kind of evidence each class has:
 #   * an executed mutation row (the normal case), or
@@ -901,6 +907,8 @@ def exec_probe(rep, root, row, logs, keep):
             cmd += ["--logs", os.path.join(logs, rid + ".sub")]
         if "R13_NESTED_FULL=1" not in row["env"]:
             cmd += ["--structure-only"]
+        if ANCHOR_ENV + "=1" in row["env"]:
+            cmd += ["--expect-integrity", gate_surface_digest(root)]
         env[NEST_ENV] = "1"
     else:
         rep.fail(rid, "exec_probe called for kind %r" % kind)
@@ -1449,7 +1457,7 @@ def main():
     # only effect was to switch a check off, and nothing in the log said so: a green verdict could mean "the
     # oracle ran" or "someone set a variable". Killing the switch (group B4 now guards on nesting alone) and
     # banning the namespace is what makes the same trick worth attempting again.
-    known = (NEST_ENV, "R13_NESTED_FULL")
+    known = (NEST_ENV, "R13_NESTED_FULL", ANCHOR_ENV)
     stray = sorted(k for k in os.environ if k.startswith("R13_") and k not in known)
     if stray:
         rep.fail("V-A10 R13_* environment hygiene", "the environment carries %s, which this program does not "
