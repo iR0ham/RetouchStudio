@@ -114,6 +114,18 @@ final class UpdateController: ObservableObject {
     /// before this constant existed and it has not changed.
     nonisolated static let manifestTooLargeMessage = "The update manifest is larger than 1 MB."
 
+    /// The one funnel from an arbitrary error to text this tier may show a user.
+    /// Both catch sites below receive errors this tier does not own — a JSON decoder
+    /// failure, a URLSession transport error whose user info names the request — so
+    /// this is where the owner's rule of 2026-11-30 ("never include the complete
+    /// signed URL in rejection messages, logs, or user-visible diagnostics") is
+    /// enforced for material the guards at `fetch` and at the downloader admission
+    /// could not have touched. `UpdateRedaction.redact` is idempotent, so a payload a
+    /// throw site already bounded passes through byte-identical.
+    nonisolated static func diagnosticText(for error: Error) -> String {
+        UpdateRedaction.redact(in: error.localizedDescription)
+    }
+
     private func performCheck() async {
         phase = await Self.checkOutcome(feeds: Self.feedURLs,
                                         currentVersion: DeveloperProfile.version,
@@ -179,7 +191,11 @@ final class UpdateController: ObservableObject {
                     return .available(plan)
                 }
             } catch {
-                lastError = error.localizedDescription
+                // An error this function did not construct reaches a label only
+                // through `diagnosticText`, which is what keeps the "never quote a
+                // complete signed URL" promise enforceable rather than a hope about
+                // what Foundation puts in a `localizedDescription`.
+                lastError = Self.diagnosticText(for: error)
             }
         }
         return .failed(lastError)
@@ -233,7 +249,7 @@ final class UpdateController: ObservableObject {
                                      journalURL: Self.journalURL)
             phase = .readyToRelaunch(plan.release.version)
         } catch {
-            phase = .failed(error.localizedDescription)
+            phase = .failed(Self.diagnosticText(for: error))
         }
     }
 
@@ -250,7 +266,11 @@ final class UpdateController: ObservableObject {
         let loopbackTest = allowLocalHTTP && url.scheme?.lowercased() == "http"
             && ModelCatalogEntry.isLoopback(url)
         guard secure || loopbackTest else {
-            throw UpdateDownloadError.insecureURL(url.absoluteString)
+            // A feed URL is owner configuration, not signed material, but it is
+            // still a URL that can carry a token and it still reaches the About
+            // panel verbatim through `.failed`. Same redaction as the artifact
+            // path, for the same reason.
+            throw UpdateDownloadError.insecureURL(UpdateRedaction.subject(url))
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20

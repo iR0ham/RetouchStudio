@@ -71,12 +71,29 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // does not claim otherwise; what it now guarantees is that hiding the
 // field-order claim takes two coordinated edits instead of one.
 //
+// Round 14 (sec-hygiene-r13-net, TASK #256, 2026-11-30) added section [17], the
+// signed-URL redaction gates the owner ordered on 2026-11-30: 93 checks over seven
+// output sites — 9 feed probes x4, 4 redirect-downgrade hops x4, 3 downloader-
+// admission probes x5, 2 cross-site agreement checks, 3 raw-payload error cases x3,
+// the phase-string path x5, an off-policy host-binding refusal x4, and 6 checks on
+// the `diagnosticText` funnel both catch sites share. Each routed site is asserted
+// twice, on the value it handed the error and on the sentence a label would show,
+// because the enum's own `errorDescription` bounds a second time: with only the
+// render asserted, hollowing a throw site stays green (measured 2026-11-30, see
+// /private/tmp/rs-256-evidence/mut/). The [3] credential site also moved from one
+// pinned error string to two behaviour claims — a refusal that quotes no
+// credentials, and a refusal that keeps the host and path — so its branch shape can
+// no longer move the total. 176 + 93 + 1 = 270, printed total 177 -> 271. The ci.yml
+// literal on this branch still reads 83 and is deliberately untouched here — Phase 4
+// converges that literal once, and lowering this number to match it would delete
+// evidence.
+//
 // Intentionally adding or removing a check site? Change this number AND the
 // 'UPDATE NETWORK TESTS: PASS (N checks)' literal in .github/workflows/ci.yml
 // in the same commit, then re-run the suite and prove the pin against its own
 // log. The number below is the count BEFORE the invariant check itself runs,
 // so the printed total is this value + 1.
-let checksBeforeInvariant = 176
+let checksBeforeInvariant = 270
 
 // F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
 // unbounded, so "the detached task never signals" was not a test failure — it
@@ -800,14 +817,23 @@ do {
     }
 
     let userPass = makeArtifact(url: "https://u:p@update.example/a.zip", size: 4, sha: String(repeating: "0", count: 64))
+    let credsText: String
     switch runBlocking({ try await UpdateDownloader.download(userPass, to: destURL("creds")) }) {
-    case .failure(let e as UpdateDownloadError):
-        check(e == .insecureURL("https://u:p@update.example/a.zip"),
-              "credentials in the artifact URL are refused before any socket", "\(e)")
-    case .failure(let e): check(false, "credentials in the artifact URL are refused before any socket", "\(e)")
-    case .success: check(false, "credentials in the artifact URL are refused before any socket",
-                         "unexpected success")
+    case .failure(let e as UpdateDownloadError): credsText = e.localizedDescription
+    case .failure(let e): credsText = "unexpected error type \(e)"
+    case .success: credsText = "unexpected success"
     }
+    // This site's expectation read `e == .insecureURL("https://u:p@update.example/a.zip")`
+    // until 2026-11-30: it pinned the refusal quoting back the credentials it had
+    // just refused. The owner decision on TASK #256 retired that shape, so the claim
+    // is now that the credentials are gone from the text while the host and path an
+    // operator needs are still in it. The refusal itself is unchanged: same case,
+    // same reason, no socket. Two checks on every branch, so which branch ran cannot
+    // move the count the F-C invariant protects.
+    check(credsText == "The update URL is not HTTPS: https://update.example/a.zip",
+          "credentials in the artifact URL are refused, and are not quoted back", credsText)
+    check(!credsText.contains("u:p") && !credsText.contains("@"),
+          "and the refusal carries no userinfo in any form", credsText)
 
     let remoteLoop = makeArtifact(url: "http://example.com/a.zip", size: 4, sha: String(repeating: "0", count: 64))
     switch runBlocking({ try await UpdateDownloader.download(remoteLoop, to: destURL("remote"),
@@ -1976,6 +2002,380 @@ do {
     check(server.count() == requestsBefore,
           "neither call site asked the fixture server for anything",
           "\(server.count() - requestsBefore) request(s)")
+}
+
+// MARK: - [17] Signed-URL redaction (owner decision 2026-11-30, TASK #256)
+
+// The owner refused the "keep the full signed URL" exception that
+// `UpdateRedirectPolicy.decision`'s downgrade clause documented for itself
+// (Docs/UPDATE_SYSTEM.md, addendum 2026-11-28: "bounding that text … is
+// disclosed remaining work"). Nothing user-visible, logged, or returned as an
+// error description may carry a complete signed URL: no query, no token, no
+// credentials. Scheme, host and the wire path stay, because they are the only
+// parts that tell an operator which mirror misbehaved.
+//
+// Every case below is driven through a shipped refusal site — `fetch`,
+// `UpdateDownloader.download`'s admission guard, `UpdateRedirectPolicy.decision`
+// — and asserted on `localizedDescription`, which is the exact string the About
+// panel renders. No check here names the redaction helper: a site that stops
+// routing through it goes red on behaviour, not on a grep.
+
+print("\n[17] signed-URL redaction: no query, token or credential in any refusal")
+
+/// Three checks per redaction gate. The witness half proves the input reached the
+/// refusal being audited rather than an earlier clause (otherwise the "no secret"
+/// half would be vacuously true); the second half is the leak claim itself — no
+/// secret, and no `?` at all, since a query is what carries the signature; the
+/// third half is the usefulness claim — the host and wire path the operator needs
+/// are still in the sentence.
+func checkRedaction(_ label: String, reached witness: Bool, text: String,
+                    secrets: [String], keeps: [String]) {
+    check(witness, "\(label): the audited refusal is the clause that fired")
+    check(!secrets.contains { text.contains($0) } && !text.contains("?"),
+          "\(label): no query, token or credential survives", text)
+    check(keeps.allSatisfy { text.contains($0) },
+          "\(label): scheme, host and wire path are kept", text)
+}
+
+/// The value a refusal template put after its own fixed lead-in. Comparing these
+/// across sites is what shows one helper owns the redaction rather than three
+/// hand-written formats that happen to agree today.
+func redactedTail(_ prefix: String, in text: String) -> String {
+    guard let range = text.range(of: prefix) else { return text }
+    var tail = String(text[range.upperBound...])
+    // `redirectedToInsecureURL`'s sentence ends in a full stop the other two
+    // templates do not carry. The comparison is about the subject, so the
+    // terminator is trimmed rather than one template rewritten for the test's
+    // sake. (A path ending in a literal "." would be trimmed too; no release
+    // artifact name does, and the assertion is an equality over three sites, not
+    // a claim about one string.)
+    if tail.hasSuffix(".") { tail.removeLast() }
+    return tail
+}
+
+/// The localized description a refusing production call produced. The text a user
+/// would read is the value under test here, so the throw is captured rather than
+/// propagated; a call that stopped refusing reports itself as such.
+func refusalText(of body: @escaping () async throws -> Void) -> String {
+    refusal(of: body).text
+}
+
+/// Which refusal a call produced, as both values. The `text` half is what a label
+/// would show; the `payload` half is the string the throw site handed the error.
+///
+/// The payload is asserted separately because a rendered-text claim alone cannot
+/// falsify a throw site: `UpdateDownloadError.errorDescription` bounds the subject a
+/// second time, so deleting the redaction at `fetch`, at the downgrade clause, at the
+/// downloader's admission guard or inside `UpdateRedirectPolicy.boundedSubject` leaves
+/// every sentence clean. Measured 2026-11-30 — mutations M1 and M2 in
+/// `/private/tmp/rs-256-evidence/mut/` each printed `PASS (238 checks)`. That is the
+/// double gate working, and it is also why the routing of each site needs its own
+/// observable: the value, not just the render.
+func refusal(of body: @escaping () async throws -> Void) -> (payload: String?, text: String) {
+    func subject(of error: UpdateDownloadError) -> String? {
+        switch error {
+        case .insecureURL(let subject), .redirectedToInsecureURL(let subject),
+             .redirectOffPolicy(let subject):
+            return subject
+        default:
+            return nil
+        }
+    }
+    switch runBlocking({ () -> (payload: String?, text: String) in
+        do {
+            try await body()
+            return (nil, "the call returned instead of refusing")
+        } catch let error as UpdateDownloadError {
+            return (subject(of: error), error.localizedDescription)
+        } catch {
+            return (nil, "an error of another type reached the caller: \(error.localizedDescription)")
+        }
+    }) {
+    case .success(let pair): return pair
+    case .failure(let harness): return (nil, "an error escaped the harness: \(harness)")
+    }
+}
+
+/// One gate's refusal value, compared with the exact subject it is allowed to name.
+/// Equality rather than "does not contain" is the point: it fails when a site stops
+/// redacting, when it drops the host and path too, and when two sites invent two
+/// formats. `offPolicy` is the one case whose payload is a whole clause rather than a
+/// bare subject, so the expected string carries that clause.
+func checkPayload(_ label: String, _ payload: String?, expected: String) {
+    check(payload == expected, "\(label): the refusal value names only that subject",
+          payload ?? "no refusal value was readable")
+}
+
+do {
+    // Site 1: the feed fetch. Its gate is scheme-only, so every hostile shape
+    // below reaches the throw with its full string — which is exactly why the
+    // throw site is where a signed URL used to escape.
+    let feedProbes: [(url: String, secrets: [String], keeps: String, subject: String)] = [
+        // userinfo plus a token-shaped query
+        ("http://alice:pw@192.0.2.1/feed.json?X-Amz-Security-Token=FEEDSECRET1",
+         ["FEEDSECRET1", "alice:pw", "pw@", "@"],
+         "http://192.0.2.1/feed.json", "http://192.0.2.1/feed.json"),
+        // a percent-encoded variant of the same leak
+        ("http://192.0.2.1/feed.json?sig=pw%40192.0.2.1%2Ftoken%3DFEEDSECRET2",
+         ["FEEDSECRET2", "%40", "%2F"],
+         "http://192.0.2.1/feed.json", "http://192.0.2.1/feed.json"),
+        // a query whose value is itself a path with its own query
+        ("http://192.0.2.1/feed.json?next=/signed/feed?q=FEEDSECRET3",
+         ["FEEDSECRET3", "/signed/feed"],
+         "http://192.0.2.1/feed.json", "http://192.0.2.1/feed.json"),
+        // the word a keyword-based redactor would hunt for, in the query, twice
+        ("http://192.0.2.1/feed.json?token=FEEDSECRET4&sig=FEEDSECRET4",
+         ["FEEDSECRET4", "token="],
+         "http://192.0.2.1/feed.json", "http://192.0.2.1/feed.json"),
+        // and the same word in the path, where it is not a secret and must stay
+        ("http://192.0.2.1/token/feed.json?sig=FEEDSECRET6",
+         ["FEEDSECRET6"],
+         "http://192.0.2.1/token/feed.json", "http://192.0.2.1/token/feed.json"),
+        // a hostless scheme: still refused, still readable, query gone, and spelled
+        // the way the query-free form of the same URL has always been spelled.
+        ("file:///etc/hosts?token=FEEDSECRET7", ["FEEDSECRET7", "token="],
+         "etc/hosts", "file:///etc/hosts"),
+        // credentials with no query at all: the query test cannot be the only thing
+        // that catches a leak, so this shape is probed on its own.
+        ("http://alice:pw@192.0.2.1/feed.json", ["alice:pw", "pw@", "alice@", "@"],
+         "http://192.0.2.1/feed.json", "http://192.0.2.1/feed.json"),
+        // an empty userinfo — the shape `authorityCarriesAt` exists for, and the one
+        // `ModelCatalogEntry.isAllowedRedirectTarget` guards the same way.
+        ("http://@192.0.2.1/feed.json", ["@"],
+         "http://192.0.2.1/feed.json", "http://192.0.2.1/feed.json"),
+        // the separator the redactor itself keys on, sitting inside the query value:
+        // the nested host has to die with the query instead of surviving as a second
+        // location the sentence vouches for.
+        ("http://192.0.2.1/feed.json?callback=https://evil.example/x?k=NESTSECRET",
+         ["NESTSECRET", "evil.example", "callback="],
+         "http://192.0.2.1/feed.json", "http://192.0.2.1/feed.json"),
+    ]
+    for (index, probe) in feedProbes.enumerated() {
+        let refusal = refusal(of: {
+            _ = try await UpdateController.fetch(URL(string: probe.url)!, allowLocalHTTP: true)
+        })
+        checkRedaction("feed probe \(index)",
+                       reached: refusal.text.hasPrefix("The update URL is not HTTPS: "),
+                       text: refusal.text,
+                       secrets: probe.secrets,
+                       keeps: [probe.keeps])
+        // `subject(_:)` rebuilds from the parsed URL, so the value a probe is expected
+        // to produce is its scheme + host + path with the userinfo and query gone. The
+        // file: case has no host, which is why its expected value is spelled per probe.
+        checkPayload("feed probe \(index)", refusal.payload, expected: probe.subject)
+    }
+
+    // Site 2: the redirect policy's scheme-downgrade clause — the one refusal that
+    // documented a full URL on purpose.
+    let base = URL(string: "https://release.example/original.zip")!
+    let hops: [(String, String)] = [
+        ("http://release.example/a.zip?X-Amz-Signature=DOWNSECRET1", "DOWNSECRET1"),
+        ("http://release.example/a.zip?sig=pw%40release.example%2Ftoken%3DDOWNSECRET2", "DOWNSECRET2"),
+        ("http://release.example/a.zip?next=/signed/path?q=DOWNSECRET3", "DOWNSECRET3"),
+        ("http://release.example/a.zip#fragment=DOWNSECRET4", "DOWNSECRET4"),
+    ]
+    for (index, hop) in hops.enumerated() {
+        let outcome = UpdateRedirectPolicy.decision(statusCode: 302, location: hop.0,
+                                                    responseURL: base,
+                                                    initialHost: "release.example",
+                                                    hopsUsed: 0, extraHosts: [],
+                                                    allowLocalHTTP: false)
+        let text: String
+        let payload: String?
+        let reached: Bool
+        if case .refuse(let error) = outcome, case .redirectedToInsecureURL(let subject) = error {
+            text = error.localizedDescription
+            payload = subject
+            reached = true
+        } else {
+            text = "\(outcome)"
+            payload = nil
+            reached = false
+        }
+        checkRedaction("downgrade hop \(index)",
+                       reached: reached,
+                       text: text,
+                       secrets: [hop.1],
+                       keeps: ["release.example/a.zip"])
+        checkPayload("downgrade hop \(index)", payload,
+                     expected: "http://release.example/a.zip")
+    }
+
+    // Site 3: the downloader's own admission guard, which is handed the raw
+    // manifest string rather than a parsed URL.
+    let artifacts: [(String, String, String)] = [
+        ("https://alice:pw@update.example/a.zip?X-Amz-Security-Token=DLSECRET1",
+         "DLSECRET1", "https://update.example/a.zip"),
+        ("http://update.example/a.zip?sig=DLSECRET2",
+         "DLSECRET2", "http://update.example/a.zip"),
+        ("http://update.example/token/a.zip?token=%2Fother%2Fpath%3FDLSECRET3",
+         "DLSECRET3", "http://update.example/token/a.zip"),
+    ]
+    for (index, probe) in artifacts.enumerated() {
+        let requestsBefore = server.count()
+        let refusal = refusal(of: {
+            try await UpdateDownloader.download(
+                makeArtifact(url: probe.0, size: 4, sha: String(repeating: "0", count: 64)),
+                to: destURL("redact-\(index).zip"), allowLocalHTTP: true)
+        })
+        checkRedaction("artifact admission \(index)",
+                       reached: refusal.text.hasPrefix("The update URL is not HTTPS: "),
+                       text: refusal.text,
+                       secrets: [probe.1, "alice:pw", "pw@"],
+                       keeps: [probe.2])
+        checkPayload("artifact admission \(index)", refusal.payload, expected: probe.2)
+        check(server.count() == requestsBefore,
+              "artifact admission \(index) refused before opening a socket",
+              "\(server.count() - requestsBefore) request(s)")
+    }
+
+    // One helper, three sites: the same hostile string has to render the same
+    // subject wherever it is refused, or the redaction is three ad-hoc formats.
+    let shared = "http://192.0.2.1/shared/feed.zip?X-Amz-Signature=SHAREDSECRET"
+    let fetchTail = redactedTail("The update URL is not HTTPS: ", in: refusalText {
+        _ = try await UpdateController.fetch(URL(string: shared)!, allowLocalHTTP: true)
+    })
+    let downloadTail = redactedTail("The update URL is not HTTPS: ", in: refusalText {
+        try await UpdateDownloader.download(
+            makeArtifact(url: shared, size: 4, sha: String(repeating: "0", count: 64)),
+            to: destURL("redact-shared.zip"), allowLocalHTTP: true)
+    })
+    let hopTail: String = {
+        if case .refuse(let error) = UpdateRedirectPolicy.decision(
+            statusCode: 302, location: shared, responseURL: base, initialHost: "192.0.2.1",
+            hopsUsed: 0, extraHosts: [], allowLocalHTTP: false) {
+            return redactedTail("The update download was redirected to ",
+                                in: error.localizedDescription)
+        }
+        return "no refusal"
+    }()
+    check(fetchTail == downloadTail && downloadTail == hopTail,
+          "the three sites render one subject, not three formats",
+          "fetch=\(fetchTail) download=\(downloadTail) hop=\(hopTail)")
+    check(fetchTail == "http://192.0.2.1/shared/feed.zip"
+            && !fetchTail.contains("SHAREDSECRET"),
+          "and that subject is scheme, host and wire path only", fetchTail)
+
+    // Site 4: the enum's own `errorDescription`. Every site above already redacts at
+    // the throw, so a case handed a raw payload cannot come from today's code — it is
+    // what a future site, or a value an older build persisted, would produce. That is
+    // precisely the window the wrapper inside `errorDescription` closes, and it is the
+    // only way to falsify that wrapper on its own: hollow it and these three go red
+    // while the throw-site checks above stay green. The double gate is deliberate and
+    // is written down in Docs/UPDATE_SYSTEM.md.
+    let rawPayload = "https://release.example/a.zip?X-Amz-Signature=ENUMSECRET"
+    let enumSites: [(name: String, lead: String, text: String)] = [
+        ("insecureURL", "The update URL is not HTTPS: ",
+         UpdateDownloadError.insecureURL(rawPayload).localizedDescription),
+        ("redirectedToInsecureURL", "The update download was redirected to ",
+         UpdateDownloadError.redirectedToInsecureURL(rawPayload).localizedDescription),
+        ("redirectOffPolicy", "refused a redirect outside the release policy: ",
+         UpdateDownloadError.redirectOffPolicy(rawPayload).localizedDescription),
+    ]
+    for site in enumSites {
+        checkRedaction("error case \(site.name)",
+                       reached: site.text.contains(site.lead),
+                       text: site.text,
+                       secrets: ["ENUMSECRET", "X-Amz-Signature"],
+                       keeps: ["release.example/a.zip"])
+    }
+
+    // Site 5: the string that actually reaches the About panel. `checkOutcome`'s
+    // catch assigns `lastError` and returns `.failed(lastError)`, and that value is
+    // what `UpdateStatusLine` renders, so the claim has to be made on the phase — not
+    // on the error the guard threw. 192.0.2.1 is TEST-NET-1 again: if the scheme gate
+    // ever moved behind the assignment, this dials a reserved address instead of
+    // quietly printing a clean label.
+    let phaseFeed = "http://alice:pw@192.0.2.1/feed.json?X-Amz-Security-Token=PHASESECRET"
+    let phaseRequests = server.count()
+    let phaseText = describe(outcomeOf(feeds: [URL(string: phaseFeed)!], allowLocal: true))
+    checkRedaction("check outcome phase",
+                   reached: phaseText.hasPrefix("failed(The update URL is not HTTPS: "),
+                   text: phaseText,
+                   secrets: ["PHASESECRET", "alice:pw", "pw@"],
+                   keeps: ["http://192.0.2.1/feed.json"])
+    check(server.count() == phaseRequests,
+          "and the refused feed never opened a socket",
+          "\(server.count() - phaseRequests) request(s)")
+    // One exact string for the whole chain — gate, throw site, funnel, phase — because
+    // "contains the host" alone would also be satisfied by a label that carried the
+    // credentials somewhere else in the sentence.
+    check(phaseText == "failed(The update URL is not HTTPS: http://192.0.2.1/feed.json)",
+          "check outcome phase renders exactly the bounded subject", phaseText)
+
+    // Site 6: the host/path subject a policy refusal quotes. `boundedSubject` is the
+    // fourth entry point into the same helper, and it feeds the `redirectOffPolicy`
+    // sentence for every off-policy hop — a signed CDN redirect is exactly the URL a
+    // mirror hands back, so its query is the secret here. This case is on-scheme (an
+    // https hop to a foreign host) so it cannot be covered by the downgrade probes.
+    let offPolicy = UpdateRedirectPolicy.decision(
+        statusCode: 302,
+        location: "https://cdn.evil/a.zip?X-Amz-Signature=HOSTSECRET",
+        responseURL: base, initialHost: "release.example",
+        hopsUsed: 0, extraHosts: [], allowLocalHTTP: false)
+    let offPolicyText: String
+    let offPolicyPayload: String?
+    if case .refuse(let error) = offPolicy, case .redirectOffPolicy(let subject) = error {
+        offPolicyText = error.localizedDescription
+        offPolicyPayload = subject
+    } else {
+        offPolicyText = "\(offPolicy)"
+        offPolicyPayload = nil
+    }
+    checkRedaction("off-policy host binding",
+                   reached: offPolicyText.contains("is not the signed release host"),
+                   text: offPolicyText,
+                   secrets: ["HOSTSECRET", "X-Amz-Signature"],
+                   keeps: ["cdn.evil/a.zip"])
+    // `boundedSubject` is the fourth entry point into the helper and its payload has
+    // always been a clause, not a bare subject: host + wire path + the reason.
+    checkPayload("off-policy host binding", offPolicyPayload,
+                 expected: "cdn.evil/a.zip is not the signed release host")
+
+    // Site 7: `UpdateController.diagnosticText`, the funnel both catch sites use for
+    // errors this tier did not construct. No other probe in this section can reach it:
+    // every input above is an `UpdateDownloadError` that was already bounded at its
+    // throw, so the funnel's own work is invisible unless the error arrives from
+    // outside. That is exactly the case it exists for — a decoder or transport failure
+    // that names the request URL in its own description — so the probe is a foreign
+    // `NSError` carrying a signed URL, and the claims are the rewrite, the absence, and
+    // the sentence that survived it.
+    let foreign = NSError(domain: NSCocoaErrorDomain, code: 4_097, userInfo: [
+        NSLocalizedDescriptionKey:
+            "The feed at https://release.example/a.zip?X-Amz-Signature=FOREIGNSECRET could not be read.",
+    ])
+    let foreignText = UpdateController.diagnosticText(for: foreign)
+    check(foreignText != foreign.localizedDescription,
+          "site 7: the funnel changed the sentence it was handed", foreignText)
+    check(!foreignText.contains("FOREIGNSECRET") && !foreignText.contains("?"),
+          "site 7: no query, token or credential survives the funnel", foreignText)
+    check(foreignText == "The feed at https://release.example/a.zip could not be read.",
+          "site 7: the sentence and the host/path an operator needs are kept", foreignText)
+    // Two URLs in one sentence, one of them already safe: the funnel works token by
+    // token, so a second leak later in the line must die too, and a token with
+    // nothing to strip must come back untouched — otherwise the redaction is a
+    // scrubber that destroys the operator's own words.
+    let twin = NSError(domain: NSCocoaErrorDomain, code: 4_097, userInfo: [
+        NSLocalizedDescriptionKey:
+            "https://a.example/one?sig=TWIN1 and https://b.example/two failed after retries.",
+    ])
+    let twinText = UpdateController.diagnosticText(for: twin)
+    check(!twinText.contains("TWIN1") && twinText.contains("https://a.example/one")
+            && twinText.contains("https://b.example/two"),
+          "site 7: every URL token in the sentence is bounded, not just the first", twinText)
+    // Idempotence, because `diagnosticText` is documented as safe to apply over a
+    // payload a throw site already bounded. Feeding the output back in as a fresh
+    // error description must be a no-op rather than a second rewrite.
+    let echoed = NSError(domain: NSCocoaErrorDomain, code: 4_097,
+                         userInfo: [NSLocalizedDescriptionKey: twinText])
+    check(UpdateController.diagnosticText(for: echoed) == twinText,
+          "site 7: an already-bounded sentence passes through byte-identical",
+          UpdateController.diagnosticText(for: echoed))
+    let plain = NSError(domain: NSCocoaErrorDomain, code: 4,
+                        userInfo: [NSLocalizedDescriptionKey: "The file update.zip could not be written."])
+    check(UpdateController.diagnosticText(for: plain) == plain.localizedDescription,
+          "site 7: text naming no URL is not rewritten at all",
+          UpdateController.diagnosticText(for: plain))
 }
 
 // F-C invariant, last so every section above has already reported its count.

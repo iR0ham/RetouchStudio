@@ -248,6 +248,140 @@ enum UpdateInstaller {
     }
 }
 
+/// The single owner of URL disclosure in the update layer.
+///
+/// Order of the project (SEC-HYGIENE round 13, TASK #256, owner decision written
+/// 2026-11-30): *"Never include the complete signed URL in rejection messages,
+/// logs, or user-visible diagnostics. Redact query parameters and any tokens or
+/// credentials. Safe host/path information may be retained where useful."* That
+/// decision retired the exception `UpdateRedirectPolicy.decision` used to
+/// document for its own downgrade refusal, so this type is now the only place
+/// that decides what a URL looks like on its way to a human.
+///
+/// The rule is structural, never textual: a quoted URL keeps its scheme, host,
+/// optional port and path **as it appeared on the wire**, and loses its query,
+/// fragment and userinfo. Nothing is searched for by name, so a path segment
+/// literally called `token` survives while a query whose value contains the word
+/// `token`, an encoded `@` (`%40`), or an entire nested URL is discarded with the
+/// rest of the query. Credentials are dropped twice over: `URL.user` and
+/// `URL.password` are not copied into the rebuilt string, and a rebuilt value
+/// that still carries an `@` is not quoted at all.
+///
+/// Idempotent by construction. A URL with nothing to strip is echoed verbatim, so
+/// the texts that were already safe — `file:///etc/hosts`,
+/// `ftp://release.example/b`, `cdn.evil/x.zip` — keep their exact pinned shape
+/// when they pass through here a second time.
+enum UpdateRedaction {
+    /// What a refusal says when it cannot name the location safely at all. The
+    /// absence is the disclosure; the value is never echoed as a fallback.
+    static let unreadable = "an unreadable URL"
+
+    /// A parsed URL, as far as it may be quoted.
+    static func subject(_ url: URL) -> String {
+        let carriesSecret = url.user != nil || url.password != nil
+            || url.query != nil || url.fragment != nil || authorityCarriesAt(url)
+        guard carriesSecret else {
+            // Nothing to strip. Echoing the original keeps every refusal text that
+            // was already safe byte-identical; a value without a scheme is not a
+            // location anyone can act on, so it is not echoed at all.
+            guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else {
+                return unreadable
+            }
+            return url.absoluteString
+        }
+        guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else {
+            return unreadable
+        }
+        let rebuilt: String
+        if let host = url.host, !host.isEmpty {
+            var head = "\(scheme)://\(host)"
+            if let port = url.port { head += ":\(port)" }
+            rebuilt = head + url.modelRedirectPath
+        } else {
+            // Hostless (file:, or an authority Foundation could not read): the path
+            // is the only useful half, and only if it is not itself credentials. The
+            // "//" is preserved exactly when the original carried one, so a
+            // query-bearing `file:///etc/hosts?token=…` renders the same text the
+            // query-free form always did instead of a second, near-identical
+            // spelling. A hostless URL with nothing but "/" says nothing an operator
+            // could act on, so it stays unquoted, as before.
+            let path = url.modelRedirectPath
+            let hadAuthority = url.absoluteString.lowercased().hasPrefix("\(scheme)://")
+            if hadAuthority {
+                rebuilt = "\(scheme)://\(path)"
+            } else {
+                rebuilt = path == "/" ? "" : "\(scheme):\(path)"
+            }
+        }
+        return rebuilt.isEmpty || rebuilt.contains("@") ? unreadable : rebuilt
+    }
+
+    /// A URL that never parsed — the manifest's `url` field, an Info.plist feed
+    /// entry. An unparseable string is disclosed as unreadable, never as itself.
+    static func subject(_ raw: String) -> String {
+        guard !raw.isEmpty, let url = URL(string: raw) else { return unreadable }
+        return subject(url)
+    }
+
+    /// The shape `UpdateRedirectPolicy` has always quoted in a policy refusal:
+    /// host and wire path, no scheme. Kept as its own entry point because the
+    /// sentence it feeds already names the scheme as the thing that went wrong.
+    static func hostPath(_ url: URL?) -> String {
+        guard let url, let host = url.host, !host.isEmpty else {
+            return "an unreadable Location"
+        }
+        return "\(host)\(url.modelRedirectPath)"
+    }
+
+    /// Free-form text that may embed a URL — an error's own `localizedDescription`
+    /// on its way to the About panel. Each whitespace- or quote-delimited token
+    /// that carries a scheme separator is replaced by its redacted subject; the
+    /// rest of the sentence is untouched, so a refusal that names no URL reads
+    /// exactly as it did.
+    ///
+    /// This is the belt to the throw sites' braces: the guards at
+    /// `UpdateController.fetch` and `UpdateDownloader.download` redact at the
+    /// source, and everything that reaches a label through `checkOutcome` or
+    /// `performInstall` — including errors this tier does not own, such as a
+    /// decoder failure or a URLSession transport error whose user info names the
+    /// request URL — is scrubbed again here before it can be displayed.
+    static func redact(in text: String) -> String {
+        guard text.contains("://") else { return text }
+        var output = ""
+        var token = ""
+        func flush(_ terminator: Character?) {
+            if token.contains("://") {
+                output += subject(token)
+            } else {
+                output += token
+            }
+            if let terminator { output.append(terminator) }
+            token = ""
+        }
+        for character in text {
+            if " \t\n\r\u{0}\"'<>,;()[]".contains(character) {
+                flush(character)
+            } else {
+                token.append(character)
+            }
+        }
+        flush(nil)
+        return output
+    }
+
+    /// `URL.user` reports nil for some authorities that still carry credentials
+    /// (an empty `user=` is the case that motivated the same check in
+    /// `ModelCatalogEntry.isAllowedRedirectTarget`), so the raw authority is
+    /// consulted too. At signs in a path or query are ordinary data; this looks at
+    /// the authority only.
+    private static func authorityCarriesAt(_ url: URL) -> Bool {
+        let absolute = url.absoluteString
+        guard let separator = absolute.range(of: "://") else { return false }
+        let authority = absolute[separator.upperBound...].prefix { !"/?#".contains($0) }
+        return authority.contains("@")
+    }
+}
+
 enum UpdateDownloadError: LocalizedError, Equatable {
     case insecureURL(String)
     case badResponse(Int)
@@ -259,15 +393,22 @@ enum UpdateDownloadError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .insecureURL(let url): return "The update URL is not HTTPS: \(url)"
+        // Every payload below is already a redacted subject at its throw site. The
+        // `UpdateRedaction.redact` wrapper is the second gate, so a caller that
+        // hands one of these cases a raw signed URL — a future site, or a test
+        // replaying an old journal — still cannot put a token on a label.
+        case .insecureURL(let url):
+            return "The update URL is not HTTPS: \(UpdateRedaction.redact(in: url))"
         case .badResponse(let status): return "The update download returned HTTP \(status)."
-        case .redirectedToInsecureURL(let url): return "The update download was redirected to \(url)."
+        case .redirectedToInsecureURL(let url):
+            return "The update download was redirected to \(UpdateRedaction.redact(in: url))."
         // The subject of a policy refusal is host + wire path only, never the
         // raw Location: the same reasoning as `ModelRedirectHop.display`, a
         // redirect target's query can be a signed token and its userinfo can
         // carry credentials, and this text reaches the About panel.
         case .redirectOffPolicy(let subject):
-            return "The update download refused a redirect outside the release policy: \(subject)."
+            return "The update download refused a redirect outside the release policy: "
+                + "\(UpdateRedaction.redact(in: subject))."
         case .tooManyRedirects(let budget):
             return "The update download followed more than \(budget) redirects; it was stopped."
         case .tooLarge(let limit):
@@ -354,11 +495,11 @@ enum UpdateRedirectPolicy {
 
     /// Host + path of a parsed target, the only form a refusal may quote. When
     /// even that cannot be read the message says so without echoing the value.
+    /// The decision itself is `UpdateRedaction`'s, so one type owns every URL that
+    /// leaves this tier; this wrapper only preserves the name the policy sentences
+    /// and their pinned texts already use.
     static func boundedSubject(_ url: URL?) -> String {
-        guard let url, let host = url.host, !host.isEmpty else {
-            return "an unreadable Location"
-        }
-        return "\(host)\(url.modelRedirectPath)"
+        UpdateRedaction.hostPath(url)
     }
 
     /// Decide one proposed hop. Order mirrors `ModelStore.swift:1128-1186`:
@@ -389,12 +530,16 @@ enum UpdateRedirectPolicy {
         let schemeAllowed = scheme == "https"
             || (allowLocalHTTP && scheme == "http" && ModelCatalogEntry.isLoopback(target))
         guard schemeAllowed else {
-            // The plain downgrade keeps its own error and its full text, as it
-            // always had: it is the one case where the target is not even
-            // pretending to be secure, and the operator needs the URL to see
-            // which mirror downgraded. (Presentation bidi-isolates it; see
-            // `BidiSafe.untrusted`.)
-            return .refuse(.redirectedToInsecureURL(target.absoluteString))
+            // The downgrade keeps its own error case — it is the one refusal whose
+            // subject is a scheme, not a policy list — but not its own disclosure
+            // rule. Until 2026-11-30 this clause quoted `target.absoluteString`
+            // and documented the reason: the operator wants to see which mirror
+            // downgraded. A mirror's redirect target is a signed URL, so that
+            // sentence put a live token on the About panel to explain a scheme.
+            // The owner refused the exception (TASK #256), and the useful half of
+            // the answer — `http://host/wire/path`, which is exactly which mirror —
+            // is what `UpdateRedaction.subject` still names.
+            return .refuse(.redirectedToInsecureURL(UpdateRedaction.subject(target)))
         }
         guard ModelCatalogEntry.isAllowedRedirectTarget(target, allowLocalHTTP: allowLocalHTTP) else {
             return .refuse(.redirectOffPolicy("\(boundedSubject(target)) leaves the allowed port or URL shape"))
@@ -566,7 +711,12 @@ enum UpdateDownloader {
         guard ModelCatalogEntry.isAllowedSource(artifact.url,
                                                 allowLocalHTTP: allowLocalHTTP),
               let url = URL(string: artifact.url) else {
-            throw UpdateDownloadError.insecureURL(artifact.url)
+            // The manifest's `url` is the signed string itself: an XET-style
+            // release URL is one long query parameter of credentials. It is
+            // redacted before it becomes a message, and nothing here writes it
+            // anywhere else — this tier has no logger, and the refusal's text is
+            // the only output it produces.
+            throw UpdateDownloadError.insecureURL(UpdateRedaction.subject(artifact.url))
         }
         let hosts = redirectHosts
             ?? UpdateRedirectPolicy.configuredHosts(from: Bundle.main.infoDictionary ?? [:])
