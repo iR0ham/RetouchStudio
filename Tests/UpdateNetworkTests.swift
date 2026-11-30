@@ -110,12 +110,22 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // `136948af` (which prints 271) and is out of scope for this task — see the note above
 // about Phase 4 converging it once.
 //
+// 367 + 24 = 391 (TASK #269, round 14, dated 2026-11-30). Section [19] adds twenty-four
+// sites: five that reach `discardStaging`'s post-removal re-check (gate B, previously a
+// witness-free guard) through a `FileManager` whose removal succeeds yet leaves the tree,
+// six that drive both `swapFailed` rename branches, four that lock the byte cap ahead of
+// the cancellation consultation in `didWriteData`, and nine that commit the
+// re-startability claims an acceptance probe once made and no check held. The executed
+// number is 391 (log /tmp/r14-269/logs/with19b.log), so the printed total moves
+// 368 -> 392. The ci.yml literal is still 83 and stays there: converging it is task #264's
+// scope, deliberately untouched here.
+//
 // Intentionally adding or removing a check site? Change this number AND the
 // 'UPDATE NETWORK TESTS: PASS (N checks)' literal in .github/workflows/ci.yml
 // in the same commit, then re-run the suite and prove the pin against its own
 // log. The number below is the count BEFORE the invariant check itself runs,
 // so the printed total is this value + 1.
-let checksBeforeInvariant = 367
+let checksBeforeInvariant = 391
 
 // F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
 // unbounded, so "the detached task never signals" was not a test failure — it
@@ -265,6 +275,14 @@ final class UpdateFixtureServer: @unchecked Sendable {
     /// count; a client that reads everything and only then refuses does not.
     private var writtenBytes: [String: Int] = [:]
     private var abortedPaths: Set<String> = []
+    /// Paths whose request carried a `Range:` header, plus the running total. Added for
+    /// section [19]: the re-startability claim is only worth anything if a retry is a
+    /// fresh full GET rather than a resume from a stale offset, and the only way to know
+    /// that is to look at the request line the server actually received. Recording it
+    /// changes nothing about what the fixture answers — the tier never sends the header,
+    /// and no response here honours one.
+    private var rangePaths: Set<String> = []
+    private var rangeCount = 0
     private var running = true
     private let acceptQueue = DispatchQueue(label: "retouch.update-http.accept")
 
@@ -355,6 +373,18 @@ final class UpdateFixtureServer: @unchecked Sendable {
         return abortedPaths.contains(path)
     }
 
+    /// True when any request for `path` arrived with a `Range:` header.
+    func sawRangeHeader(_ path: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return rangePaths.contains(path)
+    }
+
+    /// How many requests in this run carried a `Range:` header at all.
+    var rangeRequests: Int {
+        lock.lock(); defer { lock.unlock() }
+        return rangeCount
+    }
+
     private func handle(_ client: Int32) {
         defer { Darwin.close(client) }
         var buffer = [UInt8](repeating: 0, count: 4096)
@@ -372,9 +402,14 @@ final class UpdateFixtureServer: @unchecked Sendable {
         let parts = first.split(separator: " ")
         guard parts.count >= 2 else { return }
         let path = String(parts[1]).split(separator: "?").first.map(String.init) ?? "/"
+        // Header names are case-insensitive on the wire, so the scan lowercases the
+        // field name only. Nothing else about the request is interpreted.
+        let ranged = head.split(separator: "\r\n").dropFirst()
+            .contains { $0.lowercased().hasPrefix("range:") }
         lock.lock()
         requestCount += 1
         requestedPaths.append(path)
+        if ranged { rangePaths.insert(path); rangeCount += 1 }
         let route = routes[path]
         lock.unlock()
         guard let route else {
@@ -3056,6 +3091,401 @@ do {
     check(flag.isRequested, "flag: a stop request is sticky, so a click cannot be lost by a race")
     let seen = onMain { UpdateController.busy(for: UpdateController.Phase.cancelled) }
     check(!seen, "flag: the phase a stop leads to is not busy, read back on the main actor")
+}
+
+// MARK: - [19] TASK #269: the second residue gate, the cap's priority, re-startability
+
+print("\n[19] gate B, the cap-before-cancel ordering, and the re-started attempt")
+
+/// Counts every consultation of a cooperative stop and answers from that count, so a case
+/// can report both *what* the tier decided and *how many times it had to ask*. The
+/// consultation count is the ordering witness: an outcome alone can be produced by either
+/// branch, but "refused after exactly one ask, before the session existed" identifies
+/// which branch ran.
+final class RS269Stop: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asks = 0
+    private let after: Int
+    init(after: Int) { self.after = after }
+    func ask() -> Bool {
+        lock.lock(); asks += 1; let n = asks; lock.unlock()
+        return n >= after
+    }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return asks }
+}
+
+func rs269OK<T>(_ result: Result<T, Error>) -> Bool {
+    if case .success = result { return true }
+    return false
+}
+
+func rs269Summary<T>(_ result: Result<T, Error>) -> String {
+    switch result {
+    case .success: return "success"
+    case .failure(let error): return "failure: \(error)"
+    }
+}
+
+// ── A. gate B: a removal that reports success and changes nothing ────────────────
+//
+// `discardStaging` guards the residue twice, and section [18] only ever reached the first
+// guard. Its chmod trap makes `removeItem` *throw*, so control leaves at that catch and
+// the post-removal re-check is never consulted — measured by the acceptance round:
+// hollowing the re-check (mutation M4) left this suite green at its full count, which is
+// exactly the "checked, not assumed" failure the reviewer named. The stub below supplies
+// the missing shape: the removal succeeds and the bundle survives. It enters through the
+// `fileManager:` parameter the shipped function already takes, so no production seam was
+// opened for the test.
+final class LyingRemovalManager: FileManager {
+    private(set) var removeCalls = 0
+    private(set) var existsCalls = 0
+    /// Reports success without touching the disk: what a removal that raced an external
+    /// writer, a suspended volume, or an unlink the filesystem ignored can look like.
+    override func removeItem(at url: URL) throws { removeCalls += 1 }
+    override func fileExists(atPath path: String) -> Bool { existsCalls += 1; return true }
+}
+
+do {
+    let fm = FileManager.default
+    // Named in the shape a real staged bundle has, because the residue sentence quotes the
+    // path back and the claim under test is about *that* name surviving.
+    let staged = destURL("RetouchStudio.app.staged")
+    try? fm.removeItem(at: staged)
+    let executable = staged.appendingPathComponent("Contents/MacOS/RetouchStudio")
+    try! fm.createDirectory(at: executable.deletingLastPathComponent(),
+                            withIntermediateDirectories: true)
+    try! Data("bytes that must not survive a cancelled install".utf8).write(to: executable)
+    let before = sha256OfFile(executable)
+
+    let stub = LyingRemovalManager()
+    var caseName = "no error"
+    var namedPath = ""
+    do {
+        try UpdateInstaller.discardStaging(at: staged, fileManager: stub)
+    } catch let error as UpdateInstallError {
+        caseName = describeInstallError(error)
+        if case let .stagingResidue(path) = error { namedPath = path }
+    } catch {
+        caseName = "foreign: \(error.localizedDescription)"
+    }
+
+    check(stub.removeCalls == 1 && stub.existsCalls == 2,
+          "discardStaging gate B: the lie was attempted once and the path looked at twice, "
+          + "which is the re-check actually running",
+          "removeCalls=\(stub.removeCalls) existsCalls=\(stub.existsCalls)")
+    check(caseName == "stagingResidue",
+          "discardStaging gate B: a successful removal that left the bundle is still a refusal",
+          caseName)
+    check(URL(fileURLWithPath: namedPath).lastPathComponent == staged.lastPathComponent,
+          "discardStaging gate B: the refusal names the staged path the owner has to delete",
+          namedPath)
+    // The sentence the reviewer asked for, asserted as the tier's claim and not as prose:
+    // the bytes really did survive a removal that reported success, AND `discardStaging`
+    // says so. Under mutation M4 the first two conjuncts stay true (the lie leaves them), so
+    // the third is what makes this label a witness of the gate rather than of the stub.
+    check(fm.fileExists(atPath: staged.path) && sha256OfFile(executable) == before
+            && caseName == "stagingResidue",
+          staged.lastPathComponent + " survived a successful removal",
+          "payload bytes unchanged: \(before.prefix(12))… · reported as \(caseName)")
+    // The negative control: the same tree removed by the real manager goes away without a
+    // word, so the refusal above is the lie and not the fixture.
+    var honestThrew = ""
+    do { try UpdateInstaller.discardStaging(at: staged) }
+    catch let error as UpdateInstallError { honestThrew = describeInstallError(error) }
+    catch { honestThrew = "foreign" }
+    check(honestThrew.isEmpty && !fm.fileExists(atPath: staged.path),
+          "discardStaging gate B: the identical path removes cleanly through the real "
+          + "manager, so the stub is what the gate caught", honestThrew)
+    try? fm.removeItem(at: staged)
+}
+
+// ── A′. the nested raw-text constructors on the same route ────────────────────────
+//
+// `swap` has two `swapFailed(error.localizedDescription)` sites — the current→backup rename
+// and the staged→current promotion — and the second runs *after* an attempted restore.
+// Neither was ever executed by this tier: every case above either completed the swap or
+// stopped before it. Injecting a manager whose renames fail reaches both branches, and the
+// assertions are about the disk, because a failed swap that leaves a journal, a backup, or
+// a bundle that is not the installed one is the outcome the owner cannot recover from.
+final class FailingRenameManager: FileManager {
+    private(set) var moveCalls = 0
+    /// 1 = the current→backup rename fails, 2 = the staged→current rename fails.
+    let failOn: Int
+    init(failOn: Int) { self.failOn = failOn }
+    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+        moveCalls += 1
+        if moveCalls == failOn {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                          userInfo: [NSLocalizedDescriptionKey:
+                              "The operation couldn’t be completed (rename of "
+                              + "\(srcURL.lastPathComponent) failed)"])
+        }
+        try super.moveItem(at: srcURL, to: dstURL)
+    }
+}
+
+do {
+    let fm = FileManager.default
+    let parent = destURL("swap-fail")
+    try? fm.removeItem(at: parent)
+    try! fm.createDirectory(at: parent, withIntermediateDirectories: true)
+    // Production shape: `unpack` hands `swap` a real `.app` inside the staging directory, so
+    // the fixture must too. A name ending in `.staged` is refused by `isApplicationBundle`
+    // (UpdateVerification.swift:179) before any rename is attempted, which would witness the
+    // guard at :325 rather than the two `swapFailed` branches this block exists for.
+    let staging = parent.appendingPathComponent("Staging")
+    try! fm.createDirectory(at: staging, withIntermediateDirectories: true)
+    let installed = parent.appendingPathComponent("RetouchStudio.app")
+    let stagedApp = staging.appendingPathComponent("RetouchStudio.app")
+    writeBundle(at: installed, version: "1.0.0", executable: Data("OLD-BINARY".utf8))
+    writeBundle(at: stagedApp, version: "9.9.9", executable: Data("NEW-BINARY".utf8))
+    let oldFingerprint = bundleFingerprint(installed)
+    let newFingerprint = bundleFingerprint(stagedApp)
+
+    // Site 1: the first rename fails. Nothing has moved, so the installed bundle must be
+    // untouched and the journal this call wrote must be taken back down.
+    let first = FailingRenameManager(failOn: 1)
+    let journalOne = destURL("journal-swap-first.json")
+    var errorOne: Error?
+    var swapOne = "no error"
+    do { try UpdateInstaller.swap(stagedApp: stagedApp, over: installed,
+                                  journalURL: journalOne, fileManager: first) }
+    catch { errorOne = error }
+    if let installError = errorOne as? UpdateInstallError { swapOne = describeInstallError(installError) }
+    let survivorsOne = ((try? fm.contentsOfDirectory(atPath: parent.path)) ?? [])
+        .filter { $0.contains(".backup-") }
+    check(swapOne == "swapFailed" && first.moveCalls == 1,
+          "swap site 1: a failing current→backup rename reports swapFailed after one attempt",
+          swapOne + " moveCalls=\(first.moveCalls)")
+    check(!fm.fileExists(atPath: journalOne.path) && survivorsOne.isEmpty
+            && bundleFingerprint(installed) == oldFingerprint
+            && bundleFingerprint(stagedApp) == newFingerprint,
+          "swap site 1: the failed rename leaves no journal, no backup sibling, and both "
+          + "bundles exactly where they were",
+          "journal=\(fm.fileExists(atPath: journalOne.path)) backups=\(survivorsOne.count) "
+          + "installed=\(bundleFingerprint(installed))")
+
+    // Site 2: the first rename succeeds and the promotion fails. The shipped code restores
+    // the backup, deletes the journal, and refuses; a user who cannot tell that the old
+    // version came back is the failure this branch exists to prevent.
+    let second = FailingRenameManager(failOn: 2)
+    let journalTwo = destURL("journal-swap-second.json")
+    var errorTwo: Error?
+    var swapTwo = "no error"
+    do { try UpdateInstaller.swap(stagedApp: stagedApp, over: installed,
+                                  journalURL: journalTwo, fileManager: second) }
+    catch { errorTwo = error }
+    if let installError = errorTwo as? UpdateInstallError { swapTwo = describeInstallError(installError) }
+    let survivorsTwo = ((try? fm.contentsOfDirectory(atPath: parent.path)) ?? [])
+        .filter { $0.contains(".backup-") }
+    check(swapTwo == "swapFailed" && second.moveCalls == 3,
+          "swap site 2: a failing staged→current rename is reported after the restore was attempted",
+          swapTwo + " moveCalls=\(second.moveCalls)")
+    check(bundleFingerprint(installed) == oldFingerprint && !fm.fileExists(atPath: journalTwo.path)
+            && survivorsTwo.isEmpty,
+          "swap site 2: the previous version is back in place, byte-for-byte, with no journal "
+          + "and no backup left behind",
+          "fingerprint=\(bundleFingerprint(installed)) journal=\(fm.fileExists(atPath: journalTwo.path))")
+    check([errorOne, errorTwo].allSatisfy { error in
+        guard let error else { return false }
+        return !UpdateInstaller.isCancellation(error)
+    }, "swap: neither rename failure is reclassified as the owner's stop, so the panel cannot "
+       + "report a clean cancellation over a half-moved bundle")
+    // The residue this route can leave is the staged bundle, and the real manager clears it
+    // with nothing thrown — the refusal above came from the rename, not from the fixture.
+    var cleanThrew = ""
+    do { try UpdateInstaller.discardStaging(at: stagedApp) }
+    catch let error as UpdateInstallError { cleanThrew = describeInstallError(error) }
+    check(cleanThrew.isEmpty && !fm.fileExists(atPath: stagedApp.path),
+          "swap: the staged bundle of a failed swap is ordinary staging, removable without a "
+          + "residue claim", cleanThrew)
+    try? fm.removeItem(at: parent)
+    try? fm.removeItem(at: journalTwo)
+}
+
+// ── C. the cap's priority over the stop ──────────────────────────────────────────
+//
+// `didWriteData` tests the byte budget before it asks about cancellation, and the shipped
+// comment says that order is deliberate. Nothing pinned it: putting `!cancelled() &&` in
+// front of the budget test — which reads like a harmless tidy-up, "no need to complain
+// about size if we are stopping anyway" — relabels a hostile over-budget body as a user
+// cancellation, and the tier then reports a clean stop, deletes the resume byte, and says
+// nothing about the feed that overran its signed length. Both halves of the ordering are
+// asserted here on one mechanism: a stop that is already wanted from the first progress
+// callback onward.
+//
+// Determinism note: the over-budget case relies on the first `didWriteData` of an
+// unthrottled 64 KiB loopback body carrying more than the 8-byte signed budget. That is
+// how Foundation reads a socket that already has the bytes; a first callback of ≤8 bytes
+// would show up as a red "cancelled" line naming the outcome and the ask count, so the
+// assumption fails loudly rather than quietly. The in-budget case is throttled to one byte
+// per callback, which makes its first callback 1 byte and needs no such assumption.
+do {
+    let fm = FileManager.default
+    let overRoute = "/stop-vs-cap.zip"
+    let underRoute = "/stop-under-cap.zip"
+    server.serveData(overRoute, Data(repeating: 0x42, count: 65_536))
+    server.serveData(underRoute, Data(repeating: 0x43, count: 256), delayMicroseconds: 100)
+
+    let stop = RS269Stop(after: 2)
+    let over = makeArtifact(url: "\(server.base)\(overRoute)", size: 8,
+                            sha: String(repeating: "0", count: 64))
+    let overDest = destURL("stop-vs-cap.zip")
+    try? fm.removeItem(at: overDest)
+    var overVerdict = "success"
+    switch runBlocking({ try await UpdateDownloader.download(over, to: overDest,
+                                                             allowLocalHTTP: true,
+                                                             cancelled: { stop.ask() }) }) {
+    case .success: overVerdict = "the over-budget body was accepted"
+    case .failure(let error):
+        overVerdict = (error as? UpdateDownloadError).map { "\($0)" } ?? "foreign: \(error)"
+    }
+    check(overVerdict == "tooLarge(8)",
+          "the byte cap outranks a stop that was already wanted on the same callback",
+          "outcome=\(overVerdict) asks=\(stop.count) sent=\(server.bytesWritten(to: overRoute))")
+    check(stop.count == 1,
+          "the over-budget refusal is the cap branch deciding: the stop was consulted once, "
+          + "before the session existed, and never during the transfer", "asks=\(stop.count)")
+
+    // The complement, so the ordering claim cannot be satisfied by a tier that ignores
+    // cancellation: while the body is still inside its signed budget, the very same
+    // already-wanted stop wins and is refused as a cancellation.
+    let soon = RS269Stop(after: 2)
+    let under = makeArtifact(url: "\(server.base)\(underRoute)", size: 256,
+                             sha: String(repeating: "0", count: 64))
+    let underDest = destURL("stop-under-cap.zip")
+    try? fm.removeItem(at: underDest)
+    var underVerdict = "success"
+    switch runBlocking({ try await UpdateDownloader.download(under, to: underDest,
+                                                             allowLocalHTTP: true,
+                                                             cancelled: { soon.ask() }) }) {
+    case .success: underVerdict = "the transfer completed despite the stop"
+    case .failure(let error):
+        underVerdict = (error as? UpdateDownloadError).map { "\($0)" } ?? "foreign: \(error)"
+    }
+    check(underVerdict == "cancelled",
+          "inside the signed budget the same stop is honoured mid-transfer, not deferred to a boundary",
+          "outcome=\(underVerdict) asks=\(soon.count) sent=\(server.bytesWritten(to: underRoute))")
+    check(!fm.fileExists(atPath: overDest.path) && !fm.fileExists(atPath: underDest.path),
+          "neither a cap refusal nor a cancellation promotes a destination file",
+          "over-cap part=\(fm.fileExists(atPath: overDest.appendingPathExtension("part").path)) "
+          + "cancelled part=\(fm.fileExists(atPath: underDest.appendingPathExtension("part").path))")
+}
+
+// ── D. re-startability: the claim a probe made and no check held ──────────────────
+//
+// An owner who presses Cancel and then presses Install again must be able to finish. The
+// acceptance round proved that only with a throwaway probe, so nothing committed here
+// could catch a change that broke it. Five shapes are committed below: the stop itself, a
+// fresh route, the *same* route whose connection was aborted, a destination whose `.part`
+// was left by an unrelated crashed attempt, and the same destination twice. Each asserts
+// real bytes at the destination, and one witness says *how* the retry happened: the fixture
+// server now records whether any request carried a `Range:` header, so "re-startable"
+// cannot quietly become "resumed from a stale offset".
+do {
+    let fm = FileManager.default
+    let body = Data(repeating: 0x5A, count: 4096)
+    let digest = sha256(of: body)
+    let abortedRoute = "/restart-aborted.zip"
+    let freshRoute = "/restart-fresh.zip"
+    server.serveData(abortedRoute, body, delayMicroseconds: 60)
+    server.serveData(freshRoute, body)
+
+    // 1. Stop a transfer that is genuinely mid-body. The fixture writes one byte per 60 µs, so
+    //    the layer consults the stop many times before the body ends; asking from the third
+    //    consultation means the first progress callback sees it live. Measured on this machine:
+    //    four consultations, then the refusal — hence `>= 3` rather than an exact count, because
+    //    the exact figure is URLSession's chunking decision, not a tier invariant.
+    let stop = RS269Stop(after: 3)
+    let first = makeArtifact(url: "\(server.base)\(abortedRoute)", size: body.count, sha: digest)
+    let firstDest = destURL("restart-aborted.zip")
+    try? fm.removeItem(at: firstDest)
+    var stopVerdict = "success"
+    switch runBlocking({ try await UpdateDownloader.download(first, to: firstDest,
+                                                             allowLocalHTTP: true,
+                                                             cancelled: { stop.ask() }) }) {
+    case .success: stopVerdict = "the throttled transfer finished before the stop asked"
+    case .failure(let error):
+        stopVerdict = (error as? UpdateDownloadError).map { "\($0)" } ?? "foreign: \(error)"
+    }
+    // The client-side facts only. `sawAbort` is deliberately *not* asserted here: the fixture
+    // serves one byte per 60 µs, so its own write loop is still running when this call returns
+    // and `noteWrite` cannot have recorded yet. The same witness is asserted after the retry
+    // below, where it is settled — asserting a lagging server counter here would test the
+    // fixture's threading, not the tier.
+    check(stopVerdict == "cancelled" && stop.count >= 3,
+          "re-startability setup: the throttled route is stopped while its body is still in flight",
+          "outcome=\(stopVerdict) asks=\(stop.count) of the \(body.count)-byte body, so the stop "
+          + "landed mid-transfer (server abort witness asserted after the retry)")
+    check(!fm.fileExists(atPath: firstDest.path)
+            && !fm.fileExists(atPath: firstDest.appendingPathExtension("part").path),
+          "re-startability setup: the stopped attempt leaves no destination and no .part sibling")
+
+    // 2. The ordinary retry: a different route, a different destination, no stop asked.
+    let retry = makeArtifact(url: "\(server.base)\(freshRoute)", size: body.count, sha: digest)
+    let retryDest = destURL("restart-fresh.zip")
+    try? fm.removeItem(at: retryDest)
+    let retryResult = runBlocking({ try await UpdateDownloader.download(retry, to: retryDest,
+                                                                       allowLocalHTTP: true) })
+    let retryBytes = (try? Data(contentsOf: retryDest)) ?? Data()
+    check(rs269OK(retryResult) && retryBytes == body,
+          "re-startability: the next attempt on a fresh route downloads every signed byte",
+          "outcome=\(rs269Summary(retryResult)) bytes=\(retryBytes.count) of \(body.count)")
+
+    // 3. The hostile retry: the same route whose previous connection was aborted. A fixture
+    //    that kept the dead socket, or a client that trusted a stale offset, fails here
+    //    instead of in the owner's About panel.
+    let again = makeArtifact(url: "\(server.base)\(abortedRoute)", size: body.count, sha: digest)
+    let againDest = destURL("restart-same-route.zip")
+    try? fm.removeItem(at: againDest)
+    let againResult = runBlocking({ try await UpdateDownloader.download(again, to: againDest,
+                                                                       allowLocalHTTP: true) })
+    let againBytes = (try? Data(contentsOf: againDest)) ?? Data()
+    check(rs269OK(againResult) && againBytes == body,
+          "re-startability: retrying the aborted route returns the whole payload, not the tail of a dead socket",
+          "outcome=\(rs269Summary(againResult)) bytes=\(againBytes.count) of \(body.count)")
+    let routeRequests = server.paths().filter { $0 == abortedRoute }.count
+    check(routeRequests == 2 && server.sawAbort(abortedRoute),
+          "re-startability: the aborted route was asked twice and its first response really died "
+          + "mid-body, so the retry transferred instead of reusing a dead socket",
+          "\(routeRequests) requests, \(server.bytesWritten(to: abortedRoute)) bytes written in total, "
+          + "an interrupted response=\(server.sawAbort(abortedRoute))")
+    check(!server.sawRangeHeader(abortedRoute) && !server.sawRangeHeader(freshRoute)
+            && server.rangeRequests == 0,
+          "re-startability: no request in the run carried a Range header, so a retry is a fresh "
+          + "full GET and not a resume from a stale offset",
+          "range-bearing requests=\(server.rangeRequests)")
+
+    // 4. A stale `.part` the tier did not write: 9 999 random bytes planted under the
+    //    staging name, as a crashed attempt would leave. A resume-merging client produces a
+    //    corrupt file here; the shipped pre-flight clear is what makes the digest pass.
+    let staleDest = destURL("restart-stale.zip")
+    let stalePart = staleDest.appendingPathExtension("part")
+    try? fm.removeItem(at: staleDest)
+    try! Data((0..<9_999).map { _ in UInt8.random(in: 0...255) }).write(to: stalePart)
+    let stale = makeArtifact(url: "\(server.base)\(freshRoute)", size: body.count, sha: digest)
+    let staleResult = runBlocking({ try await UpdateDownloader.download(stale, to: staleDest,
+                                                                       allowLocalHTTP: true) })
+    let staleBytes = (try? Data(contentsOf: staleDest)) ?? Data()
+    check(rs269OK(staleResult) && staleBytes == body,
+          "re-startability: foreign bytes under the .part name are replaced, never merged into the payload",
+          "outcome=\(rs269Summary(staleResult)) bytes=\(staleBytes.count) planted=9999")
+    check(!fm.fileExists(atPath: stalePart.path),
+          "re-startability: the successful run consumes the stale staging name it inherited")
+
+    // 5. The same destination twice with no stop asked at all: idempotent promotion.
+    let twice = destURL("restart-twice.zip")
+    try? fm.removeItem(at: twice)
+    let one = makeArtifact(url: "\(server.base)\(freshRoute)", size: body.count, sha: digest)
+    _ = runBlocking({ try await UpdateDownloader.download(one, to: twice, allowLocalHTTP: true) })
+    let two = makeArtifact(url: "\(server.base)\(freshRoute)", size: body.count, sha: digest)
+    let secondResult = runBlocking({ try await UpdateDownloader.download(two, to: twice,
+                                                                        allowLocalHTTP: true) })
+    let twiceBytes = (try? Data(contentsOf: twice)) ?? Data()
+    check(rs269OK(secondResult) && twiceBytes == body,
+          "re-startability: a second attempt at the same destination overwrites instead of erroring",
+          "outcome=\(rs269Summary(secondResult)) bytes=\(twiceBytes.count)")
+    try? fm.removeItem(at: twice)
 }
 
 // F-C invariant, last so every section above has already reported its count.
