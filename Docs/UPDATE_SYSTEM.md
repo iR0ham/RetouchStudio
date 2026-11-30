@@ -292,3 +292,145 @@ the matching `RSUpdateRedirectHosts` — in the built app's `Info.plist`;
 4) only after that, re-running this suite plus a live-app acceptance pass, which
 would let the first bullet of "Not verified / not implemented" be closed by
 evidence rather than prose.
+
+## Addendum 2026-11-30 — the cancellation contract, and three claims above the code has outgrown
+
+Append-only entry; nothing above this line is rewritten. Every number below is a printed
+line from a run on this machine (macOS 27.2, arm64, CLT toolchain, `MacOSX26.5.sdk`), not
+arithmetic: the suite's own F-C invariant (`no check site was silently skipped`) is what
+makes the printed total trustworthy, and it reports `seen 391, expected 391`.
+
+### Three corrections to the 2026-11-28 entry
+
+**1. `PASS (83 checks)` at line 239 is stale, and the staleness is measurable.** The
+`let checksBeforeInvariant` constant has one history, read from this branch with
+`git log -L`: 82 (`014e997`) → 170 (`269af9e`) → 175 (`1ceb4d0`) → 176 (`beb6704`) →
+270 (`136948a`) → 367 (`0bca09a`, the head this entry was written against) → 391 (this
+entry's commit). The printed total is one more than the pinned value, because the invariant
+check is itself a check: 83 → 171 → 176 → 177 → 271 → 368 → **392**. So the 2026-11-28
+sentence was true at its writing date and is not now; it is left in place for exactly that
+reason. `.github/workflows/ci.yml:230` still greps
+`UPDATE NETWORK TESTS: PASS \(83 checks\)` and was deliberately **not** edited: that needle
+is task #264's scope, and converging one literal from two tasks at once is how literals get
+lost. Stated plainly rather than hidden: since `269af9e` the CI step cannot match the suite
+it runs, so a macOS Integration run fails at the pin and not at a test. Until #264 lands,
+the trustworthy record of this tier's verdict is the suite's own output line.
+
+**2. The scheme-downgrade exception at lines 269-272 no longer exists — the disclosure it
+mandated was closed, not merely deferred.** That entry wrote that a downgrade "deliberately
+keeps its own `redirectedToInsecureURL` error with the full URL (the operator needs to see
+which mirror downgraded)" and called bounding it "disclosed remaining work, not a
+regression". `136948a` reversed that decision: the refusal is now constructed as
+`.refuse(.redirectedToInsecureURL(UpdateRedaction.subject(target)))`
+(`Sources/RetouchStudio/Core/UpdateVerification.swift:739`), where `subject` (`:462` for a
+parsed URL, `:503` for a raw string that never parsed) yields host plus wire path with any
+query, userinfo, fragment and `@` removed, and the message builder (`:593`) runs the payload
+through `UpdateRedaction.redact(in:)` (`:530`) as a second gate — so a future call site, or a
+test replaying an old journal, still cannot put a token on a label. The reason is recorded in
+the code comment at `:732-738`: a mirror's redirect target is itself a signed URL, so the old
+sentence printed a live token in order to explain a scheme. The owner refused the exception
+under TASK #256. What the operator still sees is the actionable half — `host/wire/path`, which
+does identify which mirror. That closes the site, not the class: S-4 (bounding every full URL
+in the tier, including the non-redirect sites) stays open as its own item.
+
+**3. "stale `.part` reclaimed by the next attempt" at line 249 needs its asymmetry written
+down, because it is the difference between two user-visible promises.** A staged `.part`
+survives an *ordinary failure* — a digest mismatch, a non-200, a transport error — and the
+next attempt clears it at `UpdateVerification.swift:1000` before writing afresh. That file is
+resume evidence and this tier deliberately does not destroy it. A *stop* is the opposite
+claim, because the owner asked for nothing to survive: the mid-body callback
+(`:903-906`) cancels the task and the throwing path routes it through `refuseCancelled`
+(`:1022`), and the two post-transfer polls call it directly (`:1028`, `:1033`).
+`refuseCancelled` (`:1042-1049`) deletes the staging bytes *first* and only then raises
+`.cancelled`; if the delete itself fails it raises `residueSurvived` (`:1046`) instead of a
+clean-cancellation sentence. There is a subtlety worth keeping: URLSession writes to its own
+temporary location until `didFinishDownloadingTo` moves the file to the `.part` name, so a
+mid-body stop has no staging bytes to clear and the `fileExists` guard at `:302` makes the
+claim cheap rather than a delete of nothing — while a stop after the transfer really does
+remove a file. A pre-session stop (`:1006`, deliberately placed *after* scheme admission so a
+cancellation can never become a way around a security check) costs no socket and writes
+nothing. Measured this round rather than inferred: an over-budget body stopped on the same
+callback left `part=false`, and an in-budget body stopped mid-transfer left `part=false`
+(`neither a cap refusal nor a cancellation promotes a destination file — over-cap part=false
+cancelled part=false`).
+
+### The cancellation contract as shipped
+
+- **The affordance is a request, not a result.** `UpdateController.cancelInstallation()`
+  (`Sources/RetouchStudio/Core/UpdateController.swift:145`) sets `installCancelFlag?.request()`
+  and `installTask?.cancel()` — both, because the URLSession delegate callback and the `ditto`
+  poll run with no task context — and leaves `phase` alone. Its only call site is the button at
+  `Sources/RetouchStudio/Views/InfoViews.swift:254`, offered only while
+  `phase == .downloading` (`:246`), which is the phase the whole attempt occupies
+  (`UpdateController.swift:118`). So the status line still reads "downloading" for the one
+  run-loop tick it takes the stage gate to answer.
+- **The outcome is a distinct state with a distinct sentence.** `Phase.cancelled`
+  (`UpdateController.swift:24`) maps to its own localization key at `InfoViews.swift:136`:
+  English `"Update cancelled. Nothing was installed."` (`Localization.swift:946-947`) and
+  Persian `"به‌روزرسانی لغو شد. چیزی نصب نشد."` (`PersianL10n.swift:898-899`). No reason text
+  accompanies it, because a stop is not a fault; that separation is what makes "cancellation is
+  distinguishable from failure in both state and message" true on screen and not only in the
+  enum.
+- **The commit stage refuses to stop, by construction.**
+  `UpdateController.stops(for:cancelled:)` (`:321-324`) answers `false` for `.commit` however
+  loudly a stop was asked. Between the two renames the installed bundle is literally
+  half-moved, and the defined behaviour there is `UpdateInstaller.swap`'s completion or
+  rollback — not an interruption that would report a cancellation the app did not perform. The
+  function is `nonisolated`, pure, and computes the decision instead of receiving it, so no
+  caller can make the commit stage interruptible by asking for it. A committed check asserts
+  the neighbouring classification too: neither rename failure on the swap route is reclassified
+  as the owner's stop, so a half-moved bundle can never be presented as a clean cancellation.
+
+### What section [19] of the suite now witnesses (24 sites, 368 → 392)
+
+`Tests/UpdateNetworkTests.swift` gained one section covering claims that were previously prose
+or a throwaway probe:
+
+- **`discardStaging`'s second gate had no witness at all.** Five checks drive the post-removal
+  re-check (`UpdateVerification.swift:315-317`) through the `fileManager:` parameter the
+  shipped function already takes, using a manager whose `removeItem` reports success and
+  changes nothing — the shape the earlier suite could not produce, because its chmod trap
+  throws *inside* `removeItem`, so control left at the first catch (`:305-310`) and the
+  re-check was never consulted. The stub lies once and the path is looked at twice
+  (`removeCalls=1 existsCalls=2`), the refusal is `stagingResidue`, it names the staged path
+  the owner has to delete by hand, the payload bytes are unchanged, and the identical tree
+  removed through the real manager goes away without a word.
+- **The byte cap outranks a stop that was already wanted.** Two checks over loopback HTTP lock
+  the ordering the comment at `:891-893` claims: a 65 536-byte body against an 8-byte signed
+  size, with a stop that answers "yes" from its second consultation onward, still returns
+  `tooLarge(8)` and consults the stop exactly once (`asks=1`, the pre-session check) — never
+  `cancelled`, which would relabel a hostile over-sized body as the owner's choice. Its
+  complement proves the tier is not simply ignoring stops: the same stop, inside the signed
+  budget, returns `cancelled` after two consultations, mid-transfer rather than at a boundary.
+- **Re-startability is committed rather than remembered.** Nine checks replace the acceptance
+  round's probe: a throttled route (one byte per 60 µs) stopped while its body is still in
+  flight, no destination and no `.part` left behind, then a full download on a fresh route, a
+  successful retry of the *same* route whose connection was aborted (2 requests, 4 104 bytes
+  served in total, first response witnessed dead mid-body), 9 999 foreign bytes planted under
+  the `.part` name replaced rather than merged, the staging name consumed on success, and the
+  same destination written twice without an error. The fixture server now records whether any
+  request carried a `Range:` header and the run asserts `range-bearing requests=0`, so
+  "re-startable" cannot silently become "resumed from a stale offset".
+- Two checks witness both `swapFailed` rename branches (`:348`, `:355`) with an injected
+  manager, asserting on the disk: journal removed, no `.backup-` sibling left, the previous
+  bundle in place byte-for-byte.
+
+Falsification was proven before the green run, on clonefile copies of this tree: mutation
+**M4** (`:315` becomes `guard true`) and **M4DEL** (the guard deleted outright) each exit 1 and
+name `RetouchStudio.app.staged survived a successful removal` plus the three `discardStaging
+gate B:` claims; mutation **RH** (`:894` becomes `if !cancelled() && totalBytesWritten > …`)
+exits 1 and names the two cap-priority checks. No production ordering was changed to make a
+check pass — the committed order is what the new checks lock, and RH is the defect they catch.
+
+### Still NOT VERIFIED
+
+None of this is live-app evidence: no About-panel click, no relaunch, no `/Applications`
+write, no real HTTPS feed (`Resources/Info.plist` carries no feed key, and activating the
+updater remains owner-authorized), no signed manifest minted. So nothing here proves behaviour
+against a real mirror. Residual raw-text surfaces on the disclosure path, recorded rather than
+fixed in this entry: `UpdateInstaller.swap` interpolates Foundation's
+`localizedDescription` into `swapFailed` (`:348`, `:355`) and `unpack` does the same for
+`unpackFailed`, and `UpdateController.swift:109` publishes `recoveryFailure.localizedDescription`
+from launch-time recovery without redaction — the one remaining unbounded label surface.
+Bounding those, and S-4's full-URL sweep, are separate items from this closure.
+
