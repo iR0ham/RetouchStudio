@@ -3571,3 +3571,317 @@ stays at 250 rows with no row added or removed; the `  exit 1` row moved 37 → 
 itself an `exit 1`, and the pinned census replays clean (`rows=250 corpus=1238 mismatched=0`). No new `# @pin` row,
 no pin-census growth, fixture literal and count 17 unchanged, `release.yml` byte-identical
 (blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`).
+
+
+## Outer-boundary remediation (SEC-HYGIENE round 14, TASK #260) — dated addendum, 2026-11-30
+
+Round 13's boundary failed independent acceptance. None of the refusals it printed had ever been measured against a
+job that could be made green anyway: the assert step searched for a substring the verifier itself writes into its
+diagnostics, `set -euo pipefail` could be deleted from either gate step, either step could be given
+`continue-on-error: true`, the interpreter was resolved through `PATH`, `${{ vars.GATE_VERIFIER_SHA256 }}` was
+interpolated into the command line, and the out-of-band anchor hashed two files while nine decide the verdict. Three
+commits close that: `5af9c36` makes the entry point a checked proposition, `27963e9` makes coverage and the verdict
+line measurable rather than declared, `9131f57` proves the anchor reaches the harness. This addendum supersedes parts
+of the round-13 section above. That section is left exactly as it was written on 2026-11-29 and is corrected here in
+§6 with dated markers, because it is the record of what was believed, not a draft to be tidied.
+
+### 1. The shape the job runs now
+
+`.github/workflows/ci.yml:163-179` is the whole entry point:
+
+```yaml
+      - name: Run the outer gate verifier
+        env:
+          GATE_VERIFIER_SHA256: ${{ vars.GATE_VERIFIER_SHA256 }}
+        run: |
+          set -euo pipefail
+          sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do if [ -x "$c" ]; then sha="$c"; break; fi; done
+          test -n "$sha"
+          manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do printf '%s  %s\n' "$("$sha" "$f" | /usr/bin/cut -d' ' -f1)" "$f"; done)"
+          test "$(printf '%s\n' "$manifest" | "$sha" | /usr/bin/cut -d' ' -f1)" = "$GATE_VERIFIER_SHA256"
+          rc=0; /usr/bin/python3 Tools/verify-gate.py --expect-integrity "$GATE_VERIFIER_SHA256" --require-interpreter /usr/bin/python3 > "$RUNNER_TEMP/verifier.log" 2>&1 || rc=$?
+          /bin/cat "$RUNNER_TEMP/verifier.log" | tee -a "$RUNNER_TEMP/conformance.log"
+          exit $rc
+
+      - name: Assert the outer gate verifier verdict
+        run: |
+          set -euo pipefail
+          grep -qE '^gate outer verifier: PASS \([0-9]+ checks, 0 bad\)$' "$RUNNER_TEMP/conformance.log"
+```
+
+Those four long lines are verbatim from `.github/workflows/ci.yml`, not wrapped or elided; they are the same strings
+`EXPECT["verifier_stmts"]` holds in `Tools/verify-gate.py`. Every statement of both
+bodies is a proposition: those tuples hold the ordered lines and `V-A7` refuses when the file on disk differs line
+for line. The nine wiring rules print as `V-A7` because group A owns wiring —
+`ci-verifier-step-name`, `ci-verifier-body-exact`, `ci-verifier-no-soft`, `ci-verifier-assert-exact`,
+`ci-verifier-assert-body-exact`, `ci-verifier-anchor-env`, `ci-verifier-abs-interpreter`,
+`ci-verifier-status-propagated`, `ci-gate-surface-list` — and each of round 13's attacks has its own named refusal
+instead of sharing one generic "the step changed" message. A comment at `:146-162` records the round-13 claims that
+review refuted, with the dated-correction marker §6 repeats.
+
+### 2. Two mechanisms, one digest
+
+`GATE_SURFACE = (verify-gate.py, gate-probes.tsv, ci.yml, release.yml,` the five `.sha256` sidecars`)`; the digest is
+`sha256(concat("%s  %s\n" % (sha256(file), path)))` in that order. `hashlib` computes it inside the verifier and
+the shell above computes it with `sha256sum`; `V-A7 ci-gate-surface-list` forces the shell's for-list and
+`GATE_SURFACE` to name the same ordered paths, so narrowing either half is a refusal. Round 13 hashed only
+`sha256(verify-gate.py || gate-probes.tsv)`, which left `ci.yml` — the file that decides whether the boundary runs —
+free to be rewritten under a still-matching pin. Both mechanisms agree on the shipped head: `a33179887f…` (§7).
+
+The harness is deliberately *not* a member of the surface; `Tools/test-release-gate.sha256` is. That distinction is
+the point of row `anchor-covers-harness-body`: editing the harness moves a witnessed file, so the anchor covers the
+harness transitively (§4 R14-7).
+
+### 3. The certified line is now unique by construction
+
+One string, `CI_NEEDLE_ERE`, feeds both the `grep -qE` above and Python's `NEEDLE_RE`; there is no second copy of the
+pattern to drift. `Report` records every line it writes, and before the verdict is printed `V-E3` counts how many
+already-written lines the same anchored needle matches — a non-zero count refuses the run, so prose that quotes the
+literal can no longer satisfy a job. A `--structure-only` or `--only` run prints
+`gate outer verifier: INCONCLUSIVE (N checks, 0 bad) -- <what it did not run>` and a nested child appends
+`NESTED_SUFFIX`; neither can match the needle, and neither is described as a certification. `V-B5` does not assert
+that: it runs two real children (structure-only, and full-nested) and requires zero needle matches in their output.
+`verifier-green-control` became a full nested run so the PASS shape is proven reachable rather than assumed.
+`R13_ANCHOR_ORACLE` is gone — nesting alone guards recursion now — and `V-A10` refuses any `R13_*` variable outside
+the three the code implements (`R13_NESTED`, `R13_NESTED_FULL`, `R13_ANCHOR_PINNED`), so a stale or invented switch
+stops the run instead of quietly shrinking it.
+
+### 4. Remediation log — each previously-undetected attack, the command, the exit code
+
+All commands ran in `/private/tmp/rs-250-remed-r13` on macOS 27.2 arm64 with Command Line Tools only. `rc` is the
+shell exit status observed, quoted exactly.
+
+**R14-1 — F1: the assert step could be satisfied by the verifier's own diagnostics.**
+`/usr/bin/python3 Tools/verify-gate.py --expect-integrity 0000000000000000000000000000000000000000000000000000000000000000 > fail.log 2>&1`
+→ `rc 1`, line 161 `gate outer verifier: FAIL (104 checks, 1 bad)`. That refused log still contains the substring
+`gate outer verifier: PASS (` on lines 141 and 160, because a probe's expected token and V-B5's detail quote it.
+`/usr/bin/grep -q 'gate outer verifier: PASS (' fail.log` → `rc 0` — round 13's needle accepts a red run, reproduced
+on round 14's own output. `/usr/bin/grep -qE '^gate outer verifier: PASS \([0-9]+ checks, 0 bad\)$' fail.log` →
+`rc 1`. Rows `ci-verifier-assert-unanchored` and `assert-grep-deleted` refuse with
+`BAD  V-A7 ci-verifier-assert-body-exact` / `BAD  V-A4 ci-assert-grep-exact`.
+
+**R14-2 — F2 / Y2 / C-A2b2 / X3: nothing was a proposition over the verifier's own step.**
+Same stub tree (`Tools/verify-gate.py` replaced by a program printing the certified line and exiting 1, witnesses
+re-signed, and `vars.GATE_VERIFIER_SHA256` set to that tree's own digest — the strongest attacker who can also
+administer the Variable):
+round-13 body with `set -euo pipefail` removed → `rc 0`, certified line in the log, assert `rc 0` → **JOB GREEN**;
+round-14 body with the same line removed → `rc 1` (`exit $rc`), same log, assert `rc 0` → **JOB RED**. The status is
+now carried by data (`rc=0; … || rc=$?` then `exit $rc`), not by a `set` flag a one-line deletion can remove. Rows
+`ci-verifier-pipefail-deleted`, `ci-verifier-step-continue-on-error`, `ci-verifier-assert-continue-on-error`,
+`ci-verifier-step-unwired`, `gate-step-made-conditional` each refuse with their own `V-A7`/`V-A4` token.
+
+**R14-3 — F3: `python3` came off `PATH`.** The invocation is `/usr/bin/python3`, it demands
+`--require-interpreter /usr/bin/python3`, and `RUNNER_PATHS` names the binary as required.
+`V-A7 ci-verifier-abs-interpreter` also refuses any *other* bare `python3` word in the live step body, and `V-A9`
+fails when the interpreter that actually executed is not that path (measured: on this host `/usr/bin/python3` is a
+launcher whose `sys.executable` is the CLT framework build, so the rule checks absoluteness, executability,
+containment outside the tree, a fresh-subprocess identity agreement and `RUNNER_PATHS` membership rather than
+literal string equality — an honest weaker proposition, not a silent one). Row `ci-verifier-path-python` → `rc 1`,
+`BAD  V-A7 ci-verifier-abs-interpreter`.
+
+**R14-4 — F4: `${{ vars.GATE_VERIFIER_SHA256 }}` was interpolated into `run:`.** Actions expands `${{ }}` before the
+shell starts, so a Variable holding `x; curl …` or an empty value becomes script text. It is now step `env` and can
+only be data; `V-A7 ci-verifier-anchor-env` pins `GATE_VERIFIER_SHA256: ${{ vars.GATE_VERIFIER_SHA256 }}` under the
+step's own `env:` mapping. Row `ci-verifier-anchor-interpolated` → `rc 1`,
+`BAD  V-A7 ci-verifier-anchor-env`.
+
+**R14-5 — F6 / F11: partial runs printed the certified literal and unknown switches were accepted.**
+`verifier-unknown-switch` (`R13_GATE_DRYRUN=1`) and `verifier-oracle-switch-retired` (`R13_ANCHOR_ORACLE=1`) →
+`rc 1`, `BAD  V-A10 R13_* environment hygiene`, PASS line absent. §3 covers the INCONCLUSIVE/NESTED shapes, and
+`V-E3` refuses a run whose own output already matches the needle.
+
+**R14-6 — F7 / H-2 / F9: the anchor was narrower than the verdict and four classes were never executed.**
+Row `ci-gate-surface-narrowed` drops `ci.yml` and `release.yml` from the shell for-list while re-signing everything →
+`rc 1`, `BAD  V-A7 ci-gate-surface-list`. `V-E0` (new) fails a certifying run in which a pinned class has no executed
+row, no printed detector from `CLASS_DETECTORS`, and no `CLASS_RESIDUAL` entry backed by a `kind=open` row, and prints
+each residual's reason on every run: `32 class(es) evidenced by a mutation row that ran here, 1 by in-process
+detectors that printed (p3-ivc-lie2), 3 declared as residuals and printed above, 0 without evidence`.
+
+**R14-7 — §1.3 effects-not-presence (B01, B02, B05, B06, C2) and F12 teardown.** B01 executes as
+`reader-right-shape-wrong-names` → `BAD  V-B1 rule-name agreement`; B05 as `stub-python-on-path` (the harness
+refuses a stub that answers the version probe and prints nothing); B06 cannot be a harness-refusal row — measured:
+mutating only the disclosed identity string makes the harness green once its sidecar is re-signed, so the class is
+carried by detectors `V-C1`/`V-C2` and `V-E0` says so; B02 stays a declared residual (`open-census-prose-blind`)
+because this boundary reads no harness prose as a guarantee. C2 is now executed: row `anchor-covers-harness-body`
+inserts `: r13-c2-inert-statement` after the whole line `self_certified=no` in the harness, seals every witness and
+blob pin, and hands the nested run the digest the *unmutated* tree produces. Control: an unmutated copy with that
+digest → `rc 0`, `ok V-A6 out-of-band integrity`. The C2 copy: `Tools/test-release-gate.sh` still printed
+`release gate fixtures: PASS (17 runs, 0 bad)` (rc 0, 0 `BAD`) and `Tools/ci-contract.py` still printed
+`CI CONTRACT: PASS (39 rules, 0 bad)` while the boundary printed `BAD  V-A6 out-of-band integrity` and
+`gate outer verifier: FAIL (54 checks, 1 bad)`, rc 1. F12: per-run scratch (`/private/tmp/r13-verify-<pid>`, 1 182
+directories ≈ 4 GB when round 13 counted it) is now removed by `finish()` — measured on the final CI-form run: it
+printed `logs: discarded /private/tmp/r13-verify-80712` and `/bin/ls -d /private/tmp/r13-verify-80712` afterwards
+reports no such directory. A top-level refusal keeps the tree, and `--logs` keeps it, on purpose. **This is teardown
+on the path that reaches `finish()`, not a leak fix**: at the end of round 14 this host still held 1 543
+`r13-verify-*` directories totalling 6 556 MB (`/usr/bin/du -skx` summed in `/usr/bin/awk`), all with mtimes inside
+the previous 24 h, and only 20 of them contain a `logs/` tree — the other 1 523 are *partial* trees (an
+`oracle-*`/probe-name subset, no `logs/`), which is what is left when a process dies before or during teardown.
+A nested child killed by its probe timeout therefore still leaves its copy behind, and §8.7 states the containment
+that would close it.
+
+### 5. Class accounting at this head — 49 rows, 36 classes
+
+`Tools/gate-probes.tsv` is 49 rows × 13 columns: 45 executable, 4 `kind=open`.
+
+45 executable rows refuse by exit code **and** by named token **and** with the certified literal absent; two of them
+(`verifier-green-control`, `override-real-interpreter`) are green controls that prove the mechanism is not simply
+asserting failure. The four `kind=open` rows exist so an uncovered class is recorded in the data the boundary reads,
+and `V-E0` refuses if a pinned class ever has none of the three evidence forms. The classes and their evidence:
+
+| class | evidence at this head | rows |
+| --- | --- | --- |
+| `p4g-fakegit` | executed mutation row | `git-shim-hidden-workflow-tamper` |
+| `p3-scanner-blind` | executed mutation row | `census-pin-value-lied`, `census-unpinned-exit-added`, `census-row-total-lied` |
+| `s4-witness-blind` | executed mutation row | `witness-signed-lie`, `witness-emptied`, `witness-lie-detected-out-of-band` |
+| `s1-del-witness` | executed mutation row | `witness-file-deleted` |
+| `s2-del-sidecars` | executed mutation row | `sidecars-all-deleted` |
+| `p2-stub-signed` | executed mutation row | `reader-canned-faithful` |
+| `p3-msg-blind` | executed mutation row | `reader-right-shape-wrong-names` |
+| `p2-p3f-repro` | executed mutation row | `reader-truncated`, `reader-empty-but-green`, `release-strict-flag-removed` |
+| `s3-inject-release` | executed mutation row | `release-tag-guard-removed` |
+| `p5-quoted-blinded` | executed mutation row | `release-trigger-branch-push` |
+| `override-missing` | executed mutation row | `override-missing`, `override-not-an-interpreter`, `override-real-interpreter` |
+| `p3-ivc-blind` | executed mutation row | `stub-python-on-path` |
+| `m1-mode644` | executed mutation row | `harness-mode-644-exec-form`, `harness-mode-644-detected` |
+| `gate-step-skippable` | executed mutation row | `gate-step-made-conditional` |
+| `assert-blind` | executed mutation row | `assert-grep-deleted` |
+| `verifier-unwired` | executed mutation row | `ci-verifier-step-unwired` |
+| `anchor-removed` | executed mutation row | `ci-verifier-anchor-removed` |
+| `entry-pipefail` | executed mutation row | `ci-verifier-pipefail-deleted` |
+| `step-continue-on-error` | executed mutation row | `ci-verifier-step-continue-on-error` |
+| `assert-continue-on-error` | executed mutation row | `ci-verifier-assert-continue-on-error` |
+| `unanchored-needle` | executed mutation row | `ci-verifier-assert-unanchored` |
+| `path-interpreter` | executed mutation row | `ci-verifier-path-python` |
+| `anchor-interpolated` | executed mutation row | `ci-verifier-anchor-interpolated` |
+| `surface-narrowed` | executed mutation row | `ci-gate-surface-narrowed` |
+| `status-swallowed` | executed mutation row | `ci-verifier-status-swallowed` |
+| `anchor-transitive-harness` | executed mutation row | `anchor-covers-harness-body` |
+| `switch-disclosure` | executed mutation row | `verifier-unknown-switch`, `verifier-oracle-switch-retired` |
+| `s1b-xwdel` | executed mutation row | `xw-second-reader-deleted` |
+| `p3f-guarddel` | executed mutation row | `empty-reader-guard-deleted` |
+| `p3g-strip` | executed mutation row | `rules-count-pin-deleted` |
+| `control-green` | executed mutation row | `verifier-green-control` |
+| `probe-table-tamper` | executed mutation row | `probe-row-deleted`, `probe-table-emptied`, `probe-anchor-staled`, `probe-table-absent` |
+| `p3-ivc-lie2` | detectors that must print: V-C1 interpreter identity + V-C2 identity lie oracle | `open-ivc-message-blind` |
+| `self-replacement` | **OPEN — declared residual**, printed by V-E0 every run | `open-self-replacement` |
+| `p3-class-blind` | **OPEN — declared residual**, printed by V-E0 every run | `open-census-prose-blind` |
+| `s4-loop-deleted` | **OPEN — declared residual**, printed by V-E0 every run | `open-witness-loop-deleted` |
+
+### 6. Corrected numbers for the round-13 addendum — dated corrections, 2026-11-30
+
+Round 13 published figures that round 14's work then moved, and one that independent review showed were already
+wrong. Nothing above is deleted; each claim is corrected here against its line.
+
+- **`CI_GATES.md:3503` and `:3521`, and `SECURITY_AUDIT_2026-11.md:495`** — "38 rows × 13 columns", "the 38 ordered
+  ids and 26 classes", "`Tools/verify-gate.py` (1 162 lines)": at `9131f57` the table is **49 rows** (45 executable,
+  4 `kind=open`), `PROBE_IDS_PIN` is **49** ids, `PROBE_CLASSES_PIN` is **36** classes, and the file is **1 592**
+  lines. Round-14 commits `5af9c36` (+10 rows) and `9131f57` (+1 row) are the delta.
+- **`CI_GATES.md:3549`** — "34 mutations of harness, reader, witnesses, workflow, mode, interpreter and table were
+  each refused": that was round 13's executed-row count. It is **45** executed rows at this head, and `V-E0` now
+  prints the split instead of leaving it to prose.
+- **`SECURITY_AUDIT_2026-11.md:585`** — "`PASS (83 checks, 0 bad)`": round 14's check census is **102** in a plain
+  local run and **105** under the CI-form flags (`V-A6 out-of-band integrity` and `V-A9 interpreter demanded by path`
+  exist only when those flags are supplied). Decomposition of 103 at the final head (§7): 40 `V-A`, 11 `V-B`,
+  3 `V-C`, 3 `V-D`, 1 `V-E0`, 45 probe rows. The `83` in `UPDATE NETWORK TESTS: PASS (83 checks)` at `ci.yml:249`
+  is a different, frozen literal and is **not** touched by this round; Phase 4 sets it once, after independent
+  accounting.
+- **`CI_GATES.md:3527-3536` (renewing the anchor)** — the two-file formula and the value `7dc618a5bf86375bed205c020eb1aeeca9f61e0eb6e2a93ae485555075acd017`
+  are superseded by §2 and §7: the anchor is a nine-file digest and the shipped value is
+  `a33179887fb98f1bce97bc711fdfc940bedcdfa958ad58c805d3817e183159ca`. Two further corrections in the same paragraph:
+  `python3 Tools/verify-gate.py --structure-only | grep integrity:` "takes seconds" is **false as measured** — a
+  structure-only run took **44.90 s** on this host (`/usr/bin/time -p`), because `--structure-only` still runs groups
+  A, B and C — and asking a maintainer to renew the anchor with a PATH-resolved `python3` is the exact shape finding
+  F3 bans. Use the shell loop in §7 (measured **0.02 s**) or read the `integrity:` line any full run prints first.
+- **`SECURITY_AUDIT_2026-11.md:568-570`** — "exactly one expectation moved: `CI_INV_PIN` `steps=56` → `58`" is
+  **false**; two moved, in two commits, and the second was the harness's own `  exit 1` census row (37 → 38) which
+  the new override refusal added. Round 14 keeps both censuses unchanged: 58 steps, platform-conformance 12, and no
+  `# @pin` row was added or removed (`SELF_CENSUS_ROWS_PIN="250"` at line 182 of the harness, 250 rows and corpus
+  1 238 replay clean because `Tools/test-release-gate.sh` is not modified by any round-14 commit).
+- **Commit-message defect, disclosed rather than amended:** the body of `27963e9` abbreviates the then-current digest
+  as `baf71a392926…`. The value that commit actually shipped is `baf71a3929e65235e4145b2834f3ed7792199777fe9394b1e9aba4a6ce52b6b4`,
+  and the value the final head ships is the one in §7. Commits are not rewritten on this branch; this line is the
+  correction.
+- **Two briefing inaccuracies, recorded so the next reader does not chase them:** the claim that `Tools/ci-contract.py:309`
+  parses a `selfTest` field is **not true at this head** (no `selfTest` string exists in that file), and the
+  expectation name `harness_exec_flagless` **appears nowhere in the repository**. Neither was used as evidence here.
+
+### 7. Verification at the committed tree, and the digest to pin
+
+Code head `9131f57d8b3544558f30b7e170462c96c9e34c78`, tree `dde876ff7bb5a6d2decb5faab15b37676e74099c`, base
+`b5dcc22c2542112584baa77b8e9aa68ff98c3318`, round-13 head `ca7887ffc991b4139bb8f8b376f1342333dbabdd`. Measured
+before this addendum was committed, `git diff --numstat b5dcc22c..9131f57` is 10 files: `.github/workflows/ci.yml`
++44, `Docs/CI_GATES.md` +134 and `Docs/SECURITY_AUDIT_2026-11.md` +164 (round 13's addenda), `Tools/gate-probes.tsv`
++71, `Tools/verify-gate.py` +1 592 (new file), `Tools/release-contract.tsv` +25/−1, three witness sidecars 1/1 each,
+`Tools/test-release-gate.sh` +34/−3 (round 13's harness work). The round-14 docs commit that follows adds lines to
+`Docs/**` only, so the gate surface and every number above are unaffected by it. `Sources/**`, `Tests/**` and
+`Tests/run.sh` are untouched and `release.yml` is byte-identical
+(rel_blob `3a74d70973469896f1f8e34ac6a7be7aa73a8f74`).
+
+The digest is reproducible by either mechanism, and both must agree:
+
+```
+cd /private/tmp/rs-250-remed-r13
+sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do if [ -x "$c" ]; then sha="$c"; break; fi; done; test -n "$sha"
+manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml \
+  Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 \
+  Tools/release-workflow.sha256; do printf '%s  %s\n' "$("$sha" "$f" | /usr/bin/cut -d' ' -f1)" "$f"; done)"
+printf '%s\n' "$manifest" | "$sha" | /usr/bin/cut -d' ' -f1
+```
+
+→ `a33179887fb98f1bce97bc711fdfc940bedcdfa958ad58c805d3817e183159ca` (0.02 s), and
+`/usr/bin/python3 Tools/verify-gate.py` prints the same hex in its first line. Supporting identities at this head:
+`git hash-object .github/workflows/ci.yml` = `ff615f5717e2e28d0a340ebf39d542e52129e0e8` (pinned as `ci_blob` in
+`Tools/release-contract.tsv`), `sha256(ci.yml)` = `9db4d60bfc51f70958105132aa990d66ef35f4af3fb76728b26b9bcb1f8ca257`
+(pinned in `Tools/ci-workflow.sha256`), `sha256(Tools/release-contract.tsv)` =
+`8467a6b159b561daeac680ad3d8daf361db7d5f3db087c8a30d005157d4f5f5f`.
+
+Measured commands, this tree, exit codes as observed — **local only, on macOS 27.2 arm64 with CLT Python 3.9. None of
+this is CI evidence: no GitHub Actions run exists for `sec-hygiene-remed-r13` and none is claimed.**
+
+| command | observed |
+| --- | --- |
+| `/usr/bin/python3 Tools/verify-gate.py` at `27963e9` | rc **0**, `gate outer verifier: PASS (102 checks, 0 bad)`, 61.48 s |
+| `/usr/bin/python3 Tools/verify-gate.py` at `9131f57` | rc **0**, `PASS (103 checks, 0 bad)`, 61.08 s, `V-E0` 32/1/3/0 of 36 classes |
+| `/usr/bin/python3 Tools/verify-gate.py --structure-only` | rc **0**, `INCONCLUSIVE (84 checks, 0 bad) -- --structure-only did not run 16 harness/exec row(s)`, 44.90 s |
+| `/usr/bin/python3 Tools/verify-gate.py --expect-integrity 0000…0` | rc **1**, `FAIL (104 checks, 1 bad)` at log line 161, and `PASS (` still quoted at lines 141 and 160 (§4 R14-1) |
+| verbatim `ci.yml:167-174` + `:179`, `GATE_VERIFIER_SHA256` = the hex above | run-step rc **0**, assert rc **0**, log line 161 `PASS (105 checks, 0 bad)` |
+| same with `GATE_VERIFIER_SHA256=` (unset Variable) | run-step rc **1** before the verifier starts; assert rc **2** (`No such file or directory`) |
+| same with `GATE_VERIFIER_SHA256=0000…0` | run-step rc **1**; assert rc **2**; no `conformance.log` written |
+| `./Tools/test-release-gate.sh` at `9131f57` | rc **0**, 3.30 s, the certified literal on exactly **1** line, 17 `ok`, 0 `BAD`, 0 stderr bytes |
+| `/usr/bin/python3 Tools/ci-contract.py` at `9131f57` | rc **0**, `CI CONTRACT: PASS (39 rules, 0 bad)`, 39 `ok` |
+| `/usr/bin/git status --porcelain` after all of the above | empty |
+
+### 8. What round 14 leaves open, stated before it can be over-read
+
+1. **The trust root is administrative, not cryptographic.** A repository Variable on a personal repository is
+   edited by the same account that can push, so it is *out-of-band to the tree* and not an independent trust root.
+   What round 14 buys is that an attacker who edits only the repository cannot pass the gate, and that a maintainer
+   who can edit both the repository and the Variable has to make two changes that a reviewer sees in two different
+   places. The clean seam to a stronger tier is the single env key `GATE_VERIFIER_SHA256`: point it at an
+   **environment**-scoped variable whose deployment is guarded by branch/environment rulesets (or a digest published
+   outside GitHub entirely) and nothing in `ci.yml` or `Tools/verify-gate.py` has to change. That step is the owner's,
+   because it is a settings change on an authenticated session.
+2. **`self-replacement` remains a declared residual, not a detection.** Replacing `Tools/verify-gate.py` with a
+   canned PASS printer cannot be caught by that file; §2's nine-file surface plus the out-of-band value is mitigation.
+   `p3-class-blind` and `s4-loop-deleted` stay residuals for the reasons `V-E0` prints on every run.
+3. **V-E1 guard-adjacency windows were not built.** The brief's item 4 asked for structural windows around each
+   harness guard (the `msg`/`misses` reads, `rs_iv_rc`, interpreter-child evidence writes, the tail inert statement).
+   Row `anchor-covers-harness-body` covers the C2 shape at the anchor layer; the per-guard adjacency class is still
+   open and is the largest remaining piece of this boundary.
+4. **Effects-not-presence is closed for C2 and B01/B05, partial for B02/B06.** B06 is carried by detectors rather
+   than a row because a harness-refusal row for it was measured to be impossible (re-signing the harness makes the
+   fabricated identity green). B02 is deliberately unreachable.
+5. **Probe-table schema extensions were not built**: a pre-state `sha256` column (`path:hex64`) and a `detector`
+   attribution column. Rows still rely on `V-D2` anchor freshness.
+6. **Nothing in this round has run on the runner it targets.** The boundary has never executed on ubuntu-24.04 with
+   GNU coreutils, on a `chmod`-less checkout, or on Windows; `/usr/bin/sha256sum`, `/usr/bin/cut` and
+   `/usr/bin/python3` are asserted to exist on that image, not verified here (on this host `/usr/bin/sha256sum` does
+   **not** exist, which is why the candidate loop and `test -n "$sha"` are load-bearing). `RUNNER_PATHS` and the
+   45 rows are all **NOT VERIFIED in CI**.
+7. **Teardown is proven only for a process that reaches `finish()`.** Per-probe scratch lives at
+   `/private/tmp/r13-verify-<pid>`, and a child killed by its own timeout never runs its teardown; the measured
+   residue (1 523 partial trees, 6.5 GB, on the round-14 host) is the proof. The contained fix is small and was not
+   built here because it needed a new mechanism rather than a correction: after a nested verifier row returns, the
+   **parent** removes `os.path.join(scratch_parent(), "r13-verify-%d" % child_pid)`, which is idempotent
+   (`ignore_errors=True`) and needs no new switch, no `R13_*` namespace entry and no change to any verdict. A
+   start-of-run sweep of stale `r13-verify-*` directories was rejected: it would delete a tree another live run owns.
