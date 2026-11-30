@@ -273,6 +273,8 @@ class L10n {
     func projectSaved(_ name: String) -> String { "Saved project \(name)" }
     var projectSaveFailed: String { "Could not save the project." }
     var projectOpened: String { "Project restored." }
+    /// A crash-recovery candidate is an unsaved photo session, not a project.
+    var sessionRestored: String { "Edits restored." }
     var projectOpenFailed: String { "Could not open that project." }
     var projectPhotoMissing: String {
         "The photo this project refers to is no longer at that path."
@@ -600,6 +602,9 @@ class L10n {
     // MARK: - Settings, About, Help
 
     var settingsTitle: String { "Settings" }
+    /// The app-menu item. SwiftUI's default title follows the system language,
+    /// so the app supplies its own.
+    var settingsMenu: String { "Settings…" }
     /// macOS titles this window itself, in the system language. The app writes
     /// its own so the title bar follows the switch like the rest of the text.
     var settingsWindowTitle: String { "\(appName) \(settingsTitle)" }
@@ -693,6 +698,11 @@ class L10n {
     var modelsRemoveAction: String { "Remove" }
     func modelsRemoved(_ name: String) -> String { "\(name) was removed." }
     var modelsSizeUnknown: String { "Size unknown" }
+    /// The licence token a metadata row shows when the entry's own permitted-use
+    /// record refuses it. A flat `Apache-2.0` beside a download this build will
+    /// not offer reads as a permission with some other problem attached; the
+    /// record says the opposite, and this row is what the user believes.
+    var modelsLicenceUnestablished: String { "licence not established" }
     var modelsHelperMissing: String { "The AI helper is not available on this Mac." }
 
     // Versioned model store (W5-2)
@@ -784,6 +794,27 @@ class L10n {
         let fraction = tenths % 10
         let amount = fraction == 0 ? "\(whole)" : "\(whole).\(fraction)"
         return "\(amount) \(units[unit])"
+    }
+    /// The same readout in the language the interface is speaking, for a size
+    /// some other formatter already produced — today that is
+    /// `ByteCountFormatter` at the model-manager rows. English gets the string
+    /// back untouched; Persian writes one isolated left-to-right run with
+    /// Persian digits, a Persian decimal separator and the Latin unit token.
+    /// One call per readout, so a number and its unit can never arrive as two
+    /// separately-localised pieces and leave a mixed-script token behind.
+    static func byteSize(_ bytes: Int64,
+                         language: AppLanguage = .current) -> String {
+        let formatted = ByteCountFormatter.string(fromByteCount: bytes,
+                                                  countStyle: .file)
+        return Digits.size(formatted, language: language)
+    }
+    /// A size already formatted by `ByteCountFormatter` ("48.5 MB"). English
+    /// gets it back untouched; Persian converts the digits and the decimal
+    /// separator, keeps the unit token Latin, and isolates the run. See
+    /// `Digits.size`, which owns the unit policy for every size readout.
+    static func byteSize(_ formatted: String,
+                         language: AppLanguage = .current) -> String {
+        Digits.size(formatted, language: language)
     }
     var aiRuntimeChecksumFailed: String {
         "The downloaded file did not match its SHA256. Nothing was installed."
@@ -892,7 +923,7 @@ class L10n {
     var aboutContact: String { "Contact" }
     var aboutWebsite: String { "Website" }
     var aboutCopyright: String { "Copyright" }
-    var aboutRights: String { "All rights reserved." }
+    var aboutRights: String { "Released under the MIT License; provided as is, without warranty." }
     var aboutEngine: String {
         "Everything runs on this Mac — no account, no upload and no telemetry. Built with SwiftUI, Core Image and Vision; the optional AI helper runs on Apple silicon."
     }
@@ -959,6 +990,7 @@ class L10n {
         case .readingImage: return readingImage
         case .couldNotRead: return couldNotRead
         case .projectOpened: return projectOpened
+        case .sessionRestored: return sessionRestored
         case .applyingCrop: return applyingCrop
         case .cropReset: return cropReset
         case .cropApplied: return cropApplied

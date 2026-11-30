@@ -21,7 +21,7 @@ from typing import Callable
 import numpy as np
 from PIL import Image
 
-from . import __version__, provenance
+from . import __version__, morphology, provenance
 from .capabilities import current_platform, job_capability
 from .catalog import Catalog, ModelEntry
 from .protocol import (BUDGET_EXCEEDED, CONTRACT_VERSION, INTERNAL_ERROR,
@@ -113,17 +113,29 @@ def region_alpha(mask: np.ndarray, dilate: int = 4, feather: int = 2) -> np.ndar
 
     The feather is forced to zero outside the dilated mask, so a resampled
     version of this plane can never bleed past the authorized region.
+    Filtering is cropped to the mask's bbox plus the filter reach; the rest of
+    the plane stays zero, which is what a zero border gives there anyway.
     """
-    import cv2
-
     binary = (mask > 127).astype(np.uint8)
-    if dilate > 0:
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dilate * 2 + 1, dilate * 2 + 1))
-        binary = cv2.dilate(binary, kernel)
-    alpha = binary.astype(np.float32)
+    height, width = binary.shape
+    alpha = np.zeros((height, width), np.float32)
+    ys, xs = np.nonzero(binary)
+    if ys.size == 0:
+        return alpha
+    kernel = morphology.ellipse_kernel(dilate) if dilate > 0 else None
+    reach = morphology.gaussian_kernel(feather).size // 2 if feather > 0 else 0
+    margin = max(dilate, 0) + reach
+    y0 = max(0, int(ys.min()) - margin)
+    y1 = min(height, int(ys.max()) + margin + 1)
+    x0 = max(0, int(xs.min()) - margin)
+    x1 = min(width, int(xs.max()) + margin + 1)
+    crop = binary[y0:y1, x0:x1]
+    dilated = morphology.dilate_binary(crop, kernel) if kernel is not None else crop
+    plane = dilated.astype(np.float32)
     if feather > 0:
-        alpha = cv2.GaussianBlur(alpha, (0, 0), feather)
-        alpha[binary == 0] = 0.0
+        plane = morphology.gaussian_blur(plane, feather)
+        plane[dilated == 0] = 0.0
+    alpha[y0:y1, x0:x1] = plane
     return alpha
 
 
@@ -861,8 +873,10 @@ class Engine:
         The load path is where the catalog's SHA-256 is enforced: it runs once
         per process, is 0.036 s for this checkpoint's 48 MB weights on the
         reference Mac, and means the bytes a job trusts are the bytes the
-        catalog describes. `require` keeps its size-only check so launch and
-        capability reporting stay cheap.
+        catalog describes. Every other `_ensure_*` loader does the same — the
+        digest proof is memoised per artifact, so a model is hashed once per
+        process rather than once per job — while `require` keeps its size-only
+        check so launch and capability reporting stay cheap.
         """
         if self._swin is not None:
             return self._swin
@@ -900,7 +914,7 @@ class Engine:
     def _ensure_sam(self) -> None:
         if self._sam is not None:
             return
-        # Asked before the model, and before `require` takes its lease: the
+        # Asked before the model, and before it takes its lease: the
         # weights can be perfectly installable and still have nothing that
         # reads them. `sam2` is not in `requirements.lock`, so this is the
         # ordinary answer for a lock-reproducible runtime, not a damaged one.
@@ -921,7 +935,7 @@ class Engine:
                  "package": "sam2",
                  "reason": "this worker cannot import sam2, so "
                            "sam2.1-hiera-tiny has nothing to run on"}) from error
-        root = self.catalog.require("sam2.1-hiera-tiny")
+        root = self.catalog.require_verified("sam2.1-hiera-tiny")
 
         checkpoint = str(root / "sam2.1_hiera_tiny.pt")
         sam2 = build_sam2("configs/sam2.1/sam2.1_hiera_t.yaml", checkpoint, device="mps")
@@ -934,7 +948,7 @@ class Engine:
             return self._migan
         import onnxruntime as ort
 
-        root = self.catalog.require("migan")
+        root = self.catalog.require_verified("migan")
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
         session = ort.InferenceSession(
@@ -954,7 +968,7 @@ class Engine:
         from mflux.models.common.config import ModelConfig
         from mflux.models.flux2.variants import Flux2KleinEdit
 
-        root = self.catalog.require("flux2-klein-4b-q4")
+        root = self.catalog.require_verified("flux2-klein-4b-q4")
         if MLX_CACHE_GB > 0:
             mx.set_cache_limit(int(MLX_CACHE_GB * 1e9))
         if MLX_WIRED_GB > 0:

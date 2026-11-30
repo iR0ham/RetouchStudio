@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import CoreImage
+import CoreText
 import Dispatch
 import Foundation
 import StudioCore
@@ -6912,6 +6913,28 @@ func testAIRefusalRouting() {
     check(!AIWorkerFailure(code: -32010, message: "licence").opensModelManager,
           "a licence refusal opens nothing")
 
+    // A catalog defect is a third class: the bytes exist, but the pin they
+    // would be checked against is missing or malformed, so no download can
+    // settle it. It used to fall through to E_INTERNAL, which also meant no
+    // sentence of its own. It is not the installable class either.
+    let unnamedPin = AIWorkerFailure(
+        code: -32021,
+        message: "flux2-klein-4b-q4 models/flux2.safetensors has no recorded SHA-256, "
+               + "so its bytes cannot be verified",
+        data: ["model": "flux2-klein-4b-q4", "reason": "missing-digest"])
+    check(unnamedPin.typedCode == "E_MODEL_UNVERIFIED",
+          "a catalog defect is the unverified class, not an internal error")
+    check(unnamedPin.typedCode != "E_MODEL_MISSING",
+          "it is never queued as an installable model")
+    check(!unnamedPin.opensModelManager && unnamedPin.blockedCapabilityId == nil
+          && unnamedPin.runtimeRefusal == nil,
+          "no download or Adopt step can settle it, so nothing opens")
+    check(unnamedPin.code == -32021
+          && unnamedPin.errorDescription == unnamedPin.message,
+          "the worker's own catalog sentence is what the owner reads")
+    check(AIWorkerFailure(code: -32019, message: "").typedCode == unnamedPin.typedCode,
+          "damaged weights and an unusable catalog pin share the honest label")
+
     let english = L10n.shared.statusText(.aiCapabilityBlocked("upscale.4x"))
     check(english == "Upscaling is installed on this Mac but not ready to run yet. "
           + "Manage Models… says what it is waiting for.",
@@ -7188,6 +7211,110 @@ func testAIEditStoreProvenance() {
     try? manager.removeItem(at: wrongPatchSidecar)
 }
 
+// MARK: - Wave 1 defect: a Persian storage size is one run
+
+/// The measured defect: Settings → AI rendered `۹۶٫۷ MB` — the digits converted
+/// to Persian, the unit left as the raw English abbreviation, and no isolation,
+/// so the paragraph direction was free to move the token. The policy is Persian
+/// digits, the Latin unit glyph, and the whole readout inside one LRI…PDI run.
+/// These assertions pin the rendered strings themselves rather than calling the
+/// formatter and asking whether something came back.
+@MainActor
+func testPersianStorageSizeIsOneIsolatedRun() {
+    print("\n[D8] a Persian storage size is one isolated run of Persian digits and a Latin unit")
+
+    // ByteCountFormatter is what the model-manager rows measure with; the
+    // expected strings below are written against its .file output on this box,
+    // so a change in the system formatter shows up here instead of silently
+    // moving the assertion.
+    func latin(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    let cases: [(String, Int64, String, String)] = [
+        ("a sub-MB value", 354_000, "354 KB", "\u{2066}۳۵۴ KB\u{2069}"),
+        ("the fraction that mismatched", 96_700_000, "96.7 MB", "\u{2066}۹۶٫۷ MB\u{2069}"),
+        ("a gigabyte-scale value", 4_800_000_000, "4.8 GB", "\u{2066}۴٫۸ GB\u{2069}"),
+        // The formatter spells an empty store out in words rather than writing
+        // "0 bytes". A quantity is not a unit, so the Persian reading converts
+        // that word back to a digit and keeps only the unit token Latin.
+        ("zero bytes", 0, "Zero KB", "\u{2066}۰ KB\u{2069}")
+    ]
+    for (label, bytes, latinExpected, persianExpected) in cases {
+        check(latin(bytes) == latinExpected, "\(label): the Latin reading is \(latinExpected)",
+              latin(bytes))
+        check(L10n.byteSize(bytes, language: .persian) == persianExpected,
+              "\(label): the Persian reading is one isolated run",
+              L10n.byteSize(bytes, language: .persian))
+        check(L10n.byteSize(bytes, language: .english) == latinExpected,
+              "\(label): English is untouched")
+    }
+
+    // The shape of every Persian reading, independent of the case table: no
+    // ASCII digit survives, the unit stays Latin, and the run is isolated.
+    let sample = L10n.byteSize(96_700_000, language: .persian)
+    check(!sample.unicodeScalars.contains { $0.value >= 48 && $0.value <= 57 },
+          "no ASCII digit is left in a Persian size")
+    check(sample.unicodeScalars.contains { $0.value >= 0x06F0 && $0.value <= 0x06F9 },
+          "the digits are Persian-Indic")
+    check(sample.hasPrefix("\u{2066}") && sample.hasSuffix("\u{2069}"),
+          "the whole size is one left-to-right isolated run")
+    check(sample.contains("MB") && !sample.contains("مگابایت"),
+          "the unit token stays Latin and is never translated", sample)
+
+    // The empty store in the same shape terms, because it is the one reading the
+    // formatter delivers as a word: its quantity must arrive as a Persian digit
+    // and the only Latin characters left may be the unit itself.
+    let empty = L10n.byteSize(0, language: .persian)
+    check(empty.contains("\u{06F0}"), "an empty store reads as a Persian zero", empty)
+    check(empty.filter(\.isASCII) == " KB", "nothing but the unit stays Latin", empty)
+
+    // The rendered line, through the language the interface is actually
+    // speaking: `L10n.byteSize` takes its default from `AppLanguage.current`,
+    // so a Persian row is proved by holding the override for these calls and
+    // dropping it again immediately — nothing here writes to defaults.
+    let fa = PersianL10n.table
+    AppLanguage.languageOverride = .persian
+    let diskLine = fa.modelsDiskUsage(used: latin(96_700_000), free: latin(4_800_000_000))
+    let runtimeBody = fa.aiRuntimeDownloadBody(file: "ai-runtime.zip",
+                                               size: latin(390_000_000), hash: "abc123")
+    let consentBody = fa.modelsConsentBody(files: 3, size: latin(96_700_000),
+                                           codeLicense: "Apache-2.0",
+                                           weightsLicense: "Apache-2.0",
+                                           host: "huggingface.co", sha: "abc123")
+    let legacyLine = fa.modelsLegacyFound(latin(96_700_000))
+    let adoptLine = fa.modelsAdoptBody(latin(96_700_000))
+    let englishDiskLine = L10n().modelsDiskUsage(used: latin(96_700_000),
+                                                 free: latin(4_800_000_000))
+    AppLanguage.languageOverride = nil
+
+    check(diskLine == "روی دیسک: \u{2066}۹۶٫۷ MB\u{2069} · آزاد: \u{2066}۴٫۸ GB\u{2069}",
+          "the Persian storage line carries two isolated runs", diskLine)
+    check(!diskLine.unicodeScalars.contains { $0.value >= 48 && $0.value <= 57 },
+          "and no half-converted number in it")
+    // Under an English interface the same sentences keep the shape they had.
+    check(englishDiskLine == "On disk: 96.7 MB · Free: 4.8 GB",
+          "the English storage line is unchanged", englishDiskLine)
+
+    // Every other readout that takes a formatted size from a row goes through
+    // the same policy, so no panel can drift back to a mixed token.
+    check(runtimeBody.contains("\u{2066}۳۹۰ MB\u{2069}"),
+          "the runtime consent quotes an isolated Persian size", runtimeBody)
+    check(consentBody.contains("۳ فایل") && consentBody.contains("\u{2066}۹۶٫۷ MB\u{2069}"),
+          "the model consent does too", consentBody)
+    check(legacyLine.contains("\u{2066}۹۶٫۷ MB\u{2069}")
+            && adoptLine.contains("\u{2066}۹۶٫۷ MB\u{2069}"),
+          "and so do the adopt and legacy rows", legacyLine)
+    // A string already carrying Persian digits must not be converted twice or
+    // re-wrapped.
+    check(L10n.byteSize("\u{2066}۹۶٫۷ MB\u{2069}") == "\u{2066}۹۶٫۷ MB\u{2069}",
+          "an already-Persian size passes through unchanged")
+    // The unknown-size placeholder is not a size, and keeps its own wording.
+    check(L10n().modelsSizeUnknown == "Size unknown"
+            && fa.modelsSizeUnknown == "اندازه نامعلوم",
+          "the unknown placeholder keeps its own wording", fa.modelsSizeUnknown)
+}
+
 // MARK: - runner
 
 @MainActor
@@ -7304,6 +7431,9 @@ func runAll() async {
     testAIProvenanceAdoption()
     testAIEditStoreProvenance()
     await testModelStoresMaskBesideEdit()
+    testPersianStorageSizeIsOneIsolatedRun()
+    testStatusToastStaysClearOfCompareChrome()
+    testToastObstaclesMirrorTheDrawnChrome()
 
     // Invalidate any debounced write left by the last scenario: the scratch
     // directory is about to disappear, and no timer may outlive it.
@@ -7696,3 +7826,453 @@ func testModelStoresMaskBesideEdit() async {
     check(await waitUntil { !m5Model.isBusy }, "the preview settles again")
 }
 
+
+// MARK: - Canvas status placement
+
+/// The success toast used to be pinned to the top-leading corner, which is
+/// exactly where the BEFORE tag sits once the photo reaches the top of the
+/// canvas. These checks drive the pure placement rule through every state the
+/// compare workspace can be in, including a resize sweep.
+@MainActor
+func testStatusToastStaysClearOfCompareChrome() {
+    print("\n[ui] the status toast stays clear of the compare labels and controls")
+
+    let toast = CGSize(width: 232, height: 24)
+
+    func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
+        let hit = a.intersection(b)
+        return !hit.isNull && hit.width > 0.5 && hit.height > 0.5
+    }
+
+    func photoRect(canvas: CGSize, image: CGSize, zoom: Double = 1,
+                   pan: CGSize = .zero) -> CGRect {
+        let scale = min(canvas.width / image.width, canvas.height / image.height)
+        let shown = CGSize(width: image.width * scale * zoom, height: image.height * scale * zoom)
+        return CGRect(x: canvas.width / 2 + pan.width - shown.width / 2,
+                      y: canvas.height / 2 + pan.height - shown.height / 2,
+                      width: shown.width, height: shown.height)
+    }
+
+    /// The dock stands in for the 337 pt pill measured in the running app.
+    func dockRect(in canvas: CGSize) -> CGRect {
+        let size = CGSize(width: 337, height: 36)
+        return CGRect(x: (canvas.width - size.width) / 2,
+                      y: canvas.height - 14 - size.height,
+                      width: size.width, height: size.height)
+    }
+
+    func placement(canvas: CGSize, photo: CGRect, split: Double = 0.45,
+                   compare: Bool = true, peeking: Bool = false, toolOwns: Bool = false)
+        -> (frame: CGRect, obstacles: ToastObstacles, dock: CGRect) {
+        let dock = dockRect(in: canvas)
+        let obstacles = ToastObstacles.compareWorkspace(canvas: canvas, photo: photo,
+                                                        compareEnabled: compare,
+                                                        comparePosition: split,
+                                                        toolOwnsCanvas: toolOwns,
+                                                        peeking: peeking,
+                                                        dock: dock)
+        return (ToastPlacement.frame(in: canvas, toast: toast, obstacles: obstacles),
+                obstacles, dock)
+    }
+
+    func violation(_ frame: CGRect, _ obstacles: ToastObstacles, dock: CGRect,
+                   canvas: CGSize) -> String? {
+        if frame.minX < -0.01 || frame.minY < -0.01
+            || frame.maxX > canvas.width + 0.01 || frame.maxY > canvas.height + 0.01 {
+            return "left the canvas: \(frame)"
+        }
+        if let tag = obstacles.beforeLabel, overlaps(frame, tag) {
+            return "covered BEFORE: \(frame) vs \(tag)"
+        }
+        if let tag = obstacles.afterLabel, overlaps(frame, tag) {
+            return "covered AFTER: \(frame) vs \(tag)"
+        }
+        if let handle = obstacles.compareHandle, overlaps(frame, handle) {
+            return "covered the split handle: \(frame) vs \(handle)"
+        }
+        if overlaps(frame, dock) {
+            return "covered the dock: \(frame) vs \(dock)"
+        }
+        if frame.width + 0.01 < ToastPlacement.minimumWidth {
+            return "shrank to \(Int(frame.width)) pt"
+        }
+        return nil
+    }
+
+    func assertClear(_ frame: CGRect, _ obstacles: ToastObstacles, dock: CGRect,
+                     canvas: CGSize, _ label: String) {
+        let problem = violation(frame, obstacles, dock: dock, canvas: canvas)
+        check(problem == nil, "\(label): clear of labels, handle and dock",
+              problem ?? "\(frame)")
+    }
+
+    // The reported case: a photo that fills the canvas with the split at 45%.
+    let fullCanvas = CGSize(width: 654, height: 772)
+    let fullPhoto = CGRect(origin: .zero, size: fullCanvas)
+    let (fullFrame, fullObstacles, fullDock) = placement(canvas: fullCanvas, photo: fullPhoto)
+    let oldCorner = CGRect(x: 14, y: 14, width: toast.width, height: toast.height)
+    check(overlaps(oldCorner, fullObstacles.beforeLabel!),
+          "the old top-leading pill would have covered BEFORE")
+    assertClear(fullFrame, fullObstacles, dock: fullDock, canvas: fullCanvas, "full-bleed")
+
+    // Window widths from the editor's minimum to a wide screen, three photo
+    // shapes, and the split at both ends and in common places.
+    let canvases = [CGSize(width: 454, height: 612), fullCanvas,
+                    CGSize(width: 1100, height: 900)]
+    let images = [CGSize(width: 1200, height: 800), CGSize(width: 800, height: 1200),
+                  CGSize(width: 1000, height: 1000)]
+    let splits: [Double] = [0, 0.45, 0.5, 1]
+    var states = 0
+    for canvas in canvases {
+        for image in images {
+            for split in splits {
+                let (frame, obstacles, dock) = placement(
+                    canvas: canvas,
+                    photo: photoRect(canvas: canvas, image: image),
+                    split: split)
+                assertClear(frame, obstacles, dock: dock, canvas: canvas,
+                            "compare \(Int(canvas.width))x\(Int(canvas.height)) split \(split)")
+                states += 1
+            }
+        }
+    }
+    check(states == 36, "every compare state was exercised", "\(states)")
+
+    // Zoom and pan make the photo fill the canvas in a different place.
+    let zoomed = placement(canvas: fullCanvas,
+                           photo: photoRect(canvas: fullCanvas,
+                                            image: CGSize(width: 800, height: 1200),
+                                            zoom: 2,
+                                            pan: CGSize(width: 120, height: -200)))
+    assertClear(zoomed.frame, zoomed.obstacles, dock: zoomed.dock,
+                canvas: fullCanvas, "zoomed and panned")
+
+    // Grow the canvas in each direction one step at a time; the placement has
+    // to stay legal on the way, not just at the endpoints.
+    var widthSweep: String?
+    for width in stride(from: 454.0, through: 900.0, by: 7.0) {
+        let canvas = CGSize(width: width, height: 700)
+        let result = placement(canvas: canvas,
+                               photo: photoRect(canvas: canvas,
+                                                image: CGSize(width: 900, height: 700)))
+        if let problem = violation(result.frame, result.obstacles,
+                                   dock: result.dock, canvas: canvas) {
+            widthSweep = "width \(Int(width)): \(problem)"
+            break
+        }
+    }
+    check(widthSweep == nil, "resizing the width keeps the toast clear", widthSweep ?? "")
+
+    var heightSweep: String?
+    for height in stride(from: 612.0, through: 1000.0, by: 11.0) {
+        let canvas = CGSize(width: 654, height: height)
+        let result = placement(canvas: canvas,
+                               photo: photoRect(canvas: canvas,
+                                                image: CGSize(width: 1200, height: 800)),
+                               split: 0.5)
+        if let problem = violation(result.frame, result.obstacles,
+                                   dock: result.dock, canvas: canvas) {
+            heightSweep = "height \(Int(height)): \(problem)"
+            break
+        }
+    }
+    check(heightSweep == nil, "resizing the height keeps the toast clear", heightSweep ?? "")
+
+    // With Compare off there are no tags or divider to dodge, so the pill keeps
+    // its original corner.
+    let plain = placement(canvas: fullCanvas, photo: fullPhoto, compare: false)
+    check(plain.obstacles.beforeLabel == nil && plain.obstacles.afterLabel == nil
+            && plain.obstacles.compareHandle == nil,
+          "Compare off leaves no tags or handle")
+    check(plain.frame.origin == CGPoint(x: ToastPlacement.margin, y: ToastPlacement.margin),
+          "Compare off keeps the top-leading pill")
+
+    // Holding Space paints the original over the split, so the AFTER tag and the
+    // divider leave the stage — but a single BEFORE badge stays, drawn against
+    // the canvas' own top-leading corner and ungated by Compare or by the tool
+    // mode (the `model.isPeekingOriginal` branch of the canvas overlay). The
+    // pill has to clear it like any
+    // other piece of chrome; treating the peek as tag-free parked the toast
+    // straight on top of it, which is the defect this test is for.
+    let peek = placement(canvas: fullCanvas, photo: fullPhoto, peeking: true)
+    check(peek.obstacles.afterLabel == nil && peek.obstacles.compareHandle == nil,
+          "the peek drops the AFTER tag and the handle")
+    check(peek.obstacles.beforeLabel
+            == CGRect(x: ToastPlacement.labelInset, y: ToastPlacement.labelInset,
+                      width: ToastPlacement.labelReserveWidth,
+                      height: ToastPlacement.labelHeight),
+          "the peek keeps a BEFORE badge against the canvas corner",
+          String(describing: peek.obstacles.beforeLabel))
+    assertClear(peek.frame, peek.obstacles, dock: peek.dock, canvas: fullCanvas, "peek")
+    if let badge = peek.obstacles.beforeLabel {
+        check(peek.frame.minX >= badge.maxX + ToastPlacement.clearance - 0.01
+                || peek.frame.minY >= badge.maxY + ToastPlacement.clearance - 0.01,
+              "the toast keeps its clearance beside or below the peek badge",
+              "\(peek.frame) vs \(badge)")
+    }
+
+    check(overlaps(oldCorner, peek.obstacles.beforeLabel!),
+          "the old top-leading pill would have covered the peek badge too")
+
+    // Compare off and a tool holding the canvas both still draw that badge, so
+    // neither may hand the corner back to the pill.
+    let peekPlain = placement(canvas: fullCanvas, photo: fullPhoto,
+                              compare: false, peeking: true)
+    check(peekPlain.obstacles.beforeLabel != nil,
+          "Compare off peeks with a BEFORE badge")
+    assertClear(peekPlain.frame, peekPlain.obstacles, dock: peekPlain.dock, canvas: fullCanvas,
+                "peek with Compare off")
+    let peekTool = placement(canvas: fullCanvas, photo: fullPhoto,
+                             peeking: true, toolOwns: true)
+    check(peekTool.obstacles.beforeLabel != nil,
+          "a tool on the canvas peeks with a BEFORE badge")
+    assertClear(peekTool.frame, peekTool.obstacles, dock: peekTool.dock, canvas: fullCanvas,
+                "peek with a tool owning the canvas")
+
+    // A canvas barely wider than the badge cannot get out of its way sideways, so
+    // the search has to drop the pill below the badge instead of covering it.
+    let tightCanvas = CGSize(width: 220, height: 150)
+    let tight = placement(canvas: tightCanvas,
+                          photo: CGRect(origin: .zero, size: tightCanvas), peeking: true)
+    assertClear(tight.frame, tight.obstacles, dock: tight.dock, canvas: tightCanvas,
+                "peek in a tight canvas")
+
+    // The sizes reach the toast through preferences, whose reduce runs once per
+    // child. A child that never measured reports the default, and taking that
+    // default blindly erased the twin's real measurement: the pill kept its
+    // fallback 200 pt width and could truncate or misplace a longer message.
+    let measured = CGSize(width: 154, height: 27)
+    check(ToastPlacement.mergedMeasurement(.zero, measured) == measured,
+          "a real measurement replaces the default")
+    check(ToastPlacement.mergedMeasurement(measured, .zero) == measured,
+          "a later default child cannot wipe the measurement")
+    let newer = CGSize(width: 208, height: 27)
+    check(ToastPlacement.mergedMeasurement(measured, newer) == newer,
+          "a newer measurement wins")
+
+    // The reservations only protect the owner if they describe what the shell
+    // actually draws. The badge is `Text` in Vazirmatn-SemiBold at 9 pt with
+    // tracking 0.6 and 3 pt vertical / 7 pt horizontal padding
+    // (compareBadge), so measure that face from the file the app
+    // ships instead of trusting a hand-picked constant: a type change that
+    // grows the tag must not leave the pill believing it cleared a taller one.
+    let faceURL = testsDirectory().deletingLastPathComponent()
+        .appendingPathComponent("Resources/Fonts/Vazirmatn-SemiBold.ttf")
+    let descriptors = CTFontManagerCreateFontDescriptorsFromURL(faceURL as CFURL) as? [CTFontDescriptor]
+    // A missing face invalidates the two measurements below it, not the whole
+    // test. Returning here once silenced the handle reservation check too, so a
+    // fixture problem could hide a real geometry break.
+    if let descriptor = descriptors?.first {
+        let badgeFont = CTFontCreateWithFontDescriptor(descriptor, 9, nil)
+        let badgeHeight = CTFontGetAscent(badgeFont) + CTFontGetDescent(badgeFont)
+            + CTFontGetLeading(badgeFont) + 6
+
+        func tagWidth(_ text: String) -> CGFloat {
+            let attributes: [NSAttributedString.Key: Any] = [.font: badgeFont, .kern: 0.6]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text.uppercased(),
+                                                                          attributes: attributes))
+            return ceil(CTLineGetTypographicBounds(line, nil, nil, nil)) + 14
+        }
+
+        let widestTag = max(tagWidth(L10n().before), tagWidth(L10n().after),
+                            tagWidth(PersianL10n.table.before), tagWidth(PersianL10n.table.after))
+        check(ToastPlacement.labelHeight + 0.01 >= badgeHeight,
+              "the label reservation is at least as tall as the badge",
+              "badge \(badgeHeight) pt vs reserve \(ToastPlacement.labelHeight) pt")
+        check(ToastPlacement.labelReserveWidth >= widestTag,
+              "the label reservation is wide enough for the widest localised tag",
+              "widest \(widestTag) pt vs reserve \(ToastPlacement.labelReserveWidth) pt")
+    } else {
+        check(false, "the badge face can be measured from the shipped font", faceURL.path)
+    }
+    // The divider obstacle models the strip that grabs it, not the 1 pt line.
+    check(ToastPlacement.handleWidth == 28,
+          "the handle reservation matches the drag strip hitWidth in compareHandle")
+}
+
+/// The reservations only protect the owner while they describe the chrome the
+/// shell really paints. The canvas overlay lays the tag strip out with
+/// `max(0, …)` / `min(canvas, …)` clamps of the centre the photo is drawn at,
+/// and the divider with `center.x - displayed.width/2 + displayed.width *
+/// position` inside a 28 pt grab column; `compareWorkspace` rebuilds the same
+/// boxes from `photo.intersection(canvas)`. That is the same arithmetic written
+/// twice, and the day the two drift the pill either dodges chrome that is
+/// nowhere on the stage or lands on chrome it believes is empty — so pin the
+/// agreement, including pans past `clampPan` and a photo pushed off the canvas,
+/// which is where a hand-clamped rect is easiest to get wrong.
+///
+/// The expected boxes are transcribed from the overlay by hand, with the
+/// overlay's own literals (10 pt of padding, a 28 pt strip halved to 14, the
+/// 96 pt reserve) written out rather than read back from `ToastPlacement`. That
+/// is deliberate: a constant changed on one side has to be argued for twice.
+/// It pins the model to this reading of the drawing, not to pixels, so a change
+/// to the overlay still needs the transcription updated here in the same review.
+@MainActor
+func testToastObstaclesMirrorTheDrawnChrome() {
+    print("\n[ui] the toast obstacles describe the chrome that is actually drawn")
+
+    let image = CGSize(width: 1200, height: 800)
+    let canvases = [CGSize(width: 654, height: 772), CGSize(width: 454, height: 612)]
+    let zooms: [Double] = [1, 2, 4]
+    let pans: [CGSize] = [.zero, CGSize(width: 180, height: -120),
+                          CGSize(width: 500, height: 0),      // past the pan clamp
+                          CGSize(width: 5000, height: 5000),  // photo off the stage
+                          CGSize(width: -5000, height: -5000)]
+    let splits: [Double] = [0, 0.4, 0.75, 1]
+    var states = 0
+    var mismatches: [String] = []
+
+    for canvas in canvases {
+        let scale = min(canvas.width / image.width, canvas.height / image.height)
+        for zoom in zooms {
+            let shown = CGSize(width: image.width * scale * CGFloat(zoom),
+                               height: image.height * scale * CGFloat(zoom))
+            for pan in pans {
+                for split in splits {
+                    let center = CGPoint(x: canvas.width / 2 + pan.width,
+                                         y: canvas.height / 2 + pan.height)
+                    let photo = CGRect(x: center.x - shown.width / 2,
+                                       y: center.y - shown.height / 2,
+                                       width: shown.width, height: shown.height)
+                    let label = "canvas \(Int(canvas.width))x\(Int(canvas.height)) zoom \(Int(zoom)) pan (\(Int(pan.width)),\(Int(pan.height))) split \(split)"
+
+                    // The tag strip, derived the way the overlay derives it.
+                    let left = max(0, center.x - shown.width / 2)
+                    let top = max(0, center.y - shown.height / 2)
+                    let right = min(canvas.width, center.x + shown.width / 2)
+                    let bottom = min(canvas.height, center.y + shown.height / 2)
+                    let strip = (right - left > 0 && bottom - top > 0)
+                        ? CGRect(x: left, y: top, width: right - left, height: bottom - top)
+                        : nil
+
+                    // The overlay only draws the split while its boundary is on
+                    // the stage, and the badges cannot be inset further than the
+                    // strip is wide.
+                    let splitX = center.x - shown.width / 2 + shown.width * CGFloat(split)
+                    let expectSplit = strip != nil && splitX >= 0 && splitX <= canvas.width
+                    // The 20 pt term is the model's own floor: two 10 pt insets
+                    // leave nothing for a reserve. The shell still paints the row
+                    // there (its Spacer collapses), but the badges then live
+                    // inside a sliver the photo obstacle already covers, so
+                    // declining to book them cannot land the pill on one.
+                    let expectTags = expectSplit && (strip?.width ?? 0) > 20
+
+                    // The same photo geometry in the three states the canvas can
+                    // show it in: the split open, a held-Space peek, and a tool
+                    // that has taken the pointer.
+                    let obstacles = ToastObstacles.compareWorkspace(canvas: canvas, photo: photo,
+                                                                    compareEnabled: true,
+                                                                    comparePosition: split,
+                                                                    toolOwnsCanvas: false,
+                                                                    peeking: false,
+                                                                    dock: nil)
+                    let peeked = ToastObstacles.compareWorkspace(canvas: canvas, photo: photo,
+                                                                 compareEnabled: true,
+                                                                 comparePosition: split,
+                                                                 toolOwnsCanvas: false,
+                                                                 peeking: true,
+                                                                 dock: nil)
+                    let inTool = ToastObstacles.compareWorkspace(canvas: canvas, photo: photo,
+                                                                 compareEnabled: true,
+                                                                 comparePosition: split,
+                                                                 toolOwnsCanvas: true,
+                                                                 peeking: false,
+                                                                 dock: nil)
+
+                    for (state, boxes) in [("compare", obstacles), ("peek", peeked), ("tool", inTool)] {
+                        if let strip = strip, let model = boxes.photo {
+                            let off = max(abs(strip.minX - model.minX), abs(strip.maxX - model.maxX),
+                                          abs(strip.minY - model.minY), abs(strip.maxY - model.maxY))
+                            if off > 0.01 {
+                                mismatches.append("\(label): \(state) photo box \(model) vs drawn \(strip)")
+                            }
+                        } else if boxes.photo != nil {
+                            mismatches.append("\(label): \(state) photo box \(String(describing: boxes.photo)) vs drawn nil")
+                        }
+                    }
+
+                    let hasTags = obstacles.beforeLabel != nil && obstacles.afterLabel != nil
+                    if hasTags != expectTags {
+                        mismatches.append("\(label): tags \(hasTags) but the overlay draws \(expectTags)")
+                    }
+                    if let strip = strip, let before = obstacles.beforeLabel,
+                       let after = obstacles.afterLabel {
+                        // compareBadge sits inside the strip's own 10 pt padding.
+                        if abs(before.minX - (strip.minX + 10)) > 0.01
+                            || abs(before.minY - (strip.minY + 10)) > 0.01
+                            || abs(after.maxX - (strip.maxX - 10)) > 0.01
+                            || abs(after.minY - (strip.minY + 10)) > 0.01 {
+                            mismatches.append("\(label): tags \(before)/\(after) vs strip \(strip)")
+                        }
+                        let booked = strip.insetBy(dx: -0.01, dy: -0.01)
+                        for tag in [before, after] {
+                            if !booked.contains(tag.origin)
+                                || !booked.contains(CGPoint(x: tag.maxX, y: tag.maxY)) {
+                                mismatches.append("\(label): tag \(tag) escapes the photo box \(strip)")
+                            }
+                        }
+                    }
+
+                    if let handle = obstacles.compareHandle {
+                        // 14 is half the 28 pt hitWidth the overlay gives the
+                        // divider, written as a literal so editing
+                        // ToastPlacement.handleWidth cannot make this agree with
+                        // itself.
+                        if abs(handle.minX - (splitX - 14)) > 0.01
+                            || abs(handle.maxX - (splitX + 14)) > 0.01 {
+                            mismatches.append("\(label): handle \(handle) vs split x \(splitX)")
+                        }
+                        // The column is drawn as tall as max(displayed, canvas)
+                        // around center.y and then clipped to the canvas, so the
+                        // reservation has to cover whatever survives the clip.
+                        let lineHeight = max(shown.height, canvas.height)
+                        let drawnTop = max(0, center.y - lineHeight / 2)
+                        let drawnBottom = min(canvas.height, center.y + lineHeight / 2)
+                        if drawnBottom - drawnTop > 0
+                            && (handle.minY > drawnTop + 0.01 || handle.maxY < drawnBottom - 0.01) {
+                            mismatches.append("\(label): handle \(handle) vs drawn span \(drawnTop)–\(drawnBottom)")
+                        }
+                    } else if expectSplit {
+                        mismatches.append("\(label): no grab strip booked at split \(splitX)")
+                    }
+
+                    if obstacles.hardRects.count != (expectSplit ? (expectTags ? 3 : 1) : 0) {
+                        mismatches.append("\(label): \(obstacles.hardRects.count) reservations for \(obstacles.hardRects)")
+                    }
+
+                    // The peek covers the split, so the AFTER tag and the divider
+                    // leave the stage, and the single BEFORE badge is pinned to
+                    // the canvas' own padded corner rather than the strip's.
+                    if peeked.afterLabel != nil || peeked.compareHandle != nil {
+                        mismatches.append("\(label): the peek still reserves split chrome")
+                    }
+                    // A photo with no pixels on the stage reserves nothing, while
+                    // the overlay would still paint its badge — a state clampPan
+                    // keeps out of reach, so following the photo box is the
+                    // honest expectation rather than an unconditional badge.
+                    let expectPeek = strip == nil ? 0 : 1
+                    if peeked.hardRects.count != expectPeek {
+                        mismatches.append("\(label): \(peeked.hardRects.count) peek reservations, expected \(expectPeek)")
+                    }
+                    if let badge = peeked.beforeLabel {
+                        let widest = min(96, canvas.width - 20)
+                        if abs(badge.minX - 10) > 0.01 || abs(badge.minY - 10) > 0.01
+                            || abs(badge.width - widest) > 0.01 {
+                            mismatches.append("\(label): peek badge \(badge) vs 10,10 w \(widest) of \(canvas.width)")
+                        }
+                    }
+
+                    // Crop, heal, art, analysis and AI picking hide the whole
+                    // compare strip, tags included, while still drawing the photo.
+                    if !inTool.hardRects.isEmpty {
+                        mismatches.append("\(label): \(inTool.hardRects.count) reservations in tool mode")
+                    }
+                    states += 1
+                }
+            }
+        }
+    }
+    check(states == 120, "every zoom and pan state was exercised", "\(states)")
+    check(mismatches.isEmpty, "the obstacles match what the shell draws",
+          mismatches.prefix(6).joined(separator: " | "))
+}

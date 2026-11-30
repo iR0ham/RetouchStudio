@@ -13,7 +13,7 @@ These are the values for the first public release:
 | Version / build | `1.0.0` / `1` | `Resources/Info.plist` |
 | Developer | iRoham — Design and development (localized) | `Sources/RetouchStudio/Models/DeveloperProfile.swift` |
 | Contact, website | blank (rows stay hidden) | `DeveloperProfile.swift` |
-| Licence | MIT | `LICENSE` |
+| Licence | MIT, alongside the bundled third-party notice | `LICENSE`, `Resources/THIRD_PARTY_NOTICES.txt` → `Contents/Resources/` |
 
 The bundle identifier appears in `Info.plist`, the UTI appears in both `Info.plist` and `Project.swift`, and the recovery path falls back to the identifier in `Recovery.swift`. Change all of them together; changing the identifier after a release changes the app's identity for macOS, saved state and the recovery file. The version in `Info.plist` is what the About window, Settings and export dialogs display at runtime.
 
@@ -46,7 +46,7 @@ lipo -archs "Retouch Studio.app/Contents/MacOS/RetouchStudio"   # arm64 x86_64
 "Retouch Studio.app/Contents/MacOS/RetouchStudio" --selftest --out /tmp/rs-selftest
 ```
 
-The build runs the self-test on the executable **inside the bundle** (not the loose `build/bin` copy) natively and, on an Apple-silicon machine with Rosetta, again on the Intel slice (`build/selftest-intel/`). A failure in either stops the build. `build.sh` finishes with `codesign --verify --deep --strict` and `Tools/validate-bundle.sh`, which checks the plist keys, the architecture set, the signature kind and the bundled helper layout; a validation failure stops the build. Use `RETOUCH_ARCH=arm64` or `RETOUCH_ARCH=x86_64` only for a deliberate single-architecture build.
+The build runs the self-test on the executable **inside the bundle** (not the loose `build/bin` copy) natively and, on an Apple-silicon machine with Rosetta, again on the Intel slice (`build/selftest-intel/`). A failure in either stops the build. `build.sh` finishes with `codesign --verify --deep --strict` and `Tools/validate-bundle.sh`, which checks the plist keys, the architecture set, the signature kind and the bundled helper layout; a validation failure stops the build. It also fails a bundle with no `Contents/Resources/LICENSE`, no `Contents/Resources/THIRD_PARTY_NOTICES.txt`, or an `NSHumanReadableCopyright` that still says "All rights reserved" or does not name the MIT licence. The rights-reserved guard is case-sensitive by design: it rejects exactly the two spellings this project has shipped — `All rights reserved` and `all rights reserved` — so a template placeholder written in another casing (e.g. `ALL RIGHTS RESERVED.`) passes this check; what anchors the wording positively is the second rule, that the string must contain `MIT`. It then runs `Tools/audit-bundle-notices.sh`, which walks every file in the bundle, prints the notice that covers it, and fails on a file nothing accounts for. Its scope is deliberate: it audits per-file ownership only for the app's own files, so each Vazirmatn font must be named in `Contents/Resources/THIRD_PARTY_NOTICES.txt` and a notice may not name a font the bundle does not carry. Three things are out of scope by design and must not be described as checked — the per-file content of `Contents/MacOS/**` (every path there is claimed as this project's own source), the contents of the `Contents/Resources/Worker/**` tree beyond the presence of the helper's own `LICENSE`, `THIRD_PARTY_NOTICES.md` and a `requirements.lock` whose pinned distributions the helper notice names, and the protocol-v2 runtime installed outside the bundle under `~/Library/Application Support/RetouchStudio/AI/runtimes/`, which no bundle audit can see. Use `RETOUCH_ARCH=arm64` or `RETOUCH_ARCH=x86_64` only for a deliberate single-architecture build.
 
 Check the bundle contents:
 
@@ -54,6 +54,10 @@ Check the bundle contents:
 du -sh "Retouch Studio.app"                                # ~16 MB light universal; ~1.3–1.6 GB with the helper
 ls "Retouch Studio.app/Contents/Resources/Worker"          # only if the helper was bundled; Apple-silicon runtime
 find "Retouch Studio.app/Contents" -name '*.pyc'           # must be empty; bytecode is memory-only
+cat "Retouch Studio.app/Contents/Resources/LICENSE"        # MIT notice travels with the app
+cat "Retouch Studio.app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+plutil -extract NSHumanReadableCopyright raw "Retouch Studio.app/Contents/Info.plist"
+./Tools/audit-bundle-notices.sh "Retouch Studio.app"       # every app file must have an owner; the helper tree is checked only for its own three notice files (see the scope note in §4)
 ```
 
 Model weights must not appear inside the bundle. They belong in `~/Library/Application Support/RetouchStudio/AI/models` after the owner approves a download. The on-demand protocol-v2 runtime installs under `~/Library/Application Support/RetouchStudio/AI/runtimes/protocol-v2`; the installer is currently disabled because `AIRuntime.package` is nil, so this build does not install a runtime.
@@ -99,6 +103,8 @@ RETOUCH_ARCH=arm64 RETOUCH_SKIP_WORKER=1 ./build.sh release
 RETOUCH_ARCH=x86_64 RETOUCH_SKIP_WORKER=1 ./build.sh release
 ./Tools/make-dmg.sh                                  # RetouchStudio-1.0.0-x86_64.dmg
 
+# Optional, and never done by CI: the single-file archive some owners prefer.
+# This is the step that produced the universal zip published on v1.0.0.
 RETOUCH_ARCH=universal RETOUCH_SKIP_WORKER=1 ./build.sh release
 ditto -c -k --keepParent "Retouch Studio.app" "RetouchStudio-1.0.0-universal.zip"
 shasum -a 256 "RetouchStudio-1.0.0-universal.zip" > "RetouchStudio-1.0.0-universal.zip.sha256"
@@ -112,7 +118,7 @@ gh release create v1.0.0 \
   --title "Retouch Studio 1.0.0" --notes-file Docs/RELEASE_NOTES_1.0.0.md
 ```
 
-Attach a runtime archive only when an approved `AIRuntime.Package` points at that exact file; an archive without that entry cannot be installed by the app. Each DMG holds the app next to an `Applications` symlink, so installing is one drag. The arm64 and x86_64 images are the same light editor, and the universal zip is a single-file alternative. `ditto` preserves the code signature and resource forks; avoid `zip` from the command line for the app bundle.
+Attach a runtime archive only when an approved `AIRuntime.Package` points at that exact file; an archive without that entry cannot be installed by the app. Each DMG holds the app next to an `Applications` symlink, so installing is one drag. The two per-architecture DMGs and their `.sha256` sidecars are the only macOS artifacts the workflow produces: `Tools/make-dmg.sh` writes `<name>.dmg` and `<name>.dmg.sha256`, and `.github/workflows/release.yml` builds one per architecture (`RETOUCH_ARCH: arm64`, then `RETOUCH_ARCH: x86_64`) beside the Windows zip and MSI. A universal archive is a different, manual thing. The default `./build.sh release` is already universal — `build.sh` runs the self-test natively and again through the Intel slice — and `make-dmg.sh` names its output from `lipo -archs`, so a hand-run universal build yields `<name>-universal.dmg`. What gets *published* is the `ditto` zip above, and `gh release create` lists it explicitly: v1.0.0 carries `RetouchStudio-1.0.0-universal.zip` with its `.sha256` because that release predates `.github/workflows/` entirely (no such directory exists at tag `v1.0.0`, commit `d4e7d58`), so every asset on that page came from this checklist. The consequence for release notes: the two architecture images may be promised unconditionally, a universal archive only for a release whose manual step was actually run. `ditto` preserves the code signature and resource forks; avoid `zip` from the command line for the app bundle.
 
 Release notes should include:
 
@@ -184,6 +190,6 @@ and performs no request. When a feed is ready:
 1. Ad-hoc signature, no notarization — Gatekeeper asks once on other Macs.
 2. No clean-machine install has been tested on a second physical Mac.
 3. The current build offers no AI runtime download. A future approved protocol-v2 runtime would be an optional ~390 MB Apple-silicon download (about 1.3 GB unpacked); models add tens of megabytes to several gigabytes on top. Intel has no AI.
-4. Windows: the shared StudioCore module builds and passes its tests on the native `windows-2025` CI runner, and a light C#/WPF editor in `Windows/` builds and opens its window there, but there is no Windows installer, published artifact, AI support or macOS parity in this codebase. Linux is unimplemented and stays on the long-term roadmap after a verified Windows release candidate. 2026-11-15: corrected — a Windows zip and MSI are built on CI (MSI install, in-place upgrade and uninstall in run 43563787267; zip and MSI uploaded by the manual Release run 43598113385), so the installer/artifact gap is closed on CI, while AI support, an updater, signing, macOS parity and a tag-published release remain absent.
-5. The worker source lives outside this repository; a build from a fresh clone without it produces a light app whose AI tools report that the runtime is unavailable.
+4. Windows: the shared StudioCore module builds and passes its tests on the native `windows-2025` CI runner, and a light C#/WPF editor in `Windows/` builds and opens its window there, but this codebase has no Windows AI support, updater, code signing or macOS parity, and no Windows release has been published from a tag. Linux is unimplemented and stays on the long-term roadmap after a verified Windows release candidate. 2026-11-15: corrected — a Windows zip and MSI are built on CI (MSI install, in-place upgrade and uninstall in run 43563787267; zip and MSI uploaded by the manual Release run 43598113385), so the installer/artifact gap is closed on CI, while AI support, an updater, signing, macOS parity and a tag-published release remain absent. Re-verified 2026-11-23 against `.github/workflows/ci.yml`, whose Windows App job runs `Tools/build-windows.ps1 -RequireMsi` (`ci.yml:524`) and uploads the packaged zip and MSI (`ci.yml:546`).
+5. The worker lives in this repository under `worker/`, and a plain clone bundles it: `Tools/bundle-worker.sh:16` defaults `WORKER_ROOT` to `$REPO_ROOT/worker`, so `RETOUCH_WORKER_ROOT` is only an override. A bundle built with `RETOUCH_SKIP_WORKER=1`, or one whose helper payload is missing, is the light app whose AI tools report that the runtime is unavailable. *(Corrected 2026-11-23: this item previously said the worker source lives outside this repository, which stopped being true when W5 landed the worker on 2026-11-18 — see `AI_11_ARCHITECTURE.md` §17.)*
 6. Downloaded models range from tens of megabytes to several gigabytes under Application Support; removing the app and that folder is the documented uninstall.

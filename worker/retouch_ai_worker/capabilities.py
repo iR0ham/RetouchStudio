@@ -7,8 +7,10 @@ run binds that platform, provider, model id and version to a valid artifact
 (DR-4). A fourth condition decides before the other three: the Python package
 that loads the model has to be importable in this interpreter. Weights with no
 runtime to run on are a blocked capability, not a supported one that fails.
-Everything else carries a reason: `requires_model`, `blocked` or
-`unsupported`.
+A fifth condition decides before everything: a model whose permitted-use record
+does not admit distribution is a blocked capability, never a `requires_model`
+download offer. Everything else carries a reason: `requires_model`, `blocked`
+or `unsupported`.
 
 This module never loads a model, never takes a lease and never hashes weights:
 listing capabilities must stay cheap and must not disturb a running job. The
@@ -24,8 +26,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .catalog import Catalog, resolve_model_root
-from .protocol import CONTRACT_VERSION
+from .catalog import (Catalog, ModelEntry, pin_problem, resolve_model_root,
+                      unlisted_payload)
+from .protocol import CONTRACT_VERSION, WorkerError
 
 VOCABULARY = "capabilities/1"
 SUPPORTED = "supported"
@@ -140,10 +143,15 @@ def _inspect(catalog: Catalog, model_id: str) -> tuple[str, str | None, str | No
     `state` is `ok`, `missing`, `legacy`, `damaged` or `unverifiable`.
     """
     entry = catalog.get(model_id)
-    if any(spec.bytes is None or spec.sha256 is None for spec in entry.files):
+    # One admission rule with the load path: an entry whose pin set is absent,
+    # incomplete or malformed cannot be bound to a capability. Before this, the
+    # two layers disagreed — `_inspect` called a pinless entry unverifiable while
+    # `require_verified` loaded it on size alone.
+    problem = pin_problem(entry)
+    if problem is not None:
         return "unverifiable", None, (
-            f"{entry.id} has no recorded size or SHA-256, so it cannot be "
-            "installed or reported as supported (DR-5)")
+            f"{entry.id} {problem[1]}: {problem[2]} "
+            "(DR-5, catalog defect; no download can repair it)")
     flat = catalog.root / entry.id
     try:
         root = resolve_model_root(catalog.root, entry.id)
@@ -159,16 +167,86 @@ def _inspect(catalog: Catalog, model_id: str) -> tuple[str, str | None, str | No
             "manager before a capability can bind it")
     for spec in entry.files:
         target = root / spec.path
+        if target.is_symlink():
+            # The size below is read through the link, so it cannot describe the
+            # bytes this install pins. `_check_sizes` refuses the load, and a
+            # capability that advertised `supported` over that refusal would make
+            # the same two-layer disagreement the pin admission rule closes.
+            return "damaged", root.name, (
+                f"{entry.id} {root.name} has {spec.path} as a symlink rather than "
+                "a regular file; verify it in the model manager")
         try:
             actual = target.stat().st_size
         except OSError:
             return "damaged", root.name, (
                 f"{entry.id} {root.name} is missing {spec.path}; install or verify it")
-        if spec.bytes is not None and actual != spec.bytes:
+        if actual != spec.bytes:
+            # Unconditional: `pin_problem` already guarantees a recorded size, so
+            # a null here can only mean the catalog changed mid-report. A check
+            # silently skipped on a null pin is exactly how this layer used to be
+            # fail-open.
             return "damaged", root.name, (
                 f"{entry.id} {root.name} failed its size check; verify it in the "
                 "model manager")
+    extra = unlisted_payload(entry, root)
+    if extra:
+        # A file the catalog does not name is invisible to every pin, yet the
+        # convention-following loaders here would prefer it (a dropped
+        # `model.safetensors` beats the pinned `pytorch_model.bin`). The load path
+        # refuses it, so the report must too.
+        return "damaged", root.name, (
+            f"{entry.id} {root.name} holds {', '.join(extra)} which the catalog "
+            "does not list; verify it in the model manager")
     return "ok", root.name, None
+
+
+def permission_refusal(entry: ModelEntry | None,
+                       catalog: Catalog) -> str | None:
+    """The sentence refusing a model on permission grounds, or None.
+
+    One source for the two places that have to agree. `report` publishes the
+    blocked capability, and the job gate in `server.py` refuses a named
+    capability — if those two derived the answer separately, the report could
+    say "no established permission" while the gate answered with the generic
+    class, which is the shape the host routes to Manage Models. The order
+    matches `report`: a record that fails validation is a catalogue defect with
+    its own code, so it is not reported as a permission refusal here, and an
+    excluded model is refused whatever the evaluation switch says.
+    """
+    if entry is None:
+        return None
+    try:
+        entry.validate()
+    except ValueError:
+        return None
+    excluded = entry.permitted_use.excluded
+    if excluded:
+        return (f"{entry.id} is excluded ({', '.join(excluded)} terms refuse "
+                f"distribution), so no configuration downloads or runs it")
+    if not catalog.allow_uncleared and not entry.permitted_use.admitted:
+        verdict = entry.permitted_use.weights.verdict
+        return (f"{entry.id} has no established permission for public "
+                f"non-commercial use and distribution (weights verdict: "
+                f"{verdict}), so this build will not download or run it")
+    return None
+
+
+def capability_permission_refusal(capability_id: str,
+                                  catalog: Catalog) -> str | None:
+    """Why permission alone blocks this capability, or None if it does not.
+
+    A capability with no model behind it — a fixed `unsupported` or a `blocked`
+    with nothing installed to refuse — can never be a permission refusal, and an
+    id the catalog does not carry is the caller's bug, not a licence answer.
+    """
+    spec = next((item for item in CAPABILITIES if item.id == capability_id), None)
+    if spec is None or not spec.models:
+        return None
+    try:
+        entry = catalog.get(spec.models[0])
+    except WorkerError:
+        return None
+    return permission_refusal(entry, catalog)
 
 
 def _record(spec: Spec, state: str, provider: str, model_id: str | None = None,
@@ -199,6 +277,23 @@ def report(catalog: Catalog, evidence: tuple[dict, ...] | None = None,
             records.append(_record(spec, spec.state, provider, reason=spec.reason))
             continue
         model_id = spec.models[0]
+        entry = catalog.get(model_id)
+        try:
+            entry.validate()
+        except ValueError as error:
+            records.append(_record(
+                spec, BLOCKED, provider, model_id,
+                reason=f"{error}, so this build will not download or run it"))
+            continue
+        refusal = permission_refusal(entry, catalog)
+        if refusal is not None:
+            # Asked before the install state: a licence refusal must not become
+            # a download offer (`requires_model`) for the same weights. The same
+            # helper answers the job gate, so the report and the refusal cannot
+            # drift apart on which class a permission is.
+            records.append(_record(spec, BLOCKED, provider, model_id,
+                                   reason=refusal))
+            continue
         absent = [name for name in spec.packages if not have(name)]
         if absent:
             # Asked before the model, because downloading cannot answer it.
