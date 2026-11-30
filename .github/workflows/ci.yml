@@ -143,15 +143,40 @@ jobs:
       # refuses. It prints its own literal, so a harness that emits PASS text without checking cannot
       # satisfy both greps, and it writes only outside the checkout, so the golden-corpus step above still
       # sees a clean tree.
+      # Round 14 (TASK #260) hardens this boundary's own entry point, because round 13's independent
+      # acceptance measured that the job stayed GREEN when (a) the assert step greped a substring the
+      # verifier prints in its own diagnostics, (b) `set -euo pipefail` was deleted from the step below,
+      # (c) the verifier or its assert step was made `continue-on-error: true`, and (d) the interpreter was
+      # resolved through PATH. Every line here is a proposition Tools/verify-gate.py re-reads with its own
+      # parser (V-A9), so removing any one of them is a named refusal rather than a quieter job:
+      # the gate-surface digest is computed by the shell (a different mechanism from the file it hashes),
+      # the anchor arrives as step env (never interpolated into the command line), the interpreter is an
+      # absolute path from RUNNER_PATHS, the verifier's exit status is captured and re-raised, and the
+      # assert is an anchored whole-line match that no diagnostic line can satisfy.
+      # Dated correction, 2026-11-30 (round 14): the paragraph above is round 13's and two of its claims were
+      # refuted by independent review -- "moves exactly one expectation: the step census" (two moved, in two
+      # commits: CI_INV_PIN and the harness `  exit 1` census row) and "it writes only outside the checkout,
+      # so the golden-corpus step above still sees a clean tree" (the golden step's cleanliness comes from the
+      # harness's own scratch discipline, not from where this step sits). See Docs/SECURITY_AUDIT_2026-11.md,
+      # dated addendum "Round 14". The verifier still hashes with no git binary; the shasum below is the
+      # separate, shell-side check of the same digest, which is the point of having two mechanisms.
       - name: Run the outer gate verifier
+        env:
+          GATE_VERIFIER_SHA256: ${{ vars.GATE_VERIFIER_SHA256 }}
         run: |
           set -euo pipefail
-          python3 Tools/verify-gate.py --expect-integrity "${{ vars.GATE_VERIFIER_SHA256 }}" 2>&1 | tee -a "$RUNNER_TEMP/conformance.log"
+          sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do if [ -x "$c" ]; then sha="$c"; break; fi; done
+          test -n "$sha"
+          manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do printf '%s  %s\n' "$("$sha" "$f" | /usr/bin/cut -d' ' -f1)" "$f"; done)"
+          test "$(printf '%s\n' "$manifest" | "$sha" | /usr/bin/cut -d' ' -f1)" = "$GATE_VERIFIER_SHA256"
+          rc=0; /usr/bin/python3 Tools/verify-gate.py --expect-integrity "$GATE_VERIFIER_SHA256" --require-interpreter /usr/bin/python3 > "$RUNNER_TEMP/verifier.log" 2>&1 || rc=$?
+          /bin/cat "$RUNNER_TEMP/verifier.log" | tee -a "$RUNNER_TEMP/conformance.log"
+          exit $rc
 
       - name: Assert the outer gate verifier verdict
         run: |
           set -euo pipefail
-          grep -q 'gate outer verifier: PASS (' "$RUNNER_TEMP/conformance.log"
+          grep -qE '^gate outer verifier: PASS \([0-9]+ checks, 0 bad\)$' "$RUNNER_TEMP/conformance.log"
 
       - name: Upload gate log
         if: failure()

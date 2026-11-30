@@ -25,7 +25,7 @@
 kind	value	note
 ci_file	.github/workflows/ci.yml	census reads this path relative to the repository root
 release_file	.github/workflows/release.yml	the workflow that actually publishes
-ci_blob	fa1f97710f54ada1c3cc312c45fdb2f9e0241b58	git hash-object of .github/workflows/ci.yml as measured on this branch; the identity the round-10 brief freezes and the form GitHub shows for the blob
+ci_blob	1bc52cae2da678a41b39c3d8835ea7e73ddfbced	git hash-object of .github/workflows/ci.yml as measured on this branch; the identity the round-10 brief freezes and the form GitHub shows for the blob
 rel_blob	3a74d70973469896f1f8e34ac6a7be7aa73a8f74	git hash-object of .github/workflows/release.yml as measured on this branch; same purpose as ci_blob
 ci_job_conformance	platform-conformance	the job the brief calls "Analyze"; no job is named Analyze in this repository
 gate_step_name	Run release gate fixtures	ci.yml:118 -- the only step that executes Tools/test-release-gate.sh

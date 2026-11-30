@@ -15,28 +15,38 @@ harness prints PASS -- and that inversion is the whole design, because every R12
 STOPPING refusals, so a suite of required refusals turns red when a guard is neutered.
 
 WHAT THIS TRUSTS.   The bytes under --root. The interpreter running this file (name, version and resolved
-real path are printed). The absolute tool paths in RUNNER_PATHS, asserted to exist rather than assumed.
+real path are printed, and --require-interpreter turns that into a checked proposition). The absolute tool paths
+in RUNNER_PATHS, asserted to exist rather than assumed. ONE out-of-band value: the gate-surface digest supplied
+by ci.yml. HONEST LIMIT, stated rather than hidden: on a personal repository that digest lives in a repository
+Variable administered by the same account that can push, so it is out-of-band to the tree, NOT an independent
+trust root; an environment-scoped variable behind tag/branch rulesets is the stronger tier, and the seam for it
+is the single step-env key the gate step reads.
 WHAT THIS VERIFIES.  Git blob ids computed in Python (no `git` process) for both workflows, the harness, the
 reader and the contract table; sha256 computed in Python (no `shasum`, no `sha256sum`) for all five sidecar
 witnesses, including their shape; the harness's on-disk mode together with the exec-form invocation ci.yml
-uses; the gate/assert/golden wiring re-derived by this file's own workflow parser; the contract reader
-answering differently after five targeted workflow mutations; the probe table's own integrity; and every
-mutation in Tools/gate-probes.tsv, which must be refused.
-WHAT THIS CANNOT PROVE.  Its own bytes. An attacker who rewrites this file can print any verdict, which is
-exactly why INTEGRITY is printed for pinning and why ci.yml compares it against vars.GATE_VERIFIER_SHA256
-fail-closed. Nor can it detect a coordinated rewrite of Tools/release-contract.tsv plus the five sidecars plus
-the constants below: every in-tree expectation is data a write-access attacker controls, so that residual is
-trust in the reviewer and in the out-of-band value. It does not run the Swift suites, build anything, or touch
-GitHub; a PASS here is not CI evidence.
+uses; the gate/assert/golden wiring AND this boundary's own entry point re-derived by this file's own workflow
+parser (whole step bodies, step env, interpreter path, exit-status propagation, and the ci.yml for-list against
+the file set this program hashes); the contract reader answering differently after five targeted workflow
+mutations; the probe table's own integrity; and every mutation in Tools/gate-probes.tsv, which must be refused.
+WHAT THIS CANNOT PROVE.  Its own bytes against a forged anchor: an attacker who rewrites this file AND can set
+the repository Variable can print any verdict, which is exactly why the digest is printed for pinning, why
+ci.yml compares it fail-closed with a second mechanism (its own shell loop), and why the residual is trust in
+the reviewer and in the out-of-band value. Nor can it detect a coordinated rewrite of
+Tools/release-contract.tsv plus the five sidecars plus the constants below: every in-tree expectation is data a
+write-access attacker controls. It does not run the Swift suites, build anything, or touch GitHub; a PASS here
+is not CI evidence.
 
-USAGE.  python3 Tools/verify-gate.py [--root DIR] [--logs DIR] [--structure-only] [--only id,id] [--list-probes]
+USAGE.  python3 Tools/verify-gate.py [--root DIR] [--logs DIR] [--structure-only] [--only id,id]
+        [--expect-integrity SHA256] [--require-interpreter PATH] [--list-probes]
 EXIT.   0 all checks passed. 1 at least one check failed. 2 this program could not evaluate (bad --root,
-        missing input, interpreter too old) -- an unavailable requirement is a refusal, never a warning.
+        missing input, interpreter too old, interpreter not the one named by --require-interpreter) -- an
+        unavailable requirement is a refusal, never a warning.
 """
 
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -59,6 +69,17 @@ GATE_LIT = "release gate fixtures: PASS (17 runs, 0 bad)"
 READER_PASS = "CI CONTRACT: PASS"
 READER_SUMMARY = "CI CONTRACT: PASS (39 rules, 0 bad)"
 VERIFIER_PASS = "gate outer verifier: PASS"
+# Round 14, the other half of finding F1. The job reads exactly ONE line shape out of the combined log, and a
+# complete top-level run is the only thing allowed to print it: round-13 used an unanchored substring needle,
+# which this program's own diagnostics satisfy because they quote the literal to explain what they checked.
+# One source of truth here feeds BOTH the ci.yml assert body pinned in EXPECT and the self-audit in group B5,
+# so the shell-side needle and the audit can never drift apart. Editing either one breaks the other rule.
+CI_NEEDLE_ERE = r"^gate outer verifier: PASS \([0-9]+ checks, 0 bad\)$"
+NEEDLE_RE = re.compile(r"^gate outer verifier: PASS \(\d+ checks, 0 bad\)$")
+# A run that skipped part of the suite, or that judged a throwaway copy instead of the tree ci.yml hashes,
+# states that in its own verdict line, so no child or flag-reduced output can be read as the job's verdict.
+NESTED_SUFFIX = " [nested: judged a throwaway copy, not the tree this workflow checks out]"
+PARTIAL_VERDICT = "gate outer verifier: INCONCLUSIVE"
 WITNESSES = (
     ("Tools/test-release-gate.sha256", HARNESS),
     ("Tools/ci-contract.sha256", READER),
@@ -69,11 +90,25 @@ WITNESSES = (
 BLOB_KEYS = ((CIYML, "ci_blob"), (RELYML, "rel_blob"))
 IDENTITY_FILES = (CIYML, RELYML, HARNESS, READER, TABLE)
 REQUIRED_INPUTS = IDENTITY_FILES + tuple(w for w, _ in WITNESSES) + (PROBES, SELF)
+# Everything the OUT-OF-BAND anchor has to cover: the two programs that decide, the two workflows that run them,
+# and the five witnesses that describe the other files. Round 13 anchored only sha256(SELF || PROBES), which
+# round-13 acceptance showed leaves the entry point itself (ci.yml) and both workflows free to be edited while
+# the pinned digest still matched. Order is part of the digest and must equal the ci.yml for-list (V-A9
+# ci-gate-surface-list), because that shell loop is the second mechanism computing the same value.
+GATE_SURFACE = (SELF, PROBES, CIYML, RELYML) + tuple(w for w, _ in WITNESSES)
 # The harness invokes these by absolute path (round 10/11 measurement). All exist on ubuntu-24.04 and on this
 # host; if one is missing the harness silently loses a guard, so an absent path is a refusal here.
+# Round 14 adds /usr/bin/python3 (the gate step's interpreter, so that `python3` on PATH stops being an
+# assumption) and /usr/bin/cut (used by the shell-side digest pipeline).
 RUNNER_PATHS = ("/bin/bash", "/bin/cat", "/bin/chmod", "/bin/cp", "/bin/mkdir", "/bin/rm", "/bin/sleep",
                 "/usr/bin/awk", "/usr/bin/grep", "/usr/bin/head", "/usr/bin/sed", "/usr/bin/tr",
-                "/usr/bin/wc", "/usr/bin/find")
+                "/usr/bin/wc", "/usr/bin/find", "/usr/bin/python3", "/usr/bin/cut")
+# The shell-side half of the anchor hashes with one of these, tried in order, each named by absolute path.
+# /usr/bin/sha256sum is GNU coreutils (the runner); /sbin/sha256sum is the same output shape shipped by macOS,
+# which is why this host can execute the ci.yml step form at all. Neither is resolved through PATH, so a
+# workspace stub cannot impersonate it, and a run where NO candidate is executable is a refusal below.
+SHA_TOOLS = ("/usr/bin/sha256sum", "/sbin/sha256sum")
+
 # (this file's own proposition id, the rule id Tools/ci-contract.py owns for the same property)
 CRITICAL_RULES = (
     ("ci-gate-step-name", "ci-gate-step-exists"),
@@ -95,16 +130,31 @@ CRITICAL_RULES = (
 # Tools/ci-contract.py has no rule for it and the contract's rule census is pinned at 39 -- adding a rule to
 # the reader would move that literal and every probe anchored on it. An assertion here cannot be satisfied by
 # harness PASS text: it reads ci.yml's bytes with this file's own parser.
+# Round 14 (TASK #260) widens this group from four rules to nine. Round-13 acceptance proved that the four
+# original ones were not enough: the step could keep its name, keep an exact-matching invocation line and
+# still be unable to fail a job, because nothing pinned the REST of the body (no `set -euo pipefail`), the
+# shape of the assert (an unanchored substring grep the verifier's own diagnostics satisfy), how the anchor
+# reached the command line (interpolated `${{ }}` instead of step env), or which interpreter ran (bare
+# `python3`). Every rule below is a proposition about bytes in ci.yml, not about counts.
 WIRING_RULES = (
     "ci-verifier-step-name",
-    "ci-verifier-run-exact",
+    "ci-verifier-body-exact",
     "ci-verifier-no-soft",
     "ci-verifier-assert-exact",
+    "ci-verifier-assert-body-exact",
+    "ci-verifier-anchor-env",
+    "ci-verifier-abs-interpreter",
+    "ci-verifier-status-propagated",
+    "ci-gate-surface-list",
 )
 # R12's p5 class attacked the trigger block itself while leaving the job condition in place. The reader owns no
 # rule for it, so this is its own group instead of CRITICAL_RULES (which must stay at 14 pairs because the
 # contract's 39-rule census is pinned) and instead of WIRING_RULES (which is about this boundary's steps).
 TRIGGER_RULES = ("rel-trigger-tag-only",)
+# The shell-side half of the anchor, spelled once here so the pinned step body and the ci-verifier-anchor-env
+# rule cannot drift apart, and so no `%`-formatting collides with the printf format inside it.
+VERIFIER_ANCHOR_CMP = ('test "$(printf \'%s\\n\' "$manifest" | "$sha" | /usr/bin/cut -d\' \' -f1)" = '
+                       '"$GATE_VERIFIER_SHA256"')
 EXPECT = {
     "conformance_job": "platform-conformance",
     "gate_step": "Run release gate fixtures",
@@ -118,9 +168,29 @@ EXPECT = {
     "toolchain_guard": "sys.version_info >= (3, 10)",
     "verifier_step": "Run the outer gate verifier",
     "verifier_assert_step": "Assert the outer gate verifier verdict",
-    "verifier_run": 'python3 Tools/verify-gate.py --expect-integrity "${{ vars.GATE_VERIFIER_SHA256 }}" '
-                    '2>&1 | tee -a "$RUNNER_TEMP/conformance.log"',
-    "verifier_assert": "grep -q '%s (' \"$RUNNER_TEMP/conformance.log\"" % VERIFIER_PASS,
+    # Round 14: the WHOLE ordered body is pinned, not one line of it. Round-13 acceptance deleted `set -euo
+    # pipefail` from this step and the job stayed green; a single-line expectation could not see that.
+    "verifier_stmts": (
+        'set -euo pipefail',
+        'sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do if [ -x "$c" ]; then sha="$c"; break; fi; done',
+        'test -n "$sha"',
+        'manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do printf \'%s  %s\\n\' "$("$sha" "$f" | /usr/bin/cut -d\' \' -f1)" "$f"; done)"',
+        VERIFIER_ANCHOR_CMP,
+        'rc=0; /usr/bin/python3 Tools/verify-gate.py --expect-integrity "$GATE_VERIFIER_SHA256" --require-interpreter /usr/bin/python3 > "$RUNNER_TEMP/verifier.log" 2>&1 || rc=$?',
+        '/bin/cat "$RUNNER_TEMP/verifier.log" | tee -a "$RUNNER_TEMP/conformance.log"',
+        'exit $rc',
+    ),
+    "verifier_assert_stmts": (
+        'set -euo pipefail',
+        "grep -qE '%s' \"$RUNNER_TEMP/conformance.log\"" % CI_NEEDLE_ERE,
+    ),
+    # The anchor must arrive as a step environment variable. Interpolated into the command line it becomes an
+    # attacker-controlled word: `${{ }}` is expanded before the shell runs, so a Variable holding `x; curl …`,
+    # or an empty value that turns `--expect-integrity ""` into a flagless run, is written straight into the
+    # script text. As env it can only ever be data.
+    "verifier_env_key": "GATE_VERIFIER_SHA256",
+    "verifier_env_value": "${{ vars.GATE_VERIFIER_SHA256 }}",
+    "verifier_needle_re": '^gate outer verifier: PASS \\([0-9]+ checks, 0 bad\\)$',
     "rel_tag_guard": "startsWith(github.ref, 'refs/tags/v')",
     "rel_tags_trigger": "    tags: ['v*']",
     "rel_publish_step": "Publish",
@@ -136,10 +206,10 @@ PROBE_KINDS = ("harness", "reader", "verifier", "exec", "open")
 # Pinned from the table that ships with this commit: exact ordered ids, so deleting or renaming a row is a
 # refusal rather than a quiet loss of coverage, and the R12 classes that must each keep at least one row.
 PROBE_IDS_PIN = (
-    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
+    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "ci-verifier-status-swallowed", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
 )
 PROBE_CLASSES_PIN = (
-    "anchor-removed", "assert-blind", "control-green", "gate-step-skippable", "m1-mode644", "override-missing", "p2-p3f-repro", "p2-stub-signed", "p3-class-blind", "p3-ivc-blind", "p3-ivc-lie2", "p3-msg-blind", "p3-scanner-blind", "p3f-guarddel", "p3g-strip", "p4g-fakegit", "p5-quoted-blinded", "probe-table-tamper", "s1-del-witness", "s1b-xwdel", "s2-del-sidecars", "s3-inject-release", "s4-loop-deleted", "s4-witness-blind", "self-replacement", "verifier-unwired",
+    "p4g-fakegit", "p3-scanner-blind", "s4-witness-blind", "s1-del-witness", "s2-del-sidecars", "p2-stub-signed", "p3-msg-blind", "p2-p3f-repro", "s3-inject-release", "p5-quoted-blinded", "override-missing", "p3-ivc-blind", "m1-mode644", "gate-step-skippable", "assert-blind", "verifier-unwired", "anchor-removed", "entry-pipefail", "step-continue-on-error", "assert-continue-on-error", "unanchored-needle", "path-interpreter", "anchor-interpolated", "surface-narrowed", "status-swallowed", "switch-disclosure", "s1b-xwdel", "p3f-guarddel", "p3g-strip", "control-green", "probe-table-tamper", "p3-ivc-lie2", "self-replacement", "p3-class-blind", "s4-loop-deleted",
 )
 HARNESS_TIMEOUT = 900
 NEST_ENV = "R13_NESTED"
@@ -210,10 +280,30 @@ def digest_of(root, rel):
     return sha256_bytes(read_bytes(os.path.join(root, rel)))
 
 
-def verifier_integrity(root):
-    """sha256 over the verifier source followed by the probe table, i.e. exactly
-    `cat Tools/verify-gate.py Tools/gate-probes.tsv | sha256sum` -- the value ci.yml pins out of band."""
-    return sha256_bytes(read_bytes(os.path.join(root, SELF)) + read_bytes(os.path.join(root, PROBES)))
+def manifest_text(root):
+    """The exact bytes the anchor hashes: one `sha256sum`-shaped line per GATE_SURFACE member, in order,
+    `<hex><space><space><repo-relative path>` plus a newline. This is deliberately the same shape the witness
+    sidecars already use, so the shell loop in ci.yml and this function produce one value from two
+    programs -- which is what round 13's `cat SELF PROBES | sha256sum` could not do, because the pair digest
+    covered two files out of the nine that decide the verdict."""
+    return b"".join(("%s  %s\n" % (digest_of(root, rel), rel)).encode("utf-8") for rel in GATE_SURFACE)
+
+
+def gate_surface_digest(root):
+    """sha256 of manifest_text(root). Reproduce out of band with:
+
+      (cd ROOT && sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do \\
+           if [ -x "$c" ]; then sha="$c"; break; fi; done; \\
+        for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml \\
+                 .github/workflows/release.yml Tools/test-release-gate.sha256 \\
+                 Tools/ci-contract.sha256 Tools/release-contract.sha256 \\
+                 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do \\
+          printf '%s  %s\\n' "$("$sha" "$f" | cut -d' ' -f1)" "$f"; done | "$sha" | cut -d' ' -f1)
+
+    which is the ci.yml step body itself, so the value published for vars.GATE_VERIFIER_SHA256 is produced by
+    the mechanism that consumes it and checked by a different one (this function, hashing in-process)."""
+    return sha256_bytes(manifest_text(root))
+
 
 
 def scratch_parent():
@@ -232,21 +322,23 @@ def copy_seed_tree(src_root, dst_root):
 # ---------------------------------------------------------------- workflow structure, parsed here
 def parse_steps(lines):
     """A deliberately small GitHub-Actions step reader: job, step name, `if:`, `continue-on-error:`, the
-    executable statements of a `run: |` body, and line numbers. Indentation is this repository's own (jobs at
-    2, steps at 6, step keys at 8, body at 10). It is not a general YAML parser, and that is the point: it
-    shares no code with Tools/ci-contract.py, so agreement between the two is evidence rather than tautology."""
-    steps, job, cur, in_body = [], None, None, False
+    step's own `env:` mappings, the executable statements of a `run: |` body, and line numbers. Indentation is
+    this repository's own (jobs at 2, steps at 6, step keys at 8, body at 10). It is not a general YAML parser,
+    and that is the point: it shares no code with Tools/ci-contract.py, so agreement between the two is
+    evidence rather than tautology. Round 14 added `env:` because the anchor now reaches the gate step as a
+    variable instead of as interpolated text, and a rule that cannot see the env block cannot tell the two."""
+    steps, job, cur, in_body, in_env = [], None, None, False, False
     for idx, raw in enumerate(lines, 1):
         line = raw.decode("utf-8", "replace")
         if line.startswith("  ") and not line.startswith("   ") and line.rstrip().endswith(":"):
             job = line.strip()[:-1]
-            cur, in_body = None, False
+            cur, in_body, in_env = None, False, False
             continue
         stripped = line.strip()
         if line.startswith("      - "):
-            cur = {"job": job, "line": idx, "name": "", "if": "", "coe": "", "body": []}
+            cur = {"job": job, "line": idx, "name": "", "if": "", "coe": "", "env": {}, "body": []}
             steps.append(cur)
-            in_body = False
+            in_body = in_env = False
             if stripped.startswith("- name:"):
                 cur["name"] = stripped[len("- name:"):].strip()
             continue
@@ -257,12 +349,20 @@ def parse_steps(lines):
                 cur["body"].append(stripped)
                 continue
             in_body = False
+        if in_env:
+            if line.startswith("          ") and ":" in stripped:
+                key, _, value = stripped.partition(":")
+                cur["env"][key.strip()] = value.strip()
+                continue
+            in_env = False
         if stripped.startswith("- name:"):
             cur["name"] = stripped[len("- name:"):].strip()
         elif stripped.startswith("if:"):
             cur["if"] = stripped[3:].strip()
         elif stripped.startswith("continue-on-error:"):
             cur["coe"] = stripped[len("continue-on-error:"):].strip()
+        elif line.startswith("        env:"):
+            in_env = True
         elif stripped.startswith("run:"):
             in_body = True
     return steps
@@ -330,26 +430,66 @@ def propositions(root):
         "the %r step must assert %r, because the contract layer needs an interpreter"
         % (EXPECT["toolchain_step"], EXPECT["toolchain_guard"]))
 
-    # This boundary's own CI wiring (round 13, TASK #250). The step must be unconditional, must not be
-    # allow-failure, must invoke the verifier by path in the exec-able form ci.yml pins, and a later step
-    # must grep its literal. Deleting any of the four makes the job green while nothing checks the verifier.
+    # This boundary's own CI wiring (round 13, TASK #250; widened by round 14, TASK #260). The step must be
+    # unconditional, must not be allow-failure, must carry exactly the pinned body, must receive the anchor as
+    # a step variable rather than as interpolated text, must name the interpreter by absolute path, must let
+    # its exit status reach the job, and must hash the same file list this program hashes. Deleting any one of
+    # those makes the job green while nothing checks the verifier, which is what round 13 measured.
     ver = steps_named(ci, EXPECT["verifier_step"], EXPECT["conformance_job"])
     put("ci-verifier-step-name", len(ver) == 1, "%d step(s) named %r in job %r"
         % (len(ver), EXPECT["verifier_step"], EXPECT["conformance_job"]))
     vlive = live_statements(ver[0]) if ver else []
-    put("ci-verifier-run-exact", any(l == EXPECT["verifier_run"] for l in vlive),
-        "verifier step body is %s" % vlive)
+    put("ci-verifier-body-exact", tuple(vlive) == EXPECT["verifier_stmts"],
+        "step body is %d statement(s): %s, pinned body is %d" % (len(vlive), vlive, len(EXPECT["verifier_stmts"])))
     put("ci-verifier-no-soft", bool(ver) and not ver[0]["if"] and ver[0]["coe"] != "true"
         and not any(t in l for l in vlive for t in EXPECT["soft_tokens"]),
         "step if=%r continue-on-error=%r body=%s" % (ver[0]["if"] if ver else "",
                                                      ver[0]["coe"] if ver else "", vlive))
     vass = steps_named(ci, EXPECT["verifier_assert_step"], EXPECT["conformance_job"])
     valive = live_statements(vass[0]) if vass else []
-    put("ci-verifier-assert-exact", bool(vass) and sum(1 for l in valive if l == EXPECT["verifier_assert"]) == 1
+    put("ci-verifier-assert-exact", len(vass) == 1
+        and not vass[0]["if"] and vass[0]["coe"] != "true"
         and vass[0]["line"] > (ver[0]["line"] if ver else 0)
         and not any(t in l for l in valive for t in EXPECT["soft_tokens"]),
-        "assert step body is %s at line %s, verifier step at line %s"
-        % (valive, vass[0]["line"] if vass else "absent", ver[0]["line"] if ver else "absent"))
+        "assert step if=%r continue-on-error=%r at line %s, verifier step at line %s, body=%s"
+        % (vass[0]["if"] if vass else "absent", vass[0]["coe"] if vass else "absent",
+           vass[0]["line"] if vass else "absent", ver[0]["line"] if ver else "absent", valive))
+    put("ci-verifier-assert-body-exact", tuple(valive) == EXPECT["verifier_assert_stmts"],
+        "assert step body is %s" % valive)
+    ven = ver[0]["env"] if ver else {}
+    interpolated = [l for l in vlive + valive if "${{" in l]
+    put("ci-verifier-anchor-env", list(ven.keys()) == [EXPECT["verifier_env_key"]]
+        and ven.get(EXPECT["verifier_env_key"]) == EXPECT["verifier_env_value"]
+        and not interpolated
+        and any('"$%s"' % EXPECT["verifier_env_key"] in l for l in vlive)
+        and any(l == VERIFIER_ANCHOR_CMP for l in vlive),
+        "step env=%r, %d body line(s) carrying ${{, shell-side comparison present=%s"
+        % (ven, len(interpolated),
+           any(l == VERIFIER_ANCHOR_CMP for l in vlive)))
+    inv = [l for l in vlive if re.search(r"\bpython3\s+Tools/verify-gate\.py\b", l)]
+    bare = [l for l in vlive if re.search(r"(^|[ ;|(])python3([ /]|$)", l)]
+    put("ci-verifier-abs-interpreter", len(inv) == 1
+        and "/usr/bin/python3 Tools/verify-gate.py" in inv[0]
+        and "--require-interpreter /usr/bin/python3" in inv[0] and not bare
+        and "/usr/bin/python3" in RUNNER_PATHS,
+        "%d statement line(s) run this verifier through an interpreter (want exactly 1), %d line(s) name "
+        "python3 without a directory (want 0, a PATH-resolved name is the round-13 attack), the invocation "
+        "must demand the same path back and /usr/bin/python3 must be in the audited runner list: %s"
+        % (len(inv), len(bare), inv))
+    put("ci-verifier-status-propagated", bool(vlive) and vlive[0] == "set -euo pipefail"
+        and any("|| rc=$?" in l for l in vlive) and any(l == "exit $rc" for l in vlive)
+        and any('> "$RUNNER_TEMP/verifier.log" 2>&1' in l for l in vlive),
+        "pipefail-first=%s rc-captured=%s re-raised=%s redirected=%s -- without all four a verifier refusal "
+        "is only text in a log the job has already decided to ignore"
+        % (bool(vlive) and vlive[0] == "set -euo pipefail", any("|| rc=$?" in l for l in vlive),
+           any(l == "exit $rc" for l in vlive), any('> "$RUNNER_TEMP/verifier.log" 2>&1' in l for l in vlive)))
+    surf = [l for l in vlive if "for f in " in l]
+    listed = []
+    if len(surf) == 1 and "for f in " in surf[0] and "; do" in surf[0]:
+        listed = surf[0].split("for f in ", 1)[1].split("; do", 1)[0].split()
+    put("ci-gate-surface-list", listed == list(GATE_SURFACE),
+        "the shell-side for-list is %s and this file hashes %s -- the two mechanisms must cover the same "
+        "bytes or the anchor certifies different things on each side" % (listed, list(GATE_SURFACE)))
 
     on_block = []
     on_at = [i for i, l in enumerate(rel_lines) if l.rstrip() == b"on:"]
@@ -382,18 +522,26 @@ class Report(object):
         self.logs = logs
         self.n = 0
         self.bad = 0
+        self.lines = []
+
+    def _emit(self, line):
+        """Every byte this program sends to stdout goes through here, so the run can be audited for its own
+        needle at the moment it decides what verdict to print (group B5). Without the capture the audit would
+        have to re-derive what was printed from the same code path it is trying to constrain."""
+        self.lines.append(line)
+        sys.stdout.write(line + "\n")
 
     def ok(self, cid, detail):
         self.n += 1
-        sys.stdout.write("ok   %s -- %s\n" % (cid, detail))
+        self._emit("ok   %s -- %s" % (cid, detail))
 
     def fail(self, cid, detail):
         self.n += 1
         self.bad += 1
-        sys.stdout.write("BAD  %s -- %s\n" % (cid, detail))
+        self._emit("BAD  %s -- %s" % (cid, detail))
 
     def note(self, text):
-        sys.stdout.write("     %s\n" % text)
+        self._emit("     %s" % text)
 
 
 def run(cmd, cwd=None, env=None, timeout=HARNESS_TIMEOUT):
@@ -765,12 +913,24 @@ def exec_probe(rep, root, row, logs, keep):
 def group_a(rep, root, want_int):
     missing = [p for p in RUNNER_PATHS if not (os.path.isfile(p) and os.access(p, os.X_OK))]
     if missing:
-        rep.fail("V-A0 required tools present", "absent or non-executable: %s -- the harness reaches these by "
-                                                "absolute path, so a missing one silently removes a guard rather "
-                                                "than failing the run" % ", ".join(missing))
+        rep.fail("V-A0 required tools present", "absent or non-executable: %s -- the harness and the gate step "
+                                                "reach these by absolute path, so a missing one silently removes "
+                                                "a guard rather than failing the run" % ", ".join(missing))
     else:
-        rep.ok("V-A0 required tools present", "all %d absolute paths the harness depends on exist and are "
-                                              "executable here" % len(RUNNER_PATHS))
+        rep.ok("V-A0 required tools present", "all %d absolute paths the harness and the gate step depend on "
+                                              "exist and are executable here" % len(RUNNER_PATHS))
+    sha_ok = [p for p in SHA_TOOLS if os.path.isfile(p) and os.access(p, os.X_OK)]
+    if not sha_ok:
+        rep.fail("V-A0b shell-side hasher reachable", "none of %s is executable here, so the ci.yml step cannot "
+                 "compute the anchor at all -- it refuses with `test -n \"$sha\"`, which is correct behaviour "
+                 "but means this host cannot reproduce the anchor" % ", ".join(SHA_TOOLS))
+    else:
+        rep.ok("V-A0b shell-side hasher reachable", "%s is executable, and ci.yml names only %s by absolute "
+                                                    "path (never through PATH), so the shell half of the anchor "
+                                                    "and this program's Python half hash the same bytes with two "
+                                                    "different tools"
+               % (", ".join(sha_ok), ", ".join(SHA_TOOLS)))
+
     tab = {}
     for line in read_bytes(os.path.join(root, TABLE)).decode("utf-8", "surrogateescape").split("\n"):
         if line.startswith("#") or "\t" not in line:
@@ -833,29 +993,42 @@ def group_a(rep, root, want_int):
         else:
             rep.fail("V-A5 table agrees on %s" % key, "table holds %r, this file holds %r -- the reader and "
                                                       "this boundary must not diverge silently" % (got, want))
-    have = verifier_integrity(root)
+    have = gate_surface_digest(root)
     if want_int is None:
         rep.note("V-A6 not evaluated: no expected digest was supplied. ci.yml supplies "
-                 "vars.GATE_VERIFIER_SHA256 and refuses when that Variable is unset; a local run only prints "
-                 "the digest above, so the anchor is proven by the V-B4 oracle below rather than assumed here.")
+                 "vars.GATE_VERIFIER_SHA256 as a STEP ENVIRONMENT VARIABLE and refuses when it is unset; a local "
+                 "run only prints the digest above, so the anchor is proven by the V-B4 oracle below rather than "
+                 "assumed here. HONEST LIMIT: a repository Variable on a personal repository is administered by "
+                 "the same account that can push to the repository, so it is out-of-band to the TREE, not an "
+                 "independent trust root. An environment-scoped variable gated by tag/branch rulesets would make "
+                 "this tier stronger; nothing here depends on that, and the seam is the single env key the ci.yml "
+                 "step reads.")
     elif not want_int.strip():
-        rep.fail("V-A6 out-of-band integrity", "sha256(%s || %s) = %s but this run was handed an EMPTY expected "
-                 "digest, which is what ${{ vars.GATE_VERIFIER_SHA256 }} expands to when the repository "
+        rep.fail("V-A6 out-of-band integrity", "gate-surface digest = %s but this run was handed an EMPTY "
+                 "expected digest, which is what ${{ vars.GATE_VERIFIER_SHA256 }} expands to when the repository "
                  "Variable does not exist. Failing closed is the point: the anchor is the only input that "
                  "cannot be rewritten from inside the tree, so an unset pin must break the job instead of "
                  "certifying it. Owner action, in order: GitHub -> the repository's Settings tab -> Secrets and "
                  "variables -> Actions -> Variables -> New repository variable; Name exactly "
                  "GATE_VERIFIER_SHA256; Value the digest printed on this run's first line (%s); Save, then "
-                 "re-run this workflow." % (SELF, PROBES, have, have))
+                 "re-run this workflow." % (have, have))
+    elif not re.fullmatch(r"[0-9a-f]{64}", want_int.strip()):
+        rep.fail("V-A6 out-of-band integrity", "the expected digest %r is not 64 lowercase hex characters, so it "
+                 "cannot be the sha256 of anything. Round 13 compared this value with plain string equality, "
+                 "which meant a Variable holding `x`, a value with a trailing newline, or shell metacharacters "
+                 "still reached the comparison; a malformed anchor is a named refusal now, not a quiet mismatch "
+                 "that reads the same as a tampered tree." % want_int[:72])
+    elif have == want_int.strip():
+        rep.ok("V-A6 out-of-band integrity", "sha256(manifest of %d gate-surface file(s): %s) = %s equals the "
+                                             "digest supplied on the command line, which is the value ci.yml "
+                                             "reads from vars.GATE_VERIFIER_SHA256 and re-computes with its own "
+                                             "shell loop" % (len(GATE_SURFACE), ", ".join(GATE_SURFACE), have))
     else:
-        if have == want_int.strip():
-            rep.ok("V-A6 out-of-band integrity", "sha256(%s || %s) = %s equals the digest supplied on the "
-                                                 "command line, which is the value ci.yml reads from "
-                                                 "vars.GATE_VERIFIER_SHA256" % (SELF, PROBES, have))
-        else:
-            rep.fail("V-A6 out-of-band integrity", "sha256(%s || %s) = %s but this run was told %s -- the "
-                                                   "verifier or its probe table differs from the pinned bytes"
-                     % (SELF, PROBES, have, want_int.strip()))
+        rep.fail("V-A6 out-of-band integrity", "gate-surface digest = %s but this run was told %s -- the "
+                                               "verifier, its probe table, either workflow or one of the five "
+                                               "witnesses differs from the pinned bytes"
+                 % (have, want_int.strip()))
+
 
 
 
@@ -873,7 +1046,6 @@ def group_b4(rep, root, logs):
     wrong = "0" * 64
     env = dict(os.environ)
     env[NEST_ENV] = "1"
-    env["R13_ANCHOR_ORACLE"] = "1"
     rc, out, err = run([sys.executable, os.path.join(root, SELF), "--root", root, "--structure-only",
                         "--expect-integrity", wrong], cwd=root, env=env)
     save_log(logs, "V-B4-anchor-oracle", out, err)
@@ -885,6 +1057,65 @@ def group_b4(rep, root, logs):
     else:
         rep.fail("V-B4 anchor oracle", "rc %d, BAD V-A6 present=%s, certification printed=%s"
                  % (rc, "BAD  V-A6" in text, certifies(text)))
+
+
+def needle_lines(text):
+    """Lines of a program's output that ci.yml's anchored verdict needle would match."""
+    return [l for l in text.split("\n") if NEEDLE_RE.match(l)]
+
+
+def group_b5(rep, root, logs, nested):
+    """Verdict-line discipline, measured rather than promised (round-13 finding F1, and the §1.3
+    effects-not-presence order). Two real child processes of THIS file are asked what their verdict line is:
+    one with --structure-only, which is what every nested integrity probe already pays for, and one full nested
+    run, which is what a spooling accident could put in the same log ci.yml greps. Neither may produce a line
+    the anchored needle matches: the first must say INCONCLUSIVE because it skipped rows, the second must carry
+    the nested disclosure. Both children are marked nested, which is what makes the pair terminate: the bare
+    PASS line is the parent's own, and the parent cannot be its own child. It is audited instead by the
+    line-by-line count at the end of main(), which refuses this run if any earlier line already matched.
+    A child that silently certifies a job it never judged is exactly how round 13 went green while refusing."""
+    if nested:
+        rep.note("V-B5 not re-measured inside a nested run: this run's own verdict line is what its parent "
+                 "audits, so nesting it again would only cost time")
+        return
+    cases = (
+        ("structure-only", ("--structure-only",), PARTIAL_VERDICT,
+         "a run that skipped rows must name the flag that made it inconclusive"),
+        ("full-nested", (), VERIFIER_PASS + " (",
+         "a nested run judges a throwaway copy, so its line must be visibly not the job's verdict"),
+    )
+    problems, seen = [], []
+    for label, extra, want_token, why in cases:
+        cmd = [sys.executable, os.path.join(root, SELF), "--root", root] + list(extra)
+        env = dict(os.environ)
+        env[NEST_ENV] = "1"
+        rc, out, err = run(cmd, cwd=root, env=env)
+        save_log(logs, "V-B5-" + label, out, err)
+        text = out.decode("utf-8", "replace")
+        hits = needle_lines(text)
+        tail = [l for l in text.split("\n") if l.startswith("gate outer verifier:")][:1]
+        seen.append("%s -> rc %d, verdict line %r" % (label, rc, tail[0] if tail else "ABSENT"))
+        if rc != 0:
+            problems.append("%s exited %d on a clean tree, so the child refused for a reason the parent did "
+                            "not see" % (label, rc))
+        if want_token not in text:
+            problems.append("%s printed no %r (%s)" % (label, want_token, why))
+        if hits:
+            problems.append("%s printed %d line(s) matching ci.yml's anchored needle (%r) even though it is "
+                            "not the run ci.yml certifies -- a spooled child log would green the job"
+                            % (label, len(hits), hits[0]))
+        if label == "full-nested" and tail and NESTED_SUFFIX not in tail[0]:
+            problems.append("%s's verdict line carries no %r disclosure: %s" % (label, NESTED_SUFFIX, tail[0]))
+        if label == "structure-only" and tail and tail[0].startswith(VERIFIER_PASS):
+            problems.append("%s printed the certified prefix at all: %s" % (label, tail[0]))
+    if problems:
+        rep.fail("V-B5 verdict-line discipline", "; ".join(problems) + " [%s]" % "; ".join(seen))
+    else:
+        rep.ok("V-B5 verdict-line discipline", "%s -- 0 line(s) in either child match the anchored needle, so "
+                                              "neither a --structure-only run nor a nested child can be read "
+                                              "as the job verdict; only a top-level run that executed every "
+                                              "row may print the bare PASS line, and it is audited for that "
+                                              "by V-E3 before it speaks" % "; ".join(seen))
 
 
 def group_b(rep, root, keep, logs):
@@ -1000,6 +1231,42 @@ def identity_problem(text):
     return True, "%s confirms it is %s, which is what the harness reported" % (path, seen)
 
 
+def interpreter_claim_ok(path, root):
+    """(ok, detail) for --require-interpreter. Four separate things must hold: the named path is absolute and
+    executable, it is NOT inside the tree being judged, starting it answers a version probe with the same
+    implementation and version this process reports; and the name matches what ci.yml pins. The second is asked
+    of a FRESH subprocess, so the answer comes from the file on disk rather than from a string this program
+    was handed. Note the deliberate tolerance on macOS: /usr/bin/python3 is a launcher whose sys.executable
+    reads as the Command Line Tools framework path, so exact path equality would refuse a correct runner-free
+    invocation; identity plus containment plus path-independence is the proposition that actually matters, and
+    it is stated here rather than assumed."""
+    if not os.path.isabs(path):
+        return False, "%r is not an absolute path, so PATH ordering would decide which interpreter it means" % path
+    if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+        return False, "%s is absent or not executable" % path
+    real, root_real = os.path.realpath(path), os.path.realpath(root)
+    if real == root_real or real.startswith(root_real + os.sep):
+        return False, "%s resolves to %s, inside the tree under test -- a repository-supplied interpreter cannot " \
+                      "be the judge of the repository" % (path, real)
+    rc, out, err = run([path, "-c", IDENTITY_PROBE], timeout=120)
+    if rc != 0:
+        return False, "%s refused a version probe (rc %d): %s" % (path, rc, err.decode("utf-8", "replace")[:80])
+    seen = out.decode("utf-8", "replace").strip()
+    mine = "%s %s" % (sys.implementation.name, ".".join(str(x) for x in sys.version_info[:3]))
+    if seen != mine:
+        return False, "%s reports %r while this process is %r, so the certifying code and the certifying " \
+                      "interpreter are not the same program" % (path, seen, mine)
+    exe_real = os.path.realpath(sys.executable or "")
+    if exe_real == root_real or exe_real.startswith(root_real + os.sep):
+        return False, "this process itself is running under %s, an interpreter inside the tree under test" \
+                      % sys.executable
+    if path not in RUNNER_PATHS:
+        return False, "%s is executable but is not one of the absolute paths this boundary documents for the " \
+                      "runner, so the ci.yml step and the machine disagree about which interpreter is trusted" % path
+    return True, "%s is absolute, outside the tree under test, and a fresh subprocess from it confirms %s" \
+                 % (path, seen)
+
+
 def group_c(rep, root, keep, logs):
     rc, out, err = run([os.path.join(root, HARNESS)], cwd=root)
     save_log(logs, "V-C0-harness-baseline", out, err)
@@ -1050,12 +1317,22 @@ def main():
                          "integrity probes use this so one refusal does not cost a full harness run.")
     ap.add_argument("--only", default="", help="run only these probe ids (comma separated)")
     ap.add_argument("--expect-integrity", default=None, metavar="SHA256",
-                    help="refuse unless sha256(Tools/verify-gate.py || Tools/gate-probes.tsv) equals this "
-                         "value; ci.yml passes vars.GATE_VERIFIER_SHA256 so the pin lives outside the tree. "
-                         "SUPPLIED-BUT-EMPTY IS A FAILURE, NOT A SKIP: that is the shape an unset repository "
-                         "Variable takes, and an anchor that passes when unset certifies nothing. Omitting the "
-                         "flag (a local run) records V-A6 as not evaluated.")
+                    help="refuse unless the gate-surface digest (sha256 of the manifest printed on the first "
+                         "line, covering Tools/verify-gate.py, Tools/gate-probes.tsv, both workflows and the "
+                         "five witnesses) equals this value; ci.yml passes vars.GATE_VERIFIER_SHA256 so the pin "
+                         "lives outside the tree. SUPPLIED-BUT-EMPTY IS A FAILURE, NOT A SKIP: that is the shape "
+                         "an unset repository Variable takes, and an anchor that passes when unset certifies "
+                         "nothing. Omitting the flag (a local run) records V-A6 as not evaluated.")
+    ap.add_argument("--require-interpreter", default="", metavar="ABSOLUTE-PATH",
+                    help="refuse (exit 2) unless this process is being driven by an interpreter started from "
+                         "this absolute path: it must exist, be executable, live outside the tree under test, "
+                         "and answer a version probe with the same implementation and version this process "
+                         "reports. ci.yml passes /usr/bin/python3, the same literal it invokes, so a PATH "
+                         "override or a repository-local stub interpreter cannot be the thing that certifies "
+                         "the gate. Omitting the flag is allowed for local exploratory runs and is disclosed on "
+                         "the interpreter line.")
     ap.add_argument("--list-probes", action="store_true")
+
     args = ap.parse_args()
 
     root = os.path.abspath(args.root)
@@ -1080,10 +1357,38 @@ def main():
     logs = args.logs or os.path.join(keep, "logs")
     os.makedirs(logs, exist_ok=True)
     rep = Report(logs)
-    rep.note("%s sha256(%s || %s) = %s" % ("integrity:", SELF, PROBES, verifier_integrity(root)))
+    rep.note("integrity: sha256(gate surface) = %s over %d file(s): %s"
+             % (gate_surface_digest(root), len(GATE_SURFACE), ", ".join(GATE_SURFACE)))
     rep.note("interpreter: %s %s %s" % (sys.implementation.name,
                                         ".".join(str(x) for x in sys.version_info[:3]),
                                         os.path.realpath(sys.executable)))
+    if args.require_interpreter:
+        ok, detail = interpreter_claim_ok(args.require_interpreter, root)
+        if ok:
+            rep.ok("V-A9 interpreter demanded by path", detail)
+        else:
+            rep.fail("V-A9 interpreter demanded by path", "--require-interpreter %s: %s"
+                     % (args.require_interpreter, detail))
+    else:
+        rep.note("interpreter was not demanded: run this file with --require-interpreter /usr/bin/python3 to "
+                 "make the identity of the executing interpreter a checked proposition (ci.yml does)")
+
+    # Round 14, finding F6/F11's in-band half. Every behaviour switch this program has is named here, and any
+    # other R13_* name is a REFUSAL rather than an ignored variable. Round 13 carried R13_ANCHOR_ORACLE, whose
+    # only effect was to switch a check off, and nothing in the log said so: a green verdict could mean "the
+    # oracle ran" or "someone set a variable". Killing the switch (group B4 now guards on nesting alone) and
+    # banning the namespace is what makes the same trick worth attempting again.
+    known = (NEST_ENV, "R13_NESTED_FULL")
+    stray = sorted(k for k in os.environ if k.startswith("R13_") and k not in known)
+    if stray:
+        rep.fail("V-A10 R13_* environment hygiene", "the environment carries %s, which this program does not "
+                 "implement; the only switches it has ever had are %s. An unrecognised switch is refused, not "
+                 "ignored, because a name that silently changes what a green verdict means is the round-13 "
+                 "R13_ANCHOR_ORACLE shape" % (", ".join(stray), ", ".join(known)))
+    else:
+        rep.ok("V-A10 R13_* environment hygiene", "no R13_* variable is set beyond %s, so nothing in this run "
+               "was selected by a switch the shipped code does not implement" % ", ".join(known))
+
     if args.list_probes:
         for r in load_probes(root):
             sys.stdout.write("%s\t%s\t%s\t%s\n" % (r["id"], r["kind"], r["class"], unesc(r["capability"])))
@@ -1113,14 +1418,18 @@ def main():
                % len([r for r in rows if r["op"] in ("insert-before", "insert-after", "delete-lines",
                                                      "replace-lines")]))
 
+    nested = os.environ.get(NEST_ENV) == "1"
     group_a(rep, root, args.expect_integrity)
     group_b(rep, root, keep, logs)
-    if os.environ.get("R13_ANCHOR_ORACLE") != "1":
+    if nested:
+        rep.note("V-B4 anchor oracle not re-run here: this is a nested child, whose exit status its parent "
+                 "already reads. Round 13 gated this on R13_ANCHOR_ORACLE, an in-band switch that disabled a "
+                 "check without saying so; nesting is the same guard and is visible in the verdict line.")
+    else:
         group_b4(rep, root, logs)
     if not args.structure_only:
         group_c(rep, root, keep, logs)
 
-    nested = os.environ.get(NEST_ENV) == "1"
     ran = skipped_harness = skipped_open = 0
     for r in rows:
         if args.only and r["id"] not in args.only.split(","):
@@ -1148,6 +1457,7 @@ def main():
                  % skipped_harness)
     if nested:
         rep.note("nested run (%s=1): verifier rows are not re-entered" % NEST_ENV)
+    group_b5(rep, root, logs, nested)
 
     def finish(code):
         """Per-run scratch is $TMPDIR/r13-verify-<pid>. Before this teardown existed, 1 182 of those
@@ -1161,13 +1471,36 @@ def main():
         shutil.rmtree(keep, ignore_errors=True)
         sys.stdout.write("     logs: discarded %s (pass --logs to keep the per-probe output)\n" % keep)
 
-    if rep.bad == 0:
-        sys.stdout.write("%s (%d checks, 0 bad)\n" % (VERIFIER_PASS, rep.n))
+    # Verdict, plus the self-audit that makes the certified line unforgeable inside this run's own output.
+    # Round 13's assert step searched for a SUBSTRING, so a diagnostic that quotes the literal satisfied it
+    # (finding F1). The fix has two halves: ci.yml now greps an anchored whole line, and this program counts
+    # how many lines it has already written that the same anchored needle matches. If that count is not zero
+    # the run refuses itself, because a verdict that can be produced by prose is not evidence of anything.
+    hits = [l for l in rep.lines if NEEDLE_RE.match(l)]
+    reasons = []
+    if args.structure_only:
+        reasons.append("--structure-only did not run %d harness/exec row(s)" % skipped_harness)
+    if args.only:
+        reasons.append("--only selected %d of %d probe row(s)" % (ran, len(rows)))
+    if hits:
+        rep.fail("V-E3 needle uniqueness", "%d earlier line(s) of this run match the anchored verdict needle "
+                                           "ci.yml greps for: %s" % (len(hits), hits[:2]))
+    if rep.bad:
+        sys.stdout.write("gate outer verifier: FAIL (%d checks, %d bad)\n" % (rep.n, rep.bad))
+        finish(1)
+        return 1
+    if reasons:
+        sys.stdout.write("%s (%d checks, 0 bad) -- %s; this line certifies nothing and ci.yml's needle cannot "
+                         "match it\n" % (PARTIAL_VERDICT, rep.n, "; ".join(reasons)))
         finish(0)
         return 0
-    sys.stdout.write("gate outer verifier: FAIL (%d checks, %d bad)\n" % (rep.n, rep.bad))
-    finish(1)
-    return 1
+    if nested:
+        sys.stdout.write("%s (%d checks, 0 bad)%s\n" % (VERIFIER_PASS, rep.n, NESTED_SUFFIX))
+        finish(0)
+        return 0
+    sys.stdout.write("%s (%d checks, 0 bad)\n" % (VERIFIER_PASS, rep.n))
+    finish(0)
+    return 0
 
 
 if __name__ == "__main__":
