@@ -4131,13 +4131,24 @@ simulated jobs, plus 4 head-control cases x 2 tiers as the instrument check. Ful
 | `E01` | NOT DETECTED | NOT DETECTED | none |
 | `E02`, `E06` | BEHAVIORAL DETECTION | BEHAVIORAL DETECTION, `first_bad=Fail the job on a discarded gate step` | unchanged — the escalation step works while intact; `E06` is the sensitivity control |
 | `E03`, `E04`, `E05` | NOT DETECTED | NOT DETECTED at both tiers, four gate steps rc 1, job green | none — three independent defeats of the escalation step, all inside the same YAML the attacker edits |
-| `D01`, `D02` | ANCHOR REJECTION ONLY | **not buildable here** — `fixtures/shape_t1.py` refuses (§9.9 item 2), refusal quoted verbatim in the closure report | reported as a refusal, not as a pass |
-| `D04-t1-coe-all-four` | NOT DETECTED | not buildable here, same refusal | equivalent arm measured as `A06` |
+| `D01`, `D02` | ANCHOR REJECTION ONLY | **not buildable on this tree** — `fixtures/shape_t1.py` refuses (§9.9 item 2), refusal quoted verbatim in the closure report; the equivalent arms here are `A01`/`A02` | reported as a refusal, not as a pass |
+| `D04-t1-coe-all-four` | NOT DETECTED | not buildable here, same refusal; equivalent arm here is `A06` | none |
 
 Method notes that decide whether a row may be trusted: the pack keys rows by case id, not by tree, so a row is only
 attributed to this tree when its capture's `anchor_used` (or the 106-vs-105 check count and the `ci:178` step line)
 matches it. The first head-control pass collided with the subject rows for the two cases the control repeats, so
 `A01` and `B07` were rebuilt and the mismatched captures were quarantined rather than reported.
+
+**Instrument validation, executed this session.** The same patched driver, with `R14_SUBJECT_BASE` pointing at a
+pristine `d8dbe91` copy and `R14_CERTIFIED_ANCHOR=a3317988…`, reproduced #265a's discriminating rows verbatim: `A01`
+NOT DETECTED (`cert=success rec=success`, 7 steps rc 0, `PASS (105 checks, 0 bad)`), `B07` ANCHOR REJECTION ONLY
+(`first_bad=Run the outer gate verifier`, harness step rc 0, recomputed `PASS (105 checks, 0 bad)`), `D01-t1-forge-conformance`
+ANCHOR REJECTION ONLY *with the T1 shape applied*, and `D04-t1-coe-all-four` NOT DETECTED with
+`steps=[Run conformance ga#0, Assert the conform#0, Run release gate f#1, Assert the release#1, Assert the golden #0,
+Run the outer gate#1, Assert the outer g#1]` — four gate steps at rc 1 and the job green. So T1's measured ceiling is
+confirmed by a second execution, and D04's shape on this closure tree is the same as `A06`'s
+(`FAIL (106 checks, 20 bad)`, job green). Per-case output: `/tmp/r14-263/repro/logs-headctl.log`, transcribed in the
+closure report §4.4.
 
 ### 9.11 Auditing my own AC-OPTIONS guard against the criticism it was written for
 
