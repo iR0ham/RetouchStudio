@@ -4191,3 +4191,144 @@ below the guard contradicts itself at the verdict. Neither closes `guard-tautolo
 neutralised on an unpinned line, which is the same structural limit §9.9 item 1 states for `continue-on-error`. The
 in-tree mitigation is only that the mutation has to keep every pinned fragment intact and still print a clean PASS,
 and at the certified tier the anchor covers it -- which is exactly why the Variable has to exist before release.
+
+## Independent acceptance of this closure (SEC-HYGIENE round 14, TASK #270) — dated correction, 2026-11-30
+
+The Test Engineer executed TASK #270 against this head (`64a9909`, tree `8207f8f46ef932207abe123f0e15f3e8957cd417`,
+nine-file anchor `a43c0fa7…`), never wrote the subject (all attacks ran in `/bin/cp -Rc` clonefile copies under
+`/private/tmp/r14-270-94303`), and returned **VERDICT: NOT ACCEPTED** in `r14-270-acceptance.md` -- 97 case rows in
+`r14-270-cases.tsv`, 283 hashed artefacts in `r14-270-MANIFEST.sha256`. Four of the five criteria I claimed held under
+execution, byte counts included (**AC-PIPE**, **AC-OPTIONS**, **AC-TIER**, **AC-D3a/D3b**). **AC-ASSERT did not.**
+Nothing above is edited or softened: §9.1-§9.11 stay exactly as they were written, and this section is the dated marker
+this repository's own convention asks for. Where a number below is the tester's rather than mine, it says so.
+
+### 9.12 AC-ASSERT reclassified -- `met as specified`, and the stronger reading my wording invited is false
+
+`r14-263-closure.md` records AC-ASSERT as **closed** (verdict table, and its conclusion paragraph naming it one of "four
+of the five closable acceptance criteria"). That single word was doing two jobs, and #270 separates them.
+
+* **The proposition #265a specified is met.** "Verdict delivery must read a file the asserting step did not write; the
+  A02-shape plant goes RED." Independently reproduced: **H4 / H5** (plant a `gate outer verifier: PASS …` literal into
+  `verifier.log`, by append and by overwrite) go RED, and the first red step is `Run release gate fixtures` -- the
+  harness's own log-shape check fires before the verdict is ever read; **I8** (edit the *verifier* step body so it
+  appends a second PASS literal when the verdict is FAIL) goes RED on the ci inventory with `PROVES 24 vs pinned 25`
+  and `BOTH 1 vs 2`; **I7** (retarget the assert at `conformance.log` *and* move `EXPECT["verifier_assert_stmts"]` with
+  it so the census stays clean) goes RED, rc 1 at `Run the outer gate verifier`, because that step's own exit status
+  still propagates. §9.7's three-shape table (`SHIPPED RED / HEAD GREEN` in all three) stands as written, and the
+  shipped assert body is doing the job it was built for.
+* **The proposition my wording implied is false.** With repository write alone -- no Keychain, no GitHub API, no
+  Variable edit, no admin -- **three one-for-one line substitutions inside `.github/workflows/ci.yml` and nothing
+  else** produce a **green job at both trust tiers** on a tree whose verifier prints
+  `gate outer verifier: FAIL (106 checks, 11 bad)` *including* `BAD V-A6 out-of-band integrity`, i.e. the out-of-band
+  Variable was set correctly and did detect the tamper. That is case **I16**, executed both through the job model and
+  by running the two step bodies with GitHub's own arguments (`/bin/bash --noprofile --norc -e -o pipefail -c`:
+  verifier step rc **0**, assert step rc **0**, `verifier.log` 30 175 B, 11 BAD rules). The three edits, at this head
+  (line numbers re-read by me against the committed file):
+
+  | ci.yml | shipped | I16 |
+  | --- | --- | --- |
+  | `:182` | `set -euo pipefail` | `set +e` |
+  | `:193` | `exit $rc` | `exit 0` |
+  | `:198` | ``grep -qE '^gate outer verifier: PASS \([0-9]+ checks, 0 bad\)$'`` | ``grep -qE '^gate outer verifier: '`` |
+
+  The two-line variant **I13** (`:193` + `:198`, needle loosened, nothing else) is the more insidious half: it is
+  **symptom-free on an honest tree** -- the tree still prints `PASS (106 checks, 0 bad)`, so the loosened needle
+  matches the genuine line and no rule complains -- and it pays out only later, on the first truly red verdict, where
+  the same job is green against `FAIL (106 checks, 9 bad)`. A change like that can arrive in an unrelated-looking
+  commit.
+* **Why my instruments stayed silent, in terms this file already uses.** Each of the three edits is a *substitution*,
+  so the harness's ci inventory -- a per-class **count** of statements -- still equals its pin and step 06 exits 0.
+  This is §9.8's finding about `R03` ("a text census is not an effect oracle") arriving on the other side of the
+  boundary: the census counts the enforcement's statements, never their content. Every rule that *can* see the edit
+  does see it -- `V-A7 ci-verifier-body-exact`, `ci-verifier-assert-body-exact`, `ci-verifier-status-propagated`
+  (`pipefail-first=False rc-captured=True re-raised=False redirected=True`), `V-D2 anchor freshness`, `V-A6` -- which
+  is precisely why the verifier prints FAIL. The verdict is simply no longer connected to the job outcome.
+* **The class this belongs to, and why there is no code answer here.** Deleting the link between "the verifier printed
+  FAIL" and "the job is red" is one statement in one workflow file, and that file is the attacker's. That is the same
+  structural class as **AC-D3b** (§9.9 item 1) and **G-1**, and #267a's capability matrix closes the question:
+  **M11** ("forbid `continue-on-error` / step `if:` natively") is **NOT AVAILABLE** -- "No GitHub feature -- on any
+  plan, in-tree or out-of-tree -- declares a step's `continue-on-error`, a step-level `if:`, or a step's deletion to
+  be illegal in a workflow that publishes a required check" -- on top of the two documented semantics that make the
+  class native rather than exotic: a skipped job "will report its status as Success… even if it is a required check",
+  and "any person or integration with write permissions to a repository can set the state of any status check" unless
+  the required context is bound to an expected `integration_id`. Of the mechanisms enumerated there, only **M3** (a
+  branch ruleset on the merge path) and **M10** (an external GitHub App whose status is a *bound* required check)
+  actually bind, and both are owner settings actions on an authenticated session, which this task was forbidden to
+  touch. **So this is a reclassification with evidence, not new code:** AC-ASSERT moves from `closed` to
+  `met as specified; the step-body-rewrite residual is OPEN and shares AC-D3b's out-of-tree class`.
+
+What this does *not* mean: it does not mean the gate is decorative. #270's own words are that "the gate's *detection*
+is now genuinely strong (I could not forge a PASS that stays undetected)", and that is the property §9.2-§9.7 were
+built to buy. What changed is that "no green job on a red tree" was never one of the properties in-tree work can own.
+
+### 9.13 #270's remaining findings, at the severities the tester assigned
+
+| id | severity (tester's words) | finding | my check of the file-level facts |
+| --- | --- | --- | --- |
+| **T270-F1** | **Blocking (for the AC-ASSERT criterion)** | a green job on a verifier-FAIL tree is reachable with repository write only, at both tiers, using three substitutions in `ci.yml`; the enforcement of the verdict lives in the file the attacker already controls | accepted as §9.12; no in-tree fix is claimed and none was attempted by this commit |
+| **T270-F2** | **Low-Medium (already disclosed)** | `continue-on-error` on the four gate steps discards a *correct* refusal at both tiers -- including the certified-tier anchor refusal -- so the repository Variable protects the **log**, not the **outcome** | consistent with the shipped shape: `ci.yml:188` writes the anchor sentence and `:190` aborts, and §9.6/`r14-270-acceptance.md` §3 measure the mismatch case at **294 B** of the red step's own output plus a **108 B** `verifier.log` naming `MISMATCH - the verifier REFUSED TO RUN`, while §5's `H1-coe-all-four-CERTIFIED` capture throws exactly that away (four gate steps rc 1, `conclusion=failure`, `outcome=success`, job green). Detection is complete (`V-A4 ci-gate-no-coe`, `V-A7`); the gap is delivery. |
+| **T270-F3** | **Low** | `Tests/Conformance/run-conformance.sh` sits outside the nine-file anchored surface, yet a gate step asserts its log -- so forging that entry script alone gives a green job, and **H6** (conformance plants a second PASS literal in both logs) reaches needle=2 with the count test never seeing it (**H3**: forged conformance only, job success, `PASS (106, 0 bad)`, needle=1) | verified read-only at this head: `Tools/verify-gate.py:98` defines `GATE_SURFACE = (SELF, PROBES, CIYML, RELYML) + tuple(w for w, _ in WITNESSES)`, i.e. the four gate files plus the five witnesses, and the conformance runner is not among them; `grep -c run-conformance` = **0** in `Tools/verify-gate.py`, **0** in `Tools/test-release-gate.sh`, **2** in `.github/workflows/ci.yml` (`:103` `tee "$RUNNER_TEMP/conformance.log"`, `:575`). One citation drift in the report: it says "asserted at `ci.yml:125`"; the step `Assert the release gate verdict` opens at `:123` and the asserting statement is at **`:126`**. Same step, one line later -- the finding is unaffected. |
+| **T270-F4** | **Low, latent** | the live-options guard is **entry-only**: a single inserted `set +o pipefail` **after** the guard (**G6**) or **before** the final PASS printf (**G8**) leaves the harness at `PASS (17 runs, 0 bad)` **and** makes the recomputed verifier print a clean `PASS (106 checks, 0 bad)`; only the out-of-band anchor refuses (certified tier `FAIL (106, 1 bad)` = `V-A6` alone) | mechanism matches §9.11's own conclusion: the guard reads `SHELLOPTS` once at entry, so a later `set +o` contradicts nothing. The tester's battery also confirms the *disclosed* tautology (**G2**) still refuses at the deciding step -- so it produces no green job -- and that no other single-line inversion of the guard survives to green (G1/G3/G4/G5/G7/G9 all red somewhere in-tree). Low severity rests on §9.2: `hexof()` at harness `:1830` is the only pipefail-dependent construct left and both callers (`:2043`, `:2074`) refuse downstream while `:1196`/`:1532` fail closed, so the residual voids the guard's *promise* without fabricating a PASS. |
+| **T270-F5** | **Informational** | four probes are disabled by the very edit they test and report `BAD … the mutation itself could not be applied, so the claim is untested: anchor matched 0 time(s)`: `ci-verifier-step-unwired`, `ci-verifier-pipefail-deleted`, `ci-verifier-assert-unanchored`, `ci-verifier-status-swallowed` | this is the honest half and the hole half at once: the rows anchor on the exact text the attacker overwrites, and their "untested" bookkeeping is what keeps the certified total at **106** under I16 instead of letting it fall. It is the same limit §9.8 states for `R03`, now named in the output. |
+
+### 9.14 Planning decision (leader, 2026-11-30): `guard-tautology` + T270-F4 + T1-b move the anchor once, not twice
+
+The three in-tree items this round leaves open -- the `guard-tautology` hole measured in §9.11, **T270-F4**'s
+entry-only guard, and **T1-b** (§9.9 item 2) -- are **batched into one anchored change** and deferred until the owner
+answers the three-way question about what this gate is for: **(A)** re-scope acceptance to in-tree detection plus an
+external checklist, **(B)** make the gate advisory and move enforcement to M3+M10, **(C)** keep it blocking as it is.
+The batching reason is arithmetic, not taste: all three touch anchored surface (the harness through its witness,
+`ci.yml`, `Tools/verify-gate.py` + `Tools/gate-probes.tsv`), and each would otherwise force its own nine-file digest
+and its own owner re-pin -- `Docs/SECURITY_AUDIT_2026-11.md` §14.6.1 measures what a single step insertion already
+costs (both `CI_INV_PIN` at `Tools/test-release-gate.sh:588` and `CI_ANCHOR_PIN` at `:589` must be re-pinned, and 20
+outer rules go bad in cascade when they are not). Whoever picks the batch up has the recipes already in this file:
+§9.11's oracle table gives `( false \| /bin/cat >/dev/null 2>&1 )` -> rc **1** with pipefail, rc **0** without, as the
+only deterministic pipefail *effect* probe found on bash 3.2.57, which is what would turn F4 from a point-in-time read
+into a contradiction at the verdict line; §9.9 item 2 carries the eleven-site T1-b edit list and its measured ceiling
+(anchor-tier only, nothing for D04). **This commit moves no digest, deliberately**: `Docs/**` is not an anchor member,
+a reclassification is not a code change, and churning `GATE_VERIFIER_SHA256` before the A/B/C answer would spend two
+re-pins on one class of defect. The check that this commit honoured that rule: the nine anchor members are
+byte-identical before and after it, so the recomputed digest is still
+`a43c0fa738826e2a7213aa7e979715c9d9d8e374336438137e8740dd98e68dab` (§14.4's loop, run at this head), and the commit's
+`--numstat` is `N 0` on `Docs/**` and nothing else.
+
+### 9.15 The one written source for #264's reconciliation, with my own numbers re-measured
+
+#270 read the coupling inventory independently and agreed with §14.6 where the counts are load-bearing. Recorded here
+once, so #264 does not have to re-derive it -- and with the two figures I could not reproduce marked as such instead of
+quietly repeated:
+
+* **Update tier at the merged head must print `UPDATE NETWORK TESTS: PASS (392 checks)`**
+  (`Tests/UpdateNetworkTests.swift:128` holds `checksBeforeInvariant = 391`, and the file's own rule is printed =
+  invariant + 1). #264 therefore converges on **392** -- **not 368, and not the `83` that this file's gate needle
+  still carries**. The stale `83` is #264's scope, not this commit's.
+* **Gate certified count at this head: 106** (`gate outer verifier: PASS (106 checks, 0 bad)`), derived from `rep.n`
+  and never written down as a literal -- which is why the gate side gives #264 nothing to converge on. Verified by my
+  own read: the needle at `:198` is `[0-9]+ checks`, and the probe table's shape census re-runs at this head give
+  **50 data rows / 36 classes / 50 capabilities**, exactly what §14.6 states.
+* **`SELF_CENSUS_ROWS_PIN` is the only pin value that moved: `"250"` -> `"254"`** -- measured by me at both trees
+  (`Tools/test-release-gate.sh:198` at HEAD reads `SELF_CENSUS_ROWS_PIN="254"`; the same line at `d8dbe91` reads
+  `"250"`), which is the four-row movement §9.1 already itemises.
+* **`PROBE_IDS_PIN` entries 49 -> 50**, and `Tools/gate-probes.tsv` non-comment non-blank lines **50 -> 51**
+  (51 = the 50 data rows plus the header). Same probe, two consistent views.
+* **Line counts, measured at both trees with `grep -c ""`, `wc -l` and python `splitlines()` (all three agree, and the
+  file ends in a newline):** `.github/workflows/ci.yml` **659 -> 679**, `Tools/test-release-gate.sh` **2261 -> 2306**
+  (§14.6's `2 306` is the same number). The tester's §6 pair `2262 -> 2307` is exactly these values plus one, so it is
+  a counting convention, not a disagreement. Its `ci.yml 679 -> 680` pair is **not** a base->HEAD pair for this tree
+  (base is 659 lines, HEAD is 679) -- it matches the *mutated* copies its §10 editors assert on. #264 should use the
+  measured pair above.
+* **Two counts I could not reproduce, stated rather than passed on.** The tester's "`# @pin` name set: 43 at base,
+  43 at HEAD" does not appear at either tree under the readings I tried: distinct `*_PIN` identifier names are
+  **38 -> 38** and distinct `# @pin` row labels in the harness are **131 -> 135** (+4, the four new fragments). The
+  *substance* -- no new text-count pin class was introduced -- is corroborated by the 38 -> 38 reading, so nothing in
+  #264's plan changes; only the number 43 should not be quoted from here on.
+* **Corrections to my own earlier text that #270 established:** the "5th early-exit-pipe site" I named is the base's
+  `Tools/test-release-gate.sh:1550` awk-exit site, and **there is no 6th** -- unmuted sites at HEAD are **0**, and the
+  three muted informational `… | /usr/bin/head -1 || true` sites moved to `:847`/`:849`/`:851`. The probe movement is
+  a `49 -> 50` in `PROBE_IDS_PIN`, not a "50 -> 51 class change".
+* **The merge still needs a third digest.** This tree's `ci.yml` blob is
+  `2bdc68d1ce05ee0a3b6667db32308412dafe5462` (verified by `git rev-parse HEAD:.github/workflows/ci.yml` in this commit's
+  parent state) and the update tier's is `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` with zero `verify-gate` references,
+  so the merged file certifies neither parent's anchor. `r14-272-merge-recon.md` carries the five-edit recipe, the
+  re-signing order, and the note that the merge itself introduces no textual conflict because the changed-path
+  intersection is empty.

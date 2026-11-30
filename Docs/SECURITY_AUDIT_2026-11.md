@@ -837,3 +837,54 @@ protection, required-reviewer, ruleset or environment capability, and `ci.yml` g
   `verdict_lines` and `refusal_lines` from `conformance.log` only. Since the shipped assert step now reads
   `verifier.log`, those four fields describe the *old* assert target on this tree; job outcome, step exit codes,
   `verifier_log_bytes` and the captured logs are unaffected, and only the outcome columns are used as evidence here.
+
+### 14.7 Dated correction (2026-11-30, TASK #270 accepted-as-recorded, TASK #279 writing it)
+
+Independent acceptance #270 executed the closure head `64a9909` (tree `8207f8f4…`, anchor `a43c0fa7…`) and returned
+**NOT ACCEPTED**. The case-by-case evidence, the tester's severities and the reclassification argument belong to
+`Docs/CI_GATES.md` §9.12-§9.15 and are not duplicated here. What *this* document has to carry is one correction to
+§14.4, because §14.4 states a security property in threat-model terms:
+
+> What the layer buys is narrower and still worth having: an attacker who controls only the repository cannot pass, and
+> anyone who controls both has to make two changes that a reviewer sees in two different places.
+
+Read that as **cannot print an undetected PASS**, which is what the evidence supports. It does not mean *cannot get a
+green job*: with repository write alone -- no Keychain, no API, no Variable edit, no admin -- three one-for-one line
+substitutions in `.github/workflows/ci.yml` give **job success at both trust tiers** while the verifier prints
+`gate outer verifier: FAIL (106 checks, 11 bad)` *including* `BAD V-A6 out-of-band integrity`, i.e. with the
+repository Variable correctly set and correctly detecting the tamper. So the second clause ("two changes a reviewer
+sees in two different places") is the operative one: the layer's real product is a *named, reviewable refusal*, not a
+blocked merge. #270's T270-F2 states the same limit from the other direction: because `continue-on-error` also throws
+away the certified-tier anchor refusal (measured at 294 B of the red step's own output and a 108 B `verifier.log`),
+the out-of-band Variable protects the **log**, not the **outcome**.
+
+Three consequences, stated in this document's terms:
+
+- **§14.6.1 is not merely still true; it now covers a second shape of the same class.** "A broken
+  `continue-on-error` neutralisation cannot be closed inside this repository" was argued from step discard
+  (`E03`/`E04`/`E05`, `A06`). #270 adds the *verdict-delivery* shape -- rewriting the asserting step's own body -- and
+  the reason is identical: the mapping from step outcomes to the job conclusion is owned by the runner and expressed
+  in the file the adversary edits. Detection of that rewrite is real (`V-A7 ci-verifier-body-exact`,
+  `ci-verifier-assert-body-exact`, `ci-verifier-status-propagated`, `V-D2`, `V-A6` all go bad); enforcement is not in
+  the tree's reach.
+- **The out-of-tree requirement §14.4 and §14.6.1 both declined to invent now has a name, and it is still an owner
+  settings action.** #267a enumerated what GitHub actually provides and returned M11 ("forbid `continue-on-error` /
+  step `if:` natively") as **NOT AVAILABLE** on any plan, with **M3** (branch ruleset on the merge path: PR required,
+  restrict update/creation/deletion, no force push, linear history) and **M10** (an external GitHub App whose required
+  status is bound by `integration_id`) as the only mechanisms that bind, and **M4**/**M7** (tag ruleset, environment
+  protection) as the release-anchor layer. Nothing in `ci.yml`, `release.yml` or `Tools/verify-gate.py` depends on
+  any of them, and this document continues to claim no branch-protection, ruleset or environment capability for the
+  tree.
+- **What did not move, and was confirmed by execution rather than by my word:** the nine-file anchor procedure of
+  §14.4 and §14.6 (the tester reproduced `a43c0fa7…` and explicitly did not use the pack's stale `a3317988…`), the
+  `PASS (106 checks, 0 bad)` count and its derivation from `rep.n`, `SELF_CENSUS_ROWS_PIN 250 -> 254`,
+  `PROBE_IDS_PIN 49 -> 50`, AC-TIER's byte figures, and §14.5's and §14.6.2's "no CI ran" -- #270's work is local
+  macOS execution (bash 3.2.57, BSD userland) exactly like mine, so hosted `bash` 5.x behaviour, the runner's literal
+  shell invocation, `$GITHUB_PATH`/`$GITHUB_ENV` hand-off and 256 KiB behaviour on `ubuntu-24.04` remain **NOT
+  VERIFIED** on this branch.
+
+Round 14 therefore does **not** satisfy the release precondition "the gate decides" in-tree. Publication stays frozen
+until the owner answers the three-way question recorded in `Docs/CI_GATES.md` §9.14 -- (A) re-scope acceptance to
+in-tree detection plus an external checklist, (B) make the gate advisory and enforce with M3+M10, (C) keep it blocking
+-- and `guard-tautology`, T270-F4 and T1-b are batched into a single future digest move so the anchor is not churned
+twice for one class of defect.
