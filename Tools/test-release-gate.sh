@@ -83,6 +83,22 @@
 # only a missing literal in a downstream job. (Round 6, TASK #232: that comparison is now textual
 # rather than numeric -- see the dated correction beside the verdict at the end of this file.)
 set -euo pipefail
+# Round 14 (TASK #263, AC-OPTIONS): the line above is a promise about the interpreter, and until now
+# nothing checked whether the interpreter kept it. #265a rows B07/B08 deleted `set -euo pipefail` from
+# this file in a throwaway copy with every witness re-signed, and the harness still exited 0 printing
+# `release gate fixtures: PASS (17 runs, 0 bad)` -- so the recomputed tier reported PASS for a tree whose
+# fail-fast semantics were gone. Reading the SOURCE of line 85 could not help, because line 85 is exactly
+# what the mutation deletes, so this reads the running shell's own advertisement instead: SHELLOPTS is
+# maintained by the interpreter, and the only way to satisfy the test is for errexit, nounset and
+# pipefail to actually be in force here and now. It sits above SELF, above the first fixture and above
+# every statement that depends on those options, and three census rows in the table below pin its shape,
+# so removing it is a named refusal rather than a quieter script.
+gate_opts_missing=''
+for gate_opt in errexit nounset pipefail; do
+  case ":${SHELLOPTS:-}:" in *":$gate_opt:"*) ;; *) gate_opts_missing="$gate_opts_missing $gate_opt" ;; esac
+done
+[ -z "$gate_opts_missing" ] \
+  || { printf 'release gate shield live shell options: this script is running with SHELLOPTS=[%s] and is missing%s, so the set -euo pipefail documented on the line above it is not in force -- a failing command, an unset variable or an early-exiting pipe would be absorbed instead of aborting the run, and no verdict this script prints can be trusted\n' "${SHELLOPTS:-<unset>}" "$gate_opts_missing" >&2; exit 1; }
 # Round 5 (H5): capture this script's own absolute path BEFORE changing directories,
 # so the pre-verdict check can re-read its header. `dirname "$0"` plus `pwd` is used
 # instead of BASH_SOURCE so the recipe stays valid on bash 3.2 with no extensions.
@@ -179,7 +195,7 @@ trap 'rm -rf "$WORK"' EXIT
 # ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="250"
+SELF_CENSUS_ROWS_PIN="254"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -231,7 +247,7 @@ SELF_CENSUS_ROWS_PIN="250"
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
-# @pin SELF_CENSUS_ROWS_PIN="250"	1
+# @pin SELF_CENSUS_ROWS_PIN="254"	1
 # @pin if [ "$RUNS" != "$run_stream" ]; then	1
 # @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
 # @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
@@ -284,7 +300,7 @@ SELF_CENSUS_ROWS_PIN="250"
 # @pin   $0 == h { if (seen) exit; seen = 1; next }	1
 # @pin   seen && !inr && /^        run: \|$/ { inr = 1; next }	1
 # @pin pub_counts="$(printf	1
-# @pin grep -qF 'gh release create "$GITHUB_REF_NAME" artifacts/*'	1
+# @pin *'gh release create "$GITHUB_REF_NAME" artifacts/*'*) ;;	1
 # @pin [ "$pub_title" = 1 ]	1
 # @pin [ "$pub_notes" = 1 ]	1
 # @pin [ "$pub_setpub" = 1 ]	1
@@ -292,6 +308,7 @@ SELF_CENSUS_ROWS_PIN="250"
 # @pin [ "$pub_exit1" = 1 ]	1
 # @pin [ -z "$pub_missing" ] \	1
 # @pin [ "$pub_first_code" = "set -euo pipefail" ]	1
+# @pin pub_first_code="$(/usr/bin/awk	1
 # @pin read gate_exit1 gate_exit0 <<<"$gate_exits"	1
 # @pin [ "$gate_exit1" = "$GATE_EXIT1_PIN" ] \	1
 # @pin [ "$gate_exit0" = "$GATE_EXIT0_PIN" ] \	1
@@ -299,7 +316,7 @@ SELF_CENSUS_ROWS_PIN="250"
 # @pin run_class_slot extra-unlisted-payload	1
 # @pin   RUNS=$((RUNS + 1))	3
 # @pin     [ "$rc" != 0 ] || misses="$misses accepted-$p"	1
-# @pin grep -qF "$p is recorded by no manifest"	1
+# @pin *"$p is recorded by no manifest"*	1
 # @pin misses="$misses unnamed-$p"	1
 # @pin tally_bad "BAD $name ($n payload class(es) run,$misses)"	1
 # @pin tally_ok "ok  $name ($n payload class(es) each refused by name)"	1
@@ -350,7 +367,7 @@ SELF_CENSUS_ROWS_PIN="250"
 # @pin werr(	34
 # @pin err("release	32
 # @pin return 1	23
-# @pin exit 1; }	30
+# @pin exit 1; }	31
 # @pin tally_bad "BAD 	6
 # @pin printf "ERR\trelease gate shield self-census: this file carries	1
 # @pin printf "ERR\trelease gate shield self-census: this script must contain	1
@@ -456,6 +473,13 @@ SELF_CENSUS_ROWS_PIN="250"
 # @pin if /usr/bin/grep -qxF "$gate_literal_now" "$WORK/interp-child.out"; then	1
 # @pin "python3 Python 3.99.0 (stub) at $rs_iv_dir/python3"	1
 # @pin printf 'release gate shield interpreter vacuity: PASS (4 checks, child exit %d)	1
+# Round 14 (TASK #263, AC-OPTIONS) rows: the live-shell-options block sits above everything else in this
+# file, which makes it the one guard whose deletion would go unnoticed by every check below it. Each of the
+# three lines is a place the block can be broken -- loop deleted (nothing is tested), comparison rewritten
+# into a tautology, message softened -- and each is now counted before the first fixture runs.
+# @pin for gate_opt in errexit nounset pipefail; do	1
+# @pin case ":${SHELLOPTS:-}:" in *":$gate_opt:"*) ;; *) gate_opts_missing="$gate_opts_missing $gate_opt" ;; esac	1
+# @pin release gate shield live shell options:	1
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
@@ -1537,9 +1561,20 @@ pub_counts="$(printf '%s\n' "$pub_body" | awk '
   END { printf "%d %d %d %d %d\n", ti + 0, nf + 0, se + 0, ng + 0, x1 + 0 }')"
 read pub_title pub_notes pub_setpub pub_noteguard pub_exit1 <<<"$pub_counts"
 pub_missing=''
-if ! printf '%s\n' "$pub_body" | grep -qF 'gh release create "$GITHUB_REF_NAME" artifacts/*'; then
-  pub_missing="$pub_missing the release-create-over-the-artifact-directory line"
-fi
+# Round 14 (TASK #263, AC-PIPE): membership is tested by the shell, not by a pipeline. The
+# previous form was `printf '%s\n' "$pub_body" | grep -qF '...'`, and grep -q leaves as soon as
+# it matches, so the producer can be killed by SIGPIPE while it is still writing; with
+# `set -euo pipefail` the pipeline then reports status 141, `!` inverts it, and this block adds a
+# missing-part complaint for a line that is present -- a FALSE refusal on an unloaded machine and
+# a real one under load. Measured by TASK #265 in /private/tmp/r14-repro-263 (report
+# r14-265a-probe-report.md, section 4): flip rates 0.43 %, 1.97 % and 0.625 % per site at the
+# shipped 540-byte payloads, 12/12 wrong verdicts per site once the body is padded to 256 KiB, and
+# 8/8 whole-harness runs flipped when padded. Case A01 was recorded as DETECTED by that campaign
+# for exactly this reason and was not.
+case $pub_body in
+  *'gh release create "$GITHUB_REF_NAME" artifacts/*'*) ;;
+  *) pub_missing="$pub_missing the release-create-over-the-artifact-directory line" ;;
+esac
 [ "$pub_title" = 1 ] || pub_missing="$pub_missing the title flag"
 [ "$pub_notes" = 1 ] || pub_missing="$pub_missing the notes-file flag"
 [ "$pub_setpub" = 1 ] || pub_missing="$pub_missing set-euo-pipefail"
@@ -1547,7 +1582,15 @@ fi
 [ "$pub_exit1" = 1 ] || pub_missing="$pub_missing the fatal exit of that refusal"
 [ -z "$pub_missing" ] \
   || { echo "publish step body: the Publish step's run: block no longer carries exactly one of each of:$pub_missing (flag counts title=$pub_title notes-file=$pub_notes set-euo=$pub_setpub guard=$pub_noteguard exit1=$pub_exit1), so the step that ships artifacts/* into the public release is not the step this harness documents" >&2; exit 1; }
-pub_first_code="$(printf '%s\n' "$pub_body" | awk '!/^[ \t]*#/ && !/^[ \t]*$/ { print; exit }')"
+# Round 14 (TASK #263, AC-PIPE, the fifth site): #265a's brief listed four pipelines (:1540, :1856, :1869,
+# :1922) and this line is a fifth of the same class, which only the padded-harness oracle found -- the gate
+# step's own equivalent at `first_code=` below already reads a FILE, so only the publish step was exposed.
+# `awk { print; exit }` stops reading after the first executable line, so a body big enough to fill the pipe
+# buffer leaves printf to be killed: measured 8/8 runs aborting here with `printf: write error: Broken pipe`
+# and NO verdict line at all once release.yml's Publish body is padded to 256 KiB. Writing the body out and
+# letting awk read it by name removes the producer, so the early exit has nobody to kill.
+printf '%s\n' "$pub_body" > "$WORK/publish-body.txt"
+pub_first_code="$(/usr/bin/awk '!/^[ \t]*#/ && !/^[ \t]*$/ { print; exit }' "$WORK/publish-body.txt")"
 [ "$pub_first_code" = "set -euo pipefail" ] \
   || { echo "publish step body: the first executable line of the Publish step is not set -euo pipefail (read: ${pub_first_code:-<no publish body read>}), so a failing release create would not stop the job that runs it" >&2; exit 1; }
 
@@ -1853,7 +1896,9 @@ run_case() { # <name> <dir> <zero|nonzero> [expected-substring] [forbidden-subst
     nonzero)
       if [ "$rc" = 0 ]; then tally_bad "BAD $name: rc=0 expected nonzero"; echo "$out"; BAD=$((BAD+1)); return; fi ;;
   esac
-  if [ -n "$msg" ] && ! printf '%s\n' "$out" | grep -qF "$msg"; then
+  # TASK #263 AC-PIPE: `[[ ]]` pattern test instead of `printf | grep -qF` for the same
+  # SIGPIPE class the block above documents; this was the site #265 measured at 1.97 %.
+  if [ -n "$msg" ] && [[ $out != *"$msg"* ]]; then
     tally_bad "BAD $name: output lacks '$msg'"; echo "$out"; BAD=$((BAD+1)); return
   fi
   # Round 5 (H1): arguments from the fifth on are diagnostics that must NOT appear.
@@ -1866,7 +1911,7 @@ run_case() { # <name> <dir> <zero|nonzero> [expected-substring] [forbidden-subst
   # executed), so a real guard refusal can never trip this check on any runner.
   if [ "${#@}" -gt 4 ]; then shape=', guard-only refusal'; fi
   for f in "${@:5}"; do
-    if printf '%s\n' "$out" | grep -qF "$f"; then
+    if [[ $out == *"$f"* ]]; then
       tally_bad "BAD $name: output carries the '$f' diagnostic, so the named gate block was not what refused"
       echo "$out"; BAD=$((BAD+1)); return
     fi
@@ -1919,7 +1964,7 @@ run_class_slot() { # <name> <payload>... -- one fixture, one gate run per payloa
     rc=0
     out="$( cd "$dir" && LC_ALL=C bash "$WORK/gate.sh" 2>&1 )" || rc=$?
     [ "$rc" != 0 ] || misses="$misses accepted-$p"
-    if ! printf '%s\n' "$out" | grep -qF "$p is recorded by no manifest"; then
+    if [[ $out != *"$p is recorded by no manifest"* ]]; then
       misses="$misses unnamed-$p"
       shown="$shown$(printf 'class %s (rc=%s):\n' "$p" "$rc")$(printf '%s\n' "$out" | sed 's/^/    /')"
     fi

@@ -160,6 +160,21 @@ jobs:
       # harness's own scratch discipline, not from where this step sits). See Docs/SECURITY_AUDIT_2026-11.md,
       # dated addendum "Round 14". The verifier still hashes with no git binary; the shasum below is the
       # separate, shell-side check of the same digest, which is the point of having two mechanisms.
+      # Round 14 (TASK #263, AC-TIER + AC-ASSERT). Independent probe #265a measured that nine of the labelled
+      # RED rows in this job showed the verifier step exiting 1 with ZERO bytes of output: ci.yml used a bare
+      # `test` on the anchor, so "the verifier refused to run because the tree does not hash to the pinned
+      # digest" and "the verifier ran and found N bad" were indistinguishable in the log. The three lines
+      # below the manifest now (1) compute the same digest a second time into `$have`, (2) name the anchor
+      # state, and (3) write that name into $RUNNER_TEMP/verifier.log -- truncating it first, so a verdict
+      # line planted in that file by an earlier step cannot survive into the assert. The `test` is kept
+      # verbatim after the message: it is still what stops the job, and Tools/verify-gate.py V-A7 pins this
+      # whole body line-for-line, so the message cannot be deleted without a named refusal.
+      # The assert step reads verifier.log and not conformance.log: conformance.log is written by four
+      # steps, so grepping it accepts a verdict line anybody put there: #265a case A02 planted the PASS
+      # line into both logs and the job went green. Truncating verifier.log destroys the plant, and the
+      # second test above rejects a file that carries two certifying lines, which is what a spooling
+      # accident or an inserted step looks like. Tools/verify-gate.py V-A7 pins this body line-for-line
+      # too, so neither the target nor the count can be softened from inside the tree unnoticed.
       - name: Run the outer gate verifier
         env:
           GATE_VERIFIER_SHA256: ${{ vars.GATE_VERIFIER_SHA256 }}
@@ -168,6 +183,10 @@ jobs:
           sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do if [ -x "$c" ]; then sha="$c"; break; fi; done
           test -n "$sha"
           manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do printf '%s  %s\n' "$("$sha" "$f" | /usr/bin/cut -d' ' -f1)" "$f"; done)"
+          have="$(printf '%s\n' "$manifest" | "$sha" | /usr/bin/cut -d' ' -f1)"
+          if [ "$have" = "${GATE_VERIFIER_SHA256:-}" ]; then anchor_state="MATCH - the verifier below is the deciding step"; else anchor_state="MISMATCH - the verifier REFUSED TO RUN, this job is red before any rule was evaluated"; fi
+          printf 'gate boundary anchor: %s\n' "$anchor_state" > "$RUNNER_TEMP/verifier.log"
+          printf 'gate boundary anchor: %s (this tree hashes to %s, the out-of-band Variable holds [%s])\n' "$anchor_state" "$have" "${GATE_VERIFIER_SHA256:-<unset>}" | tee -a "$RUNNER_TEMP/conformance.log"
           test "$(printf '%s\n' "$manifest" | "$sha" | /usr/bin/cut -d' ' -f1)" = "$GATE_VERIFIER_SHA256"
           rc=0; /usr/bin/python3 Tools/verify-gate.py --expect-integrity "$GATE_VERIFIER_SHA256" --require-interpreter /usr/bin/python3 > "$RUNNER_TEMP/verifier.log" 2>&1 || rc=$?
           /bin/cat "$RUNNER_TEMP/verifier.log" | tee -a "$RUNNER_TEMP/conformance.log"
@@ -176,7 +195,8 @@ jobs:
       - name: Assert the outer gate verifier verdict
         run: |
           set -euo pipefail
-          grep -qE '^gate outer verifier: PASS \([0-9]+ checks, 0 bad\)$' "$RUNNER_TEMP/conformance.log"
+          grep -qE '^gate outer verifier: PASS \([0-9]+ checks, 0 bad\)$' "$RUNNER_TEMP/verifier.log"
+          test "$(grep -cE '^gate outer verifier: PASS \([0-9]+ checks, 0 bad\)$' "$RUNNER_TEMP/verifier.log")" = 1
 
       - name: Upload gate log
         if: failure()

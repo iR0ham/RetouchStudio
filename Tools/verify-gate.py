@@ -175,6 +175,15 @@ EXPECT = {
         'sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do if [ -x "$c" ]; then sha="$c"; break; fi; done',
         'test -n "$sha"',
         'manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do printf \'%s  %s\\n\' "$("$sha" "$f" | /usr/bin/cut -d\' \' -f1)" "$f"; done)"',
+        # Round 14 (TASK #263, AC-TIER): the three statements below are what makes "refused to run" a
+        # different observable from "ran and found N bad". #265a measured 8 of 9 labelled RED rows showing
+        # this step exit 1 with zero bytes, because the bare anchor `test` below was the first thing that
+        # could fail. They are pinned in order, so deleting the disclosure -- or re-ordering it behind the
+        # comparison, which is the edit that would restore the silence -- is a named V-A7 refusal.
+        'have="$(printf \'%s\\n\' "$manifest" | "$sha" | /usr/bin/cut -d\' \' -f1)"',
+        'if [ "$have" = "${GATE_VERIFIER_SHA256:-}" ]; then anchor_state="MATCH - the verifier below is the deciding step"; else anchor_state="MISMATCH - the verifier REFUSED TO RUN, this job is red before any rule was evaluated"; fi',
+        'printf \'gate boundary anchor: %s\\n\' "$anchor_state" > "$RUNNER_TEMP/verifier.log"',
+        'printf \'gate boundary anchor: %s (this tree hashes to %s, the out-of-band Variable holds [%s])\\n\' "$anchor_state" "$have" "${GATE_VERIFIER_SHA256:-<unset>}" | tee -a "$RUNNER_TEMP/conformance.log"',
         VERIFIER_ANCHOR_CMP,
         'rc=0; /usr/bin/python3 Tools/verify-gate.py --expect-integrity "$GATE_VERIFIER_SHA256" --require-interpreter /usr/bin/python3 > "$RUNNER_TEMP/verifier.log" 2>&1 || rc=$?',
         '/bin/cat "$RUNNER_TEMP/verifier.log" | tee -a "$RUNNER_TEMP/conformance.log"',
@@ -182,7 +191,13 @@ EXPECT = {
     ),
     "verifier_assert_stmts": (
         'set -euo pipefail',
-        "grep -qE '%s' \"$RUNNER_TEMP/conformance.log\"" % CI_NEEDLE_ERE,
+        "grep -qE '%s' \"$RUNNER_TEMP/verifier.log\"" % CI_NEEDLE_ERE,
+        # Round 14 (TASK #263, AC-ASSERT): two changes, both behavioural. The target moves from
+        # conformance.log -- which four steps write, so a verdict line anybody put there satisfied it
+        # (#265a case A02) -- to the verifier's own log, which the step above truncates before the
+        # verifier speaks. And `grep -qE` alone only means "at least one": #265a measured needle
+        # multiplicities of 2 and 4 staying green. The count test makes exactly-one a requirement.
+        "test \"$(grep -cE '%s' \"$RUNNER_TEMP/verifier.log\")\" = 1" % CI_NEEDLE_ERE,
     ),
     # The anchor must arrive as a step environment variable. Interpolated into the command line it becomes an
     # attacker-controlled word: `${{ }}` is expanded before the shell runs, so a Variable holding `x; curl …`,
@@ -206,7 +221,7 @@ PROBE_KINDS = ("harness", "reader", "verifier", "exec", "open")
 # Pinned from the table that ships with this commit: exact ordered ids, so deleting or renaming a row is a
 # refusal rather than a quiet loss of coverage, and the R12 classes that must each keep at least one row.
 PROBE_IDS_PIN = (
-    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "ci-verifier-status-swallowed", "anchor-covers-harness-body", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
+    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "harness-entry-pipefail-deleted", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "ci-verifier-status-swallowed", "anchor-covers-harness-body", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
 )
 PROBE_CLASSES_PIN = (
     "p4g-fakegit", "p3-scanner-blind", "s4-witness-blind", "s1-del-witness", "s2-del-sidecars", "p2-stub-signed", "p3-msg-blind", "p2-p3f-repro", "s3-inject-release", "p5-quoted-blinded", "override-missing", "p3-ivc-blind", "m1-mode644", "gate-step-skippable", "assert-blind", "verifier-unwired", "anchor-removed", "entry-pipefail", "step-continue-on-error", "assert-continue-on-error", "unanchored-needle", "path-interpreter", "anchor-interpolated", "surface-narrowed", "status-swallowed", "anchor-transitive-harness", "switch-disclosure", "s1b-xwdel", "p3f-guarddel", "p3g-strip", "control-green", "probe-table-tamper", "p3-ivc-lie2", "self-replacement", "p3-class-blind", "s4-loop-deleted",
