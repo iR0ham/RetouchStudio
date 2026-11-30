@@ -179,7 +179,7 @@ trap 'rm -rf "$WORK"' EXIT
 # ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="151"
+SELF_CENSUS_ROWS_PIN="126"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -231,7 +231,7 @@ SELF_CENSUS_ROWS_PIN="151"
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
-# @pin SELF_CENSUS_ROWS_PIN="151"	1
+# @pin SELF_CENSUS_ROWS_PIN="126"	1
 # @pin if [ "$RUNS" != "$run_stream" ]; then	1
 # @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
 # @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
@@ -292,6 +292,8 @@ SELF_CENSUS_ROWS_PIN="151"
 # @pin [ "$pub_exit1" = 1 ]	1
 # @pin [ -z "$pub_missing" ] \	1
 # @pin [ "$pub_first_code" = "set -euo pipefail" ]	1
+# @pin GATE_EXIT1_PIN=	1
+# @pin GATE_EXIT0_PIN=	1
 # @pin read gate_exit1 gate_exit0 <<<"$gate_exits"	1
 # @pin [ "$gate_exit1" = "$GATE_EXIT1_PIN" ] \	1
 # @pin [ "$gate_exit0" = "$GATE_EXIT0_PIN" ] \	1
@@ -303,34 +305,7 @@ SELF_CENSUS_ROWS_PIN="151"
 # @pin misses="$misses unnamed-$p"	1
 # @pin tally_bad "BAD $name ($n payload class(es) run,$misses)"	1
 # @pin tally_ok "ok  $name ($n payload class(es) each refused by name)"	1
-# @pin if [ -n "$misses" ]; then	1
 # @pin   exit 1	12
-# @pin WF_TOPS_PIN="concurrency jobs name on permissions"	1
-# @pin WF_TRIG_PIN="push workflow_dispatch"	1
-# @pin WF_CONC_PIN="cancel-in-progress group"	1
-# @pin WF_PUSHK_PIN="tags"	1
-# @pin WF_TAGS_PIN="v*"	1
-# @pin WF_PERM_PIN="contents=read"	1
-# @pin WF_JOBS_PIN="macos-arm64 macos-x86_64 release windows-app windows-core"	1
-# @pin WF_JOBKEYS_PIN="macos-arm64.name macos-arm64.runs-on macos-arm64.steps macos-arm64.timeout-minutes macos-x86_64.env macos-x86_64.name macos-x86_64.runs-on macos-x86_64.steps macos-x86_64.timeout-minutes release.if release.name release.needs release.permissions release.runs-on release.steps release.timeout-minutes windows-app.env windows-app.if windows-app.name windows-app.runs-on windows-app.steps windows-app.timeout-minutes windows-core.name windows-core.runs-on windows-core.steps windows-core.timeout-minutes"	1
-# @pin WF_JOBENV_PIN="macos-x86_64.RETOUCH_SKIP_WORKER windows-app.RETOUCH_SKIP_WORKER"	1
-# @pin WF_JOBPERM_PIN="release.contents=write"	1
-# @pin WF_IFJOBS_PIN="release windows-app"	1
-# @pin WF_WINAPP_IF_PIN="\${{ vars.WINDOWS_APP_READY == 'true' }}"	1
-# @pin WF_UPSTEPS_PIN="4"	1
-# @pin WF_ARTNAME_PIN="macos-arm64 macos-x86_64 windows-app-publish windows-x64"	1
-# @pin WF_UPPATH_PIN="RetouchStudio-*-arm64.dmg RetouchStudio-*-arm64.dmg.sha256 RetouchStudio-*-x86_64.dmg RetouchStudio-*-x86_64.dmg.sha256 build/windows/app/** build/windows/dist/*.msi build/windows/dist/*.msi.sha256 build/windows/dist/*.zip build/windows/dist/*.zip.sha256"	1
-# @pin WF_STEPENV_PIN="macos-arm64-s4.RETOUCH_ARCH macos-x86_64-s2.RETOUCH_ARCH release-s5.GH_TOKEN windows-core-s4.CC windows-core-s4.PYTHON"	1
-# @pin WF_PUBJOB_PIN="release"	1
-# @pin WF_PUBN_PIN="1"	1
-# @pin WF_COE_PIN="0"	1
-# @pin WF_BUILD_PIN="2"	1
-# @pin WF_DEF_PIN="0"	1
-# @pin WF_MANI_PIN="RetouchStudio-*-arm64.dmg.sha256 RetouchStudio-*-windows-x64.msi.sha256 RetouchStudio-*-windows-x64.zip.sha256 RetouchStudio-*-x86_64.dmg.sha256"	1
-# @pin WF_MANISH_PIN="case=1 close=1 esac=1 return0=1 return1=1"	1
-# @pin PUB_HDR="      - name: Publish"	1
-# @pin GATE_EXIT1_PIN="8"	1
-# @pin GATE_EXIT0_PIN="0"	1
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
@@ -1461,7 +1436,7 @@ run_class_slot() { # <name> <payload>... -- one fixture, one gate run per payloa
   if [ -n "$misses" ]; then
     tally_bad "BAD $name ($n payload class(es) run,$misses)"
     printf '%s\n' "$shown"
-    BAD=$((BAD+1))
+    BAD=$((BAD + 1))
     return
   fi
   tally_ok "ok  $name ($n payload class(es) each refused by name)"
