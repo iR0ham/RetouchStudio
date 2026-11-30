@@ -515,6 +515,7 @@ func describe(_ phase: UpdateController.Phase?) -> String {
     case .failed(let m): return "failed(\(m))"
     case .downloading(let v): return "downloading(\(v))"
     case .readyToRelaunch(let v): return "readyToRelaunch(\(v))"
+    case .cancelled: return "cancelled"
     }
 }
 

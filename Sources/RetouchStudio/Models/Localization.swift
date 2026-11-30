@@ -938,6 +938,13 @@ class L10n {
     var updateReady: String { "Version %@ is installed. Relaunch to use it." }
     var updateInstall: String { "Download & Install" }
     var updateRelaunch: String { "Relaunch" }
+    // The stop affordance and its outcome line, phrased like the model tier's
+    // `modelsCancel` / `modelsDownloadCancelled` pair so the two cancellation
+    // stories read the same way. Both are static: a cancellation names no version,
+    // host, byte count or token, because the reason for the stop is the user's own
+    // decision and there is nothing on the wire to report.
+    var updateCancel: String { "Cancel" }
+    var updateCancelled: String { "Update cancelled. Nothing was installed." }
     var aboutDeveloper: String { "Developer" }
     var aboutDeveloperRole: String { "Role" }
     var aboutDeveloperRoleValue: String { "Design and development" }

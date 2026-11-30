@@ -129,6 +129,11 @@ enum UpdateStatusLine {
             return String(format: s.updateDownloading, version)
         case .readyToRelaunch(let version):
             return String(format: s.updateReady, version)
+        // No reason text: a stop is not a fault, and the line must not read like one.
+        // The distinct key is what makes the owner's "cancellation must be
+        // distinguishable from failure in both state and user-visible message"
+        // true on screen rather than only in `Phase`.
+        case .cancelled: return s.updateCancelled
         }
     }
 }
@@ -238,6 +243,15 @@ struct AboutView: View {
                 updateButton(s.updateRelaunch) { updates.relaunch() }
             } else if case .available = updates.phase {
                 updateButton(s.updateInstall) { updates.installAvailableUpdate() }
+            } else if case .downloading = updates.phase {
+                // The only phase with a stop affordance. It is a request, not a
+                // claim: `cancelInstallation()` records the stop and leaves the
+                // phase alone, so the line still says "downloading" until the
+                // stage gate decides between `.cancelled` and a completed
+                // install. That ordering is what keeps a click that lands inside
+                // the atomic swap from ever reporting a cancellation the app did
+                // not perform.
+                updateButton(s.updateCancel) { updates.cancelInstallation() }
             } else {
                 updateButton(s.updateCheck) { updates.check() }
                     .disabled(updates.isBusy)

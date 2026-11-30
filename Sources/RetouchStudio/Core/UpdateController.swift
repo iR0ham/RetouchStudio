@@ -18,6 +18,10 @@ final class UpdateController: ObservableObject {
         case failed(String)
         case downloading(String)
         case readyToRelaunch(String)
+        /// The user stopped an in-progress update before it committed. Kept apart
+        /// from `.failed` because it is not something that went wrong: the previous
+        /// version is installed and intact, and no reason text accompanies it.
+        case cancelled
     }
 
     @Published private(set) var phase: Phase = .idle
@@ -45,12 +49,21 @@ final class UpdateController: ObservableObject {
     /// a journal it writes itself; the no-argument `init` keeps the shipped
     /// location, so `AboutView`'s `UpdateController()` is unchanged.
     init(journalURL: URL) {
+        journalPath = journalURL
         // A previous launch may have died between the two renames. Finish or
         // undo it before the editor opens, and remember it if that is impossible.
         if case .failure(let error) = Self.recoverInterruptedSwap(journalURL: journalURL) {
             recoveryFailure = error
         }
     }
+
+    /// Where this controller's swap journal lives, read by both the launch-time
+    /// recovery above and the install path. Until 2026-11-30 the two disagreed:
+    /// `init` honoured the parameter but `performInstall` wrote
+    /// `Self.journalURL`, so a controller built with an injected journal recovered
+    /// from one file and left the other lying for the next launch. Holding the
+    /// value is what makes the injection mean something.
+    private let journalPath: URL
 
     convenience init() {
         self.init(journalURL: Self.journalURL)
@@ -71,12 +84,20 @@ final class UpdateController: ObservableObject {
         }
     }
 
-    var isBusy: Bool {
+    /// Which phases mean "an operation currently owns the button". Pulled out of
+    /// `isBusy` on 2026-11-30 so the table itself is drivable: as a computed
+    /// property of the main actor it could only be observed through `check()`'s
+    /// guard, which meant a case added to `Phase` and forgotten here — `.cancelled`
+    /// was exactly that case — stayed invisible until somebody clicked.
+    nonisolated static func busy(for phase: Phase) -> Bool {
         switch phase {
         case .checking, .downloading: return true
-        case .idle, .upToDate, .available, .incompatible, .failed, .readyToRelaunch: return false
+        case .idle, .upToDate, .available, .incompatible, .failed, .readyToRelaunch, .cancelled:
+            return false
         }
     }
+
+    var isBusy: Bool { Self.busy(for: phase) }
 
     func check() {
         guard !isBusy else { return }
@@ -95,8 +116,43 @@ final class UpdateController: ObservableObject {
     func installAvailableUpdate() {
         guard case .available(let plan) = phase else { return }
         phase = .downloading(plan.release.version)
-        Task { await performInstall(plan) }
+        // One flag per attempt, made before the work starts: a stop asked for
+        // while the archive is in flight must not be able to leak into the next
+        // attempt, and a cancel clicked before the first stage gate runs must
+        // already be visible to it.
+        let flag = UpdateCancelFlag()
+        installCancelFlag = flag
+        installTask = Task { [weak self] in
+            await self?.performInstall(plan)
+        }
     }
+
+    /// Ask an in-progress update to stop.
+    ///
+    /// This only *requests* cancellation; it does not change `phase`. That is
+    /// deliberate and it is the whole safety property of the affordance: the code
+    /// that knows which stage the install is actually in is the one that decides
+    /// whether the attempt ends as `.cancelled` or `.readyToRelaunch`. If the
+    /// button also wrote a phase, a click that landed after the first rename had
+    /// begun would tell the user "cancelled" over an install that had already
+    /// committed — a false statement about the installed version, which is exactly
+    /// what the owner's decision of 2026-11-30 forbids. The panel keeps showing
+    /// "downloading" until the stage gate answers, which is one run-loop tick.
+    ///
+    /// Both signals are set because the two observers are different: the flag
+    /// reaches the delegate queue and the `ditto` poll loop, and `Task.cancel()`
+    /// reaches anything suspended in `await`.
+    func cancelInstallation() {
+        installCancelFlag?.request()
+        installTask?.cancel()
+    }
+
+    /// The attempt this controller is running, and the stop request for it. The
+    /// flag is held as well as the task because the task's own cancellation state
+    /// is invisible to a URLSession delegate callback, which runs with no task
+    /// context at all.
+    private var installTask: Task<Void, Never>?
+    private var installCancelFlag: UpdateCancelFlag?
 
     func relaunch() {
         NSWorkspace.shared.open(Bundle.main.bundleURL)
@@ -228,28 +284,120 @@ final class UpdateController: ObservableObject {
         // Staging beside the installed bundle keeps the final rename on one
         // volume; a cross-volume move is a copy that a crash can interrupt.
         let parent = Bundle.main.bundleURL.deletingLastPathComponent()
-        let workspace = parent.appendingPathComponent(".retouch-update-\(UUID().uuidString)",
-                                                      isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: workspace) }
+        // Admission happens here, not inside `installStages`, and before the
+        // cancellation machinery is entered: an offer the release key does not back
+        // must not even reach a stage gate. `installAdmission` holds the same two
+        // guards that used to sit inline in this sequence, in the same order.
         do {
-            // Admission first: a plan the release key does not back must not even
-            // get a staging directory. `installAdmission` holds both guards that
-            // used to sit inline here, in the same order.
             try Self.installAdmission(plan, stagingParent: parent)
-            try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-            let archive = workspace.appendingPathComponent("update.zip")
-            try await UpdateDownloader.download(plan.artifact, to: archive)
-            let app = try UpdateInstaller.unpack(archive: archive,
-                                                 into: workspace.appendingPathComponent("payload"),
-                                                 expectedVersion: plan.release.version,
-                                                 bundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-            try FileManager.default.createDirectory(at: Self.journalURL.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true)
-            try UpdateInstaller.swap(stagedApp: app, over: Bundle.main.bundleURL,
-                                     journalURL: Self.journalURL)
-            phase = .readyToRelaunch(plan.release.version)
         } catch {
             phase = .failed(Self.diagnosticText(for: error))
+            return
+        }
+        let flag = installCancelFlag ?? UpdateCancelFlag()
+        phase = await Self.installStages(
+            plan: plan,
+            stagingParent: parent,
+            installedApp: Bundle.main.bundleURL,
+            journalURL: journalPath,
+            bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
+            cancelled: { stage in
+                Self.stops(for: stage, cancelled: flag.isRequested || Task.isCancelled)
+            })
+    }
+
+    /// Whether a stop request may take effect at a stage boundary.
+    ///
+    /// Pure and total, because this one line is the owner's decision of 2026-11-30
+    /// written down: a cancellation is honoured everywhere the work is still
+    /// undoable, and nowhere it is not. Before `.commit` the only artifacts are
+    /// inside a staging directory this tier created and can delete, so stopping is
+    /// safe. During it the installed bundle is literally between two renames, and
+    /// the safest defined behaviour is the completion or rollback
+    /// `UpdateInstaller.swap` already performs — which is why the commit stage
+    /// answers a live cancel request by finishing rather than by stopping. Because
+    /// the decision is computed here instead of being passed in, no caller can make
+    /// the commit stage interruptible by asking for it.
+    nonisolated static func stops(for stage: UpdateInstallStage, cancelled: Bool) -> Bool {
+        guard cancelled else { return false }
+        return stage != .commit
+    }
+
+    /// Everything `performInstall` does after admission, as one function a headless
+    /// suite can drive against a staging parent, an installed bundle and a journal
+    /// it supplies. Those three are parameters because the cancellation guarantees
+    /// are guarantees about *files*: proving them means building a real bundle tree,
+    /// running a real install over it, and reading the directory afterwards. In the
+    /// app the same call passes the real `Bundle.main` locations, unchanged.
+    ///
+    /// `cancelled` answers "has a stop been asked for at this stage?". It is the raw
+    /// request; `stops(for:cancelled:)` is what turns it into a decision, which is
+    /// why every gate below runs the request through it rather than trusting the
+    /// caller. Returns the phase instead of writing it so the sequence stays
+    /// testable off the main actor; `performInstall` publishes the answer.
+    nonisolated static func installStages(plan: UpdatePlan,
+                                          stagingParent: URL,
+                                          installedApp: URL,
+                                          journalURL: URL,
+                                          bundleIdentifier: String,
+                                          allowLocalHTTP: Bool = false,
+                                          cancelled: @escaping @Sendable (UpdateInstallStage) -> Bool = { _ in false }) async -> Phase {
+        let workspace = stagingParent.appendingPathComponent(".retouch-update-\(UUID().uuidString)",
+                                                             isDirectory: true)
+        // Everything the attempt writes — archive, unpacked payload, the directory
+        // itself — lives under `workspace`, so removing it is the whole claim that no
+        // partial artifact survived. The attempt is unconditional, exactly as it was
+        // before cancellation existed: a committed swap leaves an empty payload
+        // directory and a served archive behind unless they are removed here. The
+        // cancellation branch below removes it *checked*, because there a surviving
+        // directory would contradict the message the user gets; this best-effort pass
+        // then finds nothing to remove and stays silent.
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        do {
+            if stops(for: .prepare, cancelled: cancelled(.prepare)) {
+                throw UpdateInstallError.cancelled(.prepare)
+            }
+            try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+            let archive = workspace.appendingPathComponent("update.zip")
+            if stops(for: .download, cancelled: cancelled(.download)) {
+                throw UpdateInstallError.cancelled(.download)
+            }
+            try await UpdateDownloader.download(
+                plan.artifact, to: archive, allowLocalHTTP: allowLocalHTTP,
+                cancelled: { UpdateController.stops(for: .download, cancelled: cancelled(.download)) })
+            if stops(for: .unpack, cancelled: cancelled(.unpack)) {
+                throw UpdateInstallError.cancelled(.unpack)
+            }
+            let app = try UpdateInstaller.unpack(
+                archive: archive,
+                into: workspace.appendingPathComponent("payload"),
+                expectedVersion: plan.release.version,
+                bundleIdentifier: bundleIdentifier,
+                cancelled: { UpdateController.stops(for: .unpack, cancelled: cancelled(.unpack)) })
+            // The commit is asked for, and the answer is always "no, keep going"
+            // while a stop is pending: this is the recorded moment at which the
+            // install became uninterruptible, so a suite can assert it was reached.
+            if stops(for: .commit, cancelled: cancelled(.commit)) {
+                throw UpdateInstallError.cancelled(.commit)
+            }
+            try FileManager.default.createDirectory(at: journalURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try UpdateInstaller.swap(stagedApp: app, over: installedApp, journalURL: journalURL)
+            return .readyToRelaunch(plan.release.version)
+        } catch let error where UpdateInstaller.isCancellation(error) {
+            // A cancelled attempt must leave no staging tree behind, and must not
+            // claim that it did when the removal itself failed: then the residue is
+            // reported instead of the cancellation, because "cancelled, nothing was
+            // installed" over bytes still on disk would be the false statement the
+            // owner's decision forbids.
+            do {
+                try UpdateInstaller.discardStaging(at: workspace)
+            } catch let residue {
+                return .failed(diagnosticText(for: residue))
+            }
+            return .cancelled
+        } catch {
+            return .failed(diagnosticText(for: error))
         }
     }
 

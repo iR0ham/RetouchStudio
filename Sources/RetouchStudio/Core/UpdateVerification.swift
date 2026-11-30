@@ -63,6 +63,51 @@ struct UpdateJournal: Codable, Equatable {
     var backup: String
 }
 
+/// The boundaries of an in-progress install a user can be offered a stop at.
+/// Named after the sequence `UpdateController.performInstall` actually runs, in
+/// the order it runs it: make the staging directory, transfer the archive and
+/// validate it, unpack it, then commit the journaled rename pair. `.commit` is
+/// the boundary the owner's decision of 2026-11-30 names explicitly — once the
+/// first rename has begun, the required behaviour is the defined completion or
+/// rollback `UpdateInstaller.swap` already implements, never an interruption.
+enum UpdateInstallStage: String, CaseIterable, Equatable {
+    case prepare
+    case download
+    case unpack
+    case commit
+}
+
+/// A cancellation request the update layer can hand into work that is not on the
+/// main actor. One instance belongs to one install attempt: the About panel sets
+/// it, and the stage gates, the `URLSession` delegate callbacks and the `ditto`
+/// poll loop read it.
+///
+/// `NSLock` rather than actor state on purpose. The readers are URLSession's
+/// delegate queue and a synchronous process-wait loop, where an `await` is either
+/// impossible or the deadlock this type exists to avoid, and `Task.isCancelled`
+/// is false in a closure a delegate queue invokes outside any task context. The
+/// flag is therefore the signal that survives the thread hop, with
+/// `Task.isCancelled` as the second half of the predicate for structured
+/// cancellation.
+final class UpdateCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requested = false
+
+    /// Record the request. Idempotent and never undone: an install that has been
+    /// told to stop does not resume.
+    func request() {
+        lock.lock()
+        requested = true
+        lock.unlock()
+    }
+
+    var isRequested: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return requested
+    }
+}
+
 enum UpdateInstallError: LocalizedError, Equatable {
     case notAnApp(String)
     case missingCurrent(String)
@@ -73,6 +118,22 @@ enum UpdateInstallError: LocalizedError, Equatable {
     case unrecoverableJournal(String)
     case unpackFailed(String)
     case wrongBundle(String)
+    /// The user stopped the update at `stage`. Not a failure: nothing was
+    /// committed and the previously installed version is still the one on disk.
+    /// Carried as an error because the install sequence is a `throws` sequence,
+    /// and mapped back to `UpdateController.Phase.cancelled` at its only catch.
+    case cancelled(UpdateInstallStage)
+    /// A cancel was requested and the staging tree would not go away. The residue
+    /// is named by path because it is real bytes the user is entitled to know
+    /// about, and reporting a clean cancellation over it would be the false claim
+    /// the owner's decision forbids.
+    case stagingResidue(String)
+    /// The launch-time recovery could not put a bundle back. Distinct from
+    /// `unrecoverableJournal`, which means the journal names nothing that exists:
+    /// here the bundles are there and the move itself failed, so the journal is
+    /// kept for the next launch instead of being deleted over a restore that did
+    /// not happen.
+    case restoreFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -88,6 +149,16 @@ enum UpdateInstallError: LocalizedError, Equatable {
             return "The update journal at \(path) refers to missing bundles. Reinstall from the release DMG."
         case .unpackFailed(let reason): return "The update archive could not be unpacked: \(reason)"
         case .wrongBundle(let reason): return "The unpacked application is not the expected release: \(reason)"
+        // Diagnostic English, like every sibling above: the user-facing sentence
+        // for a cancellation is `L10n.updateCancelled`, which the About panel
+        // resolves bilingually from `Phase.cancelled`. This text is what a log or
+        // an `NSError` description would carry.
+        case .cancelled(let stage):
+            return "The update was cancelled during the \(stage.rawValue) stage; nothing was installed."
+        case .stagingResidue(let path):
+            return "The update was cancelled, but staging data remains at \(path). Remove it to reclaim the space."
+        case .restoreFailed(let path):
+            return "The previous version could not be restored at \(path). Reinstall from the release DMG."
         }
     }
 }
@@ -112,9 +183,16 @@ enum UpdateInstaller {
     /// Unpacks a verified `zip` and returns its single `.app`. A bundle with
     /// another identifier or version is refused even when its signature and
     /// hash are valid: the manifest names the release, the payload must be it.
+    ///
+    /// `cancelled` is polled around the extraction, not only before it: `ditto` is
+    /// a child process this tier started, and a user who asked to stop is entitled
+    /// to have it stopped rather than to watch it finish writing a payload that is
+    /// then thrown away. The default keeps every existing call site, including
+    /// `Tests/EngineTests.swift`, behaving as it did before this parameter existed.
     static func unpack(archive: URL, into workspace: URL,
                        expectedVersion: String, bundleIdentifier: String,
-                       fileManager: FileManager = .default) throws -> URL {
+                       fileManager: FileManager = .default,
+                       cancelled: @escaping @Sendable () -> Bool = { false }) throws -> URL {
         try? fileManager.removeItem(at: workspace)
         try fileManager.createDirectory(at: workspace, withIntermediateDirectories: true)
         let process = Process()
@@ -129,6 +207,34 @@ enum UpdateInstaller {
         process.arguments = ["-x", "-k", "--noqtn", archive.path, workspace.path]
         do { try process.run() } catch {
             throw UpdateInstallError.unpackFailed(error.localizedDescription)
+        }
+        // Polled, not `waitUntilExit()`. The child is extraction work this tier
+        // started on the user's behalf, and an uninterrupted `ditto` over a release
+        // archive is the longest single step of the install (measured on this
+        // machine with the shipped binary: about 1.5 s for a payload of a few
+        // thousand files, and unbounded for a real one). Waiting it out would make
+        // the `.unpack` gate a claim about a moment that had already passed.
+        //
+        // The sleep is a 20 ms poll on the caller's thread, which is the same class
+        // of blocking `waitUntilExit()` already did — and this function only ever
+        // runs off the main actor, from the detached install task, so the panel
+        // keeps painting while it spins. `terminate()` is SIGTERM to a process that
+        // is only ever writing inside the staging directory, so a half-written
+        // payload is thrown away with that directory rather than becoming a
+        // partially installed bundle: the atomic step is `swap`, and it has not
+        // started here.
+        while process.isRunning {
+            if cancelled() {
+                process.terminate()
+                // Reaped before the refusal is raised, not after it: a `ditto` still
+                // writing while the caller deletes the staging directory can make the
+                // removal fail with the directory non-empty, which would turn an
+                // honest cancellation into a residue fault. One signal is not enough
+                // to claim the child is gone.
+                process.waitUntilExit()
+                throw UpdateInstallError.cancelled(.unpack)
+            }
+            Thread.sleep(forTimeInterval: 0.02)
         }
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
@@ -154,6 +260,61 @@ enum UpdateInstaller {
             throw UpdateInstallError.wrongBundle("version \(info["CFBundleShortVersionString"] ?? "missing"), expected \(expectedVersion)")
         }
         return app
+    }
+
+    /// Whether an error that reached the install path means "the user stopped
+    /// this" rather than "this went wrong". Four shapes can say it: structured
+    /// cancellation of the enclosing `Task` (`CancellationError`), a cooperative
+    /// abort raised inside this tier (`UpdateDownloadError.cancelled` or
+    /// `UpdateInstallError.cancelled`), and a transport cancellation surfaced by
+    /// URLSession as `URLError(.cancelled)`.
+    ///
+    /// This is the function that decides whether an attempt becomes
+    /// `Phase.cancelled` or `Phase.failed`, so it is the function that has to be
+    /// right for the owner's "cancellation is not a failure" requirement to mean
+    /// anything on screen. It lives on `UpdateInstaller`, beside the stages it
+    /// classifies, and `UpdateController` delegates to it rather than keeping its
+    /// own copy of the list.
+    static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let refusal = error as? UpdateDownloadError, refusal == .cancelled { return true }
+        if let refusal = error as? UpdateInstallError, case .cancelled = refusal { return true }
+        // URLSession does not raise `CancellationError`; it finishes the task with
+        // `URLError(Code.cancelled)`. Without this clause a stop that the transport
+        // noticed before this tier did would surface as a fault on the About panel,
+        // which is precisely the "cancellation became an error" case the owner's
+        // decision of 2026-11-30 rules out.
+        if let transport = error as? URLError, transport.code == .cancelled { return true }
+        return false
+    }
+
+    /// Remove a staging path and prove it went.
+    ///
+    /// Checked on purpose. `try? FileManager.default.removeItem` is what this tier
+    /// used to do at every cleanup site, which is fine for a best-effort tidy and
+    /// wrong for a cancellation claim: if the removal fails, the user is told the
+    /// update was cancelled and nothing was installed while a staging archive or a
+    /// half-unpacked payload is still on disk. So the removal is attempted, the
+    /// path is re-checked, and a survivor is reported as
+    /// `UpdateInstallError.stagingResidue`.
+    static func discardStaging(at url: URL,
+                              fileManager: FileManager = .default) throws {
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        do {
+            try fileManager.removeItem(at: url)
+        } catch {
+            // The error's own text can name a path this tier did not choose (a
+            // symlink target, for instance), so the reported payload is the path
+            // argument — the only thing the user can act on.
+            throw UpdateInstallError.stagingResidue(url.path)
+        }
+        // A removal that reports success while leaving the directory behind is the
+        // case the re-check exists for; it has been observed with a read-only child
+        // on other tiers, and claiming a clean cancellation over surviving bytes is
+        // the false statement this function was written to prevent.
+        guard !fileManager.fileExists(atPath: url.path) else {
+            throw UpdateInstallError.stagingResidue(url.path)
+        }
     }
 
     /// Moves `stagedApp` over `currentApp` with a journal and a backup. The
@@ -221,12 +382,33 @@ enum UpdateInstaller {
             return .completed
         }
         if !hasCurrent && hasBackup {
-            if hasStaged, (try? fileManager.moveItem(at: staged, to: current)) != nil {
-                try? fileManager.removeItem(at: backup)
-                removeJournal()
-                return .completed
+            if hasStaged {
+                do {
+                    try fileManager.moveItem(at: staged, to: current)
+                    try? fileManager.removeItem(at: backup)
+                    removeJournal()
+                    return .completed
+                } catch {
+                    // Deliberately not re-raised: a staged bundle that will not promote
+                    // leaves the old one untouched, and restoring it is the other half of
+                    // the same transaction. What matters is that the fallback below is
+                    // checked, so this branch cannot end with nothing installed and no
+                    // record of it.
+                }
             }
-            try? fileManager.moveItem(at: backup, to: current)
+            do {
+                try fileManager.moveItem(at: backup, to: current)
+            } catch {
+                // The one place in this tier where deleting the journal would destroy
+                // the only evidence of the interrupted install: the old bundle is still
+                // sitting at `backup`, `current` does not exist, and the previous
+                // `try? moveItem` + unconditional `removeJournal()` reported
+                // `.rolledBack` over a restore that had not happened. So the journal is
+                // kept — the next launch reaches this same branch and tries again — and
+                // the failure is raised instead of being converted into a state the
+                // filesystem does not show.
+                throw UpdateInstallError.restoreFailed(current.path)
+            }
             removeJournal()
             return .rolledBack
         }
@@ -390,6 +572,14 @@ enum UpdateDownloadError: LocalizedError, Equatable {
     case tooManyRedirects(Int)
     case tooLarge(Int)
     case emptyDownload
+    /// The user stopped the transfer. Kept distinct from every refusal above so a
+    /// cancellation is never rendered as a fault: no feed, host, byte count or
+    /// token is named, because the reason for the stop is the user's own.
+    case cancelled
+    /// A cancelled transfer left staging bytes at this path. The residue is
+    /// reported rather than hidden, so an honest cancellation cannot be claimed
+    /// over bytes that survived the cleanup.
+    case residueSurvived(String)
 
     var errorDescription: String? {
         switch self {
@@ -414,6 +604,13 @@ enum UpdateDownloadError: LocalizedError, Equatable {
         case .tooLarge(let limit):
             return "The update is larger than the signed \(limit)-byte artifact; the download was stopped."
         case .emptyDownload: return "The update download finished without writing a file."
+        // The two cancellation refusals name nothing at all. A stop is the user's
+        // own decision, so there is no host, token or byte count to disclose, and
+        // the residue case carries a local staging path this tier created — never a
+        // URL — so it cannot smuggle a signed query into the About panel.
+        case .cancelled: return "The update download was cancelled before it completed."
+        case .residueSurvived(let path):
+            return "The cancelled update download left staging bytes at \(path). Remove that folder to reclaim the space."
         }
     }
 }
@@ -567,16 +764,28 @@ private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unch
     private let initialHost: String?
     private let extraHosts: [String]
     private let allowLocalHTTP: Bool
+    private let cancelled: @Sendable () -> Bool
     private let lock = NSLock()
     private var continuation: CheckedContinuation<URLResponse, Error>?
     private var finished = false
+    /// The in-flight task, kept so a cancellation asked for on another thread can
+    /// reach it. Before this existed the delegate never held the task at all —
+    /// `session.downloadTask(with:).resume()` discarded it — so the only way this
+    /// transfer could stop was the byte cap or the session being invalidated.
+    private var task: URLSessionDownloadTask?
+    /// A result that arrived before anyone was waiting for one. `onCancel` and the
+    /// delegate can both beat the `withCheckedThrowingContinuation` body to the
+    /// punch, and dropping their result would leave the await parked forever.
+    private var pendingResult: Result<URLResponse, Error>?
     /// Redirects already followed. Counted here, not inferred, so the budget is
     /// the client's own assertion instead of URLSession's undocumented default.
     private var hops = 0
 
     init(artifact: UpdateArtifact, staged: URL, initialHost: String?,
-         extraHosts: [String], allowLocalHTTP: Bool) {
+         extraHosts: [String], allowLocalHTTP: Bool,
+         cancelled: @escaping @Sendable () -> Bool = { false }) {
         self.artifact = artifact
+        self.cancelled = cancelled
         self.staged = staged
         self.initialHost = initialHost
         self.extraHosts = extraHosts
@@ -584,12 +793,47 @@ private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unch
     }
 
     func run(session: URLSession, url: URL) async throws -> URLResponse {
-        try await withCheckedThrowingContinuation { continuation in
+        let request = URLRequest(url: url, timeoutInterval: 60)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.lock()
+                // A stop can be asked for before this body ever runs — the handler's
+                // `onCancel` fires on the cancelling thread the moment the task is
+                // already cancelled. That result was parked in `pendingResult`; it is
+                // delivered here and never overwritten, because resuming the
+                // continuation twice is undefined and resuming it never is a hang.
+                if finished {
+                    let parked = pendingResult ?? .failure(UpdateDownloadError.cancelled)
+                    pendingResult = nil
+                    lock.unlock()
+                    continuation.resume(with: parked)
+                    return
+                }
+                self.continuation = continuation
+                let transfer = session.downloadTask(with: request)
+                // Held, not discarded: this is the only handle by which a stop asked
+                // for on another thread can reach a transfer in flight.
+                self.task = transfer
+                lock.unlock()
+                // No `cancelled()` poll here on purpose. `UpdateDownloader.download`
+                // already refuses before it builds this object, so a stop asked for up
+                // front never reaches a socket; re-asking at the last instant would
+                // only move the refusal one line later and make the *transfer-time*
+                // stop — the case this whole path exists for — unaddressable from a
+                // schedule.
+                transfer.resume()
+            }
+        } onCancel: {
             lock.lock()
-            self.continuation = continuation
+            let transfer = task
             lock.unlock()
-            let request = URLRequest(url: url, timeoutInterval: 60)
-            session.downloadTask(with: request).resume()
+            // Both halves are needed. `cancel()` is what actually stops the socket —
+            // the delegate's progress callbacks only notice the request, and if the
+            // body is already complete nothing else will call them again. `finish` is
+            // what turns the stop into this tier's own refusal instead of the
+            // `URLError(.cancelled)` the transport would otherwise report.
+            transfer?.cancel()
+            finish(.failure(UpdateDownloadError.cancelled))
         }
     }
 
@@ -599,10 +843,12 @@ private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unch
         finished = true
         let waiting = continuation
         continuation = nil
+        if waiting == nil { pendingResult = result }
         lock.unlock()
+        guard let waiting else { return }
         switch result {
-        case .success(let response): waiting?.resume(returning: response)
-        case .failure(let error): waiting?.resume(throwing: error)
+        case .success(let response): waiting.resume(returning: response)
+        case .failure(let error): waiting.resume(throwing: error)
         }
     }
 
@@ -642,13 +888,35 @@ private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unch
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        guard totalBytesWritten > Int64(artifact.size) else { return }
-        downloadTask.cancel()
-        finish(.failure(UpdateDownloadError.tooLarge(artifact.size)))
+        // Order matters: the byte cap is the security control and gets first refusal,
+        // so a hostile over-sized body is still reported as `tooLarge` even if a stop
+        // was asked for on the same callback.
+        if totalBytesWritten > Int64(artifact.size) {
+            downloadTask.cancel()
+            finish(.failure(UpdateDownloadError.tooLarge(artifact.size)))
+            return
+        }
+        // This is the only delegate callback that runs while a body is arriving, so it
+        // is the only place a stop can be noticed *during* the transfer rather than
+        // after it. Without it the tier's cancellation points are all boundaries, and
+        // a user who clicks stop on a slow mirror waits for the whole artifact.
+        if cancelled() {
+            downloadTask.cancel()
+            finish(.failure(UpdateDownloadError.cancelled))
+        }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
+        // The body is finished but the staged file does not exist yet, so a stop that
+        // lands here still costs nothing: refusing now leaves no `.part` behind, which
+        // is what makes the cancellation claim about the filesystem true rather than a
+        // statement about a returned enum.
+        if cancelled() {
+            downloadTask.cancel()
+            finish(.failure(UpdateDownloadError.cancelled))
+            return
+        }
         if let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 200 {
             finish(.failure(UpdateDownloadError.badResponse(http.statusCode)))
             return
@@ -705,9 +973,17 @@ enum UpdateDownloader {
     /// admits nothing beyond 127.0.0.1/localhost on plain HTTP. `redirectHosts`
     /// overrides the Info.plist release-host list for the same reason; nil
     /// reads the bundle, which is where a real deployment configures it.
+    ///
+    /// `cancelled` is the cooperative stop the owner approved on 2026-11-30. It is
+    /// polled where the transfer can still be undone: on the delegate's progress
+    /// callbacks, between the transfer and the digest, and after the digest. The
+    /// default `{ false }` keeps every existing call site — including the whole of
+    /// `Tests/UpdateNetworkTests.swift` section [5] and the model-download-free
+    /// production path — behaving exactly as before.
     static func download(_ artifact: UpdateArtifact, to destination: URL,
                          allowLocalHTTP: Bool = false,
-                         redirectHosts: [String]? = nil) async throws {
+                         redirectHosts: [String]? = nil,
+                         cancelled: @escaping @Sendable () -> Bool = { false }) async throws {
         guard ModelCatalogEntry.isAllowedSource(artifact.url,
                                                 allowLocalHTTP: allowLocalHTTP),
               let url = URL(string: artifact.url) else {
@@ -722,15 +998,53 @@ enum UpdateDownloader {
             ?? UpdateRedirectPolicy.configuredHosts(from: Bundle.main.infoDictionary ?? [:])
         let staged = destination.appendingPathExtension("part")
         try? FileManager.default.removeItem(at: staged)
+        // Asked before the session exists, so a stop that was already wanted when the
+        // caller entered this function costs no socket and writes no byte. It sits
+        // after the scheme admission on purpose: a cancellation must never become a way
+        // around a security check, so a manifest that names a plain-HTTP artifact is
+        // still refused as an unsafe URL even while the user is cancelling.
+        if cancelled() { throw UpdateDownloadError.cancelled }
         let collector = BoundedDownload(artifact: artifact, staged: staged,
                                         initialHost: url.host?.lowercased(),
                                         extraHosts: hosts,
-                                        allowLocalHTTP: allowLocalHTTP)
+                                        allowLocalHTTP: allowLocalHTTP,
+                                        cancelled: cancelled)
         let session = makeDownloadSession(delegate: collector)
         defer { session.finishTasksAndInvalidate() }
-        _ = try await collector.run(session: session, url: url)
+        do {
+            _ = try await collector.run(session: session, url: url)
+        } catch {
+            // An ordinary failure leaves the staged `.part` exactly as section [5]
+            // pins it — that byte is the resume evidence and this tier does not
+            // destroy it. A stop is the opposite claim: the user asked for nothing to
+            // survive, so the staging bytes go first and only a removal that actually
+            // failed is reported as residue.
+            if UpdateInstaller.isCancellation(error) { try refuseCancelled(staged: staged) }
+            throw error
+        }
+        // Polled again, between the transfer and the digest: `verify` reads the whole
+        // file, and a stop that arrived while the last chunk was in flight has to be
+        // honoured before more work is spent on it.
+        if cancelled() { try refuseCancelled(staged: staged) }
         try UpdateFileCheck.verify(at: staged, artifact: artifact)
+        // And once more after it, before the promotion. Past this line the artifact is
+        // about to become the file the installer reads, so the last refusal point is
+        // here — the commit itself has no stop, by the owner's decision.
+        if cancelled() { try refuseCancelled(staged: staged) }
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: staged, to: destination)
+    }
+
+    /// Never returns: clears the staging bytes of a cancelled transfer and raises the
+    /// cancellation, or raises the residue the clear could not remove. Shared by the
+    /// three refusal points above so a stop cannot be swallowed by whichever one of
+    /// them happens to fire.
+    private static func refuseCancelled(staged: URL) throws -> Never {
+        do {
+            try UpdateInstaller.discardStaging(at: staged)
+        } catch {
+            throw UpdateDownloadError.residueSurvived(staged.path)
+        }
+        throw UpdateDownloadError.cancelled
     }
 }
