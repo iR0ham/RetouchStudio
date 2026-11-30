@@ -3885,3 +3885,8 @@ this is CI evidence: no GitHub Actions run exists for `sec-hygiene-remed-r13` an
    **parent** removes `os.path.join(scratch_parent(), "r13-verify-%d" % child_pid)`, which is idempotent
    (`ignore_errors=True`) and needs no new switch, no `R13_*` namespace entry and no change to any verdict. A
    start-of-run sweep of stale `r13-verify-*` directories was rejected: it would delete a tree another live run owns.
+8. **The residue was not deleted.** Round 14 removed only its own named scratch (`/private/tmp/rs-r14-tools/*`, now
+   272 KB of logs kept as evidence for re-acceptance). A sweep of the 1 543 `r13-verify-*` trees under
+   `/private/tmp` was attempted and refused by the environment's deletion policy — broad wildcard deletion in a shared
+   scratch location needs the owner to name it. So `6 556 MB` of regenerable scratch is still on disk at this writing,
+   and until it is removed the disk cost of running this boundary repeatedly is a real consideration, not a footnote.

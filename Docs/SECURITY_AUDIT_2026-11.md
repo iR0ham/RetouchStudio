@@ -728,7 +728,9 @@ settings action on an authenticated session, so it is not taken here.
   figures in §14.1 show a killed child still leaves its copy. The contained fix — parent-side `rmtree` of the exact
   child-pid directory, idempotent, no new switch, no verdict change — is described in `Docs/CI_GATES.md` §8.7 and was
   deliberately not invented into a second mechanism here. A start-of-run sweep of stale trees was rejected because it
-  would delete a directory another live run owns.
+  would delete a directory another live run owns. **The existing residue was not removed either**: a sweep of
+  `/private/tmp/r13-verify-*` was refused by this environment's deletion policy, so 6 556 MB of regenerable scratch is
+  still on disk pending an explicit owner decision (`Docs/CI_GATES.md` §8.8).
 - **Probe-table schema extensions** (a pre-state `sha256` column, a `detector` attribution column) were not built;
   rows still depend on `V-D2` anchor freshness.
 - **The owner's checkout** `/Users/roham/RetouchStudio` (four pre-existing dirty entries) was never written to, read
