@@ -4409,8 +4409,13 @@ where this round changes a value they name, the new value is recorded here with 
 ## Round 17-E1 execution addendum (TASK R17-E1, 2026-12-01): #282 closed, and with it the two mutation-pinning residuals #281 left out
 
 Subject head `6607c1db9b242c60a46a955cb4348ba004e12ac9` (tree `1bb6c986e519f38c68de47a63be9dec246da2ffd`,
-merge parent `b7cd3904`). One batched commit on `r17-e1-gate`, pushed forward-only to
-`refs/heads/preserve/r17-gate-hardening-<newhead>`. Nothing was merged, tagged, released or force-pushed:
+merge parent `b7cd3904`). The gate and update-tier work is one batched commit, `3c55aa2c5cf48308be44a198ea785dd2f058e625`
+(tree `c3dfe9b61a3fdc53ab070e76cc75888617ad99bc`, parent `6607c1db`); the per-file table below describes that
+tree. Forward-only doc-only commits may follow it on the same branch, which is why this appendix names a
+commit it cannot contain. The branch was pushed to `refs/heads/preserve/r17-gate-hardening-<head>`, where
+`<head>` is the short id of the pushed head itself; the exact ref line, the independent fetch, the tree and
+parent ids and the `fsck` rc are in the round's push-proof log in the evidence package. Nothing was merged,
+tagged, released or force-pushed:
 `main` and `develop` stay at `fd2ce021e24c1c31a15b6f5698e54ca7f77ddc3d`. No workflow triggers on
 `refs/heads/preserve/**`, so **every number below was measured on this machine and no runner has
 reproduced any of them**.
@@ -4461,8 +4466,9 @@ coordinated places so no two of them can disagree:
   without that the delete/insert rows refuse on the missing input before their mutation is ever applied.
 * `.github/workflows/ci.yml:185` -- the shell for-list, the second mechanism computing the same digest.
 
-Seven rows in `Tools/gate-probes.tsv` execute the claim on every run. The four that belong to T1-b (pinned
-ids 38-41):
+Seven rows in `Tools/gate-probes.tsv` execute the claim on every run. The four that belong to T1-b are data
+ordinals 38-41 (file lines 60-63, counted with the header row excluded, which is the same census
+`PROBE_IDS_PIN` uses):
 
 | row | seeded mutation | measured |
 | --- | --- | --- |
@@ -4499,8 +4505,11 @@ block that reads can always be moved -- so this batch closes the **spelling**.
 The generic row is what the three named ones cannot cover: `opt=pipefail; set +o "$opt"` contains none of
 the three literal fragments. `SELF_CENSUS_ROWS_PIN` moved 261 -> 265 with them, and because the pin's own
 `# @pin` row (`:250`) quotes the literal value, that row moved too -- which is why `census-row-total-lied`
-was re-anchored in the same commit. The three rows named in the assignment insert each relaxation
-immediately before the PASS printf of a scratch copy and require refusal:
+was re-anchored in the same commit. The three rows named in the assignment are data ordinals 29-31 (file
+lines 51-53) and all three carry the pre-existing `p3-scanner-blind` class, so they add no class name of
+their own. Five of the seven new rows reuse a registered class and exactly two names are new, which is why
+`PROBE_CLASSES_PIN` moves 36 -> 38 rather than 36 -> 43. Each row inserts its relaxation immediately before
+the PASS printf of a scratch copy and requires refusal:
 
 ```
 ok   late-pipefail-verdict -- harness honoured its claim (rc 1, token 'release gate shield self-census: this script must co' present, 'release gate fixtures: PASS' absent)
