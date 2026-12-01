@@ -68,6 +68,15 @@ enum AIRuntime {
         var extract: (URL, URL) throws -> Void = { archive, staging in
             try AIRuntime.extract(archive, into: staging)
         }
+        /// The cancellation-aware form of the step above, and the reason it is a
+        /// second seam rather than a wider `extract`: `extract`'s two-argument shape
+        /// is what every existing fake in `Tests/ModelTests.swift` installs, and it
+        /// cannot carry the token without breaking them. When this is nil the
+        /// transaction uses `extract`, which is bounded but cannot be interrupted
+        /// mid-unpack; the production installer installs the real extractor here so a
+        /// stop pressed during a multi-minute unpack is noticed while it is still
+        /// worth noticing — before the first destructive move.
+        var extractCancellable: ((URL, URL, () -> Bool) throws -> Void)?
         var move: (URL, URL) throws -> Void = { source, destination in
             try FileManager.default.moveItem(at: source, to: destination)
         }
@@ -134,7 +143,97 @@ enum AIRuntime {
                                      usageTimeout: usageTimeout)
     }
 
-    private static func extract(_ archive: URL, into staging: URL) throws {
+    /// How long this tier will let `/usr/bin/ditto` run before it stops implying the
+    /// install may still finish. Not a throughput budget: a protocol-v2 payload is a
+    /// few hundred MB and a healthy unpack of it takes well under a minute on the
+    /// slowest supported disk, so the bound only ever fires on a child that is
+    /// wedged — a stalled network-mounted volume, an archive that makes `ditto`
+    /// loop. The app tier already refuses on exactly this shape
+    /// (`UpdateInstaller.unpackDeadline`), and a runtime install that hung forever
+    /// was the one place left where the download sheet could never leave.
+    ///
+    /// An unpack that finishes inside the bound behaves byte-for-byte as it did
+    /// before the bound existed: the same arguments, the same diagnostics, the same
+    /// success return.
+    static let extractDeadline: TimeInterval = 900
+
+    /// How long each of the two signals is given to take the child, and how often
+    /// the tier looks. Both mirror the app tier: `ditto` is not a process that
+    /// traps anything in practice, so one bound for both signals keeps the worst
+    /// case — a child that answers neither — at twice this value rather than an
+    /// unbounded `waitUntilExit()`.
+    static let reapDeadline: TimeInterval = 60
+    static let reapPoll: TimeInterval = 0.02
+
+    /// The result of waiting for the extractor, as data rather than as a throw, so
+    /// every branch — including the child that survived both signals — is reachable
+    /// from the headless suite without leaving a stubborn real process behind.
+    enum ExtractionWait: Equatable {
+        /// `ditto` exited on its own. Its status is the verdict.
+        case finished
+        /// The token was set while it ran. The child is gone.
+        case cancelled
+        /// The bound expired. The child is gone.
+        case timedOut
+        /// Neither signal took it. Nothing below this point may claim the tree is
+        /// clean, and the answer must not be dressed up as a cancellation.
+        case survived
+    }
+
+    /// Waits for a running extractor, stops it as soon as waiting is no longer what
+    /// the caller asked for, and returns only once the child is provably gone — except
+    /// in the `.survived` case, which is the one the caller must refuse on.
+    ///
+    /// Separated from `extract` for the same reason the app tier separated its own
+    /// reap: the "no signal worked" branch cannot be produced deterministically
+    /// against a real child, so it has to be a function of closures. A cancellation
+    /// that arrives *while* the child is dying is still a cancellation; only a child
+    /// no signal takes changes the verdict, because then the staging tree has a live
+    /// writer in it and "the user stopped this" would be a lie.
+    static func waitForExtraction(isRunning: () -> Bool,
+                                  terminate: () -> Void,
+                                  forceKill: () -> Void,
+                                  cancelled: () -> Bool,
+                                  deadline: TimeInterval,
+                                  softBound: TimeInterval,
+                                  hardBound: TimeInterval,
+                                  poll: TimeInterval) -> ExtractionWait {
+        let endsAt = Date().addingTimeInterval(deadline)
+        var stoppedFor: ExtractionWait?
+        while isRunning() {
+            if cancelled() { stoppedFor = .cancelled; break }
+            if Date() >= endsAt { stoppedFor = .timedOut; break }
+            Thread.sleep(forTimeInterval: poll)
+        }
+        guard let reason = stoppedFor else { return .finished }
+        // Either way the child is stopped before anything is claimed about the tree it
+        // was writing: a cancellation that leaves a live `ditto` unpacking into staging
+        // turns "abandoned" into a half-written runtime nobody owns.
+        let outcome = UpdateInstaller.reapBounded(isRunning: isRunning,
+                                                 terminate: terminate,
+                                                 forceKill: forceKill,
+                                                 softBound: softBound,
+                                                 hardBound: hardBound,
+                                                 poll: poll)
+        if case .survived = outcome { return .survived }
+        return reason
+    }
+
+    /// Unpacks `archive` into `staging` with the shipped `/usr/bin/ditto` call, and
+    /// refuses rather than waiting forever.
+    ///
+    /// Every bound below is a parameter with the production value as its default, and
+    /// the reason is evidence, not flexibility: "a hung `ditto` ends in a classified
+    /// failure, not a hang" cannot be shown against the real 900 s ceiling in a suite,
+    /// and it must not be shown against a fake child either, because then nothing in the
+    /// shipped function would have been exercised. Passing a short deadline makes the
+    /// same code reach the same branch against the same real process.
+    static func extract(_ archive: URL, into staging: URL,
+                        cancelled: () -> Bool = { false },
+                        deadline: TimeInterval = AIRuntime.extractDeadline,
+                        softBound: TimeInterval = AIRuntime.reapDeadline,
+                        hardBound: TimeInterval = AIRuntime.reapDeadline,
+                        poll: TimeInterval = AIRuntime.reapPoll) throws {
         let unzip = Process()
         unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         // A downloaded archive carries `com.apple.quarantine`, and ditto copies
@@ -144,22 +243,93 @@ enum AIRuntime {
         // unpacks without carrying the flag across; it does not change what is
         // extracted, or any hash, containment or validation check.
         unzip.arguments = ["-x", "-k", "--noqtn", archive.path, staging.path]
-        // ditto says why it stopped on stderr, and a destination that filled
-        // up is only visible there. The pipe is drained before waiting so a
-        // long message cannot fill the buffer and stall the child.
+        // ditto says why it stopped on stderr, and a destination that filled up
+        // is only visible there. The pipe is drained *as it fills*, not only once
+        // at the end: the original single `readDataToEndOfFile()` before the wait
+        // could not be used from a loop that has to keep checking on the child, and
+        // a pipe nobody is reading is how a chatty `ditto` stalls a `waitUntilExit()`
+        // that this function no longer performs.
         let errors = Pipe()
         unzip.standardError = errors
+        let collected = StderrBox()
+        let reader = errors.fileHandleForReading
+        // Cleared on every way out, including the throws below: the handler retains
+        // its block, and a handler left installed on a handle nobody waits for is a
+        // queue entry that outlives the install attempt.
+        defer { reader.readabilityHandler = nil }
+        reader.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if !chunk.isEmpty { collected.append(chunk) }
+        }
         try unzip.run()
-        let data = errors.fileHandleForReading.readDataToEndOfFile()
+        // The real `Process`, wrapped in the same three primitives the seam takes, so
+        // the shipped path and the tested path are the same code. Foundation gives
+        // SIGTERM; `kill` supplies the SIGKILL it does not, and its return value is
+        // ignored on purpose — the verdict is whether the child is still running, and
+        // a failure that means "already gone" is a success here.
+        let verdict = waitForExtraction(isRunning: { unzip.isRunning },
+                                        terminate: { unzip.terminate() },
+                                        forceKill: { kill(unzip.processIdentifier, SIGKILL) },
+                                        cancelled: cancelled,
+                                        deadline: deadline,
+                                        softBound: softBound,
+                                        hardBound: hardBound,
+                                        poll: poll)
+        switch verdict {
+        case .survived, .timedOut:
+            // A live writer under the staging tree, or an unpack this tier has stopped
+            // believing in. Neither may be reported as a cancellation, and neither
+            // carries a `terminationStatus`: the child either never exited or is still
+            // running, so the number would be a fabrication. `underlying` is left nil
+            // deliberately — that is the shape `unpackFailure` re-probes the destination
+            // volume for, so a `ditto` hung on a full disk still ends in the disk answer.
+            let stderr = collected.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let why = verdict == .survived
+                ? "ditto outlived \(Int(hardBound))s of SIGTERM and SIGKILL"
+                : "ditto outlived \(Int(deadline))s of extraction"
+            throw AIRuntimeFailure(code: .extract,
+                                   detail: stderr.isEmpty ? why : "\(why): \(stderr)")
+        case .cancelled:
+            // The child is gone (a `.survived` reap would have replaced the verdict
+            // above), so the staging tree is safe to abandon and the ordinary
+            // cancellation path — `abandonPreparation`, not a retryable failure — is
+            // what the caller's catch arms already expect.
+            throw AIRuntimeInstallCancelled()
+        case .finished:
+            break
+        }
+        // Only a child that has exited can leave its pipe to drain to EOF; reading to
+        // end of file against a live process is the stall this rewrite exists to avoid.
+        reader.readabilityHandler = nil
+        if !unzip.isRunning { collected.append(reader.readDataToEndOfFile()) }
         unzip.waitUntilExit()
         guard unzip.terminationStatus == 0 else {
-            let stderr = String(decoding: data, as: UTF8.self)
+            let stderr = collected.text
             throw AIRuntimeFailure(
                 code: .extract,
                 detail: stderr.isEmpty ? nil : stderr.trimmingCharacters(
                     in: .whitespacesAndNewlines),
                 underlying: AIRuntimeUnpackDiagnostics(
                     exitStatus: unzip.terminationStatus, stderr: stderr))
+        }
+    }
+
+    /// The bytes a `ditto` wrote to stderr while it ran, collected off the pipe's
+    /// own queue.
+    final class StderrBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var bytes = Data()
+
+        func append(_ chunk: Data) {
+            lock.lock()
+            bytes.append(chunk)
+            lock.unlock()
+        }
+
+        var text: String {
+            lock.lock()
+            defer { lock.unlock() }
+            return String(decoding: bytes, as: UTF8.self)
         }
     }
 }

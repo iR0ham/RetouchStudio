@@ -146,16 +146,50 @@ enum AIRuntimeTransaction {
 
     // MARK: - Public operations
 
+    /// The name prefix of this tier's staging directories inside a support directory.
+    private static func stagingPrefix(in support: URL) -> String {
+        AIRuntime.installDirectory(in: support).lastPathComponent + "-installing-"
+    }
+
+    /// The name prefix of the directories a failed rollback sets aside for inspection.
+    /// `AIWorker.isInsideRuntime` already counts these as this app's own data, so naming
+    /// them is not an invitation to touch a stranger's directory.
+    private static func rejectedPrefix(in support: URL) -> String {
+        AIRuntime.installDirectory(in: support).lastPathComponent + "-rejected-"
+    }
+
+    /// The one clock both residue sweeps work to: younger than this, a directory can
+    /// still belong to an attempt in flight, so nothing may be deleted from it. The value
+    /// is the hour `cleanupTransactionResidue` already used for staging trees, lifted out
+    /// so the rejected sweep cannot drift to a different number.
+    static let residueAgeSeconds: TimeInterval = 3600
+
+    /// Whether anything this tier owns still lives in `support`: the marker, the
+    /// backup, a staging tree, a preserved rejected tree, or the live runtime itself.
+    ///
+    /// There is no production caller today, and the function is not the question
+    /// "is a usable runtime installed" (`AIRuntime.isStructurallyInstalled` is). What it
+    /// does answer is whether the directory holds data this tier made. It used to omit
+    /// the `-rejected-` trees, which made that claim false in exactly the case that
+    /// matters: a support directory holding nothing but the preserved copy of a runtime
+    /// that failed validation answered "no artifacts", and a caller that acted on the
+    /// answer would delete the only remaining copy of a helper the transaction had
+    /// refused to roll back. A tree no code looks for is not the same as a tree that is
+    /// not there.
     static func hasArtifacts(in support: URL) -> Bool {
         let manager = FileManager.default
         guard let entries = try? manager.contentsOfDirectory(
             at: support, includingPropertiesForKeys: nil) else { return false }
         let installName = AIRuntime.installDirectory(in: support).lastPathComponent
         let backupName = AIRuntime.backupDirectory(in: support).lastPathComponent
+        let staging = stagingPrefix(in: support)
+        let rejected = rejectedPrefix(in: support)
         return entries.contains {
             $0.lastPathComponent == RuntimeTransactionRecord.fileName
                 || $0.lastPathComponent == backupName
-                || $0.lastPathComponent.hasPrefix(installName + "-installing-")
+                || $0.lastPathComponent.hasPrefix(staging)
+                || $0.lastPathComponent.hasPrefix(rejected)
+                || $0.lastPathComponent == installName
         }
     }
 
@@ -202,14 +236,24 @@ enum AIRuntimeTransaction {
                                            previous: previousRuntime(),
                                            detail: recovery.logLine)
                 }
+                // Verified before anything is deleted, not after. The old order removed
+                // the previous install's backup and every stale staging tree and only
+                // then read the archive's size and digest — so the single most common
+                // real failure, a truncated or replaced download, cost the tree that
+                // made the *previous* runtime restorable, and a `removeLeftovers` that
+                // itself threw (a sticky backup on a busy volume) reported `.install`
+                // where the honest verdict was `.checksum`. Verification is a pure read
+                // of `archive`; nothing about it needs the cleanup to have happened, and
+                // the exclusive lease above is what the cleanup needs, so the cheap
+                // check runs first and the destructive one only on its success.
+                if let package {
+                    try verifyArchive(archive, matches: package)
+                }
                 // Recovery deliberately leaves a committed runtime's backup in
                 // place while other apps may be using it. Now that the runtime
                 // is exclusively ours, the leftover must go: the transaction
                 // needs a free backup path and a clean staging namespace.
                 try removeLeftovers(in: support, hooks: hooks)
-                if let package {
-                    try verifyArchive(archive, matches: package)
-                }
                 try installLocked(archive: archive, support: support, hooks: hooks,
                                   cancellation: cancellation)
             }
@@ -404,8 +448,7 @@ enum AIRuntimeTransaction {
 
     private static func staleStaging(in support: URL) -> [URL] {
         let manager = FileManager.default
-        let prefix = AIRuntime.installDirectory(in: support).lastPathComponent
-            + "-installing-"
+        let prefix = stagingPrefix(in: support)
         guard let entries = try? manager.contentsOfDirectory(
             at: support, includingPropertiesForKeys: nil) else { return [] }
         return entries.filter {
@@ -452,7 +495,17 @@ enum AIRuntimeTransaction {
         do {
             try Self.throwIfCancelled(cancellation)
             do {
-                try hooks.extract(archive, paths.staging)
+                // The cancellable form wins when a caller installed one, because it is
+                // the only form the token can reach. `hooks.extract` stays in service
+                // for every fake that installs only the two-argument shape, which is
+                // what `Tests/ModelTests.swift` has always done.
+                if let cancellable = hooks.extractCancellable {
+                    try cancellable(archive, paths.staging) {
+                        cancellation?.isCancelled == true
+                    }
+                } else {
+                    try hooks.extract(archive, paths.staging)
+                }
             } catch is SimulatedRuntimeCrash {
                 throw SimulatedRuntimeCrash()
             } catch is AIRuntimeInstallCancelled {
@@ -782,7 +835,7 @@ enum AIRuntimeTransaction {
                 let result = restore(paths: paths, support: support, id: id,
                                      hadPrevious: true, hooks: hooks)
                 if result.isSuccess {
-                    return merge(result, warnings: cleanupLegacyStaging(in: support,
+                    return merge(result, warnings: cleanupTransactionResidue(in: support,
                                                                        hooks: hooks))
                 }
                 return result
@@ -792,7 +845,7 @@ enum AIRuntimeTransaction {
                                    hadPrevious: true, hooks: hooks,
                                    status: .adoptedLive,
                                    warning: "an unreadable backup was left in place")
-                result = merge(result, warnings: cleanupLegacyStaging(in: support,
+                result = merge(result, warnings: cleanupTransactionResidue(in: support,
                                                                      hooks: hooks))
                 return result
             }
@@ -807,11 +860,11 @@ enum AIRuntimeTransaction {
             let result = adopt(paths: paths, support: support, id: id,
                                hadPrevious: true, hooks: hooks,
                                status: .adoptedLive)
-            return merge(result, warnings: cleanupLegacyStaging(in: support,
+            return merge(result, warnings: cleanupTransactionResidue(in: support,
                                                                 hooks: hooks))
         }
 
-        return .success(.clean, warnings: cleanupLegacyStaging(in: support,
+        return .success(.clean, warnings: cleanupTransactionResidue(in: support,
                                                                hooks: hooks))
     }
 
@@ -909,30 +962,79 @@ enum AIRuntimeTransaction {
         return warnings
     }
 
-    private static func cleanupLegacyStaging(in support: URL,
-                                             hooks: AIRuntime.InstallHooks) -> [String] {
+    /// Age-gated housekeeping for the directories this tier leaves behind in a support
+    /// directory: staging trees from an attempt that never finished, and the preserved
+    /// `-rejected-` copies of runtimes that failed validation.
+    ///
+    /// Retention decision implemented here, and the reason it is flagged for the owner
+    /// rather than settled in code:
+    ///
+    /// * The same hour that already governs stale staging trees governs rejected trees, so
+    ///   one clock decides both and an attempt that is still running is never touched.
+    /// * The newest rejected tree is **always** kept, however old it is. It is the only
+    ///   surviving copy of a helper this build refused to roll back, and `Tests/ModelTests.swift`
+    ///   case M names "kept for inspection" as the product promise. A volume whose rollback
+    ///   keeps failing therefore holds exactly one inspection copy instead of growing one
+    ///   more per attempt forever (`setAside` numbers them `-2`, `-3`, …, and nothing read
+    ///   them back).
+    /// * Whether *one* retained copy is the right number — versus all of them, or none, or
+    ///   a byte budget — is a support-policy question with no technical answer, so it is
+    ///   listed as an owner decision item instead of being widened here.
+    private static func cleanupTransactionResidue(in support: URL,
+                                                  hooks: AIRuntime.InstallHooks) -> [String] {
         let manager = FileManager.default
-        let prefix = AIRuntime.installDirectory(in: support).lastPathComponent
-            + "-installing-"
+        let staging = stagingPrefix(in: support)
+        let rejected = rejectedPrefix(in: support)
         guard let entries = try? manager.contentsOfDirectory(
             at: support, includingPropertiesForKeys: [.contentModificationDateKey]) else {
             return []
         }
         var warnings: [String] = []
-        for entry in entries where entry.lastPathComponent.hasPrefix(prefix) {
+        // Safe, dated, and named for this tier — the three conditions every deletion
+        // below has to satisfy.
+        struct Residue {
+            let url: URL
+            let name: String
+            let kind: String
+            let modified: Date?
+        }
+        var found: [Residue] = []
+        for entry in entries {
             let name = entry.lastPathComponent
+            let kind: String
+            if name.hasPrefix(staging) { kind = "staging" }
+            else if name.hasPrefix(rejected) { kind = "rejected" }
+            else { continue }
             guard isContained(entry, in: support), !isSymbolicLink(entry) else {
-                warnings.append("ignored unsafe staging entry \(name)")
+                warnings.append("ignored unsafe \(kind) entry \(name)")
                 continue
             }
             let modified = (try? entry.resourceValues(
                 forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            // Only sweep directories that cannot belong to an active install.
-            if let modified, Date().timeIntervalSince(modified) < 3600 { continue }
+            found.append(Residue(url: entry, name: name, kind: kind, modified: modified))
+        }
+        // One inspection copy stays on disk forever; the rest of the rejected trees are
+        // swept on the same clock as staging. A rejected tree whose date cannot be read
+        // is kept, never guessed at — and it also wins the "newest" comparison above, so
+        // an unreadable volume cannot turn the retention rule into a deletion rule.
+        let newestRejected = found.filter { $0.kind == "rejected" }
+            .max { ($0.modified ?? .distantFuture) < ($1.modified ?? .distantFuture) }
+        for entry in found {
+            if entry.kind == "rejected" {
+                if entry.name == newestRejected?.name { continue }
+                // Age unknown is age unproven: a preserved inspection copy is never
+                // deleted on a guess about how old it is.
+                guard let modified = entry.modified,
+                      Date().timeIntervalSince(modified) >= residueAgeSeconds else { continue }
+            } else if let modified = entry.modified,
+                      Date().timeIntervalSince(modified) < residueAgeSeconds {
+                // The shipped rule for staging trees, unchanged.
+                continue
+            }
             do {
-                try hooks.remove(entry)
+                try hooks.remove(entry.url)
             } catch {
-                warnings.append("could not remove stale staging \(name): \(error)")
+                warnings.append("could not remove stale \(entry.kind) \(entry.name): \(error)")
             }
         }
         return warnings

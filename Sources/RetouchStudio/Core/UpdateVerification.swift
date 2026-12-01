@@ -57,10 +57,28 @@ enum UpdateFileCheck {
 /// written before the first rename and read on the next launch, so a crash
 /// between the two renames is completed or undone instead of leaving half an
 /// application on disk.
+///
+/// `version` is what tells a future reader that this record means what the
+/// three paths below mean. It is optional rather than a plain `Int` for one
+/// hard reason, measured rather than assumed: Swift's synthesized decoder only
+/// treats a *missing* key as absent for optional properties, so a non-optional
+/// `var version: Int = 1` would make every journal written by an older build
+/// fail to decode. That would convert this tier's safest state — a real,
+/// recoverable interrupted swap on disk — into a refusal at launch. So "no key"
+/// is read as version 1 (`recover`), and a build only refuses what it can
+/// positively see it does not understand.
 struct UpdateJournal: Codable, Equatable {
+    var version: Int?
     var current: String
     var staged: String
     var backup: String
+
+    init(current: String, staged: String, backup: String, version: Int? = 1) {
+        self.current = current
+        self.staged = staged
+        self.backup = backup
+        self.version = version
+    }
 }
 
 /// The boundaries of an in-progress install a user can be offered a stop at.
@@ -175,6 +193,41 @@ enum UpdateRecovery: Equatable {
 }
 
 enum UpdateInstaller {
+    /// The newest journal layout this build can interpret. Writing a higher
+    /// number here without the matching reader is the mistake this constant
+    /// exists to make visible: `recover` refuses anything above it rather than
+    /// guessing, so a bump here is a deliberate, reviewable act.
+    static let highestInterpretableJournalVersion = 1
+
+    /// Puts a record's bytes on stable storage before the operations those bytes
+    /// exist to make recoverable begin.
+    ///
+    /// `.atomic` only promises a reader never sees a half-written file. On a dirty
+    /// shutdown the first rename can reach the directory while the journal is
+    /// still in the drive's cache, and the next launch then finds a moved bundle
+    /// and no record of why — the exact state `recover` cannot reconstruct. So
+    /// the file is flushed and the directory that names it is flushed too, which
+    /// is the same discipline `AIRuntimeTransaction.writeRecord` already pays for
+    /// its own marker.
+    ///
+    /// Failure is swallowed on purpose. The record is already written, the swap is
+    /// correct with it only in the cache, and refusing a working update because a
+    /// volume will not answer `fsync` on directories — which network and fuse
+    /// mounts commonly do not — would be the worse product. The conservative
+    /// alternative (a hard refusal) is recorded as an owner decision item.
+    private static func makeDurable(_ url: URL) {
+        let file = open(url.path, O_RDONLY | O_NOFOLLOW)
+        if file >= 0 {
+            fsync(file)
+            close(file)
+        }
+        let directory = open(url.deletingLastPathComponent().path, O_RDONLY)
+        if directory >= 0 {
+            fsync(directory)
+            close(directory)
+        }
+    }
+
     static func isApplicationBundle(_ url: URL, fileManager: FileManager = .default) -> Bool {
         url.pathExtension.lowercased() == "app"
             && fileManager.fileExists(atPath: url.appendingPathComponent("Contents/Info.plist").path)
@@ -270,12 +323,17 @@ enum UpdateInstaller {
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) }
             as? [String: Any]
         guard let info else { throw UpdateInstallError.wrongBundle("unreadable Info.plist") }
+        // Both refusals below quote a value the archive chose. `redact(in:)` returns
+        // a sentence with no `://` in it byte-for-byte unchanged, so a real bundle id
+        // and a real version still read exactly as they did; what cannot reach the
+        // panel any more is a plist whose identifier is itself a URL with a query,
+        // which `errorDescription` (`:169`) used to splice into the disclosure verbatim.
         if !bundleIdentifier.isEmpty,
            (info["CFBundleIdentifier"] as? String) != bundleIdentifier {
-            throw UpdateInstallError.wrongBundle("bundle identifier \(info["CFBundleIdentifier"] ?? "missing")")
+            throw UpdateInstallError.wrongBundle(UpdateRedaction.redact(in: "bundle identifier \(info["CFBundleIdentifier"] ?? "missing")"))
         }
         guard (info["CFBundleShortVersionString"] as? String) == expectedVersion else {
-            throw UpdateInstallError.wrongBundle("version \(info["CFBundleShortVersionString"] ?? "missing"), expected \(expectedVersion)")
+            throw UpdateInstallError.wrongBundle(UpdateRedaction.redact(in: "version \(info["CFBundleShortVersionString"] ?? "missing"), expected \(expectedVersion)"))
         }
         return app
     }
@@ -358,6 +416,8 @@ enum UpdateInstaller {
         let journal = UpdateJournal(current: currentApp.path, staged: stagedApp.path,
                                     backup: backup.path)
         try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
+        // Flushed before the first rename, not after it: see `makeDurable`.
+        makeDurable(journalURL)
 
         do {
             try fileManager.moveItem(at: currentApp, to: backup)
@@ -371,12 +431,28 @@ enum UpdateInstaller {
         do {
             try fileManager.moveItem(at: stagedApp, to: currentApp)
         } catch {
-            try? fileManager.moveItem(at: backup, to: currentApp)
-            try? fileManager.removeItem(at: journalURL)
-            // The rollback above may itself have failed, and its text is the second
+            // The rollback below may itself have failed, and its text is the second
             // half of this refusal's payload. Same rule as the site above: whatever
             // Foundation quotes here, no URL-shaped token survives to the panel.
-            throw UpdateInstallError.swapFailed(UpdateRedaction.redact(in: error.localizedDescription))
+            if (try? fileManager.moveItem(at: backup, to: currentApp)) != nil {
+                try? fileManager.removeItem(at: journalURL)
+                throw UpdateInstallError.swapFailed(UpdateRedaction.redact(in: error.localizedDescription))
+            }
+            // The restore failed too, so this is the one swap outcome where nothing
+            // may be tidied up: `current` does not exist and the only copy of the
+            // previous bundle sits under a dotted name no other code looks for. The
+            // journal is therefore the sole record that an install was interrupted
+            // here at all — deleting it, as the shipped code did on the way out, made
+            // `recover` short-circuit on the absent file (`:389`) and report `.none`
+            // over a volume holding no application bundle. That is a self-inflicted
+            // uninstall whose only symptom is a double-click that does nothing.
+            //
+            // Keeping it turns the state into one `recover` can finish: with the staged
+            // bundle still present the promotion completes (`:409`), otherwise the
+            // backup moves back (`:423`) and the journal clears itself. The refusal
+            // names the half that failed, using the case `recover` already raises for
+            // the same condition, so no new user-visible sentence class is introduced.
+            throw UpdateInstallError.restoreFailed(currentApp.path)
         }
         try? fileManager.removeItem(at: backup)
         try? fileManager.removeItem(at: journalURL)
@@ -390,6 +466,16 @@ enum UpdateInstaller {
         guard let data = try? Data(contentsOf: journalURL),
               let journal = try? JSONDecoder().decode(UpdateJournal.self, from: data)
         else { throw UpdateInstallError.unreadableJournal(journalURL.path) }
+
+        // Inertness, in the direction that matters: a record naming a layout this
+        // build has never heard of must be refused *and kept*, not decoded into
+        // whatever the old field names happen to match. Silently reading a v2
+        // journal would let this build delete a record it does not understand and
+        // report a clean launch over half an application. Absent means version 1,
+        // which is the whole back-compat promise above.
+        guard (journal.version ?? 1) <= UpdateInstaller.highestInterpretableJournalVersion else {
+            throw UpdateInstallError.unreadableJournal(journalURL.path)
+        }
 
         let current = URL(fileURLWithPath: journal.current)
         let staged = URL(fileURLWithPath: journal.staged)

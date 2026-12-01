@@ -336,7 +336,20 @@ final class AIRuntimeInstaller: ObservableObject {
         // Values are read on the main actor and captured; the transaction runs
         // off it under its own lock.
         let support = environment.support
-        let hooks = environment.makeHooks(support, package)
+        // The cancellation token lives here and not in `makeHooks`, which never sees it,
+        // so this is the one place the cancellable extractor can be installed. Without it
+        // the unpack is still bounded — `AIRuntime.extract` refuses on its own deadline —
+        // but a stop pressed during a multi-minute unpack would only be noticed once
+        // `ditto` finished by itself. An environment that installs its own
+        // `extractCancellable` keeps it, and an environment that replaces only the
+        // two-argument `extract` (every existing fake) is untouched by this.
+        var preparedHooks = environment.makeHooks(support, package)
+        if preparedHooks.extractCancellable == nil {
+            preparedHooks.extractCancellable = { archive, staging, cancelled in
+                try AIRuntime.extract(archive, into: staging, cancelled: cancelled)
+            }
+        }
+        let hooks = preparedHooks
         let runtimeChanged = environment.runtimeChanged
         let runtimeValidated = environment.runtimeValidated
         Task.detached(priority: .userInitiated) {
