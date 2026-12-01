@@ -4301,7 +4301,7 @@ quietly repeated:
 * **Update tier at the merged head must print `UPDATE NETWORK TESTS: PASS (392 checks)`**
   (`Tests/UpdateNetworkTests.swift:128` holds `checksBeforeInvariant = 391`, and the file's own rule is printed =
   invariant + 1). #264 therefore converges on **392** -- **not 368, and not the `83` that this file's gate needle
-  still carries**. The stale `83` is #264's scope, not this commit's.
+  still carries**. The stale `83` is #264's scope, not this commit's. *(Dated correction 2026-12-01, TASK R17-E3: the 392 in the bullet above was true at #270's own head and is stale at the head this sweep documents. Measured on `addba1f2`: `.github/workflows/ci.yml:294` reads `'UPDATE NETWORK TESTS: PASS \(413 checks\)'`, and the suite executed here prints `UPDATE NETWORK TESTS: PASS (413 checks)`. See §D of the 2026-12-01 addendum at EOF and this file's own re-pin table at line 4596. No gate file was modified by this sweep; the `83` still carried by `main`'s published `ci.yml:294` remains #264's scope.)*
 * **Gate certified count at this head: 106** (`gate outer verifier: PASS (106 checks, 0 bad)`), derived from `rep.n`
   and never written down as a literal -- which is why the gate side gives #264 nothing to converge on. Verified by my
   own read: the needle at `:198` is `[0-9]+ checks`, and the probe table's shape census re-runs at this head give

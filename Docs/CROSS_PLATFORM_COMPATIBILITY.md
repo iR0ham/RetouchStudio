@@ -5,7 +5,7 @@ was run on this checkout and its output was inspected; everything else says so.
 
 Last full macOS gate: 2026-11-13 at `037db3a` (`main`). arm64 and x86_64 suites
 PASS, golden corpus 376 checks / 0 failures against the captured baselines, and
-the three distribution artifacts match their published SHA-256 files.
+the three distribution artifacts match their published SHA-256 files. *(Dated correction 2026-12-01, TASK R17-E3: "Last" is false as measured. `macOS Integration` is green on heads after `037db3a`; four log-backed 2026-11-27 runs are recorded in §C of the 2026-12-01 addendum at the end of `Docs/CI_GATES.md`, and executing `./Tests/run-corpus.sh` on `addba1f2` prints `428 checks, 0 failures` (exit 0, `logs/r17-e3-corpus.log` of the R17-E3 evidence package) rather than the 376 of the 2026-11-13 gate. The sentence above is left intact as the 1.0.0-cycle record.)*
 
 ## Platform matrix
 
