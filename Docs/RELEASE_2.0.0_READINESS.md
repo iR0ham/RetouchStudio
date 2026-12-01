@@ -276,7 +276,7 @@ Source: `/private/tmp/rs-win-200/WINDOWS_READINESS.md` (read-only audit of `cd57
 | ID | Finding | My verdict | Basis |
 |---|---|---|---|
 | G-WIN-1 | The unsupported-edits guard names `lookID` but never `lookStrength` (`Windows/RetouchStudio.Core/Project/DocumentModel.cs:274`), so a document carrying a look grade with no id gets no prompt and silently drops the grade — while the guard's own comment (`:247`) promises "every other amount macOS writes is named here". | **Real invariant gap; severity LATENT, not live — downgraded from the audit's HIGH.** | `EditorModel.swift:657-664` (`setLook`) zeroes `lookStrength` when the look becomes `.none`, so the UI cannot produce the mismatched pair. Whether a crafted or legacy project file can arrive that way is being established on the fix branch before anything is claimed. One-clause fix + host tests, PR in flight (`w5-200-windows-look-guard`). |
-| G-WIN-2 | The Windows package attributes only ONNX Runtime. Nothing in the package carries the app's own MIT text, the ~142 redistributed Swift runtime DLLs, or the .NET/WPF runtime. PR #111 excludes Windows by design. | **RELEASE-RELEVANT compliance gap.** | An MIT application redistributing Apache/BSD/MIT dependencies owes the notices; the macOS side now has them and the Windows side does not. Queued; must reuse the notice design the #111 review settles rather than inventing a second one. |
+| G-WIN-2 | The Windows package attributes only ONNX Runtime. Nothing in the package carries the app's own MIT text, the ~142 redistributed Swift runtime DLLs, or the .NET/WPF runtime. PR #111 excludes Windows by design. | **RELEASE-RELEVANT compliance gap.** | An MIT application redistributing Apache/BSD/MIT dependencies owes the notices; the macOS side now has them and the Windows side does not. Queued; must reuse the notice design the #111 review settles rather than inventing a second one. *(Content-measured 2026-12-01 by **Addendum T** at the end of this file, which re-scopes this row two ways: the ONNX attribution genuinely does ship — `AI/LICENSE` and `AI/ThirdPartyNotices.txt` are `File` rows and cabinet members of the MSI — so the missing set is the app's own MIT text plus the Swift/.NET notices; and the Swift-derived payload measures 129 files / 158,473,416 B, of which ~71.5 MB is SwiftPM / Swift Build / compiler-side libraries that `Tools/build-windows.ps1:138-141` says in its own comment must not be shipped.)* |
 | G-WIN-3 | `README.md:47` states Windows "has no published artifact, installer…", "passes its 55 headless host checks" and "is **not** a shipping target" — all false today, and the last one contradicts the 2.0.0 claim it would sit next to. | **RELEASE-BLOCKING truthfulness defect.** | Understating a shipped capability is still a false claim, and it is in the first file a distributor reads. Fix must be a dated correction, matching the project's append-only style. |
 | G-WIN-3b | The audit also flagged `Docs/RELEASING.md:187` as stale. | **REFUTED by me.** | That item already carries an inline dated correction (2026-11-15) stating that a zip and MSI are built on CI and that install/upgrade/uninstall ran in `43563787267`. The stale lead sentence survives *with* its correction attached, which is exactly the policy. No change needed; README is the one that lacks it. |
 | G-WIN-4 | No Windows equivalent of `Tools/validate-bundle.sh`. | **Open, Medium.** | Packaging correctness is asserted by the installer succeeding, not by a content check. |
@@ -352,11 +352,11 @@ published, and MF1 is a false statement in a shipped file in every local
 helper build. Merge is still gated on MF1/MF2 because they are text defects,
 not coverage debt.
 
-Second, independent confirmation of **G-WIN-2**: `Windows/installer/Product.wxs`
+Second, independent confirmation of **G-WIN-2** *(source-level reading only; Addendum T at the end of this file opens the built installer on 2026-12-01 and refutes one clause of the paragraph below)*: `Windows/installer/Product.wxs`
 has no licence/notice reference and `Tools/package-windows-msi.ps1:68` just
 heats the publish folder, so the Windows MSI carries neither `LICENSE` nor the
 OnnxRuntime attribution MIT requires. Not a #111 blocker; **a blocker for
-publishing any Windows artefact**, which 2.0.0 intends to do.
+publishing any Windows artefact**, which 2.0.0 intends to do. *(Dated correction 2026-12-01, TASK R17-E3: the source reading above was right that `Product.wxs` never references a licence, but the inference drawn from it is half wrong. Measured content of the built MSI: the ONNX Runtime attribution **is** inside the package — `AI/LICENSE` (1,094 B, standard Microsoft MIT text) and `AI/ThirdPartyNotices.txt` (341,120 B, naming `onnx` and `onnx/onnx-tensorrt`) are harvested `File` rows **and** cabinet members. What is genuinely absent is the app's own MIT text and the Swift/.NET notices. See **Addendum T** at the end of this file.)*
 
 ### E.3 G-INT — the integrity defect is wider than the mandate states
 
@@ -3279,3 +3279,124 @@ matters: no CI job on a release path has ever produced that helper, `Tools/notar
 `validate-bundle.sh` checks the architecture of the app executable but not the nested interpreter, and every release job
 carries a `timeout-minutes: 60` budget that a source-built CPython plus 67 pinned ML distributions has not been shown to
 fit. The historical text above is untouched; this paragraph is the dated correction.
+
+## Addendum T — 2026-12-01: the Windows installer was opened, and one readiness claim in this file is refuted
+
+Written by TASK R17-E3 (documentation truth sweep) on branch `docs/r17-truth-sweep-addba1f2`
+at head `addba1f2`. Nothing above this heading is rewritten: the rows named below keep their
+wording and acquire dated markers where a measurement contradicts them. This addendum exists
+because every Windows statement in this file, up to and including Addendum S, was read from
+`Windows/installer/Product.wxs`, from `Tools/package-windows-msi.ps1`, or from a CI log. **No
+one had enumerated the bytes inside the built package.** That is now done.
+
+**T.0 Provenance of the audited bytes.** The object opened was the `windows-packages` artifact
+of `CI` run `46084962841` (artifact `15239092856`, 369,596,644 B, `pull_request` on
+`sec-hygiene-shell-digest` at `82b3b09f`, created 2026-11-28T00:10:08Z, job `140792279297`
+success), cross-checked against run `46084325593` (artifact `15238684655`, 369,596,525 B at
+`4a5f3b2a`). **These are not packages built from `addba1f2`**, and no claim below is made about
+a build that has not been produced. The audit is a sealed evidence package; its acceptance
+document is identified by SHA-256
+`87706de20d8b9d969c99a7526d3060fe040af98b3d32d9555f6bf7044f18e00a`, and every table it cites is
+hashed in that package's own delivery manifest.
+
+**T.1 Payload census.** 755 files, 499,257,409 B uncompressed, and zip↔MSI content parity is
+proven three independent ways: identical path sets (0 only-in-MSI, 0 only-in-zip), identical
+byte sum on both sides, and 0 size mismatches on common paths. By extension: `.dll` 732 /
+454,312,880 B, `.lib` 6 / 43,852,960 B, `.exe` 4 / 468,144 B, `.pdb` 6 / 188,340 B, `.json` 5 /
+92,871 B, `.txt` 1 / 341,120 B, extension-less 1 / 1,094 B. By provenance: .NET 10 + VC runtime
+249 / 163,987,424 (32.8%), `AI/` subtree 196 / 123,946,974 (24.8%), Swift redistributable
+runtime 52 / 87,006,720 (17.4%), SwiftPM/Swift Build/compiler-side 77 / 71,466,696 (14.3%),
+ONNX Runtime 5 / 42,550,464 (8.5%), locale satellites 156 / 8,688,768 (1.7%), first-party +
+model catalog 20 / 1,610,363 (**0.3%**). Layout: root 396 files / 366,265,361 B, `AI/` 203 /
+124,303,280 B, 13 locale dirs 156 / 8,688,768 B. No model weights, no symlink members, no
+`..`/absolute member names, and the archive does not set the UTF-8 name flag. The single most
+important packaging fact is that ratio in bold: **99.7% of the installed bytes are redistributed
+third-party runtime, not this project's code.**
+
+**T.2 §E.2's ONNX clause is refuted, its MIT clause survives.** `AI/LICENSE` (1,094 B, the
+standard Microsoft MIT text) and `AI/ThirdPartyNotices.txt` (341,120 B, Microsoft "THIRD PARTY
+SOFTWARE NOTICES AND INFORMATION", naming `onnx`, `onnx/onnx-tensorrt` and an OnnxRuntime
+extensions clause) are present in the zip **and** harvested into the MSI: they appear as `File`
+rows and as cabinet members, and the `.wixpdb` carries `>LICENSE<` once and
+`ThirdPartyNotices.txt` three times. So "the Windows MSI carries neither `LICENSE` nor the
+OnnxRuntime attribution MIT requires" is false in its second half. Correct current statement:
+the MSI carries the ONNX Runtime attribution; it does **not** carry the app's own MIT text, and
+it carries no notice set for the Swift runtime or the .NET/WPF runtime. That is still an
+attribution gap for an MIT application, and it is still a blocker for publishing any Windows
+artefact — but it is a *narrower* blocker than this file recorded on 2026-11-22, and any plan
+built on the wider claim is over-scoped.
+
+**T.3 G-WIN-2's number is corrected, not its substance.** The G-WIN-2 row of **Addendum D**'s verdict
+table" at `:279` says "~142 redistributed Swift runtime DLLs". Measured Swift-derived payload is
+**129 files / 158,473,416 B** — 52 redistributable-runtime files (87,006,720 B) plus the
+compiler-side cluster. The compiler-side cluster is itself counted twice by the audit at two
+near-identical partitions (77 files / 71,466,696 B in the whole-payload census, 78 / 71,486,449 B
+in the refined root-level split); either way it is ~71.5 MB of Swift package-manager, Swift Build
+and compiler libraries, including `CoreCommands.dll`, `Commands.dll`, `Workspace.dll`,
+`SWBBuildService.dll`, `SWBCore.dll`, `PackageCollectionsSigning.dll`, `PackageRegistryCommand.dll`,
+`SPMBuildCore.dll`, `SwiftDriver.dll`, `SwiftSyntax.dll`, `llbuildSwift.dll`, `TSCBasic.dll` and
+`cmark-gfm.dll`. `Tools/build-windows.ps1:138-141` states the opposite intent in its own comment
+("the directory containing swiftc.exe is the compiler toolchain … Copying every DLL from that
+directory bloats the app by hundreds of MiB"), and `:149-153` lists the exclusion set — **seven**
+names (`liblldb.dll`, `sourcekitdInProc.dll`, `_InternalSwiftScan.dll`, `libclang.dll`, `LTO.dll`,
+`libIndexStore.dll`, `_InternalSwiftStaticMirror.dll`). The post-build guard at `:249-253` can
+only ever fire for those seven. So the stated rule is implemented as a seven-name deny-list, and
+the shipped payload is the evidence that the deny-list is not the same thing as "only ship
+Swift's redistributable runtime locations".
+
+**T.4 Dead weight with no run-time use.** Six `.lib` import libraries ship, 43,852,960 B — 8.8% of
+the package — three distinct libraries, each present **twice** byte-identically (`onnxruntime.lib` 2,124 B, `onnxruntime_providers_shared.lib` 2,314 B, `onnxruntime_providers_azure.lib` 21,922,042 B; the azure pair shares SHA-256 `e613e7bac11411f810d7dae2932387719402cf91ef16ba66c30351f9dafe90f8`). These are
+link-time artifacts; nothing in an installed application loads them. Six `.pdb` files (188,340 B)
+also ship, carrying CI build paths and SourceLink metadata; they are the vector by which runner
+paths reach a distributable. The `AI/` directory is a second self-contained .NET publish of the
+worker (196 files / 123,946,974 B): the root `onnxruntime*.lib` set is repeated verbatim under `AI/`, and first-party `.pdb` files are duplicated the same way (`RetouchStudio.AI.pdb` appears twice with SHA-256 `b380c7d387cde7440fc88fadf7d768b7fc2382d5f89874b50c3fc5abe086ff5b`), so the second publish is the mechanism by which the same dead weight is carried twice.
+
+**T.5 Installer shape (30 tables, measured, not inferred).** Present: `File` 755, `Component` 756,
+`FeatureComponents` 756, `Feature` 1 (`MainFeature`), `Directory` 19, `Shortcut` 1, `Registry` 1,
+`RemoveFile` 1, `Media` 3, `MsiFileHash` **130**, `Property` 8, `Upgrade` 2, `LaunchCondition` 1,
+`InstallExecuteSequence` 23, `_Validation` 104, `WixBuildInfo` 1. Absent: `Dialog`, `Control`,
+`Text`, `Icon`, `Binary`, `Error`, `Locale`, and `Signature`. Consequences, in order of how much
+they change what may be promised: (a) with no UI tables the installer **cannot** show a licence or
+EULA agreement, and the string pool contains no `License`/`Agreement`/`Copyright` token and no
+`LICENSEFILE`/`EULAPATH` property — the notice files ride along as inert data files; (b) with no
+`Signature` table and 134 unsigned modules (all 9 first-party binaries among them), **nothing in
+the shipped package attests to a publisher** — consistent with ad-hoc-only signing, now a measured
+fact rather than an assumption; (c) `MsiFileHash` covers 130 of 755 files, so Windows Installer can
+self-verify 17% of the payload and has no in-package digest for the other 625; (d) one `RemoveFile`
+row (the shortcut) and one `Registry` row (the HKLM marker) means the documented uninstall does not
+touch per-user state — downloaded models and AI runtime state under the user profile survive
+`msiexec /x`, which is why the Windows wording in `Docs/RELEASING.md:923` is now qualified.
+
+**T.6 What this changes in the release ledger.** `G-WIN-2` stays open and is re-scoped (missing
+app-MIT + Swift/.NET notices; ONNX attribution already satisfied). `G-WIN-4` ("no Windows equivalent
+of `Tools/validate-bundle.sh`") is **confirmed and now has a worked example**: T.3, T.4 and T.5(c)
+are exactly the defect classes a content assertion would have caught, and none of them is visible
+from `Product.wxs`, from the packaging script, or from a green `Windows App` job. `G-WIN-6` (ONNX
+MIT asserted, not independently verified) is **partly closed by content**: the shipped
+`AI/LICENSE` is a genuine MIT text and `AI/ThirdPartyNotices.txt` is genuine Microsoft third-party
+notices; verifying the *pin* against the nupkg's own `LICENSE` is still open.
+
+**T.7 NOT VERIFIED by this addendum.** (1) `msiexec /i … /qn` and `msiexec /x` were not executed
+locally — install/upgrade/uninstall behaviour rests on CI job logs, not on this audit. (2) The
+transitive import closure of the compiler-side cluster is **not proven**: the import walker failed
+its own sanity check, so the finding rests on name-string evidence plus the script's stated intent,
+which is enough to say "these do not belong in an app payload" and not enough to say "removing
+them cannot break the app". (3) Whether a package built from `addba1f2` differs in content from the
+audited `82b3b09f` build is unmeasured. (4) Whether `MsiFileHash`'s 130-row coverage is a WiX
+default or an explicit setting was not established from the toolchain. (5) No macOS package content
+was re-opened in this sweep; §3's macOS rows keep their own evidence basis.
+
+**T.8 Follow-up tickets raised by this addendum (all in paths this task may not edit).**
+(i) `Tools/build-windows.ps1`: replace the seven-name deny-list with an allow-list derived from
+`runtimeLibraryPaths`/`runtimeResourcePaths`, and make the post-build guard assert on the *rule*
+(e.g. reject any payload DLL whose name matches a compiler/SwiftPM/Swift Build family) instead of
+on seven literal names. (ii) Same file: exclude `.lib` and `.pdb` from the publish payload, and
+de-duplicate the `AI/` subtree's second publish where the size justifies it. (iii)
+`Windows/installer/Product.wxs` + `Tools/package-windows-msi.ps1`: add the app's own `LICENSE` and a
+generated Swift/.NET notice set, and decide explicitly whether the installer should present a
+licence (a `Dialog`/`Text` row set) or whether the notice-files-only posture is the product
+decision. (iv) `Tools/package-windows-msi.ps1`: widen `MsiFileHash` coverage toward the full file
+set. (v) `Windows/README.md` + `Docs/RELEASING.md`: state the per-user-state behaviour of the
+Windows uninstall rather than inheriting macOS wording. (vi) `Tools/build-windows.ps1:224-231`, the
+notice-copy loop that is guarded only by `if (Test-Path $source)`: add a **content** assertion (file present, non-trivial size, expected digest)
+so that the latent fail-open becomes a build failure instead of a silently notice-free package.
