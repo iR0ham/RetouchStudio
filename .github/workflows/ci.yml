@@ -291,7 +291,7 @@ jobs:
             'AI FAILURE TAXONOMY TESTS: PASS \(71 checks\)' \
             'RUNTIME INSTALL TESTS: PASS' \
             'RUNTIME TRANSFER TESTS: PASS \([0-9]+ checks, [0-9]+ skipped\)' \
-            'UPDATE NETWORK TESTS: PASS \(83 checks\)'; do
+            'UPDATE NETWORK TESTS: PASS \(392 checks\)'; do
             grep -qE "$verdict" "$RUNNER_TEMP/macos-integration.log"
             echo "found: $verdict"
           done

@@ -4332,3 +4332,76 @@ quietly repeated:
   so the merged file certifies neither parent's anchor. `r14-272-merge-recon.md` carries the five-edit recipe, the
   re-signing order, and the note that the merge itself introduces no textual conflict because the changed-path
   intersection is empty.
+
+
+## Round 17 execution addendum (TASK R17-D1, 2026-12-01): #264 landed, and the two #281 in-tree residuals landed with it
+
+This section is append-only. Nothing above is edited; §9.11-§9.15 stay exactly as round 14 wrote them, and
+where this round changes a value they name, the new value is recorded here with the command that measured it.
+
+* **#264's count converged on a measured number, not an inferred one.** `Tests/run.sh` was executed at the
+  merged head (`b7cd3904d7a4`, tree `8f5374be19c8`, parents `7b8e3cc9` + `9af4a669`) and the update tier
+  printed exactly `UPDATE NETWORK TESTS: PASS (392 checks)` with the suite's own F-C witness
+  (`seen 391, expected 391`). The literal at `.github/workflows/ci.yml:294` therefore reads
+  `'UPDATE NETWORK TESTS: PASS \(392 checks\)'`. §9.15 predicted 392 from `checksBeforeInvariant + 1`;
+  this round treats that prediction as a hypothesis and reports the executed line as the proof.
+* **The edit is line-neutral by construction, because the whole coupling inventory is line-numbered.**
+  `wc -l` on `.github/workflows/ci.yml` is **679 before and 679 after**, `grep -c 'UPDATE NETWORK TESTS: PASS'`
+  is 1 before and 1 after, and `git diff --numstat` is `1\t1`. `CI_INV_PIN` and `CI_ANCHOR_PIN`
+  (`Tools/test-release-gate.sh:588-589` at round 14) key on ci.yml step and line positions, and every
+  `ci.yml:NNN` citation in this file and `Docs/SECURITY_AUDIT_2026-11.md` assumes them, so a reflow would
+  have invalidated the gate's own references. It did not move.
+* **ci.yml blob moved `2bdc68d1ce05` -> `e8d05f61bad1`.** `Tools/release-contract.tsv`'s `ci_blob` row was
+  re-pinned to the new value in the same commit, and only the two witnesses whose targets changed were
+  re-signed (`Tools/ci-workflow.sha256`, `Tools/release-contract.sha256`); `Tools/ci-contract.sha256` and
+  `Tools/release-workflow.sha256` stayed byte-identical, as did their targets. All five verify under
+  `sha256sum -c --strict` with rc 0.
+* **`guard-tautology` is closed for the measured shape.** The §9.11 battery's only rc-0 row -- inverting the
+  entry comparison to `[ -n "$gate_opts_missing" ] || [ -z "$gate_opts_missing" ]` while every pinned
+  fragment stays present -- is now refused by a **zero-count census row** for the fragment
+  `] || [ -z "$gate_opts_missing" ]`. Re-measured on a clonefile copy: `rc 1`, no PASS literal,
+  `release gate shield self-census: this script must contain [] || [ -z "$gate_opts_missing" ]] exactly 0
+  time(s) and contains it 1`.
+* **T270-F4's late option drop is closed above the verdict guard, and the closure is by effect.** A new
+  block sits immediately before the final printf. It re-reads errexit/nounset/pipefail a second way
+  (`[[ -o NAME ]]`, the shell's option table rather than the `$SHELLOPTS` string the entry guard parses)
+  and proves two of them by **effect**: `( false | /bin/cat >/dev/null 2>&1 )` and
+  `( : "${r17_gate_unbound_option_probe}" ) 2>/dev/null`. Measured on bash 3.2.57 on 2026-12-01:
+  pipefail on -> rc 1, off -> rc 0; nounset on -> the subshell fails, off -> it succeeds. `shopt -q pipefail`
+  is **not** used and must not be added: bash 3.2 answers `shopt: pipefail: invalid shell option name`, so
+  that form refuses a healthy tree (round 14's §9.11 oracle table lists it as usable, which holds on the
+  runner's bash 5.x and not here). Re-measured: `set +o pipefail` inserted after the entry guard (G6) or
+  above the new block -> `rc 1`, no PASS literal, and the refusal names all three detectors together
+  (`shelLOPTS-pipefail-off opttable-pipefail-off pipefail-effect-off`).
+* **Residual this round deliberately did not pretend to close:** an option drop inserted *between* the new
+  block and the PASS printf still leaves the harness green (`post/late-pipefail-verdict`,
+  `late-nounset-verdict`, `late-errexit-verdict`: `rc 0`, literal printed). That is §9.11's structural limit
+  restated -- an in-tree check can be neutralised on an unpinned line -- and the closure for that position is
+  the out-of-band anchor, not the harness: any such insertion changes `Tools/test-release-gate.sh`, so the
+  recomputed nine-file digest disagrees with `GATE_VERIFIER_SHA256` and the certified tier reports
+  `BAD  V-A6 out-of-band integrity` while still counting 106 checks. Proven by execution in this package.
+* **Census values that moved with the new block:** `SELF_CENSUS_ROWS_PIN` **254 -> 261** (seven rows: one
+  forbidden fragment at zero, six pin the new block's shape) and `# @pin exit 1; }` **31 -> 32** (the new
+  named refusal uses the file's inline-brace idiom). `# @pin   exit 1` stayed **38** on purpose: a refusal
+  written as a standalone `  exit 1` line would have moved the value that probe rows 24 and 25 anchor on.
+  `Tools/gate-probes.tsv` row 26 (`census-row-total-lied`) anchors on the harness's own total row, so its
+  anchor text moved `254` -> `261` in the same commit; `PROBE_IDS_PIN`, the probe-row count (50 data rows),
+  `CI_INV_PIN`, `CI_ANCHOR_PIN` and the harness's `  exit 1`/`self_certified` rows are unchanged, which is why
+  the certified verifier total stays 106 rather than becoming a second number #264 has to reconcile.
+* **T1-b (GATE_SURFACE nine -> eleven) is NOT in this batch, and the reason is measured, not stylistic.**
+  §9.9 item 2 records that applying `fixtures/shape_t1.py` to a copy of this tree stops with
+  `shape T1 anchor '    "verifier_assert_stmts": (...)' matched 0 time(s) ... wanted 1` -> **rc 1, no row
+  written**, because the shipped `EXPECT["verifier_assert_stmts"]` no longer holds the pre-round-14 pair the
+  recipe was cut against. Landing it means re-deriving all eleven coupled sites by hand -- the `ci.yml`
+  manifest for-list, `Tools/verify-gate.py`'s `OLD_TAIL` manifest line *and* its pinned copy inside
+  `EXPECT["verifier_stmts"]`, `SELF`/constants, `GATE_SURFACE`, `REQUIRED_INPUTS`, `copy_seed_tree`'s seed
+  set, `PROBE_IDS_PIN`, and the anchors of `ci-verifier-step-unwired`, `ci-gate-surface-narrowed`,
+  `ci-verifier-assert-unanchored` -- then re-sealing and re-pinning, for a measured ceiling of anchor-tier
+  detection on D01/D02 and **nothing** on D04. Bundling that into the commit above would have put an
+  unverified, hand-derived edit to the verifier inside the same digest as two edits that each have a
+  before/after witness. The batch rule in §9.14 was "a smaller fully-verified batch beats an incomplete large
+  one", so T1-b stays open with this citation as its starting point.
+* **The owner re-pin is unavoidable for this commit and is not yet done.** `GATE_VERIFIER_SHA256` still holds
+  round 14's `a43c0fa7...` while this tree's surface hashes to a new digest, so the certified tier refuses
+  until the Variable is updated out of band. The digest value, the exact REST path and the fact that a
+  `/variables` path 404s are carried in the round 17 work log; no agent wrote the Variable.

@@ -195,7 +195,7 @@ trap 'rm -rf "$WORK"' EXIT
 # ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="254"
+SELF_CENSUS_ROWS_PIN="261"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -247,7 +247,7 @@ SELF_CENSUS_ROWS_PIN="254"
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
-# @pin SELF_CENSUS_ROWS_PIN="254"	1
+# @pin SELF_CENSUS_ROWS_PIN="261"	1
 # @pin if [ "$RUNS" != "$run_stream" ]; then	1
 # @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
 # @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
@@ -367,7 +367,7 @@ SELF_CENSUS_ROWS_PIN="254"
 # @pin werr(	34
 # @pin err("release	32
 # @pin return 1	23
-# @pin exit 1; }	31
+# @pin exit 1; }	32
 # @pin tally_bad "BAD 	6
 # @pin printf "ERR\trelease gate shield self-census: this file carries	1
 # @pin printf "ERR\trelease gate shield self-census: this script must contain	1
@@ -480,6 +480,29 @@ SELF_CENSUS_ROWS_PIN="254"
 # @pin for gate_opt in errexit nounset pipefail; do	1
 # @pin case ":${SHELLOPTS:-}:" in *":$gate_opt:"*) ;; *) gate_opts_missing="$gate_opts_missing $gate_opt" ;; esac	1
 # @pin release gate shield live shell options:	1
+# Round 17 (TASK R17-D1, the #281 residuals in Docs/CI_GATES.md 9.11-9.15): two rows of the shape above
+# were measured to be insufficient. (a) guard-tautology: #270 inverted the entry comparison to
+# `[ -n "$gate_opts_missing" ] || [ -z "$gate_opts_missing" ]` and every pinned fragment stayed present, so
+# the harness printed its PASS literal with pipefail absent (rc 0). The vacuous spelling is therefore now
+# a FORBIDDEN fragment counted at zero. (b) T270-F4: the entry block reads the shell's options exactly once,
+# so a `set +o pipefail` inserted anywhere below it contradicted nothing on the way to the verdict (rows
+# G6/G8: rc 0, `PASS (17 runs, 0 bad)`, clean recomputed verifier). The block at the end of this file
+# re-reads all three options a second way (`[[ -o ]]`, the shell's option table rather than the $SHELLOPTS
+# string the entry guard parses) and proves two of them by EFFECT, so the reads cannot all be made to agree
+# with a dropped option. Measured on bash 3.2.57 here: `( false | /bin/cat >/dev/null 2>&1 )` exits 1 with
+# pipefail in force and 0 without it, and `( : "${unset}" )` fails with nounset in force and succeeds
+# without; `shopt -q pipefail` is NOT usable (bash 3.2: "invalid shell option name", so it would refuse a
+# good tree), and errexit has no effect oracle at all -- both `( false; printf NOTREACHED ) 2>/dev/null` and
+# the same form under `|| true` print NOTREACHED with errexit on, which is why errexit is re-read but not
+# re-proved. The tautology row closes the measured shape by name; the effect rows close the harm, because a
+# neutralised entry comparison can no longer deliver a green PASS over a dropped option.
+# @pin ] || [ -z "$gate_opts_missing" ]	0
+# @pin [ "$r17_opts" = ok ]	1
+# @pin release gate shield verdict shell options:	1
+# @pin if ( false | /bin/cat >/dev/null 2>&1 ); then r17_opts="$r17_opts pipefail-effect-off"; fi	1
+# @pin if ( : "${r17_gate_unbound_option_probe}" ) 2>/dev/null; then r17_opts="$r17_opts nounset-effect-off"; fi	1
+# @pin if ! [[ -o pipefail ]]; then r17_opts="$r17_opts opttable-pipefail-off"; fi	1
+# @pin if ! [[ -o errexit ]]; then r17_opts="$r17_opts opttable-errexit-off"; fi	1
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
@@ -748,6 +771,12 @@ done
 # value is carried in Tools/release-contract.tsv and re-derived here with `git hash-object`. Two readers of
 # the same fact (a sha256 witness and a git blob pin) refuse independently: rewriting one of them leaves the
 # other complaining, and a coordinated rewrite of both is a diff in two tracked files, not an invisible edit.
+# Dated note, 2026-12-01 (round 17, TASK R17-D1, #264): the two ids quoted above are the round-10 values and
+# are kept exactly as that brief wrote them. At this head ci.yml has since moved to
+# e8d05f61bad1fb8a8e6e80532cb1412d7eb71f4e, because the UPDATE NETWORK verdict needle converged on the count
+# measured by executing the tier (392, not the inherited 83). The prose can therefore be historical without
+# being load-bearing: the loop below never reads it, it compares the table against `git hash-object`, so a
+# stale id in a comment refuses nothing and an actual mismatch still refuses by value.
 GIT_BIN="$(command -v git 2>/dev/null || true)"
 [ -n "$GIT_BIN" ] || GIT_BIN="$ROOT/.no-git"
 if [ ! -x "$GIT_BIN" ]; then
@@ -2303,4 +2332,23 @@ RS_IV_STUB
   fi
   printf 'release gate shield interpreter vacuity: PASS (4 checks, child exit %d) -- a python3 that passes the version probe and then prints no contract output makes the child harness refuse by name, and it cannot reach the verdict line\n' "$rs_iv_rc"
 fi
+# Round 17 (TASK R17-D1): the live-options block near the top of this file reads the shell's options at
+# entry, which #270 measured to be an entry-only promise (T270-F4, rows G6/G8): one option drop inserted
+# below it left this script printing its PASS literal with the option gone, and a tautologised entry
+# comparison (guard-tautology) did the same with every pinned fragment intact. This is the verdict-line
+# half of the same claim. Every check below is a read or an effect measured on bash 3.2.57 on 2026-12-01
+# (the census rows above carry the numbers, including why `shopt -q pipefail` is absent: bash 3.2 reports
+# "invalid shell option name", so it would refuse a good tree). errexit is read but not effect-proved
+# because no mid-script errexit oracle exists that does not itself abort the run. What it buys: options
+# actually in force at the verdict are required, not merely in force at entry. What it does not buy: a
+# coordinated edit of this block and of its rows, which stays the disclosed in-tree limit.
+r17_opts=ok
+case ":${SHELLOPTS:-}:" in *":pipefail:"*) ;; *) r17_opts="$r17_opts shelLOPTS-pipefail-off" ;; esac
+if ! [[ -o pipefail ]]; then r17_opts="$r17_opts opttable-pipefail-off"; fi
+if ! [[ -o errexit ]]; then r17_opts="$r17_opts opttable-errexit-off"; fi
+if ! [[ -o nounset ]]; then r17_opts="$r17_opts opttable-nounset-off"; fi
+if ( false | /bin/cat >/dev/null 2>&1 ); then r17_opts="$r17_opts pipefail-effect-off"; fi
+if ( : "${r17_gate_unbound_option_probe}" ) 2>/dev/null; then r17_opts="$r17_opts nounset-effect-off"; fi
+[ "$r17_opts" = ok ] \
+  || { printf 'release gate shield verdict shell options: this script reached its PASS literal with SHELLOPTS=[%s] and verdict-time option disagreement(s) [%s], so an option the entry block proves at start was dropped between there and here -- errexit, nounset or pipefail stopped being in force partway through the run, and no verdict this script prints can be trusted\n' "${SHELLOPTS:-<unset>}" "$r17_opts" >&2; exit 1; }
 printf 'release gate fixtures: PASS (%s runs, %s bad)\n' "$RUNS" "$bad_mark"
