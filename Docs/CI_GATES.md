@@ -539,7 +539,7 @@ without a tag (`ci.yml:73-74`), so the two version sources cannot drift between
 releases.
 
 The Windows application job is gated behind the repository variable
-`WINDOWS_APP_READY=true` (`release.yml:111`). With the variable unset a tag run
+`WINDOWS_APP_READY=true` (`release.yml:111` as cited then; the gate is `release.yml:125`, job header `:121`, re-measured 2026-12-01). With the variable unset a tag run
 skips it, and since 2026-11-15 the release still publishes the macOS artifacts
 without a Windows package. A green release therefore never implies a Windows
 product. The gate is a product decision, not a statement that the job is

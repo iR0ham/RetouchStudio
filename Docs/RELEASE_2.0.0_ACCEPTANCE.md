@@ -743,7 +743,7 @@ Windows** (ledger §3 G-WIN).
 
 *Added 2026-11-23, to stop a silent default:* row 13.1 accepts only that **no Windows testing happened here**. It
 is not a decision about distribution. Because `vars.WINDOWS_APP_READY` is currently `true`, a `v2.0.0` tag would
-build **and publish** the MSI on its own (`release.yml:111`, then the release job uploads `artifacts/*`), so
+build **and publish** the MSI on its own (`release.yml:111` as cited then — the gate is `windows-app:` at `release.yml:121` with `if: ${{ vars.WINDOWS_APP_READY == 'true' }}` at `:125`, re-measured 2026-12-01; then the release job publishes `artifacts/*` at `:385-387`), so
 "include the Windows artefact in the 2.0.0 release" is a separate owner decision that must be stated explicitly
 rather than inherited from a repository variable. Ledger S.14 records it as still open.
 

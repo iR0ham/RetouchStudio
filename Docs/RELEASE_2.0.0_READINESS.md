@@ -76,7 +76,7 @@ Source of the per-model evidence: `/private/tmp/rs-model-licences/MODEL_LICENSES
 | G-VER | Version stamping says **2.0.0** in both sources | **NOT VERIFIED — currently 1.0.0** | Measured: `Resources/Info.plist:22` = `1.0.0`, `:24` = `1`; `Tools/check-versions.sh` asserts `Info.plist` == `Windows/Directory.Build.props` == the tag, and `release.yml:174-175` runs it before publishing. Mechanism **VERIFIED**; the bump is a two-line change to be made on the RC branch. **(Superseded, dated 2026-11-26: the bump has happened.** Measured at `origin/main` (`5aac9c3a`): `Resources/Info.plist:22` = `2.0.0`, `:24` = `2`; `Windows/Directory.Build.props:13` = `2.0.0`; `Tools/check-versions.sh` exits 0 with "version check: Info.plist and Directory.Build.props agree on 2.0.0 (no tag to compare)" (re-verified 2026-11-26 on a clean clone). The row's original measurement is retained above as the pre-bump historical record only. Note also the tag clause: the equality against a `v*` tag is exercised only when one exists — with no tag the script itself reports "(no tag to compare)".**)** |
 | G-QA | Core editing/export behaviour verified on the release artefact | **BLOCKED (D11)** | Regression baseline exists (24 core flows PASSed in the 2026-11-21 Wave-1 live audit) but was measured on an *older* build, not on a 2.0.0 artefact. Re-measurement needs the owner's session. |
 | G-UPD | The updater is provably disabled in the shipping build | **VERIFIED at the configuration level; NOT VERIFIED in the UI** | Measured today: no feed URL is compiled in — `UpdateController.feedURLs` (`UpdateController.swift:159-162`) reads only the Info.plist keys `RSUpdateFeedURLs` / `RSUpdateFeedURL`, and `Resources/Info.plist` defines **neither** (grep for feed/update keys → no match). So `performCheck()` takes the empty branch and reports `updateFeedMissing` = "This build has no update feed configured." (`:66-69`, `Localization.swift:884`, `PersianL10n.swift:857`). A user therefore cannot install an update from a 2.0.0 build. The rendered About panel is **NOT VERIFIED** (D11), and this inertness depends on the plist staying empty — it is a configuration guarantee, not a code flag, so it must be re-checked on the RC bundle. |
-| G-WIN | Windows release evidence | **AUDITED — see Addendum D for the current status of each sub-gate** | The earlier row here was wrong in both directions and is superseded. Windows CI does install/upgrade/uninstall the MSI and drive the app through 14 UIA passes (`ci.yml:531-545`, run `44936922862`), but **all four catalogue models are `macos-arm64` and every Windows `job.submit` is refused `-32020`: there is no AI on Windows**, and no Windows evidence exists from a real desktop. The 2.0.0 claim is therefore scoped to a first-class **light editor** with AI explicitly absent. Open sub-gates: G-WIN-1 look guard (fix in flight), G-WIN-2 package attribution, G-WIN-3 `README.md:47` false "not a shipping target", G-WIN-4 no Windows bundle validator, G-WIN-6 ONNX licence not independently read. |
+| G-WIN | Windows release evidence | **AUDITED — see Addendum D for the current status of each sub-gate** | The earlier row here was wrong in both directions and is superseded. Windows CI does install/upgrade/uninstall the MSI and drive the app through 14 UIA passes (`ci.yml:531-545` as cited then; the same assertion lives at `ci.yml:648-662` on 2026-12-01 — see Addendum U), run `44936922862`, but **all four catalogue models are `macos-arm64` and every Windows `job.submit` is refused `-32020`: there is no AI on Windows**, and no Windows evidence exists from a real desktop. The 2.0.0 claim is therefore scoped to a first-class **light editor** with AI explicitly absent. Open sub-gates: G-WIN-1 look guard (fix in flight), G-WIN-2 package attribution, G-WIN-3 `README.md:47` false "not a shipping target", G-WIN-4 no Windows bundle validator, G-WIN-6 ONNX licence not independently read. |
 | G-110 | Worker CI fail-closed hardening (PR #110) merged after independent review | **NOT VERIFIED** | Head `c72a0f418…` is open, `MERGEABLE/CLEAN`, all five required contexts SUCCESS (measured via `gh pr view`). **No review and no comment exists on the PR** (measured: empty reviews and comments lists) → the owner's "independent review before merge" gate is unmet. Three documentation corrections are also outstanding (§5). |
 | G-107 | Runtime extraction without quarantine (PR #107) | **IN PROGRESS** | Head `2c95eb798…`, no longer draft, `mergeStateStatus=BLOCKED` only because *macOS Integration* and *Windows App* were still running at audit time. Must be re-read at the final head; its `--noqtn` claim covers **extracted runtime files only**, never the downloaded `.app` (§7). |
 
@@ -1772,7 +1772,7 @@ Reading the workflow instead of the row separates two facts the ledger had merge
   `Release` workflow has run three times by `workflow_dispatch` (latest success 2026-11-15 against `main`), in
   which the macOS packaging jobs — the ones that produce the sidecars — completed.
 - **Dated correction 2026-11-28 (the bullet above stands as the 2026-11-23 record).** `Tools/make-dmg.sh:30` and the `<hash>  <path>` form describe the pre-fix script: at `fd2ce021` (PR #140 merged) the sidecar is written at `Tools/make-dmg.sh:71` and records the portable basename-only line `<64hex>  <basename>`, with the absolute-path line preserved only in the `*.sha256.abs` companion at `:72`, which the `*.sha256` glob below does not read. The re-check status sentence ("implemented, CI-enforced at publish time, never performed") is unchanged — still no `v*` tag exists — but the pre-fix absolute-path sidecar could never have passed that gate after the artifact actions dropped the builder's directory, which is the defect #140 removed.
-- **The independent re-check is encoded but has never executed.** `release.yml:181-187` re-verifies every
+- **The independent re-check is encoded but has never executed.** *(Every `release.yml`/`ci.yml` line anchor in the four bullets below is stale at `addba1f2`; **Addendum U** at the end of this file re-pins each one against the file as it now reads. The claims themselves stand.)* `release.yml:181-187` re-verifies every
   `*.sha256` inside the `release` job — a different job from the ones that produced them, on a different runner,
   from artifacts it downloaded rather than wrote — and the loop is non-vacuous because an unmatched glob leaves
   the literal `*.sha256` to fail `sha256sum -c`. But that job is gated on `startsWith(github.ref,'refs/tags/v')`
@@ -1786,7 +1786,7 @@ Reading the workflow instead of the row separates two facts the ledger had merge
 One real defect in the same file *was* found and is being fixed separately: the publish step creates the release
 with `--generate-notes` (`release.yml:195`), which means the vetted bilingual notes this release is required to
 ship (G-RN) would never reach the release body. Auto-generated GitHub notes are not a substitute for a claim the
-project has to stand behind.
+project has to stand behind. *(Dated correction 2026-12-01, TASK R17-E3: that defect is **closed** in the workflow. `release.yml` contains no `--generate-notes` anywhere; the `Publish` step at `:372` sets `NOTES="Docs/RELEASE_NOTES_…md"` at `:380`, refuses to publish when the file is missing (`:381-383`), and creates the release with `--notes-file "$NOTES"` at `:385-387`. Two consequences: the sentence above is a 2026-11-28 record, and **the vetted notes file must exist at the tag** or the job now fails by design.)*
 
 ### S.3 New open items this pass put on the record, with the evidence class stated
 
@@ -3400,3 +3400,52 @@ set. (v) `Windows/README.md` + `Docs/RELEASING.md`: state the per-user-state beh
 Windows uninstall rather than inheriting macOS wording. (vi) `Tools/build-windows.ps1:224-231`, the
 notice-copy loop that is guarded only by `if (Test-Path $source)`: add a **content** assertion (file present, non-trivial size, expected digest)
 so that the latent fail-open becomes a build failure instead of a silently notice-free package.
+
+## Addendum U — 2026-12-01: every workflow line anchor this file leans on was re-read, and nine groups were stale
+
+Written by TASK R17-E3 immediately after Addendum T, same branch, same head `addba1f2`. Additive:
+no citation above this heading was silently rewritten. Where a stale anchor sits in a sentence that
+still needs to be *followed* rather than merely understood — `Docs/RELEASING.md:921`,
+`Docs/RELEASE_2.0.0_ACCEPTANCE.md:746`, `Docs/CI_GATES.md:542`, and the live `G-WIN` row `:79` — an
+inline dated re-pin was added in place. Everything else is corrected here, in one table, because
+those rows are dated records and their line numbers are what the author saw on the date written.
+
+**Method, and why the obvious check is worthless.** A script parsed all 15 human-facing documents in
+`Docs/` plus `README.md`, extracted every `path:line` or `path:line-line` citation (**990** of them),
+resolved each target against the tree at `addba1f2`, and compared the cited range with the file's
+length. Result: **0 citations point past end-of-file**, and the only 5 unresolvable targets are 4
+mutation-probe scripts (`/private/tmp/rs-235-bin/mutate6.py`, `/private/tmp/rs-256-bin/r10-nopy.py`,
+`bin/mutate2.py`) named inside dated evidence rows, where they were scratch tools by admission. So the
+cheap fitness function — "does the line still exist?" — reports **all clear** while nine anchor groups
+in the table below point at the wrong construct, including one that points at a blank line and one at
+a bare `env:`. Citation rot in this repository is *semantic*, never *length*, which is exactly what
+Addendum S.0 said and what a `wc -l` guard would still miss. Two file lengths are worth pinning as the
+reference frame for the table: `.github/workflows/ci.yml` = **679 lines**, `.github/workflows/release.yml`
+= **387 lines**.
+
+| Citation as written | Cited at | What that range actually is at `addba1f2` | Measured site for the claim |
+|---|---|---|---|
+| `release.yml:181-187` re-verifies every `*.sha256` | `:1775` | the `release` job header — `needs` `:181`, `runs-on` `:182`, `timeout-minutes: 20` `:183`, `permissions` `:184`, `contents: write` `:185`, `steps` `:186`, checkout `:187` | the checksum step is **`release.yml:195`**, running to `:371`; manifest loop `:312`, `sha256sum -c --strict` `:345`, format/CR guards `:325-326` and `:340-344`, post-loop sweep `:351-371` |
+| `:159-165` for the tag gate | `:1779` | the tail of the Windows upload path list plus the `release:` job header | the gate is **`release.yml:173-179`** (`always() && !cancelled() && startsWith(github.ref,'refs/tags/v')` with explicit result tests) |
+| `release.yml:154-165` uses `always()` | `:1781` | `Upload the zip, the MSI and their checksums` (`:154`, `if-no-files-found: error` `:163`) | **`release.yml:173-179`**, same block; it accepts `windows-app` as `success` **or** `skipped` |
+| `release.yml:111` is the Windows gate | `:1532`, `:2986`, `Docs/CI_GATES.md:542`, `Docs/RELEASE_2.0.0_ACCEPTANCE.md:746` | a bare `env:` line | **`release.yml:121`** (`windows-app:`) with **`release.yml:125`** `if: ${{ vars.WINDOWS_APP_READY == 'true' }}` |
+| `release.yml:195` publishes with `--generate-notes` | `:1786-1789` | the checksum-verification step, not the publish step | publish is `:372`; `NOTES` is set at `:380` with a missing-file refusal at `:381-383`; **`gh release create … --notes-file "$NOTES"`** is `:385-387`. `--generate-notes` does not occur in the file, so the defect these lines report is closed |
+| `ci.yml:524` runs `build-windows.ps1 -RequireMsi` | `Docs/RELEASING.md:921` | a comment inside the macOS runtime-import step | **`ci.yml:642`** |
+| `ci.yml:546` uploads the zip and MSI | `Docs/RELEASING.md:921` | a blank line in `windows-core` | **`ci.yml:664-669`** (`name: windows-packages`, `path: build/windows/dist/**`, `if-no-files-found: error`) |
+| `ci.yml:531-545` pins the Windows install/upgrade/uninstall and 14 UIA verdicts | `:79`, `:264` | the macOS extracted-runtime import (env lines `:531-536`, `import_smoke.py` `:537`) | **`ci.yml:648-662`**, five needles at `:653-657`, each echoed as `found:` on `:661` |
+| `ci.yml:464-471` pins the portability verdict | `:266` | the `pip_check_gate.py` step (`:466-469`) | **`ci.yml:581-588`**, needle `StudioCore Windows portability check: PASS` at `:585` |
+| `Tools/make-dmg.sh:71-72` writes the portable sidecar and the `.abs` companion | `:1774` (the 2026-11-28 correction) | two comment lines explaining the `*.sha256` glob | variables `SIDECAR` `:30` and `SIDECAR_ABS` `:34`; digests computed `:88-89`; **written `:90` (portable) and `:91` (absolute)** |
+
+**What the table does not touch.** The substantive claims those rows carry all survived re-reading:
+the release job really does re-verify checksums on a different runner from downloaded artifacts
+(`release.yml:195-371`), the loop really is non-vacuous (`:325-326` shape test, `:340-344` CR refusal,
+`sha256sum -c --strict` `:345`, plus the sweep at `:351-371`), the tag gate really accepts a skipped
+Windows job, and publication really is unexercised because no `v*` tag exists. Addendum U corrects
+*where*, not *whether*.
+
+**Standing recommendation (a ticket, not a change).** Anchor human-facing prose to **step names and
+quoted needle text**, not to line numbers of executable files. `ci.yml` and `release.yml` are the two
+most frequently cited files in this corpus and the two that move most, and a shifted line never fails
+a test — only a reader does. Every corrected site in the table above is therefore also given by its
+`name:` (`"Assert every Windows verdict was reported"`, `"Verify every checksum before publishing"`,
+`"Upload the packaged zip and MSI"`), which is what a future sweep can re-grep reliably.
