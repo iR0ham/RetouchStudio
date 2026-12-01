@@ -1,0 +1,488 @@
+{
+  "schema": "retouchstudio.windows-payload-rules/1",
+  "provenance": {
+    "derivedFrom": "R17-T1 payload census of Actions artifact 15239092856 (run 46084962841, head 82b3b09f, pull_request event)",
+    "censusRows": 755,
+    "censusBytes": 499257409,
+    "generator": "R18-W1 evidence tools/gen-rules2.py over the sealed R17-T1 census rows",
+    "note": "refusedNames and localeDirs are machine-derived from the census; seed is the curated runtime start set and the build widens it with the PE import closure of the real toolchain.",
+    "ambiguousNamesMovedToCopyStep": [
+      "clretwrc.dll",
+      "mscorlib.dll",
+      "msquic.dll",
+      "winrt.runtime.dll"
+    ],
+    "seedNotInCensusSwiftRuntime": [],
+    "refusedNamesTotal": 106,
+    "refusedBytesCompilerSide": 69949952,
+    "refusedBytesSwiftSyntaxFamily": 22581248
+  },
+  "usage": {
+    "select": "python Tools/windows-payload.py select --dest <publish dir> --source <toolchain bin> --source <toolchain lib> --root studioscore_core.dll",
+    "check": "python Tools/windows-payload.py check --payload <publish dir> --version <v> --zip <built zip> --msi-paths <dump> --manifest-out <tsv> --report-out <json>",
+    "audit": "python Tools/windows-payload.py audit --manifest <recorded census tsv> --compare <second census tsv> --report <json>"
+  },
+  "arch": {
+    "expectedNativeMachine": "0x8664",
+    "allowedNativeMachines": [
+      "0x8664"
+    ],
+    "managedAnyCpu": "allow",
+    "comment": "Roslyn writes 0x014C for architecture-neutral managed assemblies, so machine alone is not the test; the COM image flags decide (R17-T1 arch.py)."
+  },
+  "version": {
+    "modules": [
+      "RetouchStudio.exe",
+      "RetouchStudio.dll",
+      "RetouchStudio.Core.dll",
+      "RetouchStudio.Imaging.dll",
+      "RetouchStudio.AI.dll",
+      "AI/RetouchStudio.AI.dll",
+      "AI/RetouchStudio.AI.Worker.dll"
+    ],
+    "comment": "check --version compares FileVersion against the numeric prefix of the packaged version and ProductVersion against the full string. The audited CI build stamped 2.0.0.0 / 2.0.0+82b3b09f; a mismatch is a build defect, so set comparison to file-version-exact only for an official 3-part release.",
+    "comparison": "file-version-prefix"
+  },
+  "seed": [
+    "BlocksRuntime.dll",
+    "Foundation.dll",
+    "FoundationEssentials.dll",
+    "FoundationInternationalization.dll",
+    "_FoundationICU.dll",
+    "dispatch.dll",
+    "swiftCRT.dll",
+    "swiftCore.dll",
+    "swiftDispatch.dll",
+    "swiftDistributed.dll",
+    "swiftObservation.dll",
+    "swiftRuntime.dll",
+    "swiftSynchronization.dll",
+    "swiftSwiftOnoneSupport.dll",
+    "swiftWinSDK.dll",
+    "swift_Builtin_float.dll",
+    "swift_Concurrency.dll",
+    "swift_Differentiation.dll",
+    "swift_RegexParser.dll",
+    "swift_StringProcessing.dll",
+    "swift_Volatile.dll"
+  ],
+  "refusedNames": [
+    "_compilerswiftbasicformat.dll",
+    "_compilerswiftcompilerpluginmessagehandling.dll",
+    "_compilerswiftdiagnostics.dll",
+    "_compilerswiftideutils.dll",
+    "_compilerswiftifconfig.dll",
+    "_compilerswiftlexicallookup.dll",
+    "_compilerswiftoperators.dll",
+    "_compilerswiftparser.dll",
+    "_compilerswiftparserdiagnostics.dll",
+    "_compilerswiftsyntax.dll",
+    "_compilerswiftsyntaxbuilder.dll",
+    "_compilerswiftsyntaxmacroexpansion.dll",
+    "_compilerswiftsyntaxmacros.dll",
+    "_compilerswiftwarningcontrol.dll",
+    "_internalswiftscan.dll",
+    "_internalswiftstaticmirror.dll",
+    "_skloggingforplugin.dll",
+    "_toolsprotocolsswiftextensionsforplugin.dll",
+    "argumentparser.dll",
+    "basics.dll",
+    "build.dll",
+    "buildserverprotocol.dll",
+    "cmark-gfm-extensions.dll",
+    "cmark-gfm.dll",
+    "collections.dll",
+    "commands.dll",
+    "corecommands.dll",
+    "dequemodule.dll",
+    "driversupport.dll",
+    "foundationmacros.dll",
+    "internalcollectionsutilities.dll",
+    "languageserverprotocol.dll",
+    "languageserverprotocoltransport.dll",
+    "libclang.dll",
+    "libindexstore.dll",
+    "liblldb.dll",
+    "llbuildswift.dll",
+    "lto.dll",
+    "mimalloc-redirect.dll",
+    "mimalloc.dll",
+    "observationmacros.dll",
+    "orderedcollections.dll",
+    "packagecollections.dll",
+    "packagecollectionscommand.dll",
+    "packagecollectionsmodel.dll",
+    "packagecollectionssigning.dll",
+    "packagegraph.dll",
+    "packageloading.dll",
+    "packagemodel.dll",
+    "packageregistrycommand.dll",
+    "sklogging.dll",
+    "sourcecontrol.dll",
+    "sourcekitdinproc.dll",
+    "spmbuildcore.dll",
+    "swbandroidplatform.dll",
+    "swbappleplatform.dll",
+    "swbbuildservice.dll",
+    "swbbuildsystem.dll",
+    "swbcas.dll",
+    "swbclibc.dll",
+    "swbcore.dll",
+    "swbcsupport.dll",
+    "swbgenericunixplatform.dll",
+    "swblibc.dll",
+    "swbllbuild.dll",
+    "swbmacro.dll",
+    "swbprojectmodel.dll",
+    "swbprotocol.dll",
+    "swbqnxplatform.dll",
+    "swbservicecore.dll",
+    "swbtaskconstruction.dll",
+    "swbtaskexecution.dll",
+    "swbuniversalplatform.dll",
+    "swbutil.dll",
+    "swbwebassemblyplatform.dll",
+    "swbwindowsplatform.dll",
+    "swiftbasicformat.dll",
+    "swiftbuild.dll",
+    "swiftbuildsupport.dll",
+    "swiftcompilerpluginmessagehandling.dll",
+    "swiftdiagnostics.dll",
+    "swiftdriver.dll",
+    "swiftdriverexecution.dll",
+    "swiftformat.dll",
+    "swiftideutils.dll",
+    "swiftifconfig.dll",
+    "swiftinprocpluginserver.dll",
+    "swiftlibrarypluginprovider.dll",
+    "swiftmacros.dll",
+    "swiftoperators.dll",
+    "swiftoptions.dll",
+    "swiftparser.dll",
+    "swiftparserdiagnostics.dll",
+    "swiftrefactor.dll",
+    "swiftsdkcommand.dll",
+    "swiftsourcekitclientplugin.dll",
+    "swiftsourcekitplugin.dll",
+    "swiftsyntax.dll",
+    "swiftsyntaxbuilder.dll",
+    "swiftsyntaxmacroexpansion.dll",
+    "swiftsyntaxmacros.dll",
+    "testingmacros.dll",
+    "toolsprotocolsswiftextensions.dll",
+    "tscbasic.dll",
+    "tscutility.dll",
+    "workspace.dll"
+  ],
+  "refusedBytes": 92531200,
+  "refusedCategories": {
+    "swiftpmSwiftBuildCompilerSide": {
+      "files": 77,
+      "bytes": 71466696,
+      "note": "R17-T1 classifier rows; 73 of them are covered by refusedNames and 4 were moved to the copy-step allow-list because .NET owns the same name."
+    },
+    "swiftSyntaxFamily": {
+      "files": 26,
+      "bytes": 22581248,
+      "note": "SwiftSyntax / CompilerIDETour / SwiftBuild client libraries that the classifier labelled swift-runtime because of the name prefix."
+    },
+    "keptOutOfRefusedNames": {
+      "ambiguousNetNames": [
+        "clretwrc.dll",
+        "mscorlib.dll",
+        "msquic.dll",
+        "winrt.runtime.dll"
+      ],
+      "runtimeLibrariesLeftToTheClosure": [
+        "FoundationNetworking.dll",
+        "FoundationXML.dll",
+        "swiftDemangle.dll",
+        "swiftRegexBuilder.dll",
+        "swiftRemoteMirror.dll"
+      ]
+    }
+  },
+  "denyExtensions": {
+    ".lib": "static-import-lib",
+    ".pdb": "debug-symbol",
+    ".exp": "link-export-list",
+    ".iobj": "incremental-link-object",
+    ".ipdb": "incremental-program-database",
+    ".ilk": "link-incremental",
+    ".obj": "object-file",
+    ".met": "swift-module-metadata",
+    ".cs": "source-file",
+    ".wxs": "wix-source",
+    ".jsx": "wix-source",
+    ".map": "link-map",
+    ".stat": "swift-stats"
+  },
+  "buildArtifacts": {
+    "pruneExtensions": [
+      ".lib",
+      ".pdb",
+      ".exp",
+      ".iobj",
+      ".ipdb",
+      ".ilk",
+      ".obj",
+      ".map"
+    ],
+    "seam": "Tools/build-windows.ps1 reads pruneExtensions from this table instead of carrying its own list, and Tools/test-windows-payload.py refuses any entry that denyExtensions does not already deny. The prune is therefore incapable of quietly narrowing the gate: it can only delete files the check would block anyway.",
+    "rationale": "dotnet publish emits a .pdb beside every assembly it builds, and the ONNX Runtime package ships a static-import .lib beside every native DLL the import closure needs. Both families are denied above at block severity, so the two shipping publishes pass DebugType=none and DebugSymbols=false and this extension family is pruned from the app payload before the rule check runs. .met, .cs, .wxs, .jsx and .stat stay unpruned on purpose: Swift module metadata or C# source inside a shipped payload is a leak to investigate, not housekeeping to delete.",
+    "auditedCensus": {
+      "artifact": "15239092856",
+      "run": "46084962841",
+      "head": "82b3b09f",
+      "libCount": 6,
+      "libBytes": 43852960,
+      "pdbCount": 6,
+      "pdbBytes": 188340,
+      "libBytesProvenance": "recomputed from the audit's own duplicate rows: AI/onnxruntime.lib 2124, AI/onnxruntime_providers_azure.lib 21922042, AI/onnxruntime_providers_shared.lib 2314, each byte-identical to its root twin, doubled.",
+      "pdbBytesProvenance": "the round-18 review figure. The audit JSON reports per-file bytes only for the duplicate rows, which covers RetouchStudio.AI.pdb and AI/RetouchStudio.AI.pdb at 35064 each; the other four .pdb sizes were never captured, so the aggregate is recorded as the review measured it and is not re-derived here.",
+      "paths": [
+        "RetouchStudio.pdb",
+        "RetouchStudio.AI.pdb",
+        "RetouchStudio.Core.pdb",
+        "RetouchStudio.Imaging.pdb",
+        "AI/RetouchStudio.AI.pdb",
+        "AI/RetouchStudio.AI.Worker.pdb",
+        "onnxruntime.lib",
+        "onnxruntime_providers_azure.lib",
+        "onnxruntime_providers_shared.lib",
+        "AI/onnxruntime.lib",
+        "AI/onnxruntime_providers_azure.lib",
+        "AI/onnxruntime_providers_shared.lib"
+      ]
+    }
+  },
+  "required": [
+    "RetouchStudio.exe",
+    "RetouchStudio.dll",
+    "RetouchStudio.deps.json",
+    "RetouchStudio.runtimeconfig.json",
+    "RetouchStudio.Core.dll",
+    "RetouchStudio.Imaging.dll",
+    "RetouchStudio.AI.dll",
+    "studioscore_core.dll",
+    "model-catalog.json",
+    "onnxruntime.dll",
+    "AI/RetouchStudio.AI.Worker.exe",
+    "AI/RetouchStudio.AI.dll",
+    "AI/RetouchStudio.AI.Worker.deps.json",
+    "AI/RetouchStudio.AI.Worker.runtimeconfig.json",
+    "AI/onnxruntime.dll"
+  ],
+  "notices": [
+    {
+      "path": "AI/LICENSE",
+      "minBytes": 200,
+      "mustContain": [
+        "Permission is hereby granted"
+      ],
+      "seam": "ONNX Runtime MIT text, copied by Tools/build-windows.ps1 from the pinned nupkg folder."
+    },
+    {
+      "path": "AI/ThirdPartyNotices.txt",
+      "minBytes": 1000,
+      "mustContain": [
+        "Microsoft"
+      ],
+      "seam": "ONNX Runtime third-party notices, same nupkg folder."
+    }
+  ],
+  "executables": {
+    "allowedRoot": [
+      "RetouchStudio.exe",
+      "createdump.exe"
+    ],
+    "allowedAi": [
+      "RetouchStudio.AI.Worker.exe",
+      "createdump.exe"
+    ],
+    "comment": "The payload has exactly two apphosts plus the crash-dump helper. Any other .exe (swift.exe, swift-driver.exe, swift-build.exe from the toolchain bin) is a glob leak and blocks the package."
+  },
+  "pendingLicenceSeams": [
+    {
+      "path": "LICENSE.txt",
+      "location": "payload root, beside RetouchStudio.exe",
+      "status": "awaiting the R18 licence truth table",
+      "note": "The application-level licence has no agreed bytes yet. Drop the file in the repo root and add it to notices[]; nothing else has to change."
+    },
+    {
+      "path": "NOTICES.txt",
+      "location": "payload root",
+      "status": "awaiting the R18 licence truth table",
+      "note": "Third-party attribution for the redistributed Swift runtime and the .NET/WPF runtime. Same injection seam."
+    },
+    {
+      "path": "installer/License.rtf",
+      "location": "Windows/installer/, referenced by Product.wxs",
+      "status": "awaiting the R18 licence truth table",
+      "note": "MSI EULA. Product.wxs currently has no WixUI reference and no WixUILicenseRtf variable, so the installer shows no licence dialog at all (R17-T1 finding T1-N1/T1-N2 table row 2). Adding the bytes alone does nothing: the UI reference must land in the same commit."
+    }
+  ],
+  "locale": {
+    "dirs": [
+      "cs",
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pl",
+      "pt-BR",
+      "ru",
+      "tr",
+      "zh-Hans",
+      "zh-Hant"
+    ],
+    "onlySuffix": ".resources.dll",
+    "comment": "13 satellite directories, 156 files, measured from the audited artifact. Nothing else may live in them."
+  },
+  "topLevelDirs": [
+    "AI",
+    "cs",
+    "de",
+    "es",
+    "fr",
+    "it",
+    "ja",
+    "ko",
+    "pl",
+    "pt-BR",
+    "ru",
+    "tr",
+    "zh-Hans",
+    "zh-Hant"
+  ],
+  "duplicates": {
+    "policy": "report",
+    "pruneFlag": "--allow-worker-dedupe",
+    "comment": "The audited artifact carried 196 AI/-vs-root name pairs, 195 of them byte-identical (123,725,544 bytes on the AI side). Removing the AI copies changes how the worker apphost resolves its self-contained runtime, so it is reported here and only blocked once a Windows run proves the worker still starts.",
+    "measured": {
+      "aiFiles": 203,
+      "rootTwinPairs": 196,
+      "byteIdenticalPairs": 195,
+      "byteIdenticalAiSide": 123725544,
+      "divergentPairs": [
+        {
+          "path": "AI/WindowsBase.dll",
+          "ai": 16168,
+          "root": 2176848
+        }
+      ],
+      "aiOnlyFiles": [
+        "AI/LICENSE",
+        "AI/RetouchStudio.AI.Worker.deps.json",
+        "AI/RetouchStudio.AI.Worker.dll",
+        "AI/RetouchStudio.AI.Worker.exe",
+        "AI/RetouchStudio.AI.Worker.pdb",
+        "AI/RetouchStudio.AI.Worker.runtimeconfig.json",
+        "AI/ThirdPartyNotices.txt"
+      ],
+      "note": "AI/ is a second self-contained .NET publish of the worker, not an accidental copy of the app folder: 166 System.*, 7 Microsoft.*, the coreclr/hostpolicy set and the onnxruntime binaries. 195 of its files are byte-identical to the root because both publishes resolve the same SDK packages; WindowsBase.dll differs because only the GUI build enables WPF. Deleting the AI copies would break the worker apphost, so dedupe is a product decision gated on a real Windows run, not a packaging tweak."
+    }
+  },
+  "disclosure": {
+    "blockExtensions": [
+      ".dll",
+      ".exe",
+      ".json",
+      ".txt",
+      ".pdb"
+    ],
+    "patterns": [
+      "D:\\a\\",
+      "D:/a/",
+      "N:\\_work\\",
+      "C:\\Users\\",
+      "C:\\users\\",
+      "RUNNER_TEMP",
+      "runneradmin",
+      "/Users/",
+      "/home/runner",
+      "/private/tmp"
+    ],
+    "firstPartyPrefixes": [
+      "retouchstudio",
+      "studioscore",
+      "ai/retouchstudio"
+    ],
+    "credentialPatterns": [
+      "-----BEGIN",
+      "AKIA",
+      "ghp_",
+      "gho_",
+      "github_pat_",
+      "x-access-token",
+      "Authorization: Bearer",
+      "Authorization: Basic",
+      "SecretAccessKey",
+      "password=",
+      "SessionToken",
+      "ya29.",
+      "x-acs-signature",
+      "sig=",
+      "token=",
+      "SharedAccessSignature"
+    ],
+    "comment": "Blocking is limited to first-party files: the audited payload showed the pattern only in .pdb CodeView data (T1-N4) and the .wixpdb, never in a shipped binary. Third-party hits are counted and reported."
+  },
+  "systemImports": {
+    "prefixes": [
+      "api-ms-",
+      "ext-ms-",
+      "msvcp",
+      "vcruntime",
+      "ucrtbase"
+    ],
+    "names": [
+      "advapi32.dll",
+      "bcrypt.dll",
+      "bcryptprimitives.dll",
+      "cfgmgr32.dll",
+      "combase.dll",
+      "comdlg32.dll",
+      "crypt32.dll",
+      "d3d11.dll",
+      "d3d12.dll",
+      "dbghelp.dll",
+      "dwmapi.dll",
+      "dxgi.dll",
+      "gdi32.dll",
+      "imm32.dll",
+      "iphlpapi.dll",
+      "kernel32.dll",
+      "kernelbase.dll",
+      "mpr.dll",
+      "msvcrt.dll",
+      "netutils.dll",
+      "ntdll.dll",
+      "ole32.dll",
+      "oleaut32.dll",
+      "powrprof.dll",
+      "propsys.dll",
+      "sechost.dll",
+      "setupapi.dll",
+      "shcore.dll",
+      "shell32.dll",
+      "shlwapi.dll",
+      "user32.dll",
+      "userenv.dll",
+      "uxtheme.dll",
+      "version.dll",
+      "wer.dll",
+      "windowscodecs.dll",
+      "winhttp.dll",
+      "winmm.dll",
+      "winspool.drv",
+      "wkscli.dll",
+      "ws2_32.dll",
+      "wtdll.dll",
+      "zstd.dll"
+    ],
+    "comment": "An import that is neither in the payload nor provided by Windows is a build error, not a silent omission."
+  }
+}
