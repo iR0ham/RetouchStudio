@@ -195,6 +195,10 @@ def read_manifest_file(path: Path) -> list[dict]:
                 digest = fields[2] if len(fields) > 2 and _looks_like_digest(fields[2]) else ""
             else:
                 raise RuleError(f"manifest line has no byte count: {line!r}")
+            # A Windows file name cannot contain a pipe, so a pipe in the name
+            # column is the MSI File table's "long|short" alias form. Only the
+            # long name identifies the payload file.
+            name = name.split("|", 1)[0]
             rows.append({"path": name.replace("\\", "/"), "bytes": size,
                          "sha256": digest.lower()})
     return rows

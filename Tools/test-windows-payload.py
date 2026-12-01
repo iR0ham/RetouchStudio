@@ -705,6 +705,16 @@ class ManifestAndComparisonTests(FixtureCase):
         self.assertEqual(payload.read_manifest_file(msi_style),
                          [{"path": "RetouchStudio.exe", "bytes": 162304, "sha256": ""}])
 
+    def test_reader_strips_the_msi_short_name_alias(self) -> None:
+        # The MSI File table may store FileName as "long|short". The alias after
+        # the pipe is not part of the path, so a package that carries 8.3 names
+        # must still compare equal to the payload it was harvested from.
+        alias = self.root / "alias.tsv"
+        alias.write_text("AI\\onnxruntime.dll|ONNXRU~1.DLL\t2680832\tfile42\n",
+                         encoding="utf-8")
+        self.assertEqual(payload.read_manifest_file(alias),
+                         [{"path": "AI/onnxruntime.dll", "bytes": 2680832, "sha256": ""}])
+
     def test_reader_rejects_a_line_without_size(self) -> None:
         bad = self.root / "bad.tsv"
         bad.write_text("RetouchStudio.exe\tnotanumber\n", encoding="utf-8")
