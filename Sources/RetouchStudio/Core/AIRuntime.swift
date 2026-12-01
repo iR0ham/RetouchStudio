@@ -65,18 +65,32 @@ enum AIRuntime {
     /// The filesystem steps installation uses. Tests replace one of these to
     /// fail at a specific point; production uses the real file system.
     struct InstallHooks {
+        /// The unpack step in the shape every existing fake installs. Assigning it also
+        /// retires `extractCancellable`, and that is what the observer is for: a caller
+        /// that replaces this seam owns the step, so the transaction must not run a
+        /// second, real extractor above the fake it was handed. The failure mode is not
+        /// hypothetical — the first version of this pair preferred the cancellable form
+        /// whenever it was non-nil, so the installer's production wiring outranked
+        /// `Tests/RuntimeTransferTests.swift` and 16 install rows began unpacking an
+        /// 18-byte text fixture with the real `/usr/bin/ditto`.
         var extract: (URL, URL) throws -> Void = { archive, staging in
             try AIRuntime.extract(archive, into: staging)
+        } {
+            didSet { extractCancellable = nil }
         }
         /// The cancellation-aware form of the step above, and the reason it is a
         /// second seam rather than a wider `extract`: `extract`'s two-argument shape
         /// is what every existing fake in `Tests/ModelTests.swift` installs, and it
-        /// cannot carry the token without breaking them. When this is nil the
-        /// transaction uses `extract`, which is bounded but cannot be interrupted
-        /// mid-unpack; the production installer installs the real extractor here so a
-        /// stop pressed during a multi-minute unpack is noticed while it is still
-        /// worth noticing — before the first destructive move.
-        var extractCancellable: ((URL, URL, () -> Bool) throws -> Void)?
+        /// cannot carry the token without breaking them. It is non-nil by default, which
+        /// is what lets the token reach the unpack without any caller having to remember
+        /// to install it — a stop pressed during a multi-minute unpack is noticed while
+        /// it is still worth noticing, before the first destructive move — and it is
+        /// exactly as bounded as `extract`, because both forms call the same function.
+        /// Overriding `extract` above hands the step back to the two-argument form.
+        var extractCancellable: ((URL, URL, () -> Bool) throws -> Void)? = {
+            archive, staging, cancelled in
+            try AIRuntime.extract(archive, into: staging, cancelled: cancelled)
+        }
         var move: (URL, URL) throws -> Void = { source, destination in
             try FileManager.default.moveItem(at: source, to: destination)
         }

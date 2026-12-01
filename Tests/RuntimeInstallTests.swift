@@ -1014,6 +1014,43 @@ do {
           "extracted=\(fallbackExtracted) error=\(String(describing: fallbackError))")
 }
 
+// J16. Who owns the seam pair. The cancellable form has to be non-nil on a freshly built
+//      hook set — that default is the production wiring, and it is the only reason the
+//      cancellation token can reach the unpack without a caller remembering to install it.
+//      And assigning the two-argument form has to retire it, because a caller that replaces
+//      `extract` owns the step: a second, real extractor preferred above that fake does not
+//      fail loudly, it unpacks the fixture with `/usr/bin/ditto`. Both rows below were the
+//      regression, and neither is visible from J13/J14 — those go through `AIRuntime.install`,
+//      which never carried the wiring. The transfer suite felt it instead: 16 rows turned
+//      into `.extract` failures while this suite stayed green at 160 checks.
+do {
+    var seamDefaults = AIRuntime.InstallHooks()
+    check(seamDefaults.extractCancellable != nil,
+          "J16: a fresh hook set carries the cancellable extractor, so no layer must wire it",
+          "extractCancellable=\(seamDefaults.extractCancellable == nil ? "nil" : "present")")
+    seamDefaults.extract = { _, _ in }
+    check(seamDefaults.extractCancellable == nil,
+          "J16: replacing the two-argument extractor retires the cancellable default",
+          "extractCancellable=\(seamDefaults.extractCancellable == nil ? "nil" : "present")")
+
+    let anchorRoot = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
+    let installerLines = ((try? String(contentsOf: URL(fileURLWithPath: anchorRoot)
+        .appendingPathComponent("Sources/RetouchStudio/Core/AIRuntimeInstaller.swift"))) ?? "")
+        .components(separatedBy: "\n")
+    let installerAssignments = installerLines.enumerated()
+        .compactMap { installerLines[$0.offset].contains("extractCancellable") ? $0.offset + 1 : nil }
+    check(installerAssignments.isEmpty,
+          "J16: the installer layer never touches the extractor seam, so it cannot outrank a fake",
+          "lines=\(installerAssignments)")
+    let transactionLines = ((try? String(contentsOf: URL(fileURLWithPath: anchorRoot)
+        .appendingPathComponent("Sources/RetouchStudio/Core/AIRuntimeTransaction.swift"))) ?? "")
+        .components(separatedBy: "\n")
+    let preferAt = transactionLines.firstIndex { $0.contains("if let cancellable = hooks.extractCancellable") }
+    check(preferAt != nil,
+          "J16: the transaction still prefers the cancellable form when the caller supplied one",
+          "prefer=\(String(describing: preferAt.map { $0 + 1 }))")
+}
+
 // J15. Source anchor for the shape the rows above cannot see: an unbounded wait put back
 //      *behind* a condition still passes every behavioural row on a machine where the
 //      child cooperates, so the shape itself is pinned. `extract` may wait, but only
