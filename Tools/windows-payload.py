@@ -369,6 +369,14 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
         elif architecture != "native-amd64":
             block("architecture", record["path"],
                   f"{architecture} module inside an x64-only package")
+        if pe.parse_problems:
+            # Declared-but-unreadable import data is not the same fact as "imports nothing".
+            # Without this the closure rule below is vacuously satisfied for exactly the images
+            # that are malformed enough to hide an import, which is the shape a build-time
+            # trimming accident (a stripped or truncated .rdata) actually has.
+            block("unreadable-import-table", record["path"],
+                  "; ".join(pe.parse_problems[:2]) + " (the import closure of this module is "
+                  "incomplete, so an unsatisfied or refused import could be hidden in it)")
     if unread:
         limitations.append(
             "PE headers of %d of %d modules were not read (no file bytes available)"

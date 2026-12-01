@@ -65,6 +65,10 @@ class Pe:
         self.clr_flags_valid = True
         self.imports: list[str] = []
         self.delay_imports: list[str] = []
+        # Non-empty means the import or delay-import table was declared but could not be read
+        # to its end, so `imports` is incomplete rather than empty. The payload check turns this
+        # into a block; see read_names().
+        self.parse_problems: list[str] = []
         self.has_certificate = False
         self.file_version = ""
         self.product_version = ""
@@ -190,32 +194,58 @@ def parse(data: bytes, path: str = "") -> Pe:
 
     pe.has_certificate = bool(pe.directories.get(4, (0, 0))[1])
 
-    def read_names(directive: int, descriptor_size: int, name_slot: int) -> list[str]:
+    def read_names(directive: int, descriptor_size: int, name_slot: int,
+                   label: str) -> list[str]:
         rva, size = pe.directories.get(directive, (0, 0))
         if not rva or not size:
             return []
         offset = rva_to_offset(rva)
         if offset is None or offset < 0 or offset >= len(data):
+            # An image that declares an import table it cannot resolve is not an image with no
+            # imports. Returning the empty list here used to be indistinguishable from "this
+            # module imports nothing", which made the closure rule vacuously satisfied for any
+            # header malformed enough to trip it. The refusal is recorded, and the payload check
+            # turns it into a block.
+            pe.parse_problems.append(
+                f"{label} directory declares {size} bytes at RVA 0x{rva:x}, which maps into no "
+                "section")
             return []
         names: list[str] = []
+        terminated = False
+        stopped = False
+        skipped_names = 0
         for index in range(0, 4096):
             start = offset + index * descriptor_size
             if start + descriptor_size > len(data):
+                pe.parse_problems.append(
+                    f"{label} descriptor table ran past the end of the file at descriptor {index}")
+                stopped = True
                 break
             name_rva = struct.unpack_from("<I", data, start + name_slot)[0]
             first_thunk = struct.unpack_from("<I", data, start)[0]
             if name_rva == 0 and first_thunk == 0:
+                terminated = True
                 break
             name_offset = rva_to_offset(name_rva)
             if name_offset is None:
+                # The descriptor is real but its name is unreachable, so the imported module is
+                # unknown rather than absent. Dropping it silently is what let a refused import
+                # disappear from the closure.
+                skipped_names += 1
                 continue
             name = _read_cstring(data, name_offset)
             if name:
                 names.append(name)
+        if not terminated and not stopped:
+            pe.parse_problems.append(
+                f"{label} descriptor table never reached its terminating zero pair")
+        if skipped_names:
+            pe.parse_problems.append(
+                f"{skipped_names} {label} descriptor(s) name an RVA that maps into no section")
         return names
 
-    pe.imports = read_names(IMAGE_DIRECTORY_ENTRY_IMPORT, 20, 12)
-    pe.delay_imports = read_names(IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT, 32, 4)
+    pe.imports = read_names(IMAGE_DIRECTORY_ENTRY_IMPORT, 20, 12, "import")
+    pe.delay_imports = read_names(IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT, 32, 4, "delay-import")
 
     clr_rva, clr_size = pe.directories.get(IMAGE_DIRECTORY_ENTRY_CLR, (0, 0))
     if clr_rva and clr_size:

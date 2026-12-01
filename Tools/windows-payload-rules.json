@@ -217,6 +217,45 @@
     ".map": "link-map",
     ".stat": "swift-stats"
   },
+  "buildArtifacts": {
+    "pruneExtensions": [
+      ".lib",
+      ".pdb",
+      ".exp",
+      ".iobj",
+      ".ipdb",
+      ".ilk",
+      ".obj",
+      ".map"
+    ],
+    "seam": "Tools/build-windows.ps1 reads pruneExtensions from this table instead of carrying its own list, and Tools/test-windows-payload.py refuses any entry that denyExtensions does not already deny. The prune is therefore incapable of quietly narrowing the gate: it can only delete files the check would block anyway.",
+    "rationale": "dotnet publish emits a .pdb beside every assembly it builds, and the ONNX Runtime package ships a static-import .lib beside every native DLL the import closure needs. Both families are denied above at block severity, so the two shipping publishes pass DebugType=none and DebugSymbols=false and this extension family is pruned from the app payload before the rule check runs. .met, .cs, .wxs, .jsx and .stat stay unpruned on purpose: Swift module metadata or C# source inside a shipped payload is a leak to investigate, not housekeeping to delete.",
+    "auditedCensus": {
+      "artifact": "15239092856",
+      "run": "46084962841",
+      "head": "82b3b09f",
+      "libCount": 6,
+      "libBytes": 43852960,
+      "pdbCount": 6,
+      "pdbBytes": 188340,
+      "libBytesProvenance": "recomputed from the audit's own duplicate rows: AI/onnxruntime.lib 2124, AI/onnxruntime_providers_azure.lib 21922042, AI/onnxruntime_providers_shared.lib 2314, each byte-identical to its root twin, doubled.",
+      "pdbBytesProvenance": "the round-18 review figure. The audit JSON reports per-file bytes only for the duplicate rows, which covers RetouchStudio.AI.pdb and AI/RetouchStudio.AI.pdb at 35064 each; the other four .pdb sizes were never captured, so the aggregate is recorded as the review measured it and is not re-derived here.",
+      "paths": [
+        "RetouchStudio.pdb",
+        "RetouchStudio.AI.pdb",
+        "RetouchStudio.Core.pdb",
+        "RetouchStudio.Imaging.pdb",
+        "AI/RetouchStudio.AI.pdb",
+        "AI/RetouchStudio.AI.Worker.pdb",
+        "onnxruntime.lib",
+        "onnxruntime_providers_azure.lib",
+        "onnxruntime_providers_shared.lib",
+        "AI/onnxruntime.lib",
+        "AI/onnxruntime_providers_azure.lib",
+        "AI/onnxruntime_providers_shared.lib"
+      ]
+    }
+  },
   "required": [
     "RetouchStudio.exe",
     "RetouchStudio.dll",

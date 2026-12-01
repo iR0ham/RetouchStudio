@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 """Offline checks for the Windows packaging rules (R18-W1).
 
-Runs on any host with Python 3.9 or newer (the CI Windows leg provisions 3.13,
-see .github/workflows/ci.yml): no Windows, no PowerShell, no network. The
-payload is a synthetic publish directory built by this file, and the PE images
+Runs on any host with Python 3.9 or newer: no Windows, no PowerShell, no network.
+The 3.9 floor is what this suite and the engine agree on, and it is not a
+statement about CI. An earlier revision of this docstring asserted that "the CI
+Windows leg provisions 3.13, see .github/workflows/ci.yml"; that was false. No
+workflow installs Python on a Windows job -- actions/setup-python@v7 appears
+exactly once, at ci.yml:268, inside a macOS job -- while the Windows legs take the
+interpreter from the runner image (PYTHON: python, ci.yml:490-493) and
+Tools/build-windows.ps1 resolves it from PATH and refuses anything below 3.9. So
+the version that runs these tests on a Windows leg is the image's, unpinned, and
+the floor is enforced by the script rather than by the workflow.
+Since round 18 this file is executed automatically: Tools/build-windows.ps1 runs
+it as its "testing the packaging rule engine" step, so a rule-table change is
+tested on the same leg that ships the artifact it decides. The payload is a synthetic publish directory built
+by this file, and the PE images
 are minimal synthetic images with real Import / Delay Import / COM image
 directories and a real VS_VERSION_INFO tree, so the architecture, closure and
 version rules are exercised against actual header bytes rather than mocked
@@ -157,6 +168,21 @@ def write_image(directory: Path, name: str, **kwargs) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(pe_bytes(**kwargs))
     return path
+
+
+def prune_outside_the_deny_list(prune_entries, deny_entries) -> list[str]:
+    """Entries a build prune may not delete, i.e. the drift the seam forbids.
+
+    This is a Python mirror of the guard Tools/build-windows.ps1 applies to
+    `rules.buildArtifacts.pruneExtensions` before it removes a single file: a prune
+    extension must already be a denied extension, so the prune can only delete bytes the
+    check would block anyway. The mirror exists so the committed table can be tested
+    against the rule and a drifted table can be shown to violate it without a Windows
+    runner -- `pwsh` on this host is a Linux aarch64 ELF, so the PowerShell statement
+    itself is NOT VERIFIED here and stays a Windows-runner claim.
+    """
+    denied = {str(ext).lower() for ext in deny_entries}
+    return [ext for ext in prune_entries if str(ext).lower() not in denied]
 
 
 class FixtureCase(unittest.TestCase):
@@ -315,7 +341,19 @@ class InventoryTests(unittest.TestCase):
         directory = self.root / "p"
         directory.mkdir()
         (directory / "real.dll").write_bytes(b"1")
-        (directory / "link.dll").symlink_to(directory / "real.dll")
+        try:
+            (directory / "link.dll").symlink_to(directory / "real.dll")
+        except OSError as exc:
+            # A Windows runner without SeCreateSymbolicLinkPrivilege (Developer Mode off,
+            # no elevation) refuses the link with WinError 1314 before the rule under test
+            # ever sees a path. Failing to build the fixture is not the rule passing, so the
+            # row names itself unexercised on that runner instead of reporting green. The
+            # payload rule itself stays covered on any runner that can make a link, and
+            # `inventory()` still refuses a link it finds, which is what a real build emits.
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("WinError 1314: this runner may not create symlinks, so the "
+                              "symlink-is-a-problem rule is unexercised here")
+            raise
         records, problems = payload.inventory(directory)
         self.assertEqual([r["path"] for r in records], ["real.dll"])
         self.assertEqual([p["rule"] for p in problems], ["symlink"])
@@ -432,6 +470,309 @@ class DenyRuleTests(FixtureCase):
         write_image(self.directory / "cs", "CoreCommands.dll")
         report = self.check()
         self.assertEqual(self.blocked(report, "refused-name"), ["cs/CoreCommands.dll"])
+
+
+# The twelve names the audited R17-T1 artifact actually carried, in the root/AI split it
+# actually had them in. Byte COUNTS are synthetic; the names, the split, and which pairs were
+# byte-identical to their twin are the measured parts (rules.json buildArtifacts.auditedCensus,
+# whose four uncaptured .pdb sizes it also declines to invent).
+AUDITED_BUILD_PRODUCTS = [
+    "RetouchStudio.pdb",
+    "RetouchStudio.AI.pdb",
+    "RetouchStudio.Core.pdb",
+    "RetouchStudio.Imaging.pdb",
+    "AI/RetouchStudio.AI.pdb",
+    "AI/RetouchStudio.AI.Worker.pdb",
+    "onnxruntime.lib",
+    "onnxruntime_providers_azure.lib",
+    "onnxruntime_providers_shared.lib",
+    "AI/onnxruntime.lib",
+    "AI/onnxruntime_providers_azure.lib",
+    "AI/onnxruntime_providers_shared.lib",
+]
+# The pairs the census found byte-identical across the AI/ boundary.
+IDENTICAL_TWIN_PAIRS = [
+    "RetouchStudio.AI.pdb",
+    "onnxruntime.lib",
+    "onnxruntime_providers_azure.lib",
+    "onnxruntime_providers_shared.lib",
+]
+
+
+class PublishBuildArtifactTests(FixtureCase):
+    """MF-2: what a real `dotnet publish` output does to this rule engine.
+
+    `dotnet publish` emits a program database beside every assembly it builds, and the ONNX
+    Runtime package ships a static-import library beside every native DLL the import closure
+    needs. Both families are denied at block severity, so an unmodified publish FAILS the gate:
+    the rows below reproduce the audited shape of that failure, then show that pruning exactly
+    the extension list in `buildArtifacts.pruneExtensions` clears it and nothing else.
+
+    The PowerShell side of the seam is the part this host cannot test. `pwsh` here is a Linux
+    aarch64 ELF (`exec format error`, rc 126), so `Tools/build-windows.ps1` is only structurally
+    inspected; everything asserted below is the Python rule engine plus the table it reads. The
+    build leg staying unverified on this machine is a Windows-runner claim, NOT VERIFIED here.
+    """
+
+    def write_build_products(self) -> None:
+        for relative in AUDITED_BUILD_PRODUCTS:
+            path = self.directory / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            base = path.name
+            # A twin pair must really be identical, because that is what made the duplicate
+            # rule report on them in the census as well as the deny rule blocking them.
+            if base in IDENTICAL_TWIN_PAIRS and relative.startswith("AI/"):
+                path.write_bytes((self.directory / base).read_bytes())
+                continue
+            path.write_bytes(b"!<arch>\n" + base.encode("utf-8") * 8)
+
+    def test_publish_output_carrying_the_audited_products_fails(self) -> None:
+        baseline = self.check()
+        self.write_build_products()
+        report = self.check()
+        blocked = sorted(self.blocked(report, "denied-extension"))
+        self.assertEqual(blocked, sorted(AUDITED_BUILD_PRODUCTS))
+        self.assertEqual(baseline["verdict"], "PASS")
+        self.assertEqual(report["verdict"], "FAIL")
+        # The duplicate rule is report-only by policy, so four of these twelve bytes are
+        # counted by two rules at once. Measured as a delta against the compliant fixture,
+        # which already carries its own pair: pinning an absolute group count here would make
+        # an unrelated fixture edit look like a rule-table change.
+        added_groups = report["duplicates"]["groups"] - baseline["duplicates"]["groups"]
+        added_files = report["duplicates"]["aiFiles"] - baseline["duplicates"]["aiFiles"]
+        self.assertEqual((added_groups, added_files), (len(IDENTICAL_TWIN_PAIRS),
+                                                       len(IDENTICAL_TWIN_PAIRS)))
+        self.assertTrue(all(v["severity"] == "report"
+                            for v in self.violations(report, "duplicate-payload")))
+
+    def test_pruning_the_table_list_clears_them_and_only_them(self) -> None:
+        self.write_build_products()
+        before = sorted(r["path"] for r in payload.inventory(self.directory)[0])
+        prunable = {ext.lstrip(".").lower()
+                    for ext in self.rules["buildArtifacts"]["pruneExtensions"]}
+        for relative in list(before):
+            if Path(relative).suffix.lower().lstrip(".") in prunable:
+                (self.directory / relative).unlink()
+        after = sorted(r["path"] for r in payload.inventory(self.directory)[0])
+        self.assertEqual(set(before) - set(after), set(AUDITED_BUILD_PRODUCTS))
+        self.assertEqual(self.blocked(self.check(), "denied-extension"), [])
+        self.assertEqual(self.check()["verdict"], "PASS")
+
+    def test_unpruned_leak_families_survive_the_prune_and_still_block(self) -> None:
+        # .met, .cs, .wxs, .jsx and .stat are denied but deliberately NOT pruned: Swift module
+        # metadata or C# source inside a shipped payload is a leak to investigate, not
+        # housekeeping to delete. If someone adds them to pruneExtensions, this row goes red and
+        # the gate quietly starts deleting the evidence it exists to find.
+        (self.directory / "SwiftSyntax.met").write_bytes(b"module\n")
+        (self.directory / "Leak.cs").write_text("class L {}\n", encoding="utf-8")
+        pruned = [e for e in self.rules["buildArtifacts"]["pruneExtensions"]]
+        self.assertEqual([e for e in (".met", ".cs") if e in pruned], [])
+        report = self.check()
+        self.assertEqual(sorted(self.blocked(report, "denied-extension")),
+                         ["Leak.cs", "SwiftSyntax.met"])
+
+    def test_committed_prune_list_cannot_narrow_the_gate(self) -> None:
+        # The real table, against the real rule: every prune entry is already a deny entry, so
+        # the prune is incapable of deleting a file the check would have allowed.
+        committed = payload.load_rules(RULES_PATH)
+        self.assertEqual(
+            prune_outside_the_deny_list(committed["buildArtifacts"]["pruneExtensions"],
+                                        committed["denyExtensions"]), [])
+        self.assertEqual(committed["buildArtifacts"]["auditedCensus"]["paths"],
+                         AUDITED_BUILD_PRODUCTS)
+        self.assertEqual(
+            committed["buildArtifacts"]["auditedCensus"]["libCount"]
+            + committed["buildArtifacts"]["auditedCensus"]["pdbCount"],
+            len(AUDITED_BUILD_PRODUCTS))
+
+    def test_a_prune_entry_the_deny_list_does_not_cover_is_refused(self) -> None:
+        drifted = dict(self.rules["buildArtifacts"])
+        drifted["pruneExtensions"] = list(drifted["pruneExtensions"]) + [".json"]
+        self.assertEqual(prune_outside_the_deny_list(drifted["pruneExtensions"],
+                                                    self.rules["denyExtensions"]), [".json"])
+
+
+class CommittedTableAgreementTests(FixtureCase):
+    """MF-6: the committed `required` and `notices` lists against one real payload shape.
+
+    `fixture_rules` relaxes `required` to two names and the `AI/LICENSE` floor to 32 bytes so
+    that most rows can concentrate on one rule at a time. That relaxation is itself a blind
+    spot: a typo in the committed list, or a floor the build cannot meet, passes every other
+    test in this file. This class keeps the committed file lists and supplies what they ask
+    for. The `version` modules list stays relaxed to the apphost, because stamping seven
+    managed modules is the version rule's own coverage, not this one.
+    """
+
+    def fixture_rules(self, **overrides) -> dict:
+        super().fixture_rules(**overrides)
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["required"] = committed["required"]
+        data["notices"] = committed["notices"]
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        return payload.load_rules(self.rules_path)
+
+    def build_payload(self) -> Path:
+        directory = super().build_payload()
+        write_image(directory, "RetouchStudio.Core.dll", imports=["coreclr.dll"], managed=1)
+        write_image(directory, "RetouchStudio.Imaging.dll", imports=["coreclr.dll"], managed=1)
+        write_image(directory, "RetouchStudio.AI.dll", imports=["coreclr.dll"], managed=1)
+        (directory / "RetouchStudio.runtimeconfig.json").write_text('{"r":1}\n', encoding="utf-8")
+        ai = directory / "AI"
+        write_image(ai, "RetouchStudio.AI.dll", imports=["coreclr.dll"], managed=1)
+        (ai / "RetouchStudio.AI.Worker.deps.json").write_text('{"a":1}\n', encoding="utf-8")
+        (ai / "RetouchStudio.AI.Worker.runtimeconfig.json").write_text('{"r":1}\n',
+                                                                       encoding="utf-8")
+        # The fixture's own LICENSE is ~103 bytes, which the relaxed 32-byte floor accepts and
+        # the committed 200-byte floor blocks. The real nupkg text is 1094 bytes (recorded in
+        # NoticeFailClosedTests), so stand in for it with a notice that actually clears 200.
+        (ai / "LICENSE").write_text(
+            "MIT License\n\nCopyright (c) Microsoft Corporation.\n\n"
+            "Permission is hereby granted, free of charge, to any person obtaining a copy of "
+            "this software and associated documentation files (the \"Software\"), to deal in "
+            "the Software without restriction, including without limitation the rights to use, "
+            "copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the "
+            "Software, and to permit persons to whom the Software is furnished to do so, "
+            "subject to the following conditions.\n", encoding="utf-8")
+        (ai / "ThirdPartyNotices.txt").write_text(
+            "OPEN NOTICES AND INFORMATION\nDo Not Translate or Localize\n\n"
+            "This file is based on or incorporates material from the projects listed below "
+            "(Third Party IP). The original copyright notice and the license under which "
+            "Microsoft received such Third Party IP, are set forth below.\n\n"
+            + "Redistribution and use in source and binary forms, with or without\n"
+            "modification, are permitted.\n\n" * 40, encoding="utf-8")
+        return directory
+
+    def test_committed_required_list_is_satisfiable_and_agrees_with_the_fixture(self) -> None:
+        committed = payload.load_rules(RULES_PATH)
+        present = {r["path"] for r in payload.inventory(self.directory)[0]}
+        self.assertEqual([p for p in committed["required"] if p not in present], [])
+        report = self.check()
+        self.assertEqual(self.blocked(report, "missing-required"), [])
+        self.assertEqual(self.blocked(report, "empty-file"), [])
+        self.assertEqual(self.blocked(report, "notice-missing"), [])
+        self.assertEqual(self.blocked(report, "notice-content"), [])
+        self.assertEqual(report["verdict"], "PASS", json.dumps(report["blocking"], indent=1))
+
+    def test_dropping_the_shared_ai_assembly_is_a_real_failure(self) -> None:
+        # rules.json names both AI/RetouchStudio.AI.Worker.exe and AI/RetouchStudio.AI.dll;
+        # the second one is the shared assembly the worker apphost loads. Deleting it must be
+        # the gate's problem, not a silent resolution failure at runtime.
+        (self.directory / "AI" / "RetouchStudio.AI.dll").unlink()
+        self.assertEqual(self.blocked(self.check(), "missing-required"),
+                         ["AI/RetouchStudio.AI.dll"])
+
+    def test_the_fixture_floor_hides_a_licence_the_committed_floor_blocks(self) -> None:
+        # The blind spot, demonstrated rather than asserted in prose: a licence stub long
+        # enough for the relaxed fixture table and short of the real 200-byte floor. Under
+        # `fixture_rules` this file is invisible; under the committed list it stops the build.
+        licence = self.directory / "AI" / "LICENSE"
+        licence.write_bytes(b"MIT License\n\nPermission is hereby granted, free of charge.\n"
+                            + b"x" * 60)
+        size = licence.stat().st_size
+        self.assertTrue(32 < size < 200, size)
+        self.assertEqual(self.blocked(self.check(), "notice-too-small"), ["AI/LICENSE"])
+        relaxed = dict(self.rules)
+        relaxed["notices"] = [{"path": "AI/LICENSE", "minBytes": 32,
+                               "mustContain": ["Permission is hereby granted"],
+                               "seam": "fixture"}]
+        self.rules = relaxed
+        self.assertEqual(self.blocked(self.check(), "notice-too-small"), [])
+
+
+def retarget_directory(data: bytes, index: int, rva: int, size: int) -> bytes:
+    """Overwrite one data-directory entry in a synthetic image, header bytes otherwise intact.
+
+    Directory 1 is the Import Table and directory 13 the Delay Import Table, which is all the
+    closure rule reads. `pe_bytes` emits PE32+, so the directory table starts 112 bytes into the
+    optional header.
+    """
+    pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+    optional = pe_offset + 4 + 20
+    magic = struct.unpack_from("<H", data, optional)[0]
+    table = optional + (112 if magic == 0x20B else 96)
+    out = bytearray(data)
+    struct.pack_into("<II", out, table + 8 * index, rva, size)
+    return bytes(out)
+
+
+class ImportTableFailClosedTests(FixtureCase):
+    """MF-5: an import table the reader cannot walk must refuse, not read as empty.
+
+    `winpe.read_names` used to answer three different failures -- an import directory that maps
+    into no section, a descriptor whose name RVA maps into no section, and a descriptor table
+    that never terminates -- with the same empty list a genuinely import-free module produces.
+    The payload closure rule then had nothing to check for that module, so the images most
+    likely to be hiding a refused or unsatisfied import were the ones that passed it silently.
+    `Pe.parse_problems` now distinguishes the two, and `unreadable-import-table` blocks.
+    """
+
+    def parse(self, data: bytes, name: str = "probe.dll"):
+        return winpe.parse(data, name)
+
+    def test_declared_directory_outside_every_section_is_a_problem(self) -> None:
+        good = pe_bytes(imports=["kernel32.dll"])
+        self.assertEqual(self.parse(good).parse_problems, [])
+        broken = self.parse(retarget_directory(good, 1, 0x99990000, 40))
+        self.assertEqual(broken.imports, [])
+        self.assertEqual(len(broken.parse_problems), 1)
+        self.assertIn("maps into no section", broken.parse_problems[0])
+        self.assertIn("import directory", broken.parse_problems[0].lower())
+
+    def test_descriptor_name_outside_every_section_is_counted_not_dropped(self) -> None:
+        data = bytearray(pe_bytes(imports=["kernel32.dll", "ole32.dll"]))
+        # First descriptor's Name field, at raw offset RAW_BASE + 12.
+        struct.pack_into("<I", data, RAW_BASE + 12, 0x77770000)
+        pe = self.parse(bytes(data))
+        self.assertEqual(pe.imports, ["ole32.dll"])
+        self.assertEqual(len(pe.parse_problems), 1)
+        self.assertIn("1 import descriptor", pe.parse_problems[0])
+
+    def test_table_running_past_the_file_end_is_a_problem(self) -> None:
+        data = pe_bytes(imports=["kernel32.dll"])
+        content_length = len(data) - RAW_BASE
+        # Point the directory at the last eight bytes of the section: one descriptor fits, the
+        # terminator does not, so the walk stops at the end of the file rather than cleanly.
+        broken = self.parse(retarget_directory(data, 1, RVA_BASE + content_length - 8, 40))
+        self.assertEqual(len(broken.parse_problems), 1)
+        self.assertIn("ran past the end of the file", broken.parse_problems[0])
+
+    def test_four_thousand_nine_six_descriptors_without_a_terminator_is_a_problem(self) -> None:
+        names = [f"mod{index:04d}.dll" for index in range(5000)]
+        pe = self.parse(pe_bytes(imports=names))
+        self.assertEqual(len(pe.parse_problems), 1)
+        self.assertIn("never reached its terminating zero pair", pe.parse_problems[0])
+        self.assertEqual(len(pe.imports), 4096)
+
+    def test_unreadable_import_table_blocks_the_payload(self) -> None:
+        write_image(self.directory, "RetouchStudio.Mangled.dll")
+        path = self.directory / "RetouchStudio.Mangled.dll"
+        path.write_bytes(retarget_directory(path.read_bytes(), 1, 0x99990000, 40))
+        report = self.check()
+        self.assertEqual(self.blocked(report, "unreadable-import-table"),
+                         ["RetouchStudio.Mangled.dll"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_the_compliant_payload_produces_no_unreadable_table_blocks(self) -> None:
+        # The row that bounds the blast radius: every module the fixture builds from real header
+        # bytes, plus the seed and closure set the rule table knows, parses clean. A Windows leg
+        # that trips this on a legitimate system module is a false positive worth triaging,
+        # because it means the reader cannot resolve a directory a working loader can.
+        report = self.check()
+        self.assertEqual(self.blocked(report, "unreadable-import-table"), [])
+
+    def test_manifest_only_runs_do_not_invent_unreadable_table_blocks(self) -> None:
+        # A recorded census carries no file bytes, so nothing is parsed. The new rule must stay
+        # silent there rather than reading "not read" as "unreadable"; the pre-existing
+        # limitation is what covers that state, and this row keeps the two distinct.
+        records = [{"path": record["path"], "bytes": record["bytes"],
+                    "sha256": record["sha256"]}
+                   for record in payload.inventory(self.directory)[0]]
+        self.assertTrue(all("abs" not in record for record in records))
+        report = payload.evaluate(records, self.rules)
+        self.assertEqual(self.blocked(report, "unreadable-import-table"), [])
+        self.assertTrue(any("PE headers" in limitation for limitation in report["limitations"]),
+                        report["limitations"])
 
 
 class NoticeFailClosedTests(FixtureCase):

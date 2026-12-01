@@ -66,12 +66,17 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 # ship, which notices are mandatory, what the zip and the MSI must contain -
 # lives in Tools/windows-payload-rules.json and is executed by
 # Tools/windows-payload.py. The reason is verifiability: the same rule table and
-# the same engine run on the macOS development machine, where they are unit-
-# tested (Tools/test-windows-payload.py), and on the Windows legs, so a rule
-# cannot be exercised only by shipping a bad artifact and auditing it later.
-# The interpreter is resolved here and required, not probed and skipped.
+# the same engine run on the macOS development machine and on the Windows legs, so
+# a rule cannot be exercised only by shipping a bad artifact and auditing it later.
+# That sentence was aspirational until this round: Tools/test-windows-payload.py,
+# the suite that decides whether a rule-table edit is safe, was named in no
+# workflow, so the engine ran on every Windows leg while its tests ran on whoever
+# remembered to run them. It is now executed as a step of this script, below
+# where the interpreter is resolved, so the suite and the engine get the same
+# python. The interpreter is resolved here and required, not probed and skipped.
 $payloadRules = Join-Path $PSScriptRoot 'windows-payload-rules.json'
 $payloadTool = Join-Path $PSScriptRoot 'windows-payload.py'
+$payloadSuite = Join-Path $PSScriptRoot 'test-windows-payload.py'
 $python = $null
 foreach ($candidate in @('python', 'python3', 'py')) {
     if (Get-Command $candidate -ErrorAction SilentlyContinue) {
@@ -82,7 +87,7 @@ foreach ($candidate in @('python', 'python3', 'py')) {
 if (-not $python) {
     throw 'no Python 3 interpreter is on PATH; the Windows packaging rules cannot run'
 }
-foreach ($required in @($payloadRules, $payloadTool)) {
+foreach ($required in @($payloadRules, $payloadTool, $payloadSuite)) {
     if (-not (Test-Path $required -PathType Leaf)) {
         throw "packaging input $required is missing from this checkout"
     }
@@ -102,6 +107,22 @@ if ([int]$matches[1] -lt 3 -or
     throw "$python reports $pythonVersion; Tools/windows-payload.py needs Python 3.9 or newer"
 }
 Write-Host "   packaging rules run under $python ($pythonVersion)"
+
+# The rule engine is only as trustworthy as the suite that tests it, and until this round that suite
+# ran nowhere automatically: Tools/test-windows-payload.py appeared in no workflow, so its unit cases
+# were a local habit rather than a gate, while the engine they cover decided every Windows payload.
+# It is invoked from inside this script, rather than as its own workflow step, because this script is
+# already what the windows-app job runs (:560) and because the interpreter has just been resolved and
+# version-checked above -- the suite and the engine therefore get the same python, with no second
+# PATH probe and no setup-python on a job that has none. A non-zero exit stops the leg twice over:
+# the explicit verdict line, then the throw that ci.yml's log assertion can see.
+Step 'testing the packaging rule engine'
+& $python $payloadSuite
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "WINDOWS PAYLOAD RULE TESTS: FAIL ($payloadSuite exited $LASTEXITCODE)"
+    throw "Tools/test-windows-payload.py exited $LASTEXITCODE; the packaging rules are untested, so the payload decision is unverified"
+}
+Write-Host 'WINDOWS PAYLOAD RULE TESTS: PASS'
 
 # Git for Windows ships a coreutils link.exe in usr\bin, and the hosted runner
 # PATH can reach it before MSVC's linker. Put the real VC tools directory first.
@@ -257,6 +278,11 @@ Write-Host '   ONNX Runtime 1.32.0 matches the recorded size and SHA-256'
 
 # The worker the tests launch is a framework-dependent publish of the real
 # project. The app gets its own self-contained publish under AI/ below.
+#
+# This publish deliberately keeps its debug symbols: $aiTestDir is a scratch directory that never
+# reaches a zip, an MSI or a user's machine, and the symbols are what turn a worker crash on the
+# Windows leg into a stack with line numbers. The two publishes below are the ones that ship, and
+# they are the ones the rule table's `denyExtensions` applies to.
 Step 'publishing the AI worker for the runtime tests'
 & dotnet publish (Join-Path $root 'Windows/RetouchStudio.AI.Worker/RetouchStudio.AI.Worker.csproj') `
     -c $Configuration -r win-x64 --self-contained false -o $aiTestDir
@@ -270,16 +296,22 @@ if (-not $SkipPublish) {
     # The assembly takes the same version as the zip and the MSI. Without this
     # the binary keeps Directory.Build.props' Version while the artifacts are
     # named from the tag, so a release would ship a mislabelled executable.
+    #
+    # DebugType/DebugSymbols are set here, and not only pruned below, because `dotnet publish` emits
+    # a .pdb beside every assembly it produces by default: the payload the round-18 review audited
+    # carried four root .pdb files and two under AI/. Suppressing emission at the publish is the
+    # difference between "the shipped tree never contains debug symbols" and "some later step deletes
+    # them if it runs", and the prune below is there to catch what suppression cannot reach.
     & dotnet publish (Join-Path $root 'Windows/RetouchStudio.App/RetouchStudio.App.csproj') `
         -c $Configuration -r win-x64 --self-contained true -o $appDir `
-        -p:Version=$PackageVersion
+        -p:Version=$PackageVersion -p:DebugType=none -p:DebugSymbols=false
     Assert-ExitCode 'dotnet publish'
 
     Step 'publishing the AI worker and its native payload into the app'
     $appAiDir = Join-Path $appDir 'AI'
     & dotnet publish (Join-Path $root 'Windows/RetouchStudio.AI.Worker/RetouchStudio.AI.Worker.csproj') `
         -c $Configuration -r win-x64 --self-contained true -o $appAiDir `
-        -p:Version=$PackageVersion
+        -p:Version=$PackageVersion -p:DebugType=none -p:DebugSymbols=false
     Assert-ExitCode 'AI worker app publish'
 
     # The package's licence and third-party notices travel beside the native
@@ -319,6 +351,51 @@ if (-not $SkipPublish) {
     }
     Write-Host "   $(@($selection.copied).Count) runtime modules copied from the selection"
 
+    # 4c-pre. Prune the build artifacts a publish and a native package produce but a runnable payload
+    # never needs. This is where a static-import library arrives even with symbol emission switched
+    # off above: the ONNX Runtime package ships onnxruntime.lib, onnxruntime_providers_azure.lib and
+    # onnxruntime_providers_shared.lib beside the DLLs the import closure needs, and the payload the
+    # round-18 review audited carried six .lib files totalling 43,852,960 bytes and six .pdb files
+    # totalling 188,340 bytes. All twelve are denied by Tools/windows-payload-rules.json:205-208 at
+    # block severity, so the honest reading is that the new gate refuses the old artifact -- which is
+    # the correct verdict for a payload, and a guaranteed red Windows leg for a build script that had
+    # no way to produce anything else. Pruning here, then proving the prune, is the fix; the rule
+    # check below stays the decider, because a prune that silently missed a file is exactly the
+    # failure this round exists to close. Only the symbol and object family is pruned: .met, .cs,
+    # .wxs, .jsx and .stat are left to refuse loudly, because a Swift module metadata file or a
+    # C# source file in a shipped payload is a leak to investigate, not housekeeping to hide.
+    $artifactExtensions = @($payloadRuleTable.buildArtifacts.pruneExtensions)
+    if ($artifactExtensions.Count -eq 0) {
+        throw "$payloadRules carries no buildArtifacts.pruneExtensions, so the payload has no defined build-artifact prune"
+    }
+    # The prune list comes from the rule table, and it is only allowed to name extensions the table
+    # already denies. Without this check the list could grow to an extension the check accepts, which
+    # would delete a file that should have been shipped and turn the gate into a cover-up.
+    foreach ($extension in $artifactExtensions) {
+        if ($extension -notin $payloadRuleTable.denyExtensions.PSObject.Properties.Name) {
+            throw "buildArtifacts.pruneExtensions names $extension, which denyExtensions does not deny: pruning it would remove a file the rule check would have accepted"
+        }
+    }
+    $prunable = @(Get-ChildItem $appDir -File -Recurse |
+        Where-Object { $_.Extension -in $artifactExtensions })
+    if ($prunable.Count -gt 0) {
+        $prunedBytes = ($prunable | Measure-Object -Property Length -Sum).Sum
+        foreach ($artifact in $prunable) {
+            Write-Host ("   pruning {0} ({1:N0} bytes, {2})" -f
+                $artifact.FullName.Substring($appDir.Length + 1), $artifact.Length, $artifact.Extension)
+            Remove-Item $artifact.FullName -Force
+        }
+        Write-Host ("   {0} build artifacts pruned from the app payload ({1:N0} bytes)" -f
+            $prunable.Count, $prunedBytes)
+    }
+    $survivors = @(Get-ChildItem $appDir -File -Recurse |
+        Where-Object { $_.Extension -in $artifactExtensions })
+    if ($survivors.Count -ne 0) {
+        throw "$($survivors.Count) build artifact(s) survived the prune: " +
+            (($survivors | ForEach-Object { $_.Name }) -join ', ')
+    }
+    Write-Host '   no static-import library or debug symbol remains in the app payload'
+
     # 4c. The assembled payload is verified against the rule table before it is
     # packaged: required files, notice bytes, denied extensions, refused names,
     # directory layout, the executables allow-list, module architecture, the
@@ -334,6 +411,18 @@ if (-not $SkipPublish) {
         Get-Content $payloadReport -Raw | Write-Host
         throw "the payload violates the packaging rules (exit $LASTEXITCODE); see $payloadReport"
     }
+
+    # The rule gate above is what makes this sentence true, so it is reported from the site that is
+    # decided by the gate rather than from a hand-written file loop: 'AI/RetouchStudio.AI.Worker.exe',
+    # 'AI/RetouchStudio.AI.dll' and 'AI/onnxruntime.dll' are entries 11, 12 and 15 of the required
+    # list in Tools/windows-payload-rules.json (:231-235), and a payload missing any of them exits
+    # non-zero above. Round 18 review found the sentence itself had been dropped when the old
+    # three-file Test-Path loop was replaced by the rule check, while ci.yml's unchanged
+    # "Assert every Windows verdict was reported" needle still demanded it -- a guaranteed red
+    # Windows App leg on a green build, not a cosmetic log line. The other four needles in that loop
+    # were audited in the same pass and all four are still emitted (two from this script, two from
+    # Windows/RetouchStudio.AI.Tests/Program.cs, unchanged from the base head).
+    Write-Host '   AI worker, protocol library and ORT CPU payload present'
 
     $appBytes = (Get-ChildItem $appDir -File -Recurse | Measure-Object -Property Length -Sum).Sum
     Write-Host ("   app payload: {0:N1} MiB" -f ($appBytes / 1MB))
