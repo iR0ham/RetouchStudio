@@ -140,7 +140,45 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // in the same commit, then re-run the suite and prove the pin against its own
 // log. The number below is the count BEFORE the invariant check itself runs,
 // so the printed total is this value + 1.
-let checksBeforeInvariant = 412
+//
+// 412 + 2 = 414 (TASK R18-C, handoff H7, dated 2026-12-01, count corrected by H3 below). Two reap
+// gates witness the deadline constants that were prose-only before this commit — gate 9 asserts
+// 900 s / 60 s / 0.02 s as values, gate 10 asserts each is wired to exactly one call site — and one
+// site of the pair lives in the source-anchor block, where `verificationLines` is already in scope.
+// No Sources/** file changed: the bounds themselves are asserted as today's measured behaviour, not
+// retuned. What the original note got wrong is the arithmetic: it declared three new sites, and only
+// two exist.
+//
+// 414 + 6 = 420 (TASK R18-C, handoff H3, same round). The redaction shape table adds three controls
+// and two boundary rows, and the source-anchor block adds the scheme-gate precondition they rest on.
+// The printed total is therefore 421 and the ci.yml literal is re-pinned to 421 in this same commit.
+// Deliberately excluded: the `@`-in-path shape, which is measured but not asserted because both of
+// its possible outcomes are owner decisions — see the table's preamble.
+//
+// The correction this second note exists for: 415, and the printed 416 it implied, were never
+// executed. `./Tests/run.sh` at the base head stopped at unit 8 (`RUNTIME V2 TESTS: FAIL (4)` —
+// "set RETOUCH_WORKER_PYTHON or create worker/.venv"), so UPDATE NETWORK, unit 13, never ran after
+// the H7 gates were added, and the number was carried forward as an inference. Executing the suite
+// here — `/private/tmp/rs-114fix/venv/bin/python3` as the worker interpreter, five of the six H3
+// sites present — printed `seen 419, expected 420` and a ✓ for each of those five. So the tree at
+// `720dbf6` held 419 − 5 = 414 sites against a pin of 415, and H7's claim overcounted by one. The
+// F-C invariant, which is the mechanism built to catch precisely this, did catch it; what it could
+// not catch was that nobody had run the suite. 420 is measured on this tree, 421 is what the PASS
+// line prints, and the ci.yml needle moves 416 → 421 because 416 was the inherited unexecuted
+// figure. Recorded here rather than corrected silently: an unmeasured pin is exactly how a green
+// suite and a red CI step end up one check apart.
+//
+// 421 + 1 = 422 (TASK R18-C, handoff L3, dated 2026-12-01). One further row joins the redaction shape table:
+// a scheme-less token that carries userinfo, sitting beside a scheme-bearing token in the same sentence. It is
+// a boundary row, not a control -- it records that the funnel gates per token on `://`, so widening that gate
+// to any `//` authority is an owner decision on the same footing as L1 and L2. The `@`-in-path shape stays
+// measured-and-unasserted for the reason written into the table's preamble: `UpdateVerification.swift:622`
+// refuses any rebuilt location holding `@`, so the credential cannot leak but the actionable path is lost too,
+// and both possible outcomes are owner decisions. Nothing in Sources/** changed for this row.
+// Executed, not inferred: the invariant printed `seen 421, expected 421` and the unit printed
+// `UPDATE NETWORK TESTS: PASS (422 checks)` (logs/r18-c-runsh-full.log:4715 and :4718), so the ci.yml literal
+// moves 421 -> 422 in this same commit.
+let checksBeforeInvariant = 421
 
 // F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
 // unbounded, so "the detached task never signals" was not a test failure — it
@@ -3579,7 +3617,8 @@ do {
     check(survived.outcome == .survived && unkillable.terminateCalls == 1
             && unkillable.killCalls == 1 && survived.elapsed < 1.5,
           "reap gate 3: a child no signal takes is reported as survived in bounded time, "
-          + "not waited out", String(format: "outcome=%@ elapsed=%.2fs of 0.4s budget",
+          + "not waited out", String(format: "outcome=%@ elapsed=%.2fs against a 0.2s+0.2s configured "
+                                     + "bound; the asserted wall-clock ceiling is 1.5s",
                                      "\(survived.outcome)", survived.elapsed))
 
     // And the seam against a real process, because the three scripted cases above only prove the
@@ -3644,8 +3683,11 @@ do {
 // the caller's cleanup path, an install with a live writer still inside the staging tree would
 // have reported a clean, refusal-free result. The two non-refusal arms are checked too, because
 // a seam that refused every outcome would also "fix" the hang while breaking every ordinary
-// install. The sentence is a literal, not a value rebuilt through the helper, for the reason
-// section [17] site 7 records.
+// install. Dated correction, 2026-12-01 (TASK R18-C, handoff H7): the sentence below is NOT "a literal, not
+// a value rebuilt through the helper" — gate 5 composes it from `UpdateInstaller.unpackDeadline` and
+// `.reapDeadline`, the same two constants the tier interpolates at `UpdateVerification.swift:538`, so gate 5
+// pins the *composition* of the disclosure and can never pin the numbers. Section [17] site 7's reason still
+// holds for the shape; the values are asserted by reap gate 9, added under H7 for exactly that gap.
 do {
     let why = "outlived \(Int(UpdateInstaller.unpackDeadline))s of extraction"
     let sentence = "ditto \(why) and survived SIGTERM and SIGKILL "
@@ -3669,6 +3711,27 @@ do {
     check(UpdateInstaller.extractionRefusal(.forceKilled, why: why) == nil,
           "reap gate 8: escalating to SIGKILL is not itself a failure, so it raises no refusal",
           "forceKilled")
+}
+
+// ── The two bounds themselves (TASK R18-C, handoff H7) ────────────────────────────────
+//
+// Gates 1-8 above prove the seam waits, escalates, answers and refuses. None of them can see the
+// numbers: gate 5 rebuilds its sentence from the same constants the tier interpolates, and the
+// scripted reap passes 0.2 s of its own. So until this section, `unpackDeadline = 900`,
+// `reapDeadline = 60` and `reapPoll = 0.02` were load-bearing only as prose — an edit to any of
+// the three was invisible to the suite, and each of them is the difference between "an install
+// stops implying it might still succeed" and an unbounded wait wearing a bound's name. 900 and 60
+// are measured, not tuned (the source comments at `UpdateVerification.swift:456-472` record the
+// measurements), which is why asserting them is a regression gate and not a pin to today's
+// preference: changing one is a deliberate product decision that should cost a commit here.
+// This section changes no production behaviour and widens no disclosure boundary; it reads.
+do {
+    check(UpdateInstaller.unpackDeadline == 900 && UpdateInstaller.reapDeadline == 60
+            && UpdateInstaller.reapPoll == 0.02,
+          "reap gate 9: the extraction bound is 900 s, each signal bound is 60 s and the reap polls every "
+          + "20 ms, the values the source records as measured",
+          "unpack=\(UpdateInstaller.unpackDeadline) reap=\(UpdateInstaller.reapDeadline) "
+          + "poll=\(UpdateInstaller.reapPoll)")
 }
 
 // ── The three constructors, and the one wait, anchored where they live ────────────────
@@ -3734,6 +3797,41 @@ do {
     check(rawRecovery == 0 && routedRecovery == 1,
           "the launch-time recovery refusal reaches its label through the funnel",
           "raw=\(rawRecovery) routed=\(routedRecovery)")
+
+    // Reap gate 10 (TASK R18-C, handoff H7): each bound reaches the tier through exactly one call
+    // site. Gate 9 proves the values exist; this proves they are the values in use, so a second
+    // reap path built on a hardcoded literal, or a reap that quietly stops passing the bound, is a
+    // failure here instead of a diff a reviewer has to notice. One site each is the current truth,
+    // measured at `UpdateVerification.swift`: 230 for the extraction bound, 551 for the signal
+    // bounds, 522 for the poll.
+    let extractionUses = verificationLines.filter {
+        $0.contains("addingTimeInterval(unpackDeadline)")
+    }.count
+    let signalUses = verificationLines.filter {
+        $0.contains("stop(process, softBound: reapDeadline, hardBound: reapDeadline)")
+    }.count
+    let pollUses = verificationLines.filter { $0.contains("poll: reapPoll") }.count
+    check(extractionUses == 1 && signalUses == 1 && pollUses == 1,
+          "reap gate 10: the extraction bound, the signal bound and the poll interval are each wired "
+          + "to exactly one call site",
+          "unpackDeadline=\(extractionUses) reapDeadline=\(signalUses) reapPoll=\(pollUses)")
+
+    // Funnel precondition (TASK R18-C, handoff H3). The two scheme-separator tests below are the
+    // gates the redaction shape table measures, so they are anchored as text where they live.
+    // This is not a
+    // demand that they stay: closing S-4 edits these lines on purpose, and the boundary rows of the
+    // table are what make such an edit visible instead of silent. What it does refuse is the drift
+    // nobody chose — a whole-text guard replaced by a query test, which reads like hardening while
+    // it changes what every ordinary refusal sentence renders as on screen.
+    let textGate = verificationLines.filter {
+        $0.contains("guard text.contains(\"://\") else { return text }")
+    }.count
+    let tokenGate = verificationLines.filter { $0.contains("if token.contains(\"://\") {") }.count
+    let queryGate = verificationLines.filter { $0.contains("text.contains(\"?\")") }.count
+    check(textGate == 1 && tokenGate == 1 && queryGate == 0,
+          "the funnel still gates on the scheme separator at both levels, and the whole-text guard "
+          + "has not drifted to a query test",
+          "textGate=\(textGate) tokenGate=\(tokenGate) queryTest=\(queryGate)")
 }
 
 // ── The swap payloads: the same two branches, audited on what they emit ───────────────
@@ -3848,6 +3946,87 @@ do {
     check(blind.contains("BLINDSECRET"),
           "R17-E1 recorded boundary (S-4 class): a scheme-less signed URL still passes the funnel "
           + "— widening the precondition is an owner decision, not gate hardening", blind)
+}
+
+// The redaction shape table (TASK R18-C, handoff H3). The block above records one leak; this table
+// records the funnel's shape from both sides, and its rows are labelled by class because the two
+// classes do opposite jobs:
+//
+//   control  — a shape the funnel is required to redact. If `redact(in:)` were mutated into the
+//              identity function these rows go red even though every boundary row would still
+//              "pass", which is what stops the table from being a set of tautologies.
+//   boundary — a shape the funnel is documented NOT to catch, asserted as a leak on purpose, in the
+//              same spirit as the R17-E1 row above. Closing S-4 flips these rows; that is the
+//              decision surfacing, not a regression.
+//
+// L1 is not a restatement of the row above it. The row above is explained by the whole-text guard;
+// L1's sentence carries a scheme, so the guard is passed, the loop runs, the neighbouring token is
+// redacted, and the protocol-relative token still survives byte-for-byte. That isolates the
+// per-token gate, which is the half a token-only fix would close while leaving the guard alone.
+//
+// A third shape was measured and deliberately left unasserted. A scheme-bearing URL whose PATH
+// contains an `@` — `https://cdn.example/Users/user/mail/q@x?sig=…`, the shape a mail-queue or
+// avatar path takes — parses, so the query makes `carriesSecret` true, `subject` rebuilds
+// scheme+host+path, and the last line of `subject` then refuses any rebuilt form containing `@`.
+// The result is `an unreadable URL`: nothing leaks, and the operator also loses the path that made
+// the sentence actionable. Collapse-versus-keep-the-path is an owner decision on the same axis as
+// S-4, so pinning either half of it here would turn one side of that decision into a test failure.
+// The measured output is in the round's evidence log, taken by compiling these sources against a
+// probe rather than by reading `subject` and guessing what Foundation does. Two further shapes from
+// the same probe are findings rather than pins: `https://cdn.example/%zz?sig=…` is not the
+// unparseable case its spelling suggests — it parses, the query is dropped, and the path is
+// re-encoded to `%25zz`, so the redacted sentence can name a location whose spelling differs from
+// the one it was handed; and a query-bearing token that carries no `://` at all, of which
+// `mailto:user@example.com?sig=…` is the readable example, leaves the funnel unchanged.
+do {
+    // C1 control — scheme plus query: the query goes, the actionable half stays.
+    let c1 = UpdateRedaction.redact(in: "retry https://cdn.example/a.zip?sig=CTRLSIGNED later")
+    check(!c1.contains("CTRLSIGNED") && c1.contains("https://cdn.example/a.zip"),
+          "redaction table C1 (control): a scheme-bearing signed URL keeps scheme, host and path and "
+          + "loses its query", c1)
+
+    // C2 control — scheme plus userinfo: the credential half never survives.
+    let c2 = UpdateRedaction.redact(in: "from https://user:CTRLCREDS@cdn.example/a.zip now")
+    check(!c2.contains("CTRLCREDS") && c2.contains("cdn.example/a.zip"),
+          "redaction table C2 (control): an authority carrying userinfo does not reach the sentence "
+          + "with the credential half intact", c2)
+
+    // C3 control — the hostless branch, which the doc comment on `subject` claims renders the same
+    // text with a query as without one. Pinned because that branch is a separate code path from C1
+    // and C2 and is the shape a local staging path arrives as.
+    let c3 = UpdateRedaction.redact(in: "read file:///tmp/stage/a.zip?tok=CTRLFILE end")
+    check(!c3.contains("CTRLFILE") && c3.contains("file:///tmp/stage/a.zip"),
+          "redaction table C3 (control): a hostless file URL with a query keeps its path and loses "
+          + "the token, the same text the query-free form renders", c3)
+
+    // L1 boundary — the per-token gate, measured while the funnel is demonstrably active.
+    let l1 = UpdateRedaction.redact(in: "see https://cdn.example/pub.log then "
+        + "//cdn.example/a.zip?sig=LEAKTOKEN end")
+    check(l1.contains("LEAKTOKEN") && l1.contains("https://cdn.example/pub.log"),
+          "redaction table L1 (boundary): with the funnel active on one token, a scheme-less token in "
+          + "the same sentence keeps its signature — per-token gating is an owner decision", l1)
+
+    // L2 boundary — the mechanism probe. This token HAS a scheme, and it still passes, which is what
+    // proves the gate is the two-slash authority marker rather than the presence of a scheme. The
+    // shape is not a CDN link; it is here because any fix reasoned from "URLs get redacted" instead
+    // of from this line would leave the whole class of `scheme:`-without-`//` tokens — and with them
+    // every protocol-relative signed link the row above records — still leaking.
+    let l2 = UpdateRedaction.redact(in: "contact mailto:user@example.com?sig=LEAKMAILTO now")
+    check(l2.contains("LEAKMAILTO"),
+          "redaction table L2 (boundary): a scheme without an authority is not a token the funnel "
+          + "examines, so its query survives — the gate is `//`, not `scheme:`", l2)
+
+    // L3 boundary — the security-shaped member of the L1 class. L1 records a signature that survives;
+    // this records a userinfo credential that survives, which is the half an operator would call a
+    // secret. The sentence also carries a scheme-bearing signed URL, and the row requires that one to
+    // be redacted by the same call: without that second half the row would pass equally well on a
+    // funnel that returned its input untouched, which is the tautology the control rows exist to kill.
+    let l3 = UpdateRedaction.redact(in: "mirror //user:LEAKCREDS@cdn.example/a.zip after "
+        + "https://cdn.example/b.zip?sig=CTRLSIGNED3 done")
+    check(l3.contains("user:LEAKCREDS@cdn.example") && !l3.contains("CTRLSIGNED3"),
+          "redaction table L3 (boundary): a scheme-less token carrying userinfo keeps the credential "
+          + "while the scheme-bearing token beside it loses its query — the gate needs `://`, so "
+          + "widening it to any `//` authority is an owner decision", l3)
 }
 
 // F-C invariant, last so every section above has already reported its count.

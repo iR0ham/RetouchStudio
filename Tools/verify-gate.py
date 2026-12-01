@@ -174,6 +174,33 @@ EXPECT = {
     "gate_pipefail": "set -euo pipefail",
     "assert_grep": "grep -qxF '%s' \"$RUNNER_TEMP/conformance.log\"" % GATE_LIT,
     "toolchain_guard": "sys.version_info >= (3, 10)",
+    # R18-C (handoff H2). Before this commit the platform-conformance job grepped ONE ABI line out of the
+    # conformance log, so the StudioCore C ABI verdict -- the line Tests/Conformance/ABI/core_smoke.c prints --
+    # was certified by nothing: deleting the final statement of the entry script left the job green (round 13's
+    # MC5b measured exactly that shape, and the only witness of it was the out-of-band anchor). Two things are
+    # pinned now: the entry point must actually compile and execute BOTH ABI translation units, and the assert
+    # step must name BOTH verdict lines. Pinning the whole ordered body, as the verifier step above does, is
+    # what makes "one needle quietly removed" a refusal instead of a smaller green run.
+    "conformance_run_step": "Run conformance gate",
+    "conformance_assert_step": "Assert the conformance verdicts",
+    "conformance_run_stmts": (
+        'set -euo pipefail',
+        './Tests/Conformance/run-conformance.sh 2>&1 | tee "$RUNNER_TEMP/conformance.log"',
+    ),
+    "conformance_assert_stmts": (
+        'set -euo pipefail',
+        "grep -qx 'R1 conformance: PASS' \"$RUNNER_TEMP/conformance.log\"",
+        "grep -qx 'studioscore abi=1 status_count=20 error_codes=20' \"$RUNNER_TEMP/conformance.log\" "
+        "&& grep -qx 'studioscore core_abi=1 status_count=7' \"$RUNNER_TEMP/conformance.log\"",
+    ),
+    # The entry point's five structural requirements, spelled here so V-A11 reads them off the same bytes the
+    # job runs. Tests/Conformance/run-conformance.sh is a required input and a gate-surface member, so this file
+    # can always see it; the last statement is pinned because "runs both" and "runs both, last one first" are
+    # different claims, and only the second survives someone reordering the block.
+    "conformance_entry": "Tests/Conformance/run-conformance.sh",
+    "conformance_entry_units": ("abi_smoke.c", "core_smoke.c"),
+    "conformance_entry_runs": ("\"$WORK/abi_smoke\"", "\"$WORK/core_smoke\""),
+    "conformance_entry_program": "Tests/Conformance/conformance.py",
     "verifier_step": "Run the outer gate verifier",
     "verifier_assert_step": "Assert the outer gate verifier verdict",
     # Round 14: the WHOLE ordered body is pinned, not one line of it. Round-13 acceptance deleted `set -euo
@@ -229,10 +256,10 @@ PROBE_KINDS = ("harness", "reader", "verifier", "exec", "open")
 # Pinned from the table that ships with this commit: exact ordered ids, so deleting or renaming a row is a
 # refusal rather than a quiet loss of coverage, and the R12 classes that must each keep at least one row.
 PROBE_IDS_PIN = (
-    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "harness-entry-pipefail-deleted", "late-pipefail-verdict", "late-nounset-verdict", "late-errexit-verdict", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "conformance-entry-narrowed", "gate-surface-set-narrowed", "conformance-input-deleted", "anchor-covers-conformance-body", "ci-verifier-status-swallowed", "anchor-covers-harness-body", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
+    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "harness-entry-pipefail-deleted", "late-pipefail-verdict", "late-nounset-verdict", "late-errexit-verdict", "letter-e-verdict", "letter-u-verdict", "letter-a-generic", "trap-exit0-single-verdict", "trap-exit0-double-verdict", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "conformance-entry-narrowed", "gate-surface-set-narrowed", "conformance-input-deleted", "anchor-covers-conformance-body", "conformance-entry-core-unrun", "conformance-needle-deleted", "ci-verifier-status-swallowed", "anchor-covers-harness-body", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
 )
 PROBE_CLASSES_PIN = (
-    "p4g-fakegit", "p3-scanner-blind", "s4-witness-blind", "s1-del-witness", "required-input-absent", "s2-del-sidecars", "p2-stub-signed", "p3-msg-blind", "p2-p3f-repro", "s3-inject-release", "p5-quoted-blinded", "override-missing", "p3-ivc-blind", "m1-mode644", "gate-step-skippable", "assert-blind", "verifier-unwired", "anchor-removed", "entry-pipefail", "step-continue-on-error", "assert-continue-on-error", "unanchored-needle", "path-interpreter", "anchor-interpolated", "surface-narrowed", "status-swallowed", "anchor-transitive-harness", "anchor-transitive-conformance", "switch-disclosure", "s1b-xwdel", "p3f-guarddel", "p3g-strip", "control-green", "probe-table-tamper", "p3-ivc-lie2", "self-replacement", "p3-class-blind", "s4-loop-deleted",
+    "p4g-fakegit", "p3-scanner-blind", "s4-witness-blind", "s1-del-witness", "required-input-absent", "s2-del-sidecars", "p2-stub-signed", "p3-msg-blind", "p2-p3f-repro", "s3-inject-release", "p5-quoted-blinded", "override-missing", "p3-ivc-blind", "m1-mode644", "gate-step-skippable", "assert-blind", "verifier-unwired", "anchor-removed", "entry-pipefail", "step-continue-on-error", "assert-continue-on-error", "unanchored-needle", "path-interpreter", "anchor-interpolated", "surface-narrowed", "status-swallowed", "anchor-transitive-harness", "anchor-transitive-conformance", "conformance-entry-blind", "switch-disclosure", "s1b-xwdel", "p3f-guarddel", "p3g-strip", "control-green", "probe-table-tamper", "p3-ivc-lie2", "self-replacement", "p3-class-blind", "s4-loop-deleted",
 )
 HARNESS_TIMEOUT = 900
 NEST_ENV = "R13_NESTED"
@@ -436,6 +463,42 @@ def steps_named(steps, name, job=None):
     return [s for s in steps if s["name"] == name and (job is None or s["job"] == job)]
 
 
+def live_lines(path):
+    """Non-blank, non-comment statements of a shell script, in order, leading whitespace removed. Comments are
+    excluded because the entry point documents itself heavily, and a check that counted comments would refuse a
+    maintainer for adding prose."""
+    out = []
+    for raw in read_bytes(path).decode("utf-8", "replace").split("\n"):
+        t = raw.strip()
+        if t and not t.startswith("#"):
+            out.append(t)
+    return out
+
+
+def conformance_entry_assessment(root):
+    """(ok, detail) for V-A11: does the script the job runs actually certify both C ABIs?"""
+    rel = EXPECT["conformance_entry"]
+    live = live_lines(os.path.join(root, rel))
+    bad = []
+    for unit in EXPECT["conformance_entry_units"]:
+        if not any(unit in l for l in live):
+            bad.append("%s is never compiled" % unit)
+    for stmt in EXPECT["conformance_entry_runs"]:
+        if stmt not in live:
+            bad.append("%s is never executed as a statement of its own" % stmt)
+    if live and live[-1] != EXPECT["conformance_entry_runs"][-1]:
+        bad.append("the last live statement is %r, not %r"
+                   % (live[-1], EXPECT["conformance_entry_runs"][-1]))
+    if not any(EXPECT["conformance_entry_program"] in l for l in live):
+        bad.append("%s is never invoked" % EXPECT["conformance_entry_program"])
+    detail = ("%d live statement line(s), last=%r; both ABI units are compiled and executed and the "
+              "header conformance program runs" % (len(live), live[-1] if live else ""))
+    if bad:
+        detail = "%d live statement line(s), last=%r; %s" % (
+            len(live), live[-1] if live else "", "; ".join(bad))
+    return (not bad), detail
+
+
 def propositions(root):
     """Independent re-derivation of the release-critical wiring. Returns {prop_id: (bool, detail)}."""
     ci = parse_steps(lines_of(read_bytes(os.path.join(root, CIYML))))
@@ -489,6 +552,31 @@ def propositions(root):
         and any(EXPECT["toolchain_guard"] in l for l in live_statements(tool[0])),
         "the %r step must assert %r, because the contract layer needs an interpreter"
         % (EXPECT["toolchain_step"], EXPECT["toolchain_guard"]))
+
+    # R18-C (handoff H2): the conformance pair's wiring, spelled the same way the verifier step above is. The
+    # run step must be unconditional, must not be allow-failure, and must carry exactly the pinned body; the
+    # assert step must follow it, must be hard, and must carry BOTH ABI needles as one pinned statement. This
+    # is the in-tree half of "the StudioCore C ABI verdict was certified": the structural check below reads the
+    # script, this one reads the job that greps it.
+    crun = steps_named(ci, EXPECT["conformance_run_step"], EXPECT["conformance_job"])
+    crive = live_statements(crun[0]) if crun else []
+    put("ci-conformance-run-exact", len(crun) == 1 and tuple(crive) == EXPECT["conformance_run_stmts"]
+        and not crun[0]["if"] and crun[0]["coe"] != "true"
+        and not any(t in l for l in crive for t in EXPECT["soft_tokens"]),
+        "%d step(s) named %r in job %r, body=%s if=%r continue-on-error=%r"
+        % (len(crun), EXPECT["conformance_run_step"], EXPECT["conformance_job"], crive,
+           crun[0]["if"] if crun else "absent", crun[0]["coe"] if crun else "absent"))
+    ca = steps_named(ci, EXPECT["conformance_assert_step"], EXPECT["conformance_job"])
+    calive = live_statements(ca[0]) if ca else []
+    put("ci-conformance-assert-exact", len(ca) == 1 and tuple(calive) == EXPECT["conformance_assert_stmts"]
+        and bool(crun) and ca[0]["line"] > crun[0]["line"]
+        and not ca[0]["if"] and ca[0]["coe"] != "true"
+        and not any(t in l for l in calive for t in EXPECT["soft_tokens"]),
+        "%d step(s) named %r, body=%s at line %s (run step at line %s) if=%r continue-on-error=%r -- the body "
+        "is pinned whole, so removing either ABI needle is a refusal and not a smaller green run"
+        % (len(ca), EXPECT["conformance_assert_step"], calive, ca[0]["line"] if ca else "absent",
+           crun[0]["line"] if crun else "absent", ca[0]["if"] if ca else "absent",
+           ca[0]["coe"] if ca else "absent"))
 
     # This boundary's own CI wiring (round 13, TASK #250; widened by round 14, TASK #260). The step must be
     # unconditional, must not be allow-failure, must carry exactly the pinned body, must receive the anchor as
@@ -1039,6 +1127,26 @@ def group_a(rep, root, want_int):
         else:
             rep.fail("V-A7 %s" % pid, "the outer boundary is not wired into the job that certifies it: %s"
                      % detail[:220])
+    # R18-C (handoff H2), two checks that did not exist before this commit. Together they close the gap round-13
+    # acceptance measured as MC5b: the platform-conformance job printed a green ABI verdict while the second
+    # ABI unit never ran, because no layer read the entry script and the needle for its verdict line was only
+    # prose in ci.yml. V-A11 is a structural read of the script's bytes (kind=verifier rows can reach it because
+    # copy_seed_tree carries the conformance pair into the seed); V-A12 is the ci.yml half, so the entry point
+    # being honest and the job being wired to it are separate requirements, each of which can fail alone.
+    entry_ok, entry_detail = conformance_entry_assessment(root)
+    if entry_ok:
+        rep.ok("V-A11 conformance entry runs both ABI units", entry_detail)
+    else:
+        rep.fail("V-A11 conformance entry runs both ABI units",
+                 "%s is not the script this job's verdict depends on: %s"
+                 % (EXPECT["conformance_entry"], entry_detail))
+    for pid, why in (("ci-conformance-run-exact", "the conformance entry point is never invoked the pinned way"),
+                     ("ci-conformance-assert-exact", "the ABI verdict lines are not both asserted by a hard step")):
+        ok, detail = props.get(pid, (False, "not evaluated by this parser"))
+        if ok:
+            rep.ok("V-A12 %s" % pid, "ci.yml wires the conformance pair as required (%s)" % detail[:120])
+        else:
+            rep.fail("V-A12 %s" % pid, "%s: %s" % (why, detail[:220]))
     for pid in TRIGGER_RULES:
         ok, detail = props.get(pid, (False, "not evaluated by this parser"))
         if ok:

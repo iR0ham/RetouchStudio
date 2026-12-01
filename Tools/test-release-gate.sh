@@ -192,10 +192,21 @@ trap 'rm -rf "$WORK"' EXIT
 # Closing the coordinated class needs a witness OUTSIDE this file -- the minimum is one ci.yml step that
 # fails when `shasum -a 256 Tools/test-release-gate.sh` disagrees with a digest committed in ci.yml
 # (equivalently a tracked Tools/test-release-gate.sha256 verified there with `sha256sum -c --strict`).
-# ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
+# ci.yml was byte-frozen in that round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 shipped as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="265"
+#
+# R18-C, dated 2026-12-01, corrects the STATE this paragraph describes without rewriting the round-7 finding:
+# the freeze is over and the minimum asked for above now exists. ci.yml's "Run the outer gate verifier" step
+# hashes this script's bytes -- Tools/test-release-gate.sha256 is a member of the digest it compares against
+# vars.GATE_VERIFIER_SHA256, which lives outside the tree -- so a deletion of a guard plus a re-signed sidecar
+# is refused out-of-band, and the same step pins the anchor over eleven files. Measured on the tree this
+# sentence was written in: ci.yml is 679 lines, blob 1c7add2afb0fb10d86cdab83c5d9dfdbd57d637f, sha256
+# 3383630ad40af0913648c9f2187c9dff179696e6958b80367179335ea9ce6292. Two limits are NOT closed by that and are
+# recorded rather than claimed: the coordinated-edit floor two paragraphs up still stands, and the anchor tier
+# decides nothing in CI until the owner creates GATE_VERIFIER_SHA256 (R18 acceptance, handoff H5 -- measured
+# read-only: the repository Variables list holds only WINDOWS_APP_READY, and a named GET of the variable is 404).
+SELF_CENSUS_ROWS_PIN="270"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -247,7 +258,7 @@ SELF_CENSUS_ROWS_PIN="265"
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
-# @pin SELF_CENSUS_ROWS_PIN="265"	1
+# @pin SELF_CENSUS_ROWS_PIN="270"	1
 # @pin if [ "$RUNS" != "$run_stream" ]; then	1
 # @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
 # @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
@@ -520,6 +531,49 @@ SELF_CENSUS_ROWS_PIN="265"
 # @pin set +o nounset	0
 # @pin set +o errexit	0
 # @pin set +o	0
+# Round 18-C (TASK R18-C, dated 2026-12-01) closes the spelling class the note above over-claimed. The R18
+# acceptance measured (r18-v1-ACCEPTANCE.md §A.4, handoff H1) that `set +e`, `set +u` and `trap 'exit 0' EXIT`
+# placed between the verdict-time option reads at the end of this file and the PASS printf are invisible to
+# every in-tree reader once the witness is re-signed: rc 0, 33 stdout lines, the certified literal printed, and
+# only the out-of-band anchor objecting -- which §G of that report shows cannot fire in CI while
+# vars.GATE_VERIFIER_SHA256 does not exist. `pipefail` has no letter form, so exactly two option letters and the
+# status-swallowing EXIT trap were the unwitnessed branches of the four rows above, all of which pin the `-o`
+# spelling.
+# Design, and the honest floor. The rows are zero-count, so they name spellings this script must never contain
+# rather than counting a guard: the corpus rule at the scanner below excludes comment lines, which is what makes
+# banning a string possible at all. `set +` is the generic row and the only one with reach -- it fires on
+# `set +a`, `set +E`, `set +f`, `set +x` and on any letter form a named row does not list, exactly as the generic
+# `set +o` row above fires on `opt=pipefail; set +o "$opt"`. The two named rows exist so a refusal says WHICH
+# option an edit dropped instead of only that a relaxation was written. A bare `trap` cannot be census-banned
+# (this file legitimately installs `trap 'rm -rf "$WORK"' EXIT`), so the bannable strings are the two quoting
+# forms of the exit-0 action; `trap 'exit 0` and `trap "exit 0` are prefix fragments, which also catch an action
+# that does something before exiting (`trap 'exit 0; rm -rf $WORK' EXIT`).
+# What this does NOT buy, stated because the next reader will be tempted to over-read it: a string census cannot
+# see an indirect one (`t="exit 0"; trap "$t" EXIT`, or `set "${x:+-}e"`), and position cannot be closed from
+# inside the file that is positioned in -- the block that reads can always be edited or preceded. Both are the
+# anchor tier's job and are recorded as such in Docs/CI_GATES.md, not claimed here. Every row below is executed
+# on each verifier run, so the closure is re-proved rather than asserted: Tools/gate-probes.tsv rows
+# letter-e-verdict, letter-u-verdict, letter-a-generic, trap-exit0-single-verdict, trap-exit0-double-verdict.
+# @pin set +	0
+# @pin set +e	0
+# @pin set +u	0
+# @pin trap 'exit 0	0
+# @pin trap "exit 0	0
+# Measured while proving those five rows, and recorded because it narrows what the census buys. The probe-table
+# rows insert BELOW the verdict-time reads (their whole-line anchor is the PASS printf at the end of this file),
+# and each of them refuses with rc 1. A standalone battery (witness-h1.sh, cases M1-M8, run 2026-12-01 against a
+# scratch copy of this tree) also inserted the same payloads ABOVE the census loop, which is reachable: the
+# pinned table occupies comment lines, so a live statement placed among them executes before the scanner runs.
+# Results, verbatim from that log: `set +e`, `set +u`, `set +a`, `set +i`, `set +b` -> rc 1 naming [set +];
+# `trap 'exit 0' EXIT` and `trap "exit 0" EXIT` -> the same ERR line and the PASS literal withheld, but rc 0,
+# because an EXIT handler installed before the refusal overrode its status; `set -o errexit` -> no census
+# fragment matches, yet rc 1 from the sidecar identity guard naming Tools/test-release-gate.sha256. So the
+# residual is one channel, not the shield: the harness's own exit status, and only for an EXIT-trap spelling
+# planted in the header. It is not the load-bearing signal -- ci.yml asserts the exact PASS line with grep -qxF
+# (absent in both trap cases, measured pass-token=0) and the outer verifier requires non-zero rc AND the token
+# AND the PASS line absent. Closing the status channel would mean clearing EXIT handlers on every fatal path of
+# this file or comparing `trap -p EXIT` at the verdict, neither of which this round attempts. Stated here so the
+# paragraph above -- "the census refuses it on whichever line it lands" -- is not read as claiming the status.
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }
@@ -794,6 +848,36 @@ done
 # measured by executing the tier (392, not the inherited 83). The prose can therefore be historical without
 # being load-bearing: the loop below never reads it, it compares the table against `git hash-object`, so a
 # stale id in a comment refuses nothing and an actual mismatch still refuses by value.
+# Dated addendum, 2026-12-01 (TASK R18-C): that "this head" is now two generations behind, and this addendum
+# was itself rewritten once. Its first draft claimed the R18-C edits left ci.yml at 5481ab1b; its second said
+# 69db704b. Both were written from a working tree mid-edit and neither names a commit -- 69db704b exists only
+# in a scratch worktree and in the sentence above, which is why it is recorded here rather than deleted. The
+# committed lineage is ab5080d1aa3ccd47b1087faf63e00cb3ba485176 (round 10) -> e8d05f61bad1fb8a8e6e80532cb1412d7eb71f4e
+# at 6607c1db, where the UPDATE NETWORK verdict needle converged on the executed 392 -> 5481ab1b12fcb379fcc91b5031f2e79de5f31e49
+# at addba1f2, needle 392 -> 413 -> 1c7add2afb0fb10d86cdab83c5d9dfdbd57d637f here, where it moves 413 -> 422.
+# That needle is the fourth value re-derived by executing the tier instead of inheriting it, and the reason the
+# inherited one was wrong is written into Tests/UpdateNetworkTests.swift: the round's own handoff arithmetic
+# declared three new sites where two existed, and nothing caught it because run.sh aborts at unit 8 on a machine
+# with no worker venv, so UPDATE NETWORK never ran and the mismatch stayed hypothetical.
+#
+# The only load-bearing copy of the id is Tools/release-contract.tsv:46 `ci_blob`, which is re-pinned in the
+# same commit as the bytes and is compared against `git hash-object` by the loop below. Measured after every
+# edit in the R18-C worktree: 679 lines, blob 1c7add2afb0fb10d86cdab83c5d9dfdbd57d637f, sha256
+# 3383630ad40af0913648c9f2187c9dff179696e6958b80367179335ea9ce6292. Seven lines changed across five edit
+# sites (:53-54, :109, :283-284, :293, :294), no line added or removed, which is what keeps both pinned ci
+# inventories above exact -- and this run
+# proves it, because CI_INV_PIN and CI_ANCHOR_PIN are compared here rather than quoted. The superseded
+# mid-edit identity 01be827e987efb8f43da69237eed753b7c10f4b9 (sha256 47cbc1fc7a735525e9adcb2c0579a7c67b6ec3f80f5d1a9019025d3cb0516c95,
+# needle 421) is named here because it was real: it is the tree that `./Tests/run.sh` compiled and ran, and
+# the redaction row L3 plus the count re-pin to 422 are what moved it. 422 is the executed figure -- the tier
+# printed `seen 421, expected 421` and `UPDATE NETWORK TESTS: PASS (422 checks)`.
+#
+# What moving ci.yml does NOT do, stated because the paragraph above is easy to overread: ci.yml:121 runs this
+# script as `./Tools/test-release-gate.sh 2>&1 | tee ...` and carries no digest of its bytes, so editing this
+# harness cannot move ci.yml's blob, and ci.yml's blob pin cannot see a harness edit. The harness is guarded a
+# different way -- Tools/test-release-gate.sha256, verified by the sidecar loop below and listed as a member of
+# the out-of-band anchor by Tools/verify-gate.py -- so harness drift moves the composite digest through its own
+# sidecar and through nothing else. The two directions are independent, which is the point of having both.
 GIT_BIN="$(command -v git 2>/dev/null || true)"
 [ -n "$GIT_BIN" ] || GIT_BIN="$ROOT/.no-git"
 if [ ! -x "$GIT_BIN" ]; then

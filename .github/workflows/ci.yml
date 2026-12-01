@@ -50,8 +50,8 @@ jobs:
       - name: Assert the gate compiled and ran its tests
         run: |
           set -euo pipefail
-          grep -qE 'StudioCore: [0-9]+ checks passed' "$RUNNER_TEMP/studioscore-boundary.log"
-          grep -qE 'Upscale ETA: [0-9]+ checks passed' "$RUNNER_TEMP/studioscore-boundary.log"
+          grep -qE 'StudioCore: [1-9][0-9]* checks passed' "$RUNNER_TEMP/studioscore-boundary.log"
+          grep -qE 'Upscale ETA: [1-9][0-9]* checks passed' "$RUNNER_TEMP/studioscore-boundary.log"
 
       - name: Upload gate log
         if: failure()
@@ -106,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           grep -qx 'R1 conformance: PASS' "$RUNNER_TEMP/conformance.log"
-          grep -qx 'studioscore abi=1 status_count=20 error_codes=20' "$RUNNER_TEMP/conformance.log"
+          grep -qx 'studioscore abi=1 status_count=20 error_codes=20' "$RUNNER_TEMP/conformance.log" && grep -qx 'studioscore core_abi=1 status_count=7' "$RUNNER_TEMP/conformance.log"
 
       # The release publish gate is shell logic, so its regression coverage
       # runs in the runner family that actually executes it: ubuntu-24.04's
@@ -280,8 +280,8 @@ jobs:
             'bundle runtime fixtures: all cases behaved as expected' \
             'dmg sidecar fixtures: all cases behaved as expected' \
             'M3 fixture regressions: OK' \
-            'StudioCore: [0-9]+ checks passed' \
-            'Upscale ETA: [0-9]+ checks passed' \
+            'StudioCore: [1-9][0-9]* checks passed' \
+            'Upscale ETA: [1-9][0-9]* checks passed' \
             'ENGINE TESTS: PASS' \
             'MODEL TESTS: PASS' \
             'MODEL STORE TESTS: PASS' \
@@ -290,8 +290,8 @@ jobs:
             'AI DISCLOSURE TESTS: PASS' \
             'AI FAILURE TAXONOMY TESTS: PASS \(71 checks\)' \
             'RUNTIME INSTALL TESTS: PASS' \
-            'RUNTIME TRANSFER TESTS: PASS \([0-9]+ checks, [0-9]+ skipped\)' \
-            'UPDATE NETWORK TESTS: PASS \(413 checks\)'; do
+            'RUNTIME TRANSFER TESTS: PASS \([1-9][0-9]* checks, [0-9]+ skipped\)' \
+            'UPDATE NETWORK TESTS: PASS \(422 checks\)'; do
             grep -qE "$verdict" "$RUNNER_TEMP/macos-integration.log"
             echo "found: $verdict"
           done
