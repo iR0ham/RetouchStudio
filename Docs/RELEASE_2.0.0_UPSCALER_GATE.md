@@ -171,7 +171,7 @@ the FLUX refusal and its CI-verified gate). Catalogue integrity pins, including 
 that this audit re-confirmed against a live `content-length`. The A1 quality results (per-image minimum
 30.65 dB, control beaten on all eight images, SSIM higher on every image, determinism 0.00 dB spread) —
 as **qualification** evidence. The banded-path memory model (`26.4 B/px`, RSS `0.558 + 0.01842·R`, `R²
-0.918`). The 40 MP ceiling decision and the truthful ETA model. The Windows host check set (396 checks)
+0.918`). The 40 MP ceiling decision and the truthful ETA model. The Windows host check set (405 checks on the 2026-11-27 runs, 396 on the 2026-11-16 run)
 as a build-and-adapter baseline. The race/lease/rollback suites.
 
 **Reusable only after being re-pointed at the artefact.** Everything currently labelled DEV-RUNTIME: the

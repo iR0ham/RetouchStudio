@@ -262,7 +262,7 @@ Source: `/private/tmp/rs-win-200/WINDOWS_READINESS.md` (read-only audit of `cd57
 | Fact | Status | Evidence |
 |---|---|---|
 | The Windows CI jobs build **and install, upgrade and uninstall the MSI**, and **run the app** with a window marker plus 14 UIA interaction passes | **VERIFIED** (hosted runner) | `.github/workflows/ci.yml:531-545` pins five app verdict lines, each `found:` line inspected in the log of run `44936922862` (job `136945472595`) |
-| `WINDOWS HOST TESTS: PASS (396 checks)` | **VERIFIED as CI output** | same run. **NOT REPRODUCED statically** — counting `Check(` plus its loops gives 380, so the 396 figure is trusted only as far as the runner printed it |
+| `WINDOWS HOST TESTS: PASS (396 checks)` | **VERIFIED as CI output** | same run. **NOT REPRODUCED statically** — counting `Check(` plus its loops gives 380, so the 396 figure is trusted only as far as the runner printed it. *(Dated marker 2026-12-01, TASK R17-E3: this row is the 2026-11-21 record for run `44936922862` and stands as written. The current printed figure is `WINDOWS HOST TESTS: PASS (405 checks)`, measured in four green 2026-11-27 runs — see the Addendum T block at the end of this file.)* |
 | Portability suite verdict pinned | **VERIFIED** | `ci.yml:464-471` |
 | Version sources agree | **VERIFIED** | `Windows/Directory.Build.props` `<Version>1.0.0</Version>` == `Resources/Info.plist`, forced by `Tools/check-versions.sh:22-37` |
 | An actual Windows install has run on a real desktop | **NOT VERIFIED** | every artefact of Windows evidence is from a GitHub-hosted runner. Under mandate §8 this alone bars the words "ready" without qualification |

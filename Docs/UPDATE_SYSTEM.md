@@ -307,14 +307,14 @@ makes the printed total trustworthy, and it reports `seen 391, expected 391`.
 `git log -L`: 82 (`014e997`) → 170 (`269af9e`) → 175 (`1ceb4d0`) → 176 (`beb6704`) →
 270 (`136948a`) → 367 (`0bca09a`, the head this entry was written against) → 391 (this
 entry's commit). The printed total is one more than the pinned value, because the invariant
-check is itself a check: 83 → 171 → 176 → 177 → 271 → 368 → **392**. So the 2026-11-28
+check is itself a check: 83 → 171 → 176 → 177 → 271 → 368 → 392 → **413** (executed 2026-12-01 at head `addba1f2`). So the 2026-11-28
 sentence was true at its writing date and is not now; it is left in place for exactly that
-reason. `.github/workflows/ci.yml:230` still greps
+reason. *(Dated correction 2026-12-01, TASK R17-E3: the two sentences below state, in the present tense, that the 83-needle is live at `ci.yml:230`. That was true on 2026-11-28 and is not true at `addba1f2`; the supersession marker at the end of this paragraph carries the measured current state, so the wording below is a dated record and not a live claim.)* `.github/workflows/ci.yml:230` still greps
 `UPDATE NETWORK TESTS: PASS \(83 checks\)` and was deliberately **not** edited: that needle
 is task #264's scope, and converging one literal from two tasks at once is how literals get
 lost. Stated plainly rather than hidden: since `269af9e` the CI step cannot match the suite
 it runs, so a macOS Integration run fails at the pin and not at a test. Until #264 lands,
-the trustworthy record of this tier's verdict is the suite's own output line.
+the trustworthy record of this tier's verdict is the suite's own output line. *(Superseded by measurement 2026-12-01: #264 landed, and the needle now reads `UPDATE NETWORK TESTS: PASS \(413 checks\)` at `.github/workflows/ci.yml:294`; no line in `ci.yml` greps `83 checks` any more, and `ci.yml:230` is the M3 fixture line. Executing the suite alone at head `addba1f2` printed `UPDATE NETWORK TESTS: PASS (413 checks)` with `UNIT_RC=0` and 0 `✗` lines, and `Tests/UpdateNetworkTests.swift:143` holds `let checksBeforeInvariant = 412`.)*
 
 **2. The scheme-downgrade exception at lines 269-272 no longer exists — the disclosure it
 mandated was closed, not merely deferred.** That entry wrote that a downgrade "deliberately

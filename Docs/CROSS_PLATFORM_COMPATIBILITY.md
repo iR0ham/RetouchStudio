@@ -13,7 +13,7 @@ the three distribution artifacts match their published SHA-256 files.
 | --- | --- | --- | --- | --- |
 | macOS 14+ | arm64 (native) | `build.sh release` PASS | `Tests/run.sh` PASS; corpus PASS; benchmarks PASS | shipping |
 | macOS 14+ | x86_64 (Rosetta on Apple silicon) | universal build PASS; `--selftest` runs the Intel slice | `RETOUCH_ARCH=x86_64 Tests/run.sh` PASS | shipping (Intel slice not tested on native Intel hardware) |
-| Windows | x64 | `StudioCore` built with Swift 6.4.2; no application — 2026-11-15: a WPF host and an MSI exist (`Windows/README.md`); the core is still the portable verified piece | `Windows StudioCore` CI job on `windows-2025` PASS (260 core checks, 86 C ABI checks, conformance PASS), 2026-11-13; `Windows App` job PASS (283 host checks, run 43696215085), 2026-11-15 | **not a shipping target in 1.0.0** |
+| Windows | x64 | `StudioCore` built with Swift 6.4.2; no application — 2026-11-15: a WPF host and an MSI exist (`Windows/README.md`); the core is still the portable verified piece | `Windows StudioCore` CI job on `windows-2025` PASS (260 core checks, 86 C ABI checks, conformance PASS), 2026-11-13; `Windows App` job PASS (283 host checks, run 43696215085), 2026-11-15; re-measured 2026-11-27 (run 46084962841): 288 core checks, 104 C ABI checks, conformance PASS, 405 host checks and fourteen UIA passes | **not a shipping target in 1.0.0** |
 | Linux | any | not built | `Tests/run-studiocore-linux.sh` prepared, smoke-tested on macOS only | long-term, after a verified Windows RC |
 
 No native Intel Mac, Windows machine or Linux machine is attached to this

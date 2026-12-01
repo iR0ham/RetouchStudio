@@ -732,8 +732,8 @@ scope, and per ledger §12 Addendum D an actual Windows install on a real deskto
 **NOT VERIFIED**: every Windows artefact comes from a GitHub-hosted runner.
 
 What is true today, from the record: the .NET host builds, packages, installs, upgrades and
-uninstalls through MSI in CI, passes **396 headless host checks** and drives the app through
-**fourteen UI-automation passes** (`Docs/CI_GATES.md:329`, run `43758837302`). All four catalogue
+uninstalls through MSI in CI, passes **405 headless host checks** and drives the app through
+**fourteen UI-automation passes** (measured 2026-11-27 in runs `46084962841` job `140792279297`, `46084325593` job `140790230646`, `46056298641` job `140699497444`, `46030889964` job `140614231722`, each printing `WINDOWS HOST TESTS: PASS (405 checks)` and fourteen `UI HOST TESTS: PASS`; the 396-check era was run `43758837302` (row `Docs/CI_GATES.md:395`) and run `44936922862` (row `Docs/RELEASE_2.0.0_READINESS.md:265`), and the 405 figure itself predates these runs: `CI` run `45101960656` job `137454625859` printed `WINDOWS HOST TESTS: PASS (405 checks)` with fourteen `UI HOST TESTS: PASS` on 2026-11-23 (row `Docs/CI_GATES.md:396`, log re-read 2026-12-01)). All four catalogue
 models are `macos-arm64` and every Windows `job.submit` is refused `-32020` — **there is no AI on
 Windows** (ledger §3 G-WIN).
 
