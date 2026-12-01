@@ -114,11 +114,11 @@ regressions` (`:201`); and the still-unasserted pair named above stays
 unasserted — `grep -n 'MASK QUALITY\|ABI TESTS' .github/workflows/ci.yml`
 returns nothing at this head, so finding **A4** stands exactly as written.
 Everything else in the section holds: `Tests/run.sh` still runs two gates plus
-ten suites (`Tests/run.sh:41-42`, `:61-70`), and
+ten suites (`Tests/run.sh:41-42`, `:61-70`), and *(Dated correction 2026-12-01, TASK R17-E3: measured at `addba1f2` this is stale in two ways. `Tests/run.sh` is 71 lines; the two gate scripts at `:41-42` are unchanged, but there are **eleven** `run_suite` invocations at `Tests/run.sh:61-71` - the eleventh, `run_suite Tests/UpdateNetworkTests.swift updatenetworktests`, sits at `:71` and is exactly the suite this document's needle list is about, so the quoted range `:61-70` silently omits it.)*
 `Tests/expected-worker-tests.txt` still holds `286`. This note is positional on
 purpose: the pending update-network tier appends a seventeenth pattern
 (`UPDATE NETWORK TESTS: PASS (83 checks)`) when it merges, which will move these
-anchors again.
+anchors again. *(Measured 2026-12-01 at `addba1f2`, TASK R17-E3: it merged and the anchors did move. The verdict loop is now `ci.yml:277-294` with seventeen patterns, and the seventeenth reads `'UPDATE NETWORK TESTS: PASS \(413 checks\)'` at `:294` - the `83` in this sentence is the pre-merge figure and is not what any reachable `ci.yml` carries today. The neighbouring claims were re-read and hold: `Tests/expected-worker-tests.txt` is `286` (blob `c20f657478d231ff33eca814afe2e8f8afa4c9ab`) and the `MASK QUALITY` / `ABI TESTS` grep at `:114` is still empty.)*
 
 ## Local equivalents
 
@@ -4301,7 +4301,7 @@ quietly repeated:
 * **Update tier at the merged head must print `UPDATE NETWORK TESTS: PASS (392 checks)`**
   (`Tests/UpdateNetworkTests.swift:128` holds `checksBeforeInvariant = 391`, and the file's own rule is printed =
   invariant + 1). #264 therefore converges on **392** -- **not 368, and not the `83` that this file's gate needle
-  still carries**. The stale `83` is #264's scope, not this commit's. *(Dated correction 2026-12-01, TASK R17-E3: the 392 in the bullet above was true at #270's own head and is stale at the head this sweep documents. Measured on `addba1f2`: `.github/workflows/ci.yml:294` reads `'UPDATE NETWORK TESTS: PASS \(413 checks\)'`, and the suite executed here prints `UPDATE NETWORK TESTS: PASS (413 checks)`. See §D of the 2026-12-01 addendum at EOF and this file's own re-pin table at line 4596. No gate file was modified by this sweep; the `83` still carried by `main`'s published `ci.yml:294` remains #264's scope.)*
+  still carries**. The stale `83` is #264's scope, not this commit's. *(Dated correction 2026-12-01, TASK R17-E3: the 392 in the bullet above was true at #270's own head and is stale at the head this sweep documents. Measured on `addba1f2`: `.github/workflows/ci.yml:294` reads `'UPDATE NETWORK TESTS: PASS \(413 checks\)'`, and the suite executed here prints `UPDATE NETWORK TESTS: PASS (413 checks)`. See §D of the 2026-12-01 addendum at EOF and this file's own re-pin table at line 4596. No gate file was modified by this sweep. *(Self-correction inside the same sweep, 2026-12-01: an earlier draft of this marker asserted that `main`'s published `ci.yml:294` still carried the `83`. That is **false as measured** and is corrected here. `main` (`fd2ce021`) has no `UPDATE NETWORK` text anywhere in `.github/workflows/ci.yml` - the file is 597 lines, blob `b7ef521a941fa25e522ff7a6194748165d794d30`, and `git log -S` over `main`'s history finds no commit that ever added or removed `UPDATE NETWORK TESTS` or `(83 checks)` in it. The whole assert-every-verdict loop is gate-branch-local: `6607c1db:294` reads 392, `addba1f2:294` reads 413. The `83` is recorded at `ci.yml:249` by the dated rows `:3785` and `Docs/SECURITY_AUDIT_2026-11.md:654`, which describe the heads they were written on; converging those remains #264's scope on the gate branch and is not a `main` defect.)*)*
 * **Gate certified count at this head: 106** (`gate outer verifier: PASS (106 checks, 0 bad)`), derived from `rep.n`
   and never written down as a literal -- which is why the gate side gives #264 nothing to converge on. Verified by my
   own read: the needle at `:198` is `[0-9]+ checks`, and the probe table's shape census re-runs at this head give
@@ -4331,7 +4331,7 @@ quietly repeated:
   parent state) and the update tier's is `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` with zero `verify-gate` references,
   so the merged file certifies neither parent's anchor. `r14-272-merge-recon.md` carries the five-edit recipe, the
   re-signing order, and the note that the merge itself introduces no textual conflict because the changed-path
-  intersection is empty.
+  intersection is empty. *(Dated marker 2026-12-01, TASK R17-E3: "This tree's" is scoped to the head that bullet documented, not to `addba1f2`. Measured: `git rev-parse addba1f2:.github/workflows/ci.yml` is `5481ab1b12fcb379fcc91b5031f2e79de5f31e49` (679 lines) and `6607c1db`'s is `e8d05f61bad1fb8a8e6e80532cb1412d7eb71f4e` (also 679). A scan of all 989 commits reachable in this clone found **zero** carrying either `2bdc68d1ce05ee0a3b6667db32308412dafe5462` or `ab5080d1aa3ccd47b1087faf63e00cb3ba485176`, so both digests belong to heads outside this clone and must not be read as this head's workflow identity. The same caution applies to `Docs/SECURITY_AUDIT_2026-11.md:750`, which is left untouched as the dated record of the commit it names.)*
 
 
 ## Round 17 execution addendum (TASK R17-D1, 2026-12-01): #264 landed, and the two #281 in-tree residuals landed with it
