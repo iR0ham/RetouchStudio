@@ -4404,7 +4404,7 @@ where this round changes a value they name, the new value is recorded here with 
 * **The owner re-pin is unavoidable for this commit and is not yet done.** `GATE_VERIFIER_SHA256` still holds
   round 14's `a43c0fa7...` while this tree's surface hashes to a new digest, so the certified tier refuses
   until the Variable is updated out of band. The digest value, the exact REST path and the fact that a
-  `/variables` path 404s are carried in the round 17 work log; no agent wrote the Variable.
+  `/variables` path 404s are carried in the round 17 work log; no agent wrote the Variable. *(Dated correction 2026-12-01, TASK R17-E3: the claim above, that `GATE_VERIFIER_SHA256` "still holds round 14's `a43c0fa7...`", is **false as measured** -- `gh api repos/iR0ham/RetouchStudio/actions/variables` lists only `WINDOWS_APP_READY` and the named GET is 404, so the Variable has never existed and the owner action is a **create**, not an update. Measured census, the three reproduced anchors, and the reason no run could notice: this file's EOF addendum, sections A and B.)*
 
 ## Round 17-E1 execution addendum (TASK R17-E1, 2026-12-01): #282 closed, and with it the two mutation-pinning residuals #281 left out
 
@@ -4740,7 +4740,7 @@ dirty in that snapshot and eleven members are anchored, but they are different s
   this head prints `MISMATCH - the verifier REFUSED TO RUN, this job is red before any rule was evaluated`
   (`ci.yml:187`), the `test … = "$GATE_VERIFIER_SHA256"` on the next line (`ci.yml:190`) fails under the
   step's own `set -euo pipefail`, and `verify-gate.py` is never invoked. That is the tier working as
-  designed, not a regression: the job cannot go green on a forged surface. No agent wrote the Variable.
+  designed, not a regression: the job cannot go green on a forged surface. No agent wrote the Variable. *(Dated correction 2026-12-01, TASK R17-E3: the premise of this bullet, that `GATE_VERIFIER_SHA256` "still holds round 14's nine-file `a43c0fa7…`", is **false as measured** -- the Variable does not exist (404, with only `WINDOWS_APP_READY` present), so nothing still holds anything. Two more measured facts: no ref GitHub serves today carries the reading step (`main` `fd2ce021`, `4a5f3b2a`, `82b3b09f` each have a 597-line `ci.yml` with zero occurrences), and an absent Variable renders as the empty string, so a log would print `holds [<unset>]` rather than a stale hex. EOF addendum, section B.)*
 * **Live app**: no `ditto` was ever left running against a real release archive; the bound is proven against
   scripted children and one real `/bin/sh`, not a 400 MB extraction. Whether a hung real `ditto` behaves as
   gate 4's shell did is unmeasured, and the updater ships disabled.
@@ -4748,3 +4748,157 @@ dirty in that snapshot and eleven members are anchored, but they are different s
   so nothing here *needs* a Windows run -- but nothing here was run on Windows either.
 * **Packaged acceptance** and `Docs/RELEASE_2.0.0_READINESS.md`: out of scope by assignment.
 
+## Documentation truth sweep (TASK R17-E3, 2026-12-01) — the gate surface, the out-of-band Variable, and the 2026-11-27 Windows runs
+
+Swept tree: branch `docs/r17-truth-sweep-addba1f2`, base `addba1f26adb5035c82841015ada64aa4c77892a`
+(tree `e858da42bf188fecac1c5a20e81c8f965a2b07e9`). Nothing in this addendum sits above the previous last line, so
+every `Docs/CI_GATES.md:NNN` citation elsewhere in the repository still resolves; the only in-place edits this
+sweep made to this file are the single-line dated markers at `:4407` and `:4743`. `git diff --name-only addba1f2 HEAD`
+for the whole sweep is `README.md` plus ten `Docs/**` files, so no anchor member moved and every digest below is a
+digest of the swept tree as well as of the base.
+
+### A. The anchored surface at this head is eleven members, and the digest reproduces by two mechanisms
+
+`ci.yml:185` holds the member list verbatim, in one `for` loop — that line is the only source of the enumeration:
+
+| # | member | `sha256` of the file at this head (first block) | git blob (identical at `addba1f2` and at the swept head) |
+|---|---|---|---|
+| 1 | `Tools/verify-gate.py` | `5647d2f6f3a6…cabc698d` | `07b1e86d14f8` |
+| 2 | `Tools/gate-probes.tsv` | `beb9e6898e32…0eef936d` | `c4526bd45674` |
+| 3 | `.github/workflows/ci.yml` | `1edb26555864…4c7ee2c7` | `5481ab1b12fc` |
+| 4 | `.github/workflows/release.yml` | `fca820ca2241…66fed344` | `3a74d7097346` |
+| 5 | `Tools/test-release-gate.sha256` | `adf8a1f4ca0a…36b11ec5` | `49cc94a0e0c4` |
+| 6 | `Tools/ci-contract.sha256` | `dfd052296322…1657b46e` | `50e954eb4114` |
+| 7 | `Tools/release-contract.sha256` | `1b4b4d35b6f1…dbac99d2` | `110cbd056922` |
+| 8 | `Tools/ci-workflow.sha256` | `7d6f1ae4e0e2…aa173b59` | `c387cb6204c5` |
+| 9 | `Tools/release-workflow.sha256` | `245df15643ae…dda291860` | `c1d81644130e` |
+| 10 | `Tests/Conformance/run-conformance.sh` | `c7d4fd5a0949…7fa208e9` | `fcd0f9743905` |
+| 11 | `Tests/Conformance/conformance.py` | `4d8e5901d8a0…240af8d3` | `38d3206e4f54` |
+
+Two independent reproductions, both executed on 2026-12-01 against this tree:
+
+1. the workflow's own loop run verbatim through `/bin/sh`, with `sha` resolved by `ci.yml:183`'s search (it picks
+   `/sbin/sha256sum` on this host) -> `members=11`,
+   `anchor=38bb237de60fb589b7ec16289c274a508aac108ad31516979379f4e23c3896c0` (`logs/r17-e3-anchor-recompute.txt`,
+   `logs/r17-e3-manifest.txt`);
+2. a blob walk: `git show addba1f26adb…:<member>` hashed in memory, joined with two spaces and a newline per row,
+   then hashed -> the same `38bb237de60f…` (`logs/r17-e3-anchor-history.txt`).
+
+So this file's Round 17-E1 row at `:4602` is **true as written**, and so is the value it preserves: the nine-member
+`4a732abc64749b91393c3c56aa9a25e39954b9de553671b47631a08d897b1bbe` reproduces for `6607c1db9b242c60a46a955cb4348ba004e12ac9`
+by mechanism 2. Every anchor this document names is now backed by an execution rather than by prose:
+
+| head | members named by `ci.yml:185` *at that head* | anchor over those members | where the value is quoted | reproduced 2026-12-01 |
+|---|---|---|---|---|
+| `d8dbe91901` | 9 | `a33179887fb98f1bce97bc711fdfc940bedcdfa958ad58c805d3817e183159ca` | `Docs/SECURITY_AUDIT_2026-11.md:753` | YES |
+| `64a9909746` | 9 | `a43c0fa738826e2a7213aa7e979715c9d9d8e374336438137e8740dd98e68dab` | `Docs/SECURITY_AUDIT_2026-11.md:755`, `:843` | YES |
+| `6607c1db9b` | 9 | `4a732abc64749b91393c3c56aa9a25e39954b9de553671b47631a08d897b1bbe` | this file `:4602` ("was"), `:4738` | YES |
+| `addba1f26a` | 11 | `38bb237de60fb589b7ec16289c274a508aac108ad31516979379f4e23c3896c0` | this file `:4602` ("now"), `:4739` | YES — authoritative for this tree |
+
+One trap, because it is how a future re-pin goes quietly wrong: applying today's eleven-name list to `6607c1db`
+gives `da745a4820caafaab593ff5032c4e01bb4e9a2bbf1dbf1be8bf35604192a4b05`, not `38bb237d…`. The member set is defined
+by the workflow **at the head being certified**, not by a convention carried forward, so an anchor is head-scoped and
+an out-of-band value is only meaningful against the tree a run actually checked out. Two heads can differ in the
+count without either one being "the" surface.
+
+### B. `GATE_VERIFIER_SHA256` has never existed, and no published ref can currently notice
+
+Measured 2026-12-01T06:36:39Z, read-only (`logs/r17-e3-vars-recheck.txt`); nothing in this sweep wrote a setting,
+secret or Variable:
+
+```
+$ gh api repos/iR0ham/RetouchStudio/actions/variables
+WINDOWS_APP_READY = true                                   # the only repository variable
+$ gh api repos/iR0ham/RetouchStudio/actions/variables/GATE_VERIFIER_SHA256
+{"message":"Not Found","status":"404"}                     rc=1
+```
+
+Two consequences, and the second is what the two "still holds" bullets in this file missed:
+
+1. **The owner action is a create, not an update.** `:4404` ("`GATE_VERIFIER_SHA256` still holds round 14's
+   `a43c0fa7...`") and `:4737` ("`GATE_VERIFIER_SHA256` still holds round 14's nine-file `a43c0fa7…`") both assert an
+   existing stale value. There is no value. Each bullet's own closing line already said "no agent wrote the Variable";
+   the dated markers now point at the measurement instead of contradicting it.
+2. **No CI run on any published ref reaches the step that reads it.** `main` = `fd2ce021`, PR #141's head
+   `4a5f3b2a` and PR #142's head `82b3b09f` each carry a **597-line** `ci.yml` in which the strings
+   `GATE_VERIFIER_SHA256`, `gate boundary anchor` and `Run the outer gate verifier` occur **0 times**
+   (`logs/r17-e3-prheads-anchor.txt`). `main`'s conformance job asserts `R1 conformance: PASS` and the ABI literals
+   (`fd2ce021`'s own `ci.yml:100-109`) but never invokes `Tools/verify-gate.py`. The anchor step entered the history at
+   `2dca231` (2026-11-29), which `git merge-base --is-ancestor` reports as **not** an ancestor of `main`
+   (`logs/r17-e3-anchor-lineage.txt`), and the 679-line workflow only exists on the unpushed `preserve/**` heads and
+   on this branch. So the absent Variable cannot be the reason any recorded run is red — and equally, the gate has
+   never been exercised in CI. The fail-closed behaviour is not speculation: it is witnessed locally at `:3848`
+   (`GATE_VERIFIER_SHA256=` unset -> run-step rc **1** before the verifier starts, assert rc **2**), which is the
+   exact shape an absent Variable takes.
+
+A detail `:4740` gets right in outcome and wrong in print: `ci.yml:179-180` maps the Variable into the step env, so
+an absent Variable arrives as the **empty string** rather than an unbound name — `ci.yml:187` therefore selects the
+MISMATCH branch, `ci.yml:189` renders `${GATE_VERIFIER_SHA256:-<unset>}` as `[<unset>]`, and `ci.yml:190`'s bare
+`test … = "$GATE_VERIFIER_SHA256"` is what stops the step under `ci.yml:182`'s `set -euo pipefail`. No stale hex ever
+appears in a log line, so a reader who expects `holds [a43c0fa7…]` will not find it.
+
+### C. Four rows `## Verified runs` was missing: the 2026-11-27 Windows greens
+
+The table at `:323`-`:397` ends its Windows history at run `45101960656` (`:396`, 2026-11-23,
+`WINDOWS HOST TESTS: PASS (405 checks)`), so the 2026-11-27 greens were absent even though they are the runs that
+tie the 405-check figure to the merge-train heads. They are added here as rows of the same four-column shape rather
+than inserted at `:397`, because inserting would move every `CI_GATES.md:NNN` citation below that line:
+
+| Date | Ref | Workflow | Result |
+|---|---|---|---|
+| 2026-11-27 | `82b3b09f` (PR #142 head, `sec-hygiene-shell-digest`) | `CI` run 46084962841, `pull_request` targeting `main`, started `2026-11-27T23:53:39Z` | all **seven** jobs `completed/success`. `Windows App` job `140792279297`: `WINDOWS HOST TESTS: PASS (405 checks)` at `23:57:53Z` with **14** `UI HOST TESTS: PASS` lines. `Windows StudioCore` job `140792279286`: `StudioCore: 288 checks passed`, `ABI TESTS: PASS (104 checks)`, `R1 conformance: PASS`, `corpus lock: 13 fixtures, 78 cases, 21 references, 11 exports` |
+| 2026-11-27 | `4a5f3b2a` (PR #141 head, `w5-200-truthful-docs`) | `CI` run 46084325593, `pull_request` targeting `main`, started `2026-11-27T23:46:19Z` | all seven jobs `completed/success`. `Windows App` job `140790230646`: `PASS (405 checks)` at `23:51:00Z`, 14 UI passes. `Windows StudioCore` job `140790230793`: 288 core checks, ABI 104, `R1 conformance: PASS` |
+| 2026-11-27 | `2084a64d` (PR #140's reviewed head, `w5-m3-packaged-acceptance`) | `CI` run 46056298641, `pull_request` targeting `main`, started `2026-11-27T19:22:58Z` | all seven jobs `completed/success`. `Windows App` job `140699497444`: `PASS (405 checks)` at `19:27:53Z`, 14 UI passes. `Windows StudioCore` job `140699497164`: 288 core checks, ABI 104, `R1 conformance: PASS`; `Platform-neutral Conformance` job `140699497384`: `R1 conformance: PASS`. This head's tree **is** `main`'s tree: `fd2ce021` is the merge commit whose second parent is `2084a64d` and both trees are `a30a87ae54baddca8ccd5574f97de018d547f829` |
+| 2026-11-27 | `8154a142` (`w5-m3-packaged-acceptance`, superseded within #140 by `2084a64d`) | `CI` run 46030889964, `pull_request` targeting `main`, started `2026-11-27T16:07:26Z` | all seven jobs `completed/success`. `Windows App` job `140614231722`: `PASS (405 checks)` at `16:12:48Z`, 14 UI passes. `Windows StudioCore` job `140614231918`: 288 core checks, ABI 104, `R1 conformance: PASS` |
+
+Every run id, head sha, branch, event, conclusion and job id was read from
+`GET /repos/iR0ham/RetouchStudio/actions/runs/<id>` and `GET …/actions/runs/<id>/jobs` on 2026-12-01
+(`logs/r17-e3-winruns-meta.txt`, `logs/r17-e3-winruns-jobs.txt`); every needle above comes from that job's own log
+fetched with `GET …/actions/jobs/<job>/logs` and stripped of ANSI (`logs/r17-e3-winapp-<job>.log`,
+`logs/r17-e3-job-<job>.log`). Nothing was inferred or invented: `46030889964` and `46056298641` are listed separately
+because they are two attempts of one PR, and the earlier one is the only record of `8154a142`'s verdict.
+
+### D. Authoritative figures this sweep adopted, each with its source
+
+| figure | value | source class | exact source |
+|---|---|---|---|
+| Windows host checks | **405** | runner log | `WINDOWS HOST TESTS: PASS (405 checks)` in jobs `140792279297`, `140790230646`, `140699497444`, `140614231722` and `137454625859` (run `45101960656`) |
+| UI-automation passes | **14** | runner log | 14 `UI HOST TESTS: PASS` lines per `Windows App` job, all five runs above |
+| Windows `StudioCore` checks | **288** | runner log | `StudioCore: 288 checks passed` in jobs `140792279286`, `140790230793`, `140699497164`, `140614231918` |
+| ABI checks | **104** | runner log | `ABI TESTS: PASS (104 checks)`, same four jobs |
+| UPDATE NETWORK checks | **413** | pinned literal + local execution | `.github/workflows/ci.yml:294` needle and this sweep's own run: `UPDATE NETWORK TESTS: PASS (413 checks)`, `UNIT_RC=0` |
+| golden corpus checks | **428** | local execution | `./Tests/run-corpus.sh` on this tree (`logs/r17-e3-corpus.log`) |
+| outer verifier checks | **113 with the anchor flag, 112 without** | quoted from `:4600`, **not re-executed here** | see §F |
+
+### E. Follow-up items this sweep opened and could not act on
+
+Path ownership for TASK R17-E3 was `README.md` + `Docs/**` only, so each of these is a ticket, not a diff. Items
+(i)-(vi) are the Windows package-content tickets recorded in `Docs/RELEASE_2.0.0_READINESS.md` Addendum T.8; the new
+ones are (vii)-(ix):
+
+* **(vii)** `Docs/CI_GATES.md:4404` and `:4737` are the only sites in the repository that asserted an existing
+  `GATE_VERIFIER_SHA256`; both now carry dated markers. The **owner** decision remains: create
+  `Settings → Secrets and variables → Actions → Variables → GATE_VERIFIER_SHA256` with the value for the head being
+  certified, and understand that doing so makes every `pull_request` run from a head carrying the 679-line workflow
+  red until that workflow's own `ci.yml:185` list matches. Because no published ref carries the step, the pin can be
+  created before or after the merge — but if it is created first, the first merged head must be the one whose
+  eleven-name loop hash it is.
+* **(viii)** `Docs/PROJECT_SCHEMA_V5.md:20` still quotes a 295-check Windows figure inherited from an older record.
+  It was left untouched because this sweep could not locate a log printing 295 host checks; correcting it to 405
+  without that provenance would replace one unsourced number with another.
+* **(ix)** The `Docs/SECURITY_AUDIT_2026-11.md` §14.4 renewal recipe is a **nine**-name loop. It is correct for the
+  heads it names and wrong for `addba1f26a`. A renewal recipe that hardcodes the member list is a rot hazard: the
+  loop at `ci.yml:185` should be the single source, which is a `Docs`-only change the next doc round can make once
+  the anchor members themselves stop moving.
+
+### F. NOT VERIFIED
+
+* **No CI run of any kind was produced by this sweep.** The branch was not pushed (the owner's credential prompt is
+  unresolved), no PR was opened, and per `:4732` `refs/heads/preserve/**` triggers nothing anyway. Every "seven jobs
+  green" row above is quoted from 2026-11-27 and 2026-11-23 runs on *other* heads, which validate *their* trees.
+* `Tools/verify-gate.py` was **not** executed by this sweep, so the 113/112 outer-verifier counts at `:4600` and the
+  `PASS (105 checks, 0 bad)` sites are carried forward, not re-measured. What this sweep proved is only the anchor
+  digest itself — which is the input to `V-A6`, not a substitute for the tier.
+* The claim "an absent Variable renders empty" is a read of `ci.yml:179-190` plus the local witness at `:3848`; it has
+  never been observed on a runner for this workflow, because no such run exists.
+* Whether `main`'s 597-line workflow *should* carry the anchor step is an integration decision, out of scope here.

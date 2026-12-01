@@ -888,3 +888,54 @@ until the owner answers the three-way question recorded in `Docs/CI_GATES.md` §
 in-tree detection plus an external checklist, (B) make the gate advisory and enforce with M3+M10, (C) keep it blocking
 -- and `guard-tautology`, T270-F4 and T1-b are batched into a single future digest move so the anchor is not churned
 twice for one class of defect.
+
+## Round 17-E3 (2026-12-01) — the out-of-band anchor, re-measured (TASK R17-E3, documentation truth sweep)
+
+Append-only entry: not one character above this heading was edited, and the sweep's only in-place edits to this
+ledger are none — the corrections landed in `Docs/CI_GATES.md`, which is where the anchor's operative record lives.
+This entry exists because round 14 and round 17 wrote forward-looking sentences about a repository Variable, and a
+reader in December is entitled to know what it actually holds.
+
+**Measured 2026-12-01T06:36:39Z, read-only** (`gh api repos/iR0ham/RetouchStudio/actions/variables`): the repository
+has exactly one Actions Variable, `WINDOWS_APP_READY=true`. `GET …/actions/variables/GATE_VERIFIER_SHA256` returns
+**404 Not Found**. §14.4's "until it exists" and §14.6.2's "which does not exist yet" therefore remain true; what was
+**not** true is the pair of sentences in `Docs/CI_GATES.md` that claimed the Variable "still holds" `a43c0fa7…`. It
+never held anything. The owner action is a **create**.
+
+**The §14.4 procedure still works, and every value this ledger names reproduces.** Executing the loop at
+`§14.4:684-691` against committed blobs rather than a working tree — the same operation, because the loop's inputs are
+file contents:
+
+| head | §14.4's nine-member digest | this ledger's claim | result |
+|---|---|---|---|
+| `d8dbe91901` | `a33179887fb98f1bce97bc711fdfc940bedcdfa958ad58c805d3817e183159ca` | `:753` | **MATCH** |
+| `64a9909746` | `a43c0fa738826e2a7213aa7e979715c9d9d8e374336438137e8740dd98e68dab` | `:755`, `:843`, `:879` | **MATCH** |
+| `6607c1db9b` | `4a732abc64749b91393c3c56aa9a25e39954b9de553671b47631a08d897b1bbe` | `Docs/CI_GATES.md:4602`, `:4738` | **MATCH** |
+| `addba1f26a` | `38bb237de60fb589b7ec16289c274a508aac108ad31516979379f4e23c3896c0` over **eleven** members | `Docs/CI_GATES.md:4602`, `:4739` | **MATCH** |
+
+The fourth row is the state change since §14.6: the member list grew from nine to eleven when `ci.yml:185` added
+`Tests/Conformance/run-conformance.sh` and `Tests/Conformance/conformance.py`. §14.4's heading ("one Variable, nine
+files") stays correct for the heads it names and is now head-scoped history; the enumeration itself belongs to
+`ci.yml:185`, and `Docs/CI_GATES.md`'s Round 17-E3 addendum §A carries the eleven-row table and both reproductions.
+One measured trap belongs here too: today's eleven-name list applied to `6607c1db` hashes to `da745a4820ca…`, not to
+`38bb237d…`. An anchor is a property of a head, so a re-pin value must be computed from the tree a run checks out —
+never from the current convention.
+
+**Reachability, which no entry above this one established:** the anchor step does not exist on any ref GitHub is
+currently serving. `main` = `fd2ce021`, PR #141's head `4a5f3b2a` and PR #142's head `82b3b09f` each carry a 597-line
+`ci.yml` containing `GATE_VERIFIER_SHA256` **zero** times, and `git merge-base --is-ancestor` reports the introducing
+commit `2dca231` (2026-11-29) as outside `main`'s ancestry. Consequences, stated carefully:
+
+* No run recorded in this ledger was red because of the missing Variable, and none could have been. §14.5's,
+  §14.6.2's and §9.14's "no CI ran" claims about the *gate* remain as written.
+* The boundary has therefore **never been exercised on a runner**. §14.6.1's conclusion — enforcement of this class
+  lives outside the tree — is not weakened by that, but the out-of-band value's operational behaviour is still known
+  only from the local simulations in `Docs/CI_GATES.md:3847-3849` and from reading `ci.yml:179-193`, not from a log.
+* Because `ci.yml:179-180` maps the Variable into the step environment, absence arrives as the **empty string**: the
+  step prints `… holds [<unset>]` and dies at `:190`'s equality test under its own `set -euo pipefail`. A future
+  reader looking in a log for a stale hex will find none.
+
+**NOT VERIFIED after this entry.** Whether the owner will create the Variable, with which value, and in which order
+relative to merging a head that carries the eleven-member loop; whether hosted `bash` 5.x renders `[<unset>]` as the
+local `bash` 3.2.57 witness did; whether the eleven-member surface is the tier the owner wants at all — that is still
+the unanswered three-way question recorded in `Docs/CI_GATES.md` §9.14, and this sweep changed no gate file.
