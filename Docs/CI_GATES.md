@@ -4902,3 +4902,21 @@ ones are (vii)-(ix):
 * The claim "an absent Variable renders empty" is a read of `ci.yml:179-190` plus the local witness at `:3848`; it has
   never been observed on a runner for this workflow, because no such run exists.
 * Whether `main`'s 597-line workflow *should* carry the anchor step is an integration decision, out of scope here.
+
+### G. Gate-anchor invariance of this sweep (measured 2026-12-01, TASK R17-E3)
+
+* The eleven-name manifest loop at `ci.yml:185` lists only `Tools/**`, `.github/workflows/**` and
+  `Tests/Conformance/**` paths: no `Docs/**` entry and no `README.md` participates in the anchor. Recomputing
+  the composite digest from the blobs of `addba1f26adb5035c82841015ada64aa4c77892a` and again from the head of
+  `docs/r17-truth-sweep-addba1f2` yields one and the same value on both refs,
+  `38bb237de60fb589b7ec16289c274a508aac108ad31516979379f4e23c3896c0`, which is the §A eleven-member anchor;
+  all eleven per-member file hashes are identical across the two refs (transcript
+  `logs/r17-e3-anchor-invariance.txt` in the evidence package).
+* Consequence: this documentation sweep cannot move the gate boundary. Whatever head a
+  `GATE_VERIFIER_SHA256` value is certified against, carrying, preserving or merging these `Docs`/`README`
+  edits leaves the `:178-193` step's MATCH/MISMATCH decision untouched. §B and §E(i) are about whether the
+  Variable exists at all, never about whether these files perturb it.
+* Reproduce by reading the `for f in …` list at `ci.yml:185`, hashing each member blob per ref with
+  `git show <ref>:<path>`, joining the lines as `<sha256>  <path>` with one trailing newline, and hashing
+  that text. Build the joined manifest in a file before hashing it: per-line shell command substitution has
+  produced a false composite digest for this author before, and the digest is only meaningful as a whole.
