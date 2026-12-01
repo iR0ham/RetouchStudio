@@ -1,0 +1,1089 @@
+#!/usr/bin/env python3
+"""Offline checks for the Windows packaging rules (R18-W1).
+
+Runs on any host with Python 3.9 or newer (the CI Windows leg provisions 3.13,
+see .github/workflows/ci.yml): no Windows, no PowerShell, no network. The
+payload is a synthetic publish directory built by this file, and the PE images
+are minimal synthetic images with real Import / Delay Import / COM image
+directories and a real VS_VERSION_INFO tree, so the architecture, closure and
+version rules are exercised against actual header bytes rather than mocked
+answers.
+
+    python Tools/test-windows-payload.py
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(module_name: str, file_name: str):
+    spec = importlib.util.spec_from_file_location(
+        module_name, os.path.join(HERE, file_name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+payload = _load("windows_payload_under_test", "windows-payload")
+winpe = _load("winpe_under_test", "winpe")
+
+RULES_PATH = Path(HERE) / "windows-payload-rules.json"
+RVA_BASE = 0x1000
+RAW_BASE = 0x400
+
+
+def _node(key: str, value: bytes = b"", vtype: int = 0, value_length=None,
+          children: bytes = b"") -> bytes:
+    """One VS_VERSION_INFO tree node, 4-byte aligned like the real resource."""
+    key_bytes = key.encode("utf-16-le") + b"\x00\x00"
+    prefix = 6 + len(key_bytes)
+    pad = (-prefix) % 4
+    after_value = prefix + pad + len(value)
+    child_pad = (-after_value) % 4
+    length = after_value + child_pad + len(children)
+    counted = len(value) // 2 if vtype == 1 else len(value)
+    if value_length is not None:
+        counted = value_length
+    return (struct.pack("<HHH", length, counted, vtype) + key_bytes + b"\x00" * pad
+            + value + b"\x00" * child_pad + children)
+
+
+def version_block(file_version=(0, 0, 0, 0), product_version=None, product_text=None,
+                  file_text=None) -> bytes:
+    """VS_FIXEDFILEINFO plus the StringFileInfo values, as Windows writes them."""
+    product_version = product_version or file_version
+    high, low = file_version[0] << 16 | file_version[1], file_version[2] << 16 | file_version[3]
+    phigh, plow = product_version[0] << 16 | product_version[1], (
+        product_version[2] << 16 | product_version[3])
+    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, high, low, phigh, plow,
+                        0, 0, 0, 0x00000004, 0, 0, 0)
+    entries = b""
+    if file_text is not None:
+        entries += _node("FileVersion", value=file_text.encode("utf-16-le") + b"\x00\x00",
+                         vtype=1, value_length=len(file_text) + 1)
+    if product_text is not None:
+        entries += _node("ProductVersion",
+                         value=product_text.encode("utf-16-le") + b"\x00\x00",
+                         vtype=1, value_length=len(product_text) + 1)
+    if not entries:
+        return fixed
+    tree = _node("000004b0", children=entries)
+    language = _node("StringFileInfo", children=tree)
+    return _node("VS_VERSION_INFO", value=fixed, vtype=0, value_length=52,
+                 children=language)
+
+
+def pe_bytes(machine=0x8664, imports=(), delay_imports=(), pe32=True, managed=None,
+             version=None, product_text=None, file_text=None, extra: bytes = b"") -> bytes:
+    """Build a PE image whose directories are real enough to parse."""
+    names = list(imports)
+    delay = list(delay_imports)
+    content = bytearray(20 * (len(names) + 1))
+    strings = bytearray()
+    strings_offset = len(content)
+    for index, name in enumerate(names):
+        name_rva = RVA_BASE + strings_offset + len(strings)
+        struct.pack_into("<IIIII", content, index * 20, 0, 0, 0, name_rva, 0)
+        strings += name.encode("ascii") + b"\x00"
+
+    delay_start = len(content) + len(strings)
+    content += strings
+    content += bytearray(32 * (len(delay) + 1))
+    delay_strings = bytearray()
+    delay_strings_offset = len(content)
+    for index, name in enumerate(delay):
+        slot = delay_start + index * 32
+        name_rva = RVA_BASE + delay_strings_offset + len(delay_strings)
+        struct.pack_into("<7I", content, slot, 0, name_rva, 0, 0, 0, 0, 0)
+        delay_strings += name.encode("ascii") + b"\x00"
+    content += delay_strings
+
+    clr_rva = 0
+    if managed is not None:
+        clr_start = len(content)
+        content += bytearray(20)
+        struct.pack_into("<I", content, clr_start, 96)
+        struct.pack_into("<I", content, clr_start + 16, managed)
+        clr_rva = RVA_BASE + clr_start
+
+    if version is not None or product_text is not None or file_text is not None:
+        content += version_block(version or (0, 0, 0, 0), version, product_text, file_text)
+    content += extra
+
+    number_of_directories = 16
+    # A PE32+ optional header is 240 bytes with 16 directories: 112 bytes up to
+    # and including NumberOfRvaAndSizes, then 8 bytes per directory entry.
+    size_of_optional = (112 if pe32 else 96) + 8 * number_of_directories
+    header = bytearray(b"MZ" + b"\x00" * 58 + struct.pack("<I", 64))
+    header += b"PE\x00\x00"
+    header += struct.pack("<HHIIIHH", machine, 1, 0, 0, 0, size_of_optional, 0x2022)
+    optional = bytearray(struct.pack("<HBB", 0x20B if pe32 else 0x10B, 14, 0))
+    optional += b"\x00" * ((112 if pe32 else 96) - 4 - len(optional))
+    optional += struct.pack("<I", number_of_directories)
+    directories = [
+        (0, 0), (RVA_BASE, 20 * (len(names) + 1)), (0, 0), (0, 0), (0, 0), (0, 0),
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
+        (RVA_BASE + delay_start, 32 * (len(delay) + 1)) if delay else (0, 0),
+        (clr_rva, 96) if managed is not None else (0, 0),
+        (0, 0),
+    ]
+    for rva, size in directories:
+        optional += struct.pack("<II", rva, size)
+    assert len(optional) == size_of_optional, (len(optional), size_of_optional)
+    header += optional
+    header += struct.pack("<8sIIIIHHII", b".text\x00\x00\x00", len(content), RVA_BASE,
+                          len(content), RAW_BASE, 0, 0, 0, 0)
+    header += b"\x00" * (RAW_BASE - len(header))
+    return bytes(header) + bytes(content)
+
+
+def write_image(directory: Path, name: str, **kwargs) -> Path:
+    path = directory / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(pe_bytes(**kwargs))
+    return path
+
+
+class FixtureCase(unittest.TestCase):
+    """Base class that builds one compliant synthetic publish directory."""
+
+    maxDiff = None
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="rspay-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.rules = self.fixture_rules()
+        self.directory = self.build_payload()
+
+    def fixture_rules(self, **overrides) -> dict:
+        """The committed table with only the file list relaxed for the fixture.
+
+        Rule semantics, deny lists, locale handling, architecture, version,
+        duplicate, disclosure and executable policies are the real ones.
+        """
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        data["required"] = ["RetouchStudio.exe", "studioscore_core.dll"]
+        data["notices"] = [{
+            "path": "AI/LICENSE", "minBytes": 32,
+            "mustContain": ["Permission is hereby granted"], "seam": "fixture",
+        }]
+        data["version"] = {"modules": ["RetouchStudio.exe"],
+                           "comparison": "file-version-prefix"}
+        data["disclosure"]["firstPartyPrefixes"] = ["retouchstudio", "studioscore", "ai/"]
+        for key, value in overrides.items():
+            data[key] = value
+        self.rules_path = self.root / "rules.json"
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        return payload.load_rules(self.rules_path)
+
+    def build_payload(self) -> Path:
+        directory = self.root / "payload"
+        write_image(directory, "RetouchStudio.exe", imports=["hostpolicy.dll"],
+                    version=(1, 0, 0, 0), file_text="1.0.0.0", product_text="1.0.0+deadbeef")
+        write_image(directory, "RetouchStudio.dll", imports=["coreclr.dll"], managed=1,
+                    version=(1, 0, 0, 0), file_text="1.0.0.0", product_text="1.0.0+deadbeef")
+        write_image(directory, "coreclr.dll", imports=["kernel32.dll", "ntdll.dll"])
+        write_image(directory, "hostpolicy.dll", imports=["kernel32.dll"])
+        write_image(directory, "studioscore_core.dll",
+                    imports=["swiftCore.dll", "Foundation.dll", "ole32.dll"])
+        write_image(directory, "swiftCore.dll", imports=["kernel32.dll", "bcrypt.dll"])
+        write_image(directory, "Foundation.dll", imports=["swiftCore.dll", "kernel32.dll"])
+        write_image(directory, "onnxruntime.dll", imports=["ole32.dll"])
+        (directory / "RetouchStudio.deps.json").write_text('{"a":1}\n', encoding="utf-8")
+        (directory / "model-catalog.json").write_text("{}\n", encoding="utf-8")
+        ai = directory / "AI"
+        write_image(ai, "RetouchStudio.AI.Worker.exe", imports=["hostpolicy.dll"])
+        # Deliberately different bytes from the root copy: in the audited artifact
+        # the two onnxruntime.dll files are byte-identical, but a duplicate pair has
+        # to be created on purpose here (shutil.copy2) so each test controls it.
+        write_image(ai, "onnxruntime.dll", imports=["ole32.dll", "bcrypt.dll"])
+        (ai / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge, to any person.\n"
+            + "x" * 40, encoding="utf-8")
+        (directory / "cs").mkdir()
+        write_image(directory / "cs", "RetouchStudio.resources.dll", managed=1)
+        return directory
+
+    def check(self, **kwargs) -> dict:
+        records, problems = payload.inventory(self.directory)
+        return payload.evaluate(records, self.rules, **kwargs, problems=problems)
+
+    def violations(self, report: dict, rule: str) -> list[dict]:
+        return [v for v in report["violations"] if v["rule"] == rule]
+
+    def blocked(self, report: dict, rule: str) -> list[str]:
+        return [v["path"] for v in self.violations(report, rule)
+                if v["severity"] == "block"]
+
+    def cli(self, argv: list[str]) -> tuple[int, str]:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = payload.main(argv)
+        return code, buffer.getvalue()
+
+
+class RulesLoadingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="rspay-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+
+    def write(self, data: dict) -> Path:
+        path = self.root / "rules.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def test_committed_table_loads(self) -> None:
+        rules = payload.load_rules(RULES_PATH)
+        self.assertEqual(rules["schema"], payload.RULES_SCHEMA)
+        self.assertEqual(rules["arch"]["allowedNativeMachines"], ["0x8664"])
+        self.assertGreaterEqual(len(rules["refusedNames"]), 100)
+
+    def test_committed_deny_list_covers_the_measured_census_classes(self) -> None:
+        rules = self.committed
+        refused = {name.lower() for name in rules["refusedNames"]}
+        for name in ("SwiftSyntax.dll", "swbBuildService.dll", "SPMBuildCore.dll",
+                     "CoreCommands.dll", "FoundationMacros.dll", "liblldb.dll"):
+            self.assertIn(name.lower(), refused, name)
+
+    def test_committed_deny_list_keeps_the_net_ambiguous_names_out(self) -> None:
+        refused = {name.lower() for name in self.committed["refusedNames"]}
+        for name in self.committed["provenance"]["ambiguousNamesMovedToCopyStep"]:
+            self.assertNotIn(name.lower(), refused, name)
+
+    def test_bad_schema_is_rejected(self) -> None:
+        path = self.write({"schema": "other/0"})
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(path)
+
+    def test_invalid_json_is_rejected(self) -> None:
+        path = self.root / "broken.json"
+        path.write_text("{nope", encoding="utf-8")
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(path)
+
+    def test_missing_key_is_rejected(self) -> None:
+        data = dict(self.committed)
+        del data["notices"]
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(data))
+
+    def test_self_contradicting_table_is_rejected(self) -> None:
+        data = dict(self.committed)
+        data["refusedNames"] = list(data["refusedNames"]) + ["Foundation.dll"]
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(data))
+        self.assertIn("foundation.dll", str(caught.exception).lower())
+
+    def test_absent_table_is_rejected(self) -> None:
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.root / "nope.json")
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="rspay-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def test_relative_posix_paths_and_digests(self) -> None:
+        directory = self.root / "p"
+        (directory / "sub").mkdir(parents=True)
+        (directory / "a.dll").write_bytes(b"123")
+        (directory / "sub" / "b.txt").write_text("hello", encoding="utf-8")
+        records, problems = payload.inventory(directory)
+        self.assertEqual(problems, [])
+        self.assertEqual([r["path"] for r in records], ["a.dll", "sub/b.txt"])
+        self.assertEqual(records[0]["sha256"], hashlib.sha256(b"123").hexdigest())
+        self.assertEqual(records[0]["bytes"], 3)
+
+    def test_symlink_is_a_problem_not_a_record(self) -> None:
+        directory = self.root / "p"
+        directory.mkdir()
+        (directory / "real.dll").write_bytes(b"1")
+        (directory / "link.dll").symlink_to(directory / "real.dll")
+        records, problems = payload.inventory(directory)
+        self.assertEqual([r["path"] for r in records], ["real.dll"])
+        self.assertEqual([p["rule"] for p in problems], ["symlink"])
+
+
+class SyntheticPeTests(unittest.TestCase):
+    def test_native_amd64(self) -> None:
+        pe = winpe.parse(pe_bytes(machine=0x8664, imports=["kernel32.dll"]), "a.dll")
+        self.assertTrue(pe.parsed)
+        self.assertEqual(pe.architecture, "native-amd64")
+        self.assertEqual(pe.imports, ["kernel32.dll"])
+        self.assertFalse(pe.managed)
+
+    def test_managed_ilonly_with_the_roslyn_machine_field(self) -> None:
+        pe = winpe.parse(pe_bytes(machine=0x014C, managed=1), "b.dll")
+        self.assertTrue(pe.managed)
+        self.assertEqual(pe.architecture, "managed-ilonly")
+
+    def test_clr_flags_are_read_at_offset_sixteen(self) -> None:
+        """The R17-T1 reader used +24 and reported 0x00015d78 for these files."""
+        pe = winpe.parse(pe_bytes(machine=0x014C, managed=1 | 2), "c.dll")
+        self.assertEqual(pe.clr_flags, 3)
+        self.assertTrue(pe.clr_flags_valid)
+        self.assertEqual(pe.architecture, "managed-32bit-required")
+        bogus = winpe.parse(pe_bytes(machine=0x014C, managed=0x00015D78), "d.dll")
+        self.assertFalse(bogus.clr_flags_valid)
+
+    def test_delay_import_names(self) -> None:
+        pe = winpe.parse(pe_bytes(delay_imports=["winhttp.dll", "dwrite.dll"]), "e.dll")
+        self.assertEqual(pe.delay_imports, ["winhttp.dll", "dwrite.dll"])
+        self.assertEqual(pe.imported_names(), ["dwrite.dll", "winhttp.dll"])
+
+    def test_version_resource(self) -> None:
+        pe = winpe.parse(pe_bytes(version=(1, 0, 0, 0), file_text="1.0.0.0",
+                                  product_text="1.0.0+abc"), "f.dll")
+        self.assertEqual(pe.file_version, "1.0.0.0")
+        self.assertEqual(pe.product_version, "1.0.0.0")
+        self.assertEqual(pe.string_values["FileVersion"], "1.0.0.0")
+        self.assertEqual(pe.product_version_text, "1.0.0+abc")
+
+    def test_non_pe(self) -> None:
+        pe = winpe.parse(b"nothing here", "g.dll")
+        self.assertFalse(pe.parsed)
+        self.assertEqual(pe.architecture, "not-pe")
+
+    def test_version_tree_is_read_from_a_misaligned_block(self) -> None:
+        """The synthetic resource does not start on a four-byte file offset, which is
+        how the same bytes look inside an extracted MSI stream. Padding counted from
+        the structure start - not from the file start - is what keeps both string
+        entries reachable; counting from the file start yields only the first one."""
+        raw = pe_bytes(machine=0x8664, imports=["hostpolicy.dll"], version=(1, 0, 0, 0),
+                       file_text="1.0.0.0", product_text="1.0.0+abc")
+        start = raw.find("VS_VERSION_INFO".encode("utf-16-le")) - 6
+        self.assertEqual(start % 4, 3)
+        pe = winpe.parse(raw, "misaligned.dll")
+        self.assertEqual(sorted(pe.string_values), ["FileVersion", "ProductVersion"])
+
+    def test_version_tree_parses_at_every_base_alignment(self) -> None:
+        block = version_block((1, 0, 0, 0), (1, 0, 0, 0), "1.0.0+abc", "1.0.0.0")
+        for shift in range(4):
+            data = bytes(b"\x00" * shift) + block + b"\x00" * 64
+            values = winpe._walk_version_tree(data, shift, shift)
+            self.assertEqual(sorted(values), ["FileVersion", "ProductVersion"],
+                             "shift %d gave %r" % (shift, values))
+
+
+class BaselineTests(FixtureCase):
+    def test_compliant_payload_passes(self) -> None:
+        report = self.check()
+        self.assertEqual(
+            [v for v in report["violations"] if v["severity"] == "block"], [],
+            json.dumps(report["violations"], indent=1),
+        )
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertGreaterEqual(report["modules"], 9)
+
+    def test_no_version_requested_skips_the_version_rule(self) -> None:
+        write_image(self.directory, "RetouchStudio.exe", imports=["hostpolicy.dll"],
+                    version=(8, 50, 19001, 0), file_text="8.50.19001.0")
+        report = self.check()
+        self.assertEqual(self.violations(report, "version-mismatch"), [])
+
+
+class DenyRuleTests(FixtureCase):
+    def test_import_library_blocks(self) -> None:
+        (self.directory / "onnxruntime.lib").write_bytes(b"!\n" + b"\x00" * 40)
+        report = self.check()
+        self.assertEqual(self.blocked(report, "denied-extension"), ["onnxruntime.lib"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_debug_symbol_blocks(self) -> None:
+        (self.directory / "RetouchStudio.pdb").write_bytes(b"MDB" + b"\x00" * 20)
+        report = self.check()
+        self.assertEqual(self.blocked(report, "denied-extension"), ["RetouchStudio.pdb"])
+
+    def test_denied_extension_applies_inside_ai(self) -> None:
+        (self.directory / "AI" / "onnxruntime_providers_azure.lib").write_bytes(b"!\n")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "denied-extension"),
+                         ["AI/onnxruntime_providers_azure.lib"])
+
+    def test_refused_compiler_module_blocks(self) -> None:
+        write_image(self.directory, "SwiftSyntax.dll")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "refused-name"), ["SwiftSyntax.dll"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_refused_package_manager_module_blocks(self) -> None:
+        write_image(self.directory, "swbBuildService.dll")
+        self.assertEqual(self.blocked(self.check(), "refused-name"),
+                         ["swbBuildService.dll"])
+
+    def test_refused_name_blocks_inside_a_locale_directory(self) -> None:
+        write_image(self.directory / "cs", "CoreCommands.dll")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "refused-name"), ["cs/CoreCommands.dll"])
+
+
+class NoticeFailClosedTests(FixtureCase):
+    def test_missing_notice_blocks(self) -> None:
+        (self.directory / "AI" / "LICENSE").unlink()
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-missing"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_empty_notice_blocks(self) -> None:
+        (self.directory / "AI" / "LICENSE").write_text("", encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-empty"), ["AI/LICENSE"])
+
+    def test_notice_below_the_byte_floor_blocks(self) -> None:
+        (self.directory / "AI" / "LICENSE").write_text("Permission is hereby granted",
+                                                      encoding="utf-8")
+        written = (self.directory / "AI" / "LICENSE").stat().st_size
+        self.assertLess(written, self.rules["notices"][0]["minBytes"])
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-too-small"), ["AI/LICENSE"])
+
+    def test_notice_without_licence_text_blocks(self) -> None:
+        (self.directory / "AI" / "LICENSE").write_text("Nothing to see here. "
+                                                       + "y" * 60, encoding="utf-8")
+        self.assertEqual(self.blocked(self.check(), "notice-content"), ["AI/LICENSE"])
+
+    def test_committed_table_names_both_ortn_notices(self) -> None:
+        committed = payload.load_rules(RULES_PATH)
+        paths = [n["path"] for n in committed["notices"]]
+        self.assertEqual(paths, ["AI/LICENSE", "AI/ThirdPartyNotices.txt"])
+        by_path = {n["path"]: n for n in committed["notices"]}
+        self.assertLessEqual(by_path["AI/LICENSE"]["minBytes"], 1094)
+        self.assertLessEqual(by_path["AI/ThirdPartyNotices.txt"]["minBytes"], 341120)
+        self.assertIn("Permission is hereby granted",
+                      by_path["AI/LICENSE"]["mustContain"])
+
+
+class LayoutRuleTests(FixtureCase):
+    def test_unknown_top_level_directory_blocks(self) -> None:
+        (self.directory / "toolchain").mkdir()
+        write_image(self.directory / "toolchain", "some-runtime.dll")
+        self.assertEqual(self.blocked(self.check(), "unexpected-dir"),
+                         ["toolchain/some-runtime.dll"])
+
+    def test_non_resource_file_in_locale_directory_blocks(self) -> None:
+        write_image(self.directory / "cs", "Some.Managed.dll")
+        self.assertEqual(self.blocked(self.check(), "locale-content"),
+                         ["cs/Some.Managed.dll"])
+
+    def test_nested_locale_file_blocks(self) -> None:
+        (self.directory / "cs" / "sub").mkdir()
+        (self.directory / "cs" / "sub" / "x.resources.dll").write_bytes(b"x")
+        self.assertEqual(self.blocked(self.check(), "locale-nesting"),
+                         ["cs/sub/x.resources.dll"])
+
+    def test_root_executable_outside_the_allow_list_blocks(self) -> None:
+        write_image(self.directory, "swift-driver.exe")
+        self.assertEqual(self.blocked(self.check(), "unexpected-executable"),
+                         ["swift-driver.exe"])
+
+    def test_ai_executable_outside_the_allow_list_blocks(self) -> None:
+        write_image(self.directory / "AI", "swift.exe")
+        self.assertEqual(self.blocked(self.check(), "unexpected-executable"),
+                         ["AI/swift.exe"])
+
+    def test_measured_executables_are_allowed(self) -> None:
+        write_image(self.directory, "createdump.exe")
+        write_image(self.directory / "AI", "createdump.exe")
+        self.assertEqual(self.violations(self.check(), "unexpected-executable"), [])
+
+    def test_missing_required_file_blocks(self) -> None:
+        (self.directory / "studioscore_core.dll").unlink()
+        self.assertEqual(self.blocked(self.check(), "missing-required"),
+                         ["studioscore_core.dll"])
+
+    def test_empty_required_file_blocks(self) -> None:
+        (self.directory / "studioscore_core.dll").write_bytes(b"")
+        self.assertEqual(self.blocked(self.check(), "empty-file"),
+                         ["studioscore_core.dll"])
+
+
+class ArchitectureTests(FixtureCase):
+    def test_native_i386_module_blocks(self) -> None:
+        write_image(self.directory, "onnxruntime_providers_shared.dll", machine=0x014C)
+        report = self.check()
+        self.assertEqual(self.blocked(report, "architecture"),
+                         ["onnxruntime_providers_shared.dll"])
+        self.assertIn("native-i386", self.violations(report, "architecture")[0]["detail"])
+
+    def test_arm64_module_blocks_because_x64_is_the_documented_target(self) -> None:
+        write_image(self.directory, "onnxruntime_providers_shared.dll", machine=0xAA64)
+        report = self.check()
+        self.assertIn("native-arm64", self.violations(report, "architecture")[0]["detail"])
+
+    def test_managed_32bit_required_blocks(self) -> None:
+        write_image(self.directory, "Some.ThreeBit.dll", machine=0x014C, managed=1 | 2)
+        self.assertEqual(self.blocked(self.check(), "architecture"),
+                         ["Some.ThreeBit.dll"])
+
+    def test_managed_anycpu_ilonly_is_allowed(self) -> None:
+        write_image(self.directory, "Some.Any.dll", machine=0x014C, managed=1)
+        self.assertEqual(self.violations(self.check(), "architecture"), [])
+
+    def test_garbage_clr_flags_block(self) -> None:
+        write_image(self.directory, "Broken.dll", machine=0x014C, managed=0x00015D78)
+        self.assertEqual(self.blocked(self.check(), "cli-flags"), ["Broken.dll"])
+
+    def test_text_file_named_dll_blocks(self) -> None:
+        (self.directory / "readme.dll").write_text("not a PE", encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "not-pe"), ["readme.dll"])
+
+
+class ImportClosureTests(FixtureCase):
+    def test_import_of_a_missing_module_blocks(self) -> None:
+        write_image(self.directory, "studioscore_core.dll",
+                    imports=["swiftCore.dll", "libclang.dll"])
+        report = self.check()
+        self.assertEqual(self.blocked(report, "missing-import"), ["studioscore_core.dll"])
+        self.assertIn("libclang.dll", self.violations(report, "missing-import")[0]["detail"])
+
+    def test_system_and_payload_imports_are_satisfied(self) -> None:
+        write_image(self.directory, "studioscore_core.dll",
+                    imports=["kernel32.dll", "api-ms-win-core-synch-l1-2-0.dll",
+                             "vcruntime140.dll", "ole32.dll", "swiftCore.dll"])
+        self.assertEqual(self.violations(self.check(), "missing-import"), [])
+
+    def test_delay_imports_are_checked_too(self) -> None:
+        write_image(self.directory, "studioscore_core.dll",
+                    imports=["swiftCore.dll"], delay_imports=["mystery-helper.dll"])
+        report = self.check()
+        self.assertIn("mystery-helper.dll",
+                      self.violations(report, "missing-import")[0]["detail"])
+
+
+class VersionIdentityTests(FixtureCase):
+    def test_stamp_from_a_different_series_blocks(self) -> None:
+        """The 2026-11 audit found binaries stamped with the .NET series they were
+        built beside instead of the packaged version; both fields are reported."""
+        write_image(self.directory, "RetouchStudio.exe", imports=["hostpolicy.dll"],
+                    version=(8, 50, 19001, 0), file_text="8.50.19001.0",
+                    product_text="8.50.19001")
+        report = self.check(version="1.0.0-ci")
+        mismatched = self.violations(report, "version-mismatch")
+        self.assertEqual([v["path"] for v in mismatched],
+                         ["RetouchStudio.exe", "RetouchStudio.exe"])
+        self.assertEqual([v["severity"] for v in mismatched], ["block", "block"])
+        details = " | ".join(v["detail"] for v in mismatched)
+        self.assertIn("FileVersion 8.50.19001.0", details)
+        self.assertIn("8.50.19001", details)
+
+    def test_product_string_mismatch_blocks(self) -> None:
+        write_image(self.directory, "RetouchStudio.exe", imports=["hostpolicy.dll"],
+                    version=(1, 0, 0, 0), file_text="1.0.0.0", product_text="2.0.0+abc")
+        report = self.check(version="1.0.0-ci")
+        mismatched = self.violations(report, "version-mismatch")
+        self.assertEqual([v["path"] for v in mismatched], ["RetouchStudio.exe"])
+        self.assertIn("ProductVersion", mismatched[0]["detail"])
+        self.assertIn("2.0.0+abc", mismatched[0]["detail"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_matching_build_passes(self) -> None:
+        report = self.check(version="1.0.0-ci")
+        self.assertEqual(self.violations(report, "version-mismatch"), [])
+
+    def test_missing_versioned_module_blocks(self) -> None:
+        (self.directory / "RetouchStudio.exe").unlink()
+        report = self.check(version="1.0.0-ci")
+        self.assertEqual(self.blocked(report, "version-module-missing"),
+                         ["RetouchStudio.exe"])
+
+
+class DuplicateTests(FixtureCase):
+    def test_identical_ai_copy_is_reported_not_blocked(self) -> None:
+        shutil.copy2(self.directory / "onnxruntime.dll", self.directory / "AI" / "onnxruntime.dll")
+        shutil.copy2(self.directory / "coreclr.dll", self.directory / "AI" / "coreclr.dll")
+        report = self.check()
+        self.assertEqual(report["duplicates"]["policy"], "report")
+        self.assertEqual(report["duplicates"]["aiFiles"], 2)
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertEqual([v["severity"] for v in self.violations(report, "duplicate-payload")],
+                         ["report", "report"])
+
+    def test_worker_dedupe_flag_blocks_the_same_files(self) -> None:
+        shutil.copy2(self.directory / "onnxruntime.dll", self.directory / "AI" / "onnxruntime.dll")
+        report = self.check(allow_worker_dedupe=True)
+        self.assertEqual(self.blocked(report, "duplicate-payload"), ["AI/onnxruntime.dll"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_identical_root_file_without_the_flag_is_reported(self) -> None:
+        """Until a Windows run proves the worker starts without its own copy, an
+        identical pair is a size finding, not a build failure."""
+        shutil.copy2(self.directory / "coreclr.dll", self.directory / "AI" / "coreclr.dll")
+        report = self.check()
+        pairs = self.violations(report, "duplicate-payload")
+        self.assertEqual([v["severity"] for v in pairs], ["report"])
+        self.assertEqual(report["duplicates"]["aiFiles"], 1)
+        self.assertEqual(report["verdict"], "PASS")
+
+    def test_divergent_pair_is_not_reported_as_a_duplicate(self) -> None:
+        write_image(self.directory, "WindowsBase.dll", version=(0, 0, 0, 1))
+        write_image(self.directory / "AI", "WindowsBase.dll", version=(0, 0, 0, 2))
+        report = self.check()
+        self.assertEqual(report["duplicates"]["groups"], 0)
+        self.assertEqual(self.violations(report, "duplicate-payload"), [])
+
+    def test_committed_policy_is_report_until_windows_proves_dedupe(self) -> None:
+        committed = payload.load_rules(RULES_PATH)
+        self.assertEqual(committed["duplicates"]["policy"], "report")
+        self.assertEqual(committed["duplicates"]["pruneFlag"], "--allow-worker-dedupe")
+        measured = committed["duplicates"]["measured"]
+        self.assertEqual(measured["byteIdenticalPairs"], 195)
+        self.assertEqual(measured["byteIdenticalAiSide"], 123725544)
+
+
+class DisclosureTests(FixtureCase):
+    def test_build_path_in_first_party_file_blocks(self) -> None:
+        (self.directory / "RetouchStudio.runtimeconfig.json").write_text(
+            '{"runtimeOptions":{"additionalProbingPaths":["C:\\\\Users\\\\runneradmin"]}}',
+            encoding="utf-8")
+        self.assertEqual(self.blocked(self.check(), "path-disclosure"),
+                         ["RetouchStudio.runtimeconfig.json"])
+
+    def test_build_path_in_ai_file_blocks(self) -> None:
+        (self.directory / "AI" / "RetouchStudio.AI.Worker.runtimeconfig.json").write_text(
+            '{"runner":"/home/runner/work/x"}', encoding="utf-8")
+        self.assertEqual(self.blocked(self.check(), "path-disclosure"),
+                         ["AI/RetouchStudio.AI.Worker.runtimeconfig.json"])
+
+    def test_third_party_hit_is_report_only(self) -> None:
+        write_image(self.directory, "onnxruntime.dll", imports=["ole32.dll"],
+                    extra=b"N:\\_work\\_temp\\x" * 4)
+        report = self.check()
+        self.assertEqual([v["severity"] for v in self.violations(report, "path-disclosure")],
+                         ["report"])
+        self.assertEqual(report["verdict"], "PASS")
+
+    def test_credential_pattern_in_first_party_file_blocks(self) -> None:
+        (self.directory / "studioscore_core.dll").write_bytes(
+            pe_bytes(imports=["swiftCore.dll"]) + b"-----BEGIN PRIVATE KEY-----")
+        self.assertEqual(self.blocked(self.check(), "credential-pattern"),
+                         ["studioscore_core.dll"])
+
+    def test_non_scanned_extension_is_ignored(self) -> None:
+        (self.directory / "RetouchStudio.notes").write_text(
+            "token=abcdefghijklmnopqrstuvwxyz", encoding="utf-8")
+        self.assertEqual(self.violations(self.check(), "credential-pattern"), [])
+
+
+class ManifestAndComparisonTests(FixtureCase):
+    def test_manifest_round_trips_through_the_reader(self) -> None:
+        records, _ = payload.inventory(self.directory)
+        manifest = self.root / "manifest.tsv"
+        lines = ["# %s" % payload.MANIFEST_SCHEMA, "relpath\tbytes\tsha256"]
+        lines += ["\t".join((r["path"], str(r["bytes"]), r["sha256"])) for r in records]
+        manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        rows = payload.read_manifest_file(manifest)
+        self.assertEqual(len(rows), len(records))
+        self.assertEqual({r["path"] for r in rows}, {r["path"] for r in records})
+
+    def test_reader_accepts_the_census_and_msi_column_orders(self) -> None:
+        zip_style = self.root / "zip.tsv"
+        zip_style.write_text("20816\t%s\tAccessibility.dll\n" % ("a" * 64), encoding="utf-8")
+        rows = payload.read_manifest_file(zip_style)
+        self.assertEqual(rows, [{"path": "Accessibility.dll", "bytes": 20816,
+                                "sha256": "a" * 64}])
+        msi_style = self.root / "msi.tsv"
+        msi_style.write_text("path\tbytes\tfilekey\nRetouchStudio.exe\t162304\tfile1\n",
+                             encoding="utf-8")
+        self.assertEqual(payload.read_manifest_file(msi_style),
+                         [{"path": "RetouchStudio.exe", "bytes": 162304, "sha256": ""}])
+
+    def test_reader_rejects_a_line_without_size(self) -> None:
+        bad = self.root / "bad.tsv"
+        bad.write_text("RetouchStudio.exe\tnotanumber\n", encoding="utf-8")
+        with self.assertRaises(payload.RuleError):
+            payload.read_manifest_file(bad)
+
+    def test_compare_reports_membership_and_size(self) -> None:
+        left = [{"path": "a.dll", "bytes": 10, "sha256": "x"},
+                {"path": "b.dll", "bytes": 20, "sha256": "y"}]
+        right = [{"path": "a.dll", "bytes": 11, "sha256": "x"},
+                 {"path": "c.dll", "bytes": 30, "sha256": "z"}]
+        result = payload.compare_records(left, right, "zip", "msi")
+        self.assertEqual(result["onlyInLeft"], ["b.dll"])
+        self.assertEqual(result["onlyInRight"], ["c.dll"])
+        self.assertEqual(result["sizeMismatch"], ["a.dll"])
+        self.assertEqual(result["verdict"], "FAIL")
+
+
+class SelectTests(FixtureCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.toolchain = self.root / "bin"
+        self.toolchain.mkdir()
+        write_image(self.toolchain, "swiftCore.dll",
+                    imports=["kernel32.dll", "swiftCRT.dll", "winrt.runtime.dll"])
+        write_image(self.toolchain, "swiftCRT.dll")
+        write_image(self.toolchain, "Foundation.dll", imports=["swiftCore.dll"])
+        write_image(self.toolchain, "dispatch.dll", imports=["kernel32.dll"])
+        write_image(self.toolchain, "SwiftSyntax.dll")
+        write_image(self.toolchain, "swbBuildService.dll")
+        write_image(self.toolchain, "libclang.dll")
+        # Neither refused nor seeded: the committed table leaves these to the
+        # closure, so selection must copy winrt.runtime.dll (reachable) and leave
+        # swiftDemangle.dll out (unreachable) instead of copying the whole bin/.
+        write_image(self.toolchain, "winrt.runtime.dll")
+        write_image(self.toolchain, "swiftDemangle.dll")
+        (self.toolchain / "swiftCore.lib").write_bytes(b"!\n")
+        (self.toolchain / "swiftCore.pdb").write_bytes(b"MDB")
+        # A staging directory that only holds the closure root, so every copied
+        # file below is attributable to the selection and not to the fixture.
+        self.dest = self.root / "stage"
+        self.dest.mkdir()
+        shutil.copy2(self.directory / "studioscore_core.dll",
+                     self.dest / "studioscore_core.dll")
+
+    def select(self, **kwargs) -> dict:
+        return payload.select_payload(self.rules, self.dest, [self.toolchain],
+                                      ["studioscore_core.dll"], **kwargs)
+
+    def test_seed_and_closure_are_copied(self) -> None:
+        result = self.select()
+        names = sorted(e["name"] for e in result["copied"])
+        for expected in ("Foundation.dll", "swiftCore.dll", "swiftCRT.dll",
+                         "dispatch.dll", "winrt.runtime.dll"):
+            self.assertIn(expected, names)
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertTrue(result["written"])
+        reasons = {e["name"]: e["reason"] for e in result["copied"]}
+        self.assertEqual(reasons["Foundation.dll"], "seed")
+        self.assertEqual(reasons["winrt.runtime.dll"], "closure of swiftCore.dll")
+        self.assertEqual(reasons["studioscore_core.dll"], "root")
+
+    def test_unreachable_module_is_left_out(self) -> None:
+        result = self.select()
+        self.assertIn("swiftDemangle.dll", result["leftOut"])
+        self.assertFalse((self.dest / "swiftDemangle.dll").exists())
+
+    def test_closure_only_module_is_not_a_seed(self) -> None:
+        """Proves winrt.runtime.dll reaches the payload by the PE import walk, not
+        because the table lists it: it appears in neither seed nor refusedNames."""
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        lowered = {n.lower() for n in committed["seed"]}
+        self.assertNotIn("winrt.runtime.dll", lowered)
+        self.assertNotIn("winrt.runtime.dll", {n.lower() for n in committed["refusedNames"]})
+        self.assertIn("winrt.runtime.dll",
+                      [e["name"] for e in self.select()["copied"]])
+
+    def test_no_library_or_symbol_is_copied(self) -> None:
+        self.select()
+        self.assertEqual(sorted(p.name for p in self.dest.glob("*.lib")), [])
+        self.assertEqual(sorted(p.name for p in self.dest.glob("*.pdb")), [])
+
+    def test_refused_module_is_never_copied(self) -> None:
+        result = self.select()
+        for name in ("SwiftSyntax.dll", "swbBuildService.dll", "libclang.dll"):
+            self.assertFalse((self.dest / name).exists(), name)
+            self.assertNotIn(name, [e["name"] for e in result["copied"]])
+
+    def test_existing_payload_file_wins_and_is_reported(self) -> None:
+        write_image(self.dest, "Foundation.dll", version=(9, 9, 9, 9))
+        result = self.select()
+        self.assertIn("Foundation.dll", [e["name"] for e in result["shadowed"]])
+        pe = winpe.read(str(self.dest / "Foundation.dll"))
+        self.assertEqual(pe.file_version, "9.9.9.9")
+        self.assertEqual(result["verdict"], "PASS")
+
+    def test_identical_existing_file_is_not_rewritten(self) -> None:
+        target = self.dest / "swiftCRT.dll"
+        shutil.copy2(self.toolchain / "swiftCRT.dll", target)
+        before = target.stat().st_mtime_ns
+        result = self.select()
+        entry = next(e for e in result["copied"] if e["name"] == "swiftCRT.dll")
+        self.assertTrue(entry["preexisting"])
+        self.assertEqual(target.stat().st_mtime_ns, before)
+
+    def test_overwrite_flag_replaces_a_differing_file(self) -> None:
+        write_image(self.dest, "Foundation.dll", version=(9, 9, 9, 9))
+        payload.select_payload(self.rules, self.dest, [self.toolchain],
+                              ["studioscore_core.dll"], overwrite=True)
+        pe = winpe.read(str(self.dest / "Foundation.dll"))
+        self.assertEqual(pe.file_version, "")
+
+    def test_unresolvable_import_stops_the_selection(self) -> None:
+        write_image(self.toolchain, "swiftCore.dll", imports=["kernel32.dll", "mystery.dll"])
+        result = self.select()
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertEqual(result["unresolved"],
+                         [{"module": "swiftCore.dll", "import": "mystery.dll"}])
+        self.assertFalse(result["written"])
+        self.assertEqual([p.name for p in self.dest.iterdir()],
+                         ["studioscore_core.dll"])
+
+    def test_import_of_a_refused_module_is_a_failure_not_a_silent_drop(self) -> None:
+        write_image(self.toolchain, "swiftCore.dll", imports=["kernel32.dll", "libclang.dll"])
+        result = self.select()
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertEqual(result["unresolved"][0]["import"], "libclang.dll")
+
+    def test_written_copy_is_re_read_and_verified(self) -> None:
+        """A truncated or altered copy must abort the selection, not be reported as
+        packaged. The witness corrupts the digest of the file inside the staging
+        directory only, which is what a short write looks like to the engine."""
+        original = payload.sha256_of
+
+        def corrupt(path):
+            target = Path(path)
+            if target.parent == self.dest:
+                return "0" * 64
+            return original(target)
+
+        payload.sha256_of = corrupt
+        try:
+            with self.assertRaises(payload.RuleError) as caught:
+                self.select()
+        finally:
+            payload.sha256_of = original
+        self.assertIn("was copied wrongly", str(caught.exception))
+
+    def test_provenance_records_digest_and_source(self) -> None:
+        result = self.select()
+        entry = next(e for e in result["copied"] if e["name"] == "swiftCRT.dll")
+        source = self.toolchain / "swiftCRT.dll"
+        self.assertEqual(entry["sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+        self.assertEqual(entry["bytes"], source.stat().st_size)
+        self.assertEqual(entry["source"], str(source))
+
+    def test_copied_bytes_match_the_written_files(self) -> None:
+        result = self.select()
+        total = sum((self.dest / e["name"]).stat().st_size
+                    for e in result["copied"] if not e["preexisting"])
+        self.assertEqual(total, sum(e["bytes"] for e in result["copied"]
+                                   if not e["preexisting"]))
+
+    def test_dry_run_writes_nothing(self) -> None:
+        result = self.select(dry_run=True)
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertFalse(result["written"])
+        self.assertGreater(len(result["copied"]), 4)
+        self.assertEqual([p.name for p in self.dest.iterdir()],
+                         ["studioscore_core.dll"])
+
+    def test_missing_closure_root_is_an_error(self) -> None:
+        with self.assertRaises(payload.RuleError):
+            payload.select_payload(self.rules, self.dest, [self.toolchain], ["nope.dll"])
+
+    def test_missing_source_directory_is_an_error(self) -> None:
+        with self.assertRaises(payload.RuleError):
+            payload.select_payload(self.rules, self.dest,
+                                   [self.root / "absent"], ["studioscore_core.dll"])
+
+    def test_first_source_directory_wins(self) -> None:
+        other = self.root / "other"
+        other.mkdir()
+        write_image(other, "swiftCore.dll", version=(7, 7, 7, 7),
+                    imports=["kernel32.dll", "swiftCRT.dll"])
+        result = payload.select_payload(self.rules, self.dest, [other, self.toolchain],
+                                       ["studioscore_core.dll"])
+        entry = next(e for e in result["copied"] if e["name"] == "swiftCore.dll")
+        self.assertEqual(entry["source"], str(other / "swiftCore.dll"))
+        self.assertEqual([c["name"] for c in result["collisions"]], ["swiftCore.dll"])
+
+
+class CommandTests(FixtureCase):
+    def test_check_passes_and_writes_artifacts(self) -> None:
+        manifest = self.root / "m.tsv"
+        report = self.root / "r.json"
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory), "--version", "1.0.0-ci",
+                              "--manifest-out", str(manifest), "--report-out", str(report)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("WINDOWS PAYLOAD CHECK: PASS", out)
+        self.assertIn("relpath\tbytes\tsha256", manifest.read_text(encoding="utf-8"))
+        data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(data["verdict"], "PASS")
+        on_disk = sorted((Path(base) / name).relative_to(self.directory).as_posix()
+                         for base, _dirs, files in os.walk(self.directory) for name in files)
+        self.assertEqual(data["files"], len(on_disk))
+        rows = [line for line in manifest.read_text(encoding="utf-8").splitlines()
+                if not line.startswith("#")]
+        self.assertEqual(rows[0], "relpath\tbytes\tsha256")  # the column header
+        self.assertEqual(sorted(line.split("\t")[0] for line in rows[1:]), on_disk)
+
+    def test_check_fails_closed_on_a_missing_notice(self) -> None:
+        (self.directory / "AI" / "LICENSE").unlink()
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory)])
+        self.assertEqual(code, 1)
+        self.assertIn("BLOCK notice-missing", out)
+        self.assertIn("WINDOWS PAYLOAD CHECK: FAIL", out)
+
+    def test_zip_membership_extra_member_blocks(self) -> None:
+        zip_path = self.root / "pkg.zip"
+        with zipfile.ZipFile(zip_path, "w") as archive:
+            for base, _dirs, files in os.walk(self.directory):
+                for name in files:
+                    full = Path(base) / name
+                    archive.write(full, full.relative_to(self.directory).as_posix())
+            archive.writestr("swift-frontend.dll", "junk")
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory), "--zip", str(zip_path)])
+        self.assertEqual(code, 1)
+        self.assertIn("zip-extra-member", out)
+
+    def test_zip_membership_missing_member_blocks(self) -> None:
+        zip_path = self.root / "pkg.zip"
+        with zipfile.ZipFile(zip_path, "w") as archive:
+            for base, _dirs, files in os.walk(self.directory):
+                for name in files:
+                    full = Path(base) / name
+                    relative = full.relative_to(self.directory).as_posix()
+                    if relative != "coreclr.dll":
+                        archive.write(full, relative)
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory), "--zip", str(zip_path)])
+        self.assertEqual(code, 1)
+        self.assertIn("zip-missing-member", out)
+        self.assertIn("coreclr.dll", out)
+
+    def test_zip_membership_match_passes(self) -> None:
+        zip_path = self.root / "pkg.zip"
+        with zipfile.ZipFile(zip_path, "w") as archive:
+            for base, _dirs, files in os.walk(self.directory):
+                for name in files:
+                    full = Path(base) / name
+                    archive.write(full, full.relative_to(self.directory).as_posix())
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory), "--zip", str(zip_path)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("WINDOWS PAYLOAD CHECK: PASS", out)
+
+    def test_msi_membership_missing_file_blocks(self) -> None:
+        msi = self.root / "msi.tsv"
+        msi.write_text("RetouchStudio.exe\t%d\tfile1\n"
+                       % (self.directory / "RetouchStudio.exe").stat().st_size,
+                       encoding="utf-8")
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory), "--msi-paths", str(msi)])
+        self.assertEqual(code, 1)
+        self.assertIn("msi-missing-file", out)
+        self.assertIn("coreclr.dll", out)
+
+    def test_msi_membership_extra_row_blocks(self) -> None:
+        """A heat harvest that carries a file the payload does not have is the other
+        half of the ZIP/MSI parity assertion."""
+        msi = self.root / "msi.tsv"
+        records = payload.inventory(self.directory)[0]
+        rows = ["%s\t%d\tfile%d" % (r["path"], r["bytes"], index)
+                for index, r in enumerate(records)]
+        rows.append("swift-frontend.dll\t4242\tfileX")
+        msi.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory), "--msi-paths", str(msi)])
+        self.assertEqual(code, 1)
+        self.assertIn("msi-extra-file", out)
+        self.assertIn("swift-frontend.dll", out)
+
+    def test_select_command_writes_provenance(self) -> None:
+        toolchain = self.root / "tc"
+        toolchain.mkdir()
+        write_image(toolchain, "swiftCRT.dll")
+        provenance = self.root / "prov.tsv"
+        write_image(self.directory, "studioscore_core.dll", imports=["swiftCRT.dll"])
+        code, out = self.cli(["select", "--rules", str(self.rules_path),
+                              "--dest", str(self.directory), "--source", str(toolchain),
+                              "--root", "studioscore_core.dll",
+                              "--provenance", str(provenance)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("SWIFT RUNTIME SELECTION: PASS", out)
+        self.assertIn("swiftCRT.dll", provenance.read_text(encoding="utf-8"))
+
+    def test_select_command_fails_on_unresolved_import(self) -> None:
+        toolchain = self.root / "tc"
+        toolchain.mkdir()
+        write_image(toolchain, "swiftCRT.dll", imports=["ghost.dll"])
+        write_image(self.directory, "studioscore_core.dll", imports=["swiftCRT.dll"])
+        code, out = self.cli(["select", "--rules", str(self.rules_path),
+                              "--dest", str(self.directory), "--source", str(toolchain),
+                              "--root", "studioscore_core.dll"])
+        self.assertEqual(code, 1)
+        self.assertIn("UNRESOLVED swiftCRT.dll imports ghost.dll", out)
+
+    def test_missing_payload_directory_exits_two(self) -> None:
+        code, _ = self.cli(["check", "--rules", str(self.rules_path),
+                            "--payload", str(self.root / "absent")])
+        self.assertEqual(code, 2)
+
+    def test_missing_rules_file_exits_two(self) -> None:
+        code, _ = self.cli(["check", "--rules", str(self.root / "nope.json"),
+                            "--payload", str(self.directory)])
+        self.assertEqual(code, 2)
+
+
+class AuditCommandTests(FixtureCase):
+    def write_zip_style(self, name: str, rows: list[tuple[str, int]]) -> Path:
+        path = self.root / name
+        lines = ["bytes\tsha256\tpath"]
+        for rel, size in rows:
+            lines.append("%d\t%s\t%s" % (size, hashlib.sha256(b"z" * size).hexdigest(), rel))
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path
+
+    def test_audit_flags_the_recorded_defect_classes(self) -> None:
+        path = self.write_zip_style("census.tsv", [
+            ("RetouchStudio.exe", 64),
+            ("onnxruntime_providers_azure.lib", 128),
+            ("AI/onnxruntime_providers_azure.lib", 128),
+            ("SwiftSyntax.dll", 96),
+            ("RetouchStudio.pdb", 48),
+        ])
+        report = self.root / "audit.json"
+        code, out = self.cli(["audit", "--rules", str(self.rules_path),
+                              "--manifest", str(path), "--report", str(report)])
+        self.assertEqual(code, 1)
+        self.assertIn("denied-extension", out)
+        self.assertIn("refused-name", out)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(data["byRule"]["denied-extension"], 3)
+        self.assertEqual(data["byRule"]["refused-name"], 1)
+        self.assertEqual(data["files"], 5)
+        self.assertTrue(any("import closure was not verified" in line
+                            for line in data["limitations"]))
+
+    def test_audit_compares_two_recorded_manifests(self) -> None:
+        left = self.write_zip_style("zip.tsv", [("a.dll", 16), ("b.dll", 32)])
+        right = self.root / "msi.tsv"
+        right.write_text("a.dll\t16\tfile1\nc.dll\t64\tfile2\n", encoding="utf-8")
+        report = self.root / "cmp.json"
+        code, out = self.cli(["audit", "--rules", str(self.rules_path),
+                              "--manifest", str(left), "--compare", str(right),
+                              "--report", str(report)])
+        self.assertIn("only-in-left=1 only-in-right=1", out)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(data["comparison"]["onlyInLeft"], ["b.dll"])
+        self.assertEqual(data["comparison"]["onlyInRight"], ["c.dll"])
+        self.assertEqual(code, 1)
+
+    def test_audit_of_a_live_layout_with_extracted_bytes(self) -> None:
+        extracted = self.root / "extracted"
+        shutil.copytree(self.directory, extracted)
+        rows = payload.inventory(extracted)[0]
+        manifest = self.root / "live.tsv"
+        manifest.write_text("".join("%d\t%s\t%s\n" % (r["bytes"], r["sha256"], r["path"])
+                                    for r in rows), encoding="utf-8")
+        code, out = self.cli(["audit", "--rules", str(self.rules_path),
+                              "--manifest", str(manifest),
+                              "--extracted", str(extracted), "--version", "1.0.0-ci"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("WINDOWS PAYLOAD AUDIT: PASS", out)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

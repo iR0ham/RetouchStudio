@@ -62,6 +62,47 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     throw 'dotnet is not on PATH; install the .NET SDK'
 }
 
+# Every packaging decision below - which DLLs travel, which names must never
+# ship, which notices are mandatory, what the zip and the MSI must contain -
+# lives in Tools/windows-payload-rules.json and is executed by
+# Tools/windows-payload.py. The reason is verifiability: the same rule table and
+# the same engine run on the macOS development machine, where they are unit-
+# tested (Tools/test-windows-payload.py), and on the Windows legs, so a rule
+# cannot be exercised only by shipping a bad artifact and auditing it later.
+# The interpreter is resolved here and required, not probed and skipped.
+$payloadRules = Join-Path $PSScriptRoot 'windows-payload-rules.json'
+$payloadTool = Join-Path $PSScriptRoot 'windows-payload.py'
+$python = $null
+foreach ($candidate in @('python', 'python3', 'py')) {
+    if (Get-Command $candidate -ErrorAction SilentlyContinue) {
+        $python = $candidate
+        break
+    }
+}
+if (-not $python) {
+    throw 'no Python 3 interpreter is on PATH; the Windows packaging rules cannot run'
+}
+foreach ($required in @($payloadRules, $payloadTool)) {
+    if (-not (Test-Path $required -PathType Leaf)) {
+        throw "packaging input $required is missing from this checkout"
+    }
+}
+# The version floor comes from --version rather than from running a snippet:
+# quoting a one-liner for a native command depends on
+# $PSNativeCommandArgumentPassing, whose legacy value strips the quotes so the
+# probe would fail for the wrong reason. A Python that prints nothing usable on
+# stdout (a 2.x interpreter, or the py launcher with no runtime installed) fails
+# the match below and stops the build.
+$pythonVersion = [string](& $python --version)
+if ($pythonVersion -notmatch '(\d+)\.(\d+)') {
+    throw "cannot read a version from '$python --version': '$pythonVersion'"
+}
+if ([int]$matches[1] -lt 3 -or
+        ([int]$matches[1] -eq 3 -and [int]$matches[2] -lt 9)) {
+    throw "$python reports $pythonVersion; Tools/windows-payload.py needs Python 3.9 or newer"
+}
+Write-Host "   packaging rules run under $python ($pythonVersion)"
+
 # Git for Windows ships a coreutils link.exe in usr\bin, and the hosted runner
 # PATH can reach it before MSVC's linker. Put the real VC tools directory first.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -83,7 +124,13 @@ $nativeDir = Join-Path $root 'build/windows/native'
 $appDir = Join-Path $root 'build/windows/app'
 $aiTestDir = Join-Path $root 'build/windows/ai'
 $cacheDir = Join-Path $root 'build/windows/swift-cache'
-New-Item -ItemType Directory -Force -Path $nativeDir, $cacheDir | Out-Null
+# Declared with the other build directories rather than inside the packaging
+# step: the payload manifest and the packaging proof are written here even when
+# -SkipGuiSmoke keeps the packaging step itself off, and an artifact directory
+# that only exists in one branch of the script is how an empty -OutputDir
+# happened.
+$distDir = Join-Path $root 'build/windows/dist'
+New-Item -ItemType Directory -Force -Path $nativeDir, $cacheDir, $distDir | Out-Null
 
 # 1. StudioCore as a static library, the same module the macOS app and the
 #    Windows core job compile.
@@ -132,47 +179,61 @@ if ($dumpbin) {
 
 # 3. The Swift runtime the DLL needs. A machine without the toolchain installed
 #    must still run the app, so the runtime DLLs are copied next to the exe.
-Step 'collecting the Swift runtime'
+#
+#    The set is computed, not globbed. tools/windows-payload.py starts from the
+#    seed names in the rule table, walks the real PE import and delay-import
+#    tables of every module it decides to keep, and stops with a failure if any
+#    import cannot be satisfied from the toolchain directories. A broad
+#    `Get-ChildItem -Filter *.dll` cannot do that: it copies whatever the
+#    directory happens to hold, which is how 99 SwiftPM / Swift Build / compiler
+#    modules and 12 import libraries and debug symbols reached a 755-file,
+#    499,257,409-byte artifact. Writing nothing on an unresolved import is the
+#    point - a glob "fixes" that case by shipping the whole toolchain.
+Step 'collecting the Swift runtime by rule and import closure'
 $targetInfo = & swiftc -print-target-info | ConvertFrom-Json
 Assert-ExitCode 'swiftc -print-target-info'
 # Only ship Swift's redistributable runtime locations. The directory containing
 # swiftc.exe is the compiler toolchain (LLVM, LLDB, SourceKit, SwiftSyntax,
 # build-system and indexing tools), not an application runtime directory.
-# Copying every DLL from that directory bloats the app by hundreds of MiB.
 $runtimeDirs = @($targetInfo.paths.runtimeLibraryPaths) +
     @($targetInfo.paths.runtimeResourcePaths)
-# The runtime location is not purely runtime either: it also carries the
-# compiler/debugger side (LLDB, SourceKit, the index store, the SwiftScan
-# plugin, clang and LTO), and the zip shipped all of it. No StudioCore runtime
-# module imports these, which the publish step below checks from the import
-# tables, so they are never copied.
+$sourceArgs = @()
+foreach ($directory in $runtimeDirs) {
+    if ($directory -and (Test-Path $directory)) {
+        $sourceArgs += @('--source', $directory)
+    }
+}
+if ($sourceArgs.Count -eq 0) {
+    throw 'swiftc -print-target-info named no existing runtime directory'
+}
+$selectionReport = Join-Path $distDir 'swift-runtime-selection.json'
+$selectionProvenance = Join-Path $distDir 'swift-runtime-provenance.tsv'
+& $python $payloadTool select --rules $payloadRules --dest $nativeDir `
+    --root studioscore_core.dll --overwrite `
+    --provenance $selectionProvenance --report $selectionReport @sourceArgs
+Assert-ExitCode 'Swift runtime selection'
+$selection = Get-Content $selectionReport -Raw | ConvertFrom-Json
+Write-Host "   $(@($selection.copied).Count) modules selected, $($selection.copiedBytes) bytes"
+if (@($selection.leftOut).Count -gt 0) {
+    Write-Host ("   left out {0} toolchain modules ({1:N1} MiB) that no payload import needs" -f
+        @($selection.leftOut).Count, ($selection.leftOutBytes / 1MB))
+}
+# Every one of these names is refused by the rule table, so the check below is a
+# second gate rather than the only one. They are kept here because their absence
+# is the requirement: if the toolchain ever stops shipping them, nothing breaks.
 $toolchainOnlyDlls = @(
     'liblldb.dll', 'sourcekitdInProc.dll', '_InternalSwiftScan.dll',
     'libclang.dll', 'LTO.dll', 'libIndexStore.dll',
     '_InternalSwiftStaticMirror.dll'
 )
-$copied = @{}
-$leftOut = @{}
-foreach ($directory in $runtimeDirs) {
-    if ($directory -and (Test-Path $directory)) {
-        Get-ChildItem $directory -Filter *.dll -File | ForEach-Object {
-            if ($toolchainOnlyDlls -contains $_.Name) {
-                $leftOut[$_.Name] = $_.Length
-                return
-            }
-            if (-not $copied.ContainsKey($_.Name)) {
-                Copy-Item $_.FullName $nativeDir -Force
-                $copied[$_.Name] = $true
-            }
-        }
+$payloadRuleTable = Get-Content $payloadRules -Raw | ConvertFrom-Json
+$refusedLower = @($payloadRuleTable.refusedNames | ForEach-Object { $_.ToLowerInvariant() })
+foreach ($name in $toolchainOnlyDlls) {
+    if ($refusedLower -notcontains $name.ToLowerInvariant()) {
+        throw "$name is no longer refused by $payloadRules, so the deny table drifted from this script"
     }
 }
-Write-Host "   copied $($copied.Count) runtime DLLs"
-if ($leftOut.Count -gt 0) {
-    $leftOutMiB = ($leftOut.Values | Measure-Object -Sum).Sum / 1MB
-    Write-Host ("   left out {0} toolchain DLLs ({1:N1} MiB): {2}" -f
-        $leftOut.Count, $leftOutMiB, (($leftOut.Keys | Sort-Object) -join ', '))
-}
+Write-Host "   the rule table still refuses all $($toolchainOnlyDlls.Count) documented toolchain names"
 
 # 4. The pinned runtime package is verified before anything consumes it, so a
 #    cache or feed substitution cannot silently change the shipped CPU provider.
@@ -222,50 +283,56 @@ if (-not $SkipPublish) {
     Assert-ExitCode 'AI worker app publish'
 
     # The package's licence and third-party notices travel beside the native
-    # payload they cover.
+    # payload they cover, and they are required. This loop used to be guarded by
+    # `if (Test-Path $source)`, so a package layout that stopped shipping them
+    # produced a payload with no notice and a green build. Each notice must now
+    # exist, be non-empty, survive the copy with the same byte count, and then
+    # satisfy the rule table's size floor and content markers in the check below.
     foreach ($notice in @('LICENSE', 'ThirdPartyNotices.txt')) {
         $source = Join-Path (Split-Path $nupkg -Parent) $notice
-        if (Test-Path $source) {
-            Copy-Item $source $appAiDir -Force
+        if (-not (Test-Path $source -PathType Leaf)) {
+            throw "the ONNX Runtime package ships no $notice (looked in $(Split-Path $nupkg -Parent))"
         }
+        $sourceLength = (Get-Item $source).Length
+        if ($sourceLength -eq 0) {
+            throw "the ONNX Runtime package's $notice is empty"
+        }
+        Copy-Item $source (Join-Path $appAiDir $notice) -Force
+        $landed = Join-Path $appAiDir $notice
+        if (-not (Test-Path $landed -PathType Leaf)) {
+            throw "$notice was not copied into $appAiDir"
+        }
+        if ((Get-Item $landed).Length -ne $sourceLength) {
+            throw "$notice changed size during the copy: $sourceLength to $((Get-Item $landed).Length)"
+        }
+        Write-Host "   $notice ($sourceLength bytes) travels with the native payload"
     }
 
-    Get-ChildItem $nativeDir -Filter *.dll -File | ForEach-Object {
-        Copy-Item $_.FullName $appDir -Force
+    # Copy exactly what the closure selected, not whatever the native directory
+    # accumulated. StudioCore.lib, the .swiftmodule and any object file the link
+    # step left behind stay out of the app.
+    foreach ($entry in @($selection.copied)) {
+        Copy-Item (Join-Path $nativeDir $entry.name) $appDir -Force
+        if (-not (Test-Path (Join-Path $appDir $entry.name) -PathType Leaf)) {
+            throw "$($entry.name) did not reach the app payload"
+        }
     }
+    Write-Host "   $(@($selection.copied).Count) runtime modules copied from the selection"
 
-    # The runtime the host will launch must travel with the host: the worker
-    # executable, the protocol library and ORT's native DLL, with no Python.
-    foreach ($required in @('AI/RetouchStudio.AI.Worker.exe',
-            'AI/RetouchStudio.AI.dll', 'AI/onnxruntime.dll')) {
-        if (-not (Test-Path (Join-Path $appDir $required) -PathType Leaf)) {
-            throw "the published app is missing $required"
-        }
-    }
-    Write-Host '   AI worker, protocol library and ORT CPU payload present'
-
-    # Guard against accidentally shipping compiler/debugger tooling again.
-    # These are not part of the StudioCore runtime dependency closure.
-    foreach ($name in $toolchainOnlyDlls) {
-        if (Test-Path (Join-Path $appDir $name) -PathType Leaf) {
-            throw "Unexpected Swift toolchain DLL in app payload: $name"
-        }
-    }
-    if ($dumpbin) {
-        # Leaving a DLL out is only safe if nothing in the payload imports it.
-        Step 'checking the payload does not import toolchain DLLs'
-        $modules = @(Get-ChildItem $appDir -File |
-            Where-Object { $_.Extension -in '.dll', '.exe' })
-        foreach ($module in $modules) {
-            $imports = & dumpbin /nologo /dependents $module.FullName | Out-String
-            Assert-ExitCode "dumpbin /dependents $($module.Name)"
-            foreach ($name in $toolchainOnlyDlls) {
-                if ($imports -match "(?im)^\s+$([regex]::Escape($name))\s*$") {
-                    throw "$($module.Name) imports $name, so it cannot be left out"
-                }
-            }
-        }
-        Write-Host "   $($modules.Count) payload modules import none of the $($toolchainOnlyDlls.Count) excluded DLLs"
+    # 4c. The assembled payload is verified against the rule table before it is
+    # packaged: required files, notice bytes, denied extensions, refused names,
+    # directory layout, the executables allow-list, module architecture, the
+    # import closure and the packaged version identity. This replaces a scan that
+    # looked only at the root of $appDir and only for seven names.
+    Step 'verifying the payload against the packaging rules'
+    $payloadManifest = Join-Path $distDir 'windows-payload-manifest.tsv'
+    $payloadReport = Join-Path $distDir 'windows-payload-report.json'
+    & $python $payloadTool check --rules $payloadRules --payload $appDir `
+        --version $PackageVersion --manifest-out $payloadManifest `
+        --report-out $payloadReport
+    if ($LASTEXITCODE -ne 0) {
+        Get-Content $payloadReport -Raw | Write-Host
+        throw "the payload violates the packaging rules (exit $LASTEXITCODE); see $payloadReport"
     }
 
     $appBytes = (Get-ChildItem $appDir -File -Recurse | Measure-Object -Property Length -Sum).Sum
@@ -459,10 +526,12 @@ if (-not $SkipUiSmoke -and -not $SkipGuiSmoke -and -not $SkipPublish) {
 }
 
 # 7. The zip is what a release would ship, so the artifact itself is extracted
-#    and started, not just the publish folder it was made from.
+#    and started, not just the publish folder it was made from. Its membership is
+#    also compared file by file against the payload the rule check just passed,
+#    because Compress-Archive takes `app\*` and can therefore add or lose a file
+#    without changing any other verdict.
 if (-not $SkipPackage -and -not $SkipGuiSmoke -and -not $SkipPublish) {
     Step 'packaging the published app'
-    $distDir = Join-Path $root 'build/windows/dist'
     & (Join-Path $root 'Tools/package-windows.ps1') `
         -AppDir $appDir -Version $PackageVersion -OutputDir $distDir
     Assert-ExitCode 'packaging'
@@ -479,6 +548,15 @@ if (-not $SkipPackage -and -not $SkipGuiSmoke -and -not $SkipPublish) {
     }
     $size = (Get-Item $zip).Length
     Write-Host "   $zipName ($size bytes), sha256 $hash"
+
+    Step 'comparing the zip members with the verified payload'
+    & $python $payloadTool check --rules $payloadRules --payload $appDir `
+        --version $PackageVersion --zip $zip `
+        --report-out (Join-Path $distDir 'windows-payload-report-zip.json')
+    if ($LASTEXITCODE -ne 0) {
+        Get-Content (Join-Path $distDir 'windows-payload-report-zip.json') -Raw | Write-Host
+        throw "the zip does not carry exactly the verified payload (exit $LASTEXITCODE)"
+    }
 
     Step 'smoke-running the packaged zip'
     $temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
@@ -600,6 +678,41 @@ function Get-NextPackageVersion([string]$Version) {
     $next + $Version.Substring($matches[0].Length)
 }
 
+function Get-MsiFilePaths([string]$Msi, [string]$OutTsv) {
+    # Write the MSI's own File table back out as relpath<TAB>bytes<TAB>FileKey.
+    # This is the only way to prove the installer carries exactly the payload that
+    # passed the rule check: heat harvests whatever the folder holds, so a file
+    # that entered the publish output also enters the package, and a cabinet read
+    # of the finished MSI is what catches that. Windows Installer is part of the
+    # operating system, so no third-party library is needed. The objects are
+    # late-bound, which in PowerShell means InvokeMember instead of method syntax.
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.GetType().InvokeMember(
+        'OpenDatabase', 'InvokeMethod', $null, $installer, @($Msi, 0))
+    $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database,
+        @('SELECT `File`.`File`, `File`.`FileName`, `File`.`FileSize` FROM `File`'))
+    $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+    $rows = [System.Collections.Generic.List[string]]::new()
+    while ($true) {
+        $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+        if ($null -eq $record) { break }
+        $key = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)
+        $name = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 2)
+        $size = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 3)
+        # The File table uses backslash separators for the harvested
+        # subdirectories; the payload inventory and the zip use forward ones.
+        $rows.Add($name.Replace('\', '/') + "`t" + $size + "`t" + $key)
+    }
+    $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
+    if ($rows.Count -eq 0) {
+        throw "$Msi has no File table rows; the installer is not a compressed payload"
+    }
+    [System.IO.File]::WriteAllText($OutTsv, ($rows -join "`n") + "`n",
+        [System.Text.UTF8Encoding]::new($false))
+    Write-Host "   recorded $($rows.Count) MSI file rows in $(Split-Path $OutTsv -Leaf)"
+    return $rows.Count
+}
+
 function Build-Msi([string]$Wix, [string]$Version) {
     # heat, candle and light write their progress to stdout; Out-Host keeps that
     # in the log without mixing it into this function's return value.
@@ -618,6 +731,7 @@ function Build-Msi([string]$Wix, [string]$Version) {
     }
     $size = (Get-Item $path).Length
     Write-Host "   $name ($size bytes), sha256 $hash"
+    Get-MsiFilePaths $path "$path.paths.tsv" | Out-Null
     return $path
 }
 
@@ -635,6 +749,21 @@ if (-not $SkipPackage -and -not $SkipPublish) {
         $msi = Build-Msi $wix $PackageVersion
         if ($msi -isnot [string] -or -not (Test-Path $msi -PathType Leaf)) {
             throw "the MSI build did not return one file; it returned '$msi'"
+        }
+
+        # The package must contain exactly the verified payload: same paths, same
+        # byte counts. Membership is read from the finished MSI, not from the
+        # harvest input, so a stray file in the publish folder cannot survive into
+        # the installer without failing here. The version rule is checked with the
+        # primary version only; the upgrade package below carries the same
+        # binaries, which is proved by membership rather than by version.
+        Step 'comparing the MSI file table with the verified payload'
+        & $python $payloadTool check --rules $payloadRules --payload $appDir `
+            --version $PackageVersion --msi-paths "$msi.paths.tsv" `
+            --report-out (Join-Path $distDir 'windows-payload-report-msi.json')
+        if ($LASTEXITCODE -ne 0) {
+            Get-Content (Join-Path $distDir 'windows-payload-report-msi.json') -Raw | Write-Host
+            throw "the MSI does not carry exactly the verified payload (exit $LASTEXITCODE)"
         }
 
         if (-not $SkipGuiSmoke) {
@@ -665,6 +794,7 @@ if (-not $SkipPackage -and -not $SkipPublish) {
             # only the package built for this run stays.
             foreach ($leftover in @($upgradeMsi,
                                    "$upgradeMsi.sha256",
+                                   "$upgradeMsi.paths.tsv",
                                    [IO.Path]::ChangeExtension($upgradeMsi, '.wixpdb'))) {
                 if (Test-Path $leftover -PathType Leaf) {
                     Remove-Item $leftover -Force
