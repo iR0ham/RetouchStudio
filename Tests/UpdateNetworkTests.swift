@@ -515,6 +515,7 @@ func describe(_ phase: UpdateController.Phase?) -> String {
     case .failed(let m): return "failed(\(m))"
     case .downloading(let v): return "downloading(\(v))"
     case .readyToRelaunch(let v): return "readyToRelaunch(\(v))"
+    case .cancelled: return "cancelled"
     }
 }
 
@@ -2376,6 +2377,663 @@ do {
     check(UpdateController.diagnosticText(for: plain) == plain.localizedDescription,
           "site 7: text naming no URL is not rewritten at all",
           UpdateController.diagnosticText(for: plain))
+}
+
+// MARK: - [18] Install cancellation: the owner's decision of 2026-11-30, on disk
+
+print("\n[18] install cancellation: no residue, no journal, no false success, no half swap")
+
+/// Records every stage the install sequence asks about, and answers from a schedule
+/// keyed by (stage, how many times that stage has asked). Per-stage numbering is what
+/// makes "stop in the middle of the transfer" expressible at all: the gate poll for
+/// `.download` is call 1 and the progress polls inside the transfer are 2, 3, …, so
+/// `stage == .download && n >= 2` means "only once bytes are actually moving". A plain
+/// global counter cannot separate the two, and a wall-clock delay would make the case
+/// flaky instead of falsifiable.
+///
+/// The probe answers the *request*; `UpdateController.stops(for:cancelled:)` decides.
+/// That is why a schedule can claim `.commit` is interruptible and be overruled.
+final class StageProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+    private var askedList: [String] = []
+    private let schedule: (UpdateInstallStage, Int) -> Bool
+
+    init(_ schedule: @escaping (UpdateInstallStage, Int) -> Bool) { self.schedule = schedule }
+
+    func ask(_ stage: UpdateInstallStage) -> Bool {
+        lock.lock()
+        let n = (counts[stage.rawValue] ?? 0) + 1
+        counts[stage.rawValue] = n
+        askedList.append(stage.rawValue)
+        lock.unlock()
+        return schedule(stage, n)
+    }
+
+    func calls(for stage: UpdateInstallStage) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return counts[stage.rawValue] ?? 0
+    }
+
+    /// Every ask in order, so a case can show *where* the sequence stopped looking.
+    var order: [String] { lock.lock(); defer { lock.unlock() }; return askedList }
+
+    var distinctStages: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for stage in order where !seen.contains(stage) { seen.insert(stage); out.append(stage) }
+        return out
+    }
+}
+
+func sha256OfFile(_ url: URL) -> String {
+    sha256(of: (try? Data(contentsOf: url)) ?? Data())
+}
+
+/// A bundle directory in the shape `UpdateInstaller` expects: `Contents/Info.plist`
+/// with the identity and version it will compare, and an executable whose bytes are
+/// what the fingerprint below hashes. Written by this tier, never by the app.
+func writeBundle(at app: URL, version: String, executable: Data,
+                 identifier: String = "app.retouchstudio.test",
+                 fileCount: Int = 0, fileSize: Int = 4096) {
+    let fm = FileManager.default
+    try? fm.removeItem(at: app)
+    try! fm.createDirectory(at: app.appendingPathComponent("Contents/MacOS"),
+                            withIntermediateDirectories: true)
+    let info: [String: Any] = ["CFBundleIdentifier": identifier,
+                               "CFBundleName": "RetouchStudio",
+                               "CFBundleExecutable": "RetouchStudio",
+                               "CFBundleShortVersionString": version,
+                               "CFBundleVersion": version]
+    try! PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        .write(to: app.appendingPathComponent("Contents/Info.plist"))
+    try! executable.write(to: app.appendingPathComponent("Contents/MacOS/RetouchStudio"))
+    guard fileCount > 0 else { return }
+    // Many small files, not one big one: `ditto` extraction time is dominated by the
+    // per-file syscalls, and the mid-extraction case needs the child process to still
+    // be running when the poll answers. Measured on this machine with the same
+    // /usr/bin/ditto the tier calls: 3 000 × 4 KiB extracts in about 1.5 s, against
+    // 0.03 s for one 24 MiB blob of the same size.
+    let resources = app.appendingPathComponent("Contents/Resources")
+    try! fm.createDirectory(at: resources, withIntermediateDirectories: true)
+    let block = Data(count: fileSize)
+    for index in 0..<fileCount {
+        try! block.write(to: resources.appendingPathComponent(String(format: "f%05d.bin", index)))
+    }
+}
+
+/// Zips a bundle the way a release asset is zipped (`--keepParent` so the archive
+/// holds the `.app`, `--sequesterRsrc` so no stray `__MACOSX` sibling appears), using
+/// the same binary `unpack` uses to read it back.
+func zipBundle(_ app: URL, to zip: URL) -> Data {
+    let fm = FileManager.default
+    try? fm.removeItem(at: zip)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+    process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", app.path, zip.path]
+    try! process.run()
+    process.waitUntilExit()
+    // A hard stop rather than a failed check: if the fixture cannot zip, every case
+    // below would fail for a reason that has nothing to do with the tier, and the log
+    // would blame the code under test.
+    precondition(process.terminationStatus == 0, "fixture ditto -c exited \(process.terminationStatus)")
+    return (try? Data(contentsOf: zip)) ?? Data()
+}
+
+/// "Which version is installed, and are those its real bytes" as one value: the
+/// manifest version the user would read, plus a hash of the machine code inside it.
+/// Every cancellation case compares this before and after, which is the only way to
+/// state that the installed version and the install state came back exactly as they
+/// were — a phase enum alone proves nothing about the bundle on disk.
+func bundleFingerprint(_ app: URL) -> String {
+    let infoURL = app.appendingPathComponent("Contents/Info.plist")
+    guard let infoData = try? Data(contentsOf: infoURL),
+          let info = (try? PropertyListSerialization.propertyList(from: infoData, format: nil))
+            as? [String: Any]
+    else { return "<no readable bundle>" }
+    let version = (info["CFBundleShortVersionString"] as? String) ?? "<no version>"
+    let exec = app.appendingPathComponent("Contents/MacOS/RetouchStudio")
+    guard FileManager.default.fileExists(atPath: exec.path) else {
+        return "\(version)|<no executable>"
+    }
+    return "\(version)|\(sha256OfFile(exec).prefix(16))"
+}
+
+/// One install attempt's whole world, built fresh per case because a completed swap
+/// consumes the installed bundle it was built around.
+struct InstallFixture {
+    let label: String
+    let parent: URL        // the staging parent, i.e. "where /Applications would be"
+    let installed: URL     // parent/RetouchStudio.app
+    let journal: URL       // deliberately OUTSIDE parent, so parent lists only the bundle
+    let plan: UpdatePlan
+    let route: String
+    let bytes: Data
+    let fingerprintBefore: String
+
+    var fingerprintNow: String { bundleFingerprint(installed) }
+
+    /// Every path under the staging parent, recursively, dot-directories included
+    /// (measured: `subpaths(atPath:)` lists them).
+    var listing: [String] {
+        ((try? FileManager.default.subpaths(atPath: parent.path)) ?? ["<unreadable>"]).sorted()
+    }
+
+    /// Anything in that listing that is not part of the installed bundle — a staging
+    /// workspace, a `.part` file, a half-unpacked payload, or a `.backup-` sibling of
+    /// a swap. A survivor of the attempt has to show up here.
+    var residue: [String] { listing.filter { !$0.hasPrefix("RetouchStudio.app") } }
+
+    var journalSurvived: Bool { FileManager.default.fileExists(atPath: journal.path) }
+
+    /// The launch-time recovery, run for real against this fixture's journal. The
+    /// owner's acceptance list is about what a *later launch* does, so the recovery
+    /// code path has to execute in the test rather than be described by it.
+    var recoveryReadout: String {
+        do { return "\(try UpdateInstaller.recover(journalURL: journal))" }
+        catch let error as UpdateInstallError { return "threw \(describeInstallError(error))" }
+        catch { return "threw \(error.localizedDescription)" }
+    }
+}
+
+func describeInstallError(_ error: UpdateInstallError) -> String {
+    switch error {
+    case .unreadableJournal: return "unreadableJournal"
+    case .unrecoverableJournal: return "unrecoverableJournal"
+    case .notAnApp: return "notAnApp"
+    case .missingCurrent: return "missingCurrent"
+    case .parentNotWritable: return "parentNotWritable"
+    case .differentVolumes: return "differentVolumes"
+    case .swapFailed: return "swapFailed"
+    case .unpackFailed: return "unpackFailed"
+    case .wrongBundle: return "wrongBundle"
+    case .cancelled(let stage): return "cancelled(\(stage.rawValue))"
+    case .stagingResidue: return "stagingResidue"
+    case .restoreFailed: return "restoreFailed"
+    }
+}
+
+/// One install attempt's world, built fresh per case: a payload bundle for the 9.9.9
+/// release, zipped once and served on as many routes as cases need —
+/// `bytesWritten(to:)` and `sawAbort(_:)` are per path, and the cases must not inherit
+/// each other's transfer history.
+///
+/// The plan is built by the shipped policy and then *repointed* at the loopback
+/// route, which needs no new API anywhere: `UpdatePlan`'s fields are public `var`s,
+/// and `UpdatePolicy.descriptor` is public, so the fixture can keep the descriptor
+/// coherent with the artifact it names. Why this dance at all — `UpdatePolicy.evaluate`
+/// requires `isHTTPS(artifact.url)`, and no plan with a reachable address can come out
+/// of it on a machine with no TLS listener (the fixture server is plain HTTP on a
+/// loopback socket; the tier has no key material and inventing certificates is out of
+/// bounds, per this file's header). So the policy sees the schema-valid https artifact
+/// it needs to say `available`, and only afterwards does the URL move to the socket
+/// that can answer it, with `allowLocalHTTP: true` carrying it through the downloader's
+/// own scheme gate — the same seam `Tests/ModelStoreTests.swift` uses.
+///
+/// This says nothing about the signature: the repointed plan is not signature-valid,
+/// and it cannot be (the release private key is deliberately not in this repository),
+/// which is fine because `installStages` verifies nothing — `performInstall` calls
+/// `installAdmission` before entering it, and section [16] proves that call site
+/// refuses an unbacked plan. Every case below exercises the stage sequence, the
+/// size/digest gate inside `UpdateDownloader`, and the files on disk.
+func makeInstallFixture(label: String, route: String, payloadZip: Data,
+                        installedVersion: String = "1.0.0",
+                        throttled: Bool = false) -> InstallFixture {
+    let fm = FileManager.default
+    let parent = destURL("install-\(label)")
+    try! fm.createDirectory(at: parent, withIntermediateDirectories: true)
+    let installed = parent.appendingPathComponent("RetouchStudio.app")
+    writeBundle(at: installed, version: installedVersion, executable: Data("OLD-BINARY".utf8))
+    let journal = destURL("journal-\(label).json")
+    server.serveData(route, payloadZip, delayMicroseconds: throttled ? 100 : 0)
+    guard let issued = planFor(gateArtifact(url: "https://release.example\(route)",
+                                            size: payloadZip.count,
+                                            sha: sha256(of: payloadZip)))
+    else {
+        // Unbuffered, and an exit rather than a trap: stdout is block-buffered into
+        // the log file, so a `preconditionFailure` here would die with its own
+        // explanation still in the buffer and leave the run unattributable.
+        fputs("FIXTURE BROKEN: the policy refused a well-formed artifact for \(route)\n", stderr)
+        server.stop()
+        try? FileManager.default.removeItem(at: workRoot)
+        exit(1)
+    }
+    var plan = issued
+    var artifact = plan.artifact
+    artifact.url = "\(server.base)\(route)"
+    plan.artifact = artifact
+    plan.release.artifacts = [artifact]
+    plan.descriptor = UpdatePolicy.descriptor(release: plan.release, artifact: artifact)
+    return InstallFixture(label: label, parent: parent, installed: installed, journal: journal,
+                          plan: plan, route: route, bytes: payloadZip,
+                          fingerprintBefore: bundleFingerprint(installed))
+}
+
+/// Drives the shipped sequence with a schedule and returns the phase it published.
+func runInstall(_ fixture: InstallFixture, _ probe: StageProbe) -> UpdateController.Phase {
+    let result = runBlocking {
+        await UpdateController.installStages(plan: fixture.plan,
+                                             stagingParent: fixture.parent,
+                                             installedApp: fixture.installed,
+                                             journalURL: fixture.journal,
+                                             bundleIdentifier: "app.retouchstudio.test",
+                                             allowLocalHTTP: true,
+                                             cancelled: { probe.ask($0) })
+    }
+    if case .success(let phase) = result { return phase }
+    // `installStages` does not throw; reaching here would mean the sequence escaped
+    // its own error handling, which is itself a finding worth a failing line.
+    return .failed("installStages threw instead of deciding a phase")
+}
+
+/// The five things the owner's decision requires of a *stopped* attempt, asserted the
+/// same way for every stage so no case can quietly drop one. Each is a claim about the
+/// filesystem or the phase enum, not about a returned value.
+func checkStoppedCleanly(_ label: String, _ fixture: InstallFixture, _ phase: UpdateController.Phase) {
+    check(phase == .cancelled, "\(label): the attempt ends as a cancellation, not an install",
+          describe(phase))
+    check(fixture.fingerprintNow == fixture.fingerprintBefore,
+          "\(label): the installed version and bytes are exactly what they were before",
+          "\(fixture.fingerprintBefore) -> \(fixture.fingerprintNow)")
+    check(!fixture.journalSurvived,
+          "\(label): no swap journal was written, so nothing pretends an install started")
+    check(fixture.recoveryReadout == "none",
+          "\(label): a later launch runs the recovery path and finds nothing interrupted",
+          fixture.recoveryReadout)
+    check(fixture.residue.isEmpty,
+          "\(label): no partial artifact survived anywhere under the staging parent",
+          fixture.residue.joined(separator: " "))
+}
+
+// Two payload bundles: a small one for the cases that must not depend on extraction
+// time, and one with enough files that `ditto` is verifiably still running when the
+// poll answers, so "cancel during unpack" is a real interruption rather than a race.
+let smallPayload = destURL("payload-small/RetouchStudio.app")
+writeBundle(at: smallPayload, version: "9.9.9", executable: Data("NEW-BINARY".utf8))
+let smallZip = zipBundle(smallPayload, to: destURL("payload-small.zip"))
+let smallFingerprint = "9.9.9|\(sha256(of: Data("NEW-BINARY".utf8)).prefix(16))"
+
+let bigPayload = destURL("payload-big/RetouchStudio.app")
+writeBundle(at: bigPayload, version: "9.9.9", executable: Data("NEW-BINARY".utf8),
+            fileCount: 3000)
+let bigZip = zipBundle(bigPayload, to: destURL("payload-big.zip"))
+
+// A payload big enough to take a measurable time on the wire but small enough to be a
+// real, verifiable zip: the executable is pseudo-random so the archive does not
+// compress away, which keeps the route at roughly four thousand bytes and the throttled
+// transfer at roughly four hundred milliseconds — long enough for the progress callback
+// to be the thing that notices the stop, short enough not to slow the suite down.
+let netPayload = destURL("payload-net/RetouchStudio.app")
+let netExecutable = Data((0..<4096).map { UInt8(truncatingIfNeeded: ($0 &* 31) ^ ($0 >> 3)) })
+writeBundle(at: netPayload, version: "9.9.9", executable: netExecutable)
+let netZip = zipBundle(netPayload, to: destURL("payload-net.zip"))
+
+// The control first: with no stop asked for anywhere, this tier still installs. Every
+// cancellation claim below is only meaningful against a case that proves the sequence
+// was capable of finishing, and it is also the guard that keeps the new stage gates
+// from turning the shipped path into a no-op.
+do {
+    let fixture = makeInstallFixture(label: "control", route: "/install-control.zip",
+                                     payloadZip: smallZip)
+    let probe = StageProbe { _, _ in false }
+    let phase = runInstall(fixture, probe)
+    check(phase == .readyToRelaunch("9.9.9"),
+          "control: an uncapped install still reaches readyToRelaunch", describe(phase))
+    check(fixture.fingerprintNow == smallFingerprint,
+          "control: the bundle on disk really is the new release",
+          "\(fixture.fingerprintBefore) -> \(fixture.fingerprintNow)")
+    check(!fixture.journalSurvived, "control: a finished swap leaves no journal")
+    check(fixture.recoveryReadout == "none", "control: a finished swap needs no recovery",
+          fixture.recoveryReadout)
+    check(fixture.residue.isEmpty, "control: a finished swap leaves no staging workspace",
+          fixture.residue.joined(separator: " "))
+    check(probe.distinctStages == ["prepare", "download", "unpack", "commit"],
+          "control: the sequence asks about all four stages, in order",
+          probe.order.joined(separator: " "))
+    check(probe.calls(for: .commit) == 1,
+          "control: the commit boundary is asked exactly once, immediately before the swap",
+          "\(probe.calls(for: .commit))")
+}
+
+// A stop at the very first gate: nothing has been fetched, written or moved.
+do {
+    let fixture = makeInstallFixture(label: "prepare", route: "/install-prepare.zip",
+                                     payloadZip: smallZip)
+    let before = server.count()
+    let probe = StageProbe { stage, _ in stage == .prepare }
+    let phase = runInstall(fixture, probe)
+    checkStoppedCleanly("cancel at prepare", fixture, phase)
+    check(server.count() == before,
+          "cancel at prepare: the refusal happened before a socket was opened",
+          "\(server.count() - before) request(s)")
+    check(probe.order == ["prepare"],
+          "cancel at prepare: no later stage was asked once the first one stopped",
+          probe.order.joined(separator: " "))
+    check(!FileManager.default.fileExists(atPath: fixture.parent
+        .appendingPathComponent("RetouchStudio.app/Contents/Resources").path),
+          "cancel at prepare: the installed bundle was not even rewritten")
+}
+
+// A stop at the download gate: the transfer is never started, so the server must see
+// nothing at all. This is the difference between "cancelled" and "downloaded then
+// thrown away", and only the request count can tell them apart.
+do {
+    let fixture = makeInstallFixture(label: "dlgate", route: "/install-download-gate.zip",
+                                     payloadZip: smallZip)
+    let before = server.count()
+    let probe = StageProbe { stage, n in stage == .download && n == 1 }
+    let phase = runInstall(fixture, probe)
+    checkStoppedCleanly("cancel at the download gate", fixture, phase)
+    check(server.count() == before,
+          "cancel at the download gate: no artifact request was made",
+          "\(server.count() - before) request(s)")
+    check(probe.calls(for: .unpack) == 0 && probe.calls(for: .commit) == 0,
+          "cancel at the download gate: unpack and commit are never reached",
+          probe.order.joined(separator: " "))
+}
+
+// A stop while bytes are in flight. The throttled route makes one `didWriteData`
+// callback per byte, so the download stage is asked three times before that happens:
+// 1 is `installStages`' own gate, 2 is the layer's pre-session check (which must answer
+// false here or no socket opens at all), and 3 is the first progress poll inside the
+// transfer. The witnesses are on the server side: a short, non-zero byte count plus an
+// aborted socket prove the client stopped during the body rather than reading it and
+// then refusing.
+do {
+    let fixture = makeInstallFixture(label: "midnet", route: "/install-midnet.zip",
+                                     payloadZip: netZip, throttled: true)
+    let probe = StageProbe { stage, n in stage == .download && n >= 3 }
+    let phase = runInstall(fixture, probe)
+    checkStoppedCleanly("cancel mid-transfer", fixture, phase)
+    check(server.sawAbort(fixture.route),
+          "cancel mid-transfer: the server's socket saw the client leave")
+    let sent = server.bytesWritten(to: fixture.route)
+    check(sent > 0 && sent < netZip.count,
+          "cancel mid-transfer: bytes were flowing and stopped before the end",
+          "sent \(sent) of \(netZip.count)")
+    check(probe.calls(for: .download) >= 3,
+          "cancel mid-transfer: the transfer itself was polled, not only its gates",
+          "\(probe.calls(for: .download)) download polls")
+    check(!fixture.listing.contains { $0.hasSuffix(".part") },
+          "cancel mid-transfer: no .part sibling of the archive survived",
+          fixture.listing.joined(separator: " "))
+}
+
+// A stop after the archive is down and verified, before extraction: the transfer is
+// complete (so this is not the previous case), yet the payload is never unpacked and
+// the verified archive is thrown away with the workspace.
+do {
+    let fixture = makeInstallFixture(label: "validated", route: "/install-validated.zip",
+                                     payloadZip: smallZip)
+    let probe = StageProbe { stage, n in stage == .unpack && n == 1 }
+    let phase = runInstall(fixture, probe)
+    checkStoppedCleanly("cancel after validation", fixture, phase)
+    check(server.bytesWritten(to: fixture.route) == smallZip.count,
+          "cancel after validation: the whole artifact was transferred first",
+          "\(server.bytesWritten(to: fixture.route)) of \(smallZip.count) bytes")
+    check(probe.calls(for: .download) >= 1 && probe.calls(for: .commit) == 0,
+          "cancel after validation: the download finished and the commit was never asked",
+          probe.order.joined(separator: " "))
+}
+
+// A stop while `ditto` is extracting. The payload has thousands of files so the child
+// is provably still working when the poll answers; the shipped code has to stop the
+// process it started instead of waiting for a payload it will delete.
+//
+// The stop is asked for at poll 8, not poll 2, and the elapsed time is bounded on BOTH
+// sides. Answering at the first loop iteration would kill `ditto` within microseconds of
+// `spawn`, which proves the poll exists but not that anything was being interrupted;
+// seven 20 ms sleeps are a deterministic ≥140 ms of real extraction, and the pair
+// `≥ 0.12` / `< 1.4` says the child ran, was still running, and was stopped well before
+// the ~1.5 s this payload takes uninterrupted.
+do {
+    let fixture = makeInstallFixture(label: "midunpack", route: "/install-midunpack.zip",
+                                     payloadZip: bigZip)
+    let started = Date()
+    let probe = StageProbe { stage, n in stage == .unpack && n >= 8 }
+    let phase = runInstall(fixture, probe)
+    let elapsed = Date().timeIntervalSince(started)
+    checkStoppedCleanly("cancel during extraction", fixture, phase)
+    check(probe.calls(for: .unpack) >= 8,
+          "cancel during extraction: unpack was polled while the child ran, not only at its gate",
+          "\(probe.calls(for: .unpack)) unpack polls")
+    check(server.bytesWritten(to: fixture.route) == bigZip.count,
+          "cancel during extraction: the download had already completed, so this is the unpack case",
+          "\(server.bytesWritten(to: fixture.route)) of \(bigZip.count) bytes")
+    check(elapsed >= 0.12,
+          "cancel during extraction: the child had been extracting for a measurable time "
+          + "before the stop was answered", String(format: "%.2f s", elapsed))
+    check(elapsed < 1.4,
+          "cancel during extraction: the extraction was cut short rather than run to its end",
+          String(format: "%.2f s (an uninterrupted extraction of this payload measures ~1.5 s)",
+                 elapsed))
+}
+
+// The half of the owner's decision that is not about stopping: once the atomic commit
+// has begun, a pending stop must complete the install rather than interrupt it. The
+// schedule asks the commit stage to stop; `stops(for:cancelled:)` must overrule it.
+do {
+    let fixture = makeInstallFixture(label: "commit", route: "/install-commit.zip",
+                                     payloadZip: smallZip)
+    let probe = StageProbe { stage, _ in stage == .commit }
+    let phase = runInstall(fixture, probe)
+    check(probe.calls(for: .commit) == 1,
+          "commit boundary: the stage was asked, so the uninterruptible point is on record",
+          probe.order.joined(separator: " "))
+    check(phase == .readyToRelaunch("9.9.9"),
+          "commit boundary: a stop pending at the swap completes the swap instead of cutting it",
+          describe(phase))
+    check(fixture.fingerprintNow == smallFingerprint,
+          "commit boundary: the bundle that landed is the whole new release, byte for byte",
+          "\(fixture.fingerprintBefore) -> \(fixture.fingerprintNow)")
+    check(fixture.residue.isEmpty,
+          "commit boundary: no .backup- sibling and no workspace survived the finished swap",
+          fixture.residue.joined(separator: " "))
+    check(!fixture.journalSurvived && fixture.recoveryReadout == "none",
+          "commit boundary: the journal that covered the two renames is gone afterwards",
+          fixture.recoveryReadout)
+    check(probe.distinctStages == ["prepare", "download", "unpack", "commit"],
+          "commit boundary: no earlier stage was made interruptible by the same request",
+          probe.order.joined(separator: " "))
+}
+
+// The decision table itself, because it is the one line that encodes the policy. If
+// any cell is wrong, either the user cannot stop an install or the stop can land
+// inside the swap.
+do {
+    for stage in UpdateInstallStage.allCases {
+        check(UpdateController.stops(for: stage, cancelled: false) == false,
+              "stops table: \(stage.rawValue) is never interrupted without a request",
+              "answered \(UpdateController.stops(for: stage, cancelled: false))")
+    }
+    check(UpdateController.stops(for: .prepare, cancelled: true),
+          "stops table: a requested stop is honoured at prepare",
+          "answered \(UpdateController.stops(for: .prepare, cancelled: true))")
+    check(UpdateController.stops(for: .download, cancelled: true),
+          "stops table: a requested stop is honoured during the download",
+          "answered \(UpdateController.stops(for: .download, cancelled: true))")
+    check(UpdateController.stops(for: .unpack, cancelled: true),
+          "stops table: a requested stop is honoured during extraction",
+          "answered \(UpdateController.stops(for: .unpack, cancelled: true))")
+    check(UpdateController.stops(for: .commit, cancelled: true) == false,
+          "stops table: the commit stage refuses to be interrupted even when asked",
+          "answered \(UpdateController.stops(for: .commit, cancelled: true))")
+}
+
+// Which errors mean "the user stopped this". The list decides whether an attempt
+// renders as a cancellation or as a fault, and a swallowed transport cancellation is
+// exactly the "cancellation became an error" failure the acceptance list names.
+do {
+    check(UpdateInstaller.isCancellation(CancellationError()),
+          "recognised: structured CancellationError is a stop, not a fault")
+    check(UpdateInstaller.isCancellation(UpdateDownloadError.cancelled),
+          "recognised: the download tier's own refusal is a stop")
+    check(UpdateInstaller.isCancellation(UpdateInstallError.cancelled(.unpack)),
+          "recognised: a stage refusal from the install sequence is a stop")
+    check(UpdateInstaller.isCancellation(URLError(.cancelled)),
+          "recognised: URLSession's transport cancellation is a stop")
+    check(!UpdateInstaller.isCancellation(URLError(.networkConnectionLost)),
+          "rejected: a lost connection is still a fault")
+    check(!UpdateInstaller.isCancellation(UpdateDownloadError.residueSurvived("/tmp/x")),
+          "rejected: surviving staging bytes are reported as a fault, never as a clean stop")
+    check(!UpdateInstaller.isCancellation(UpdateInstallError.stagingResidue("/tmp/x")),
+          "rejected: a failed cleanup is not a cancellation")
+    check(!UpdateInstaller.isCancellation(UpdateDownloadError.tooLarge(16)),
+          "rejected: the byte cap stays a refusal")
+    check(!UpdateInstaller.isCancellation(UpdateInstallError.swapFailed("boom")),
+          "rejected: a swap that failed stays a fault")
+}
+
+// Residue reporting has to be checked, not assumed: `try? removeItem` used to be the
+// whole cleanup, which told the user "cancelled, nothing was installed" while a
+// half-unpacked payload was still on disk. This case makes the removal impossible and
+// asserts that the tier notices.
+do {
+    let fm = FileManager.default
+    let trapped = destURL("residue-trap")
+    let inner = trapped.appendingPathComponent("payload")
+    try? fm.removeItem(at: trapped)
+    try! fm.createDirectory(at: inner, withIntermediateDirectories: true)
+    try! Data("half an update".utf8).write(to: inner.appendingPathComponent("update.zip.part"))
+    // Removing a directory needs write permission on the directory its entries live
+    // in, so taking it away from `payload` makes the recursive removal fail for a
+    // reason the tier cannot mistake for "nothing was there".
+    try! fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: inner.path)
+    var threw = false
+    var message = ""
+    do { try UpdateInstaller.discardStaging(at: trapped) }
+    catch let error as UpdateInstallError {
+        threw = true
+        message = describeInstallError(error)
+    }
+    catch { threw = true; message = "other: \(error.localizedDescription)" }
+    check(threw, "discardStaging: an impossible cleanup is reported instead of swallowed",
+          message)
+    check(message == "stagingResidue",
+          "discardStaging: the reported case is the residue case, not a generic failure", message)
+    check(fm.fileExists(atPath: trapped.path),
+          "discardStaging: the survivor really is still there, which is what the claim is about")
+    // And the other direction: a path that is genuinely gone is not an error, or every
+    // cancellation that raced the transfer's own cleanup would lie about residue.
+    var missingThrew = false
+    do { try UpdateInstaller.discardStaging(at: destURL("never-existed")) }
+    catch { missingThrew = true }
+    check(!missingThrew, "discardStaging: an already-absent path is a success, not a false alarm")
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: inner.path)
+    try? fm.removeItem(at: trapped)
+    check(!fm.fileExists(atPath: trapped.path),
+          "discardStaging: once the permission is restored the same path removes cleanly")
+}
+
+// The download layer on its own: a stop asked for before the transfer must not open a
+// socket, and must arrive as this tier's own refusal so the install sequence can
+// classify it. Section [5] pins that an ordinary failure keeps its `.part` file for
+// resume, so the cancellation path is also where that byte has to go.
+do {
+    let fm = FileManager.default
+    let destination = destURL("dl-cancelled.zip")
+    let before = server.count()
+    let artifact = makeArtifact(url: "\(server.base)/install-control.zip", size: smallZip.count,
+                                sha: sha256(of: smallZip))
+    let result = runBlocking {
+        try await UpdateDownloader.download(artifact, to: destination, allowLocalHTTP: true,
+                                           cancelled: { true })
+    }
+    var message = "no error"
+    switch result {
+    case .success: message = "the download completed anyway"
+    case .failure(let error):
+        if let refusal = error as? UpdateDownloadError {
+            message = refusal == .cancelled ? "cancelled" : "other refusal: \(refusal)"
+        } else {
+            message = "foreign error: \(error.localizedDescription)"
+        }
+    }
+    check(message == "cancelled",
+          "download layer: a stop asked for up front is refused as a cancellation", message)
+    // The refusal has to be a sentence too, or the About panel shows an empty line and
+    // the user cannot tell a stop from a stall.
+    let sentence = UpdateDownloadError.cancelled.localizedDescription
+    check(!sentence.isEmpty && sentence.lowercased().contains("cancelled"),
+          "download layer: the cancellation still renders as a sentence", sentence)
+    check(!sentence.contains("/") && !sentence.contains("?"),
+          "download layer: that sentence names no path, host or query", sentence)
+    check(server.count() == before,
+          "download layer: the refused transfer never reached the network",
+          "\(server.count() - before) request(s)")
+    check(!fm.fileExists(atPath: destination.path)
+            && !fm.fileExists(atPath: destination.appendingPathExtension("part").path),
+          "download layer: neither the file nor its .part sibling exists afterwards")
+}
+
+// The two states must stay apart on screen as well as in the enum, and neither may
+// carry a URL, a path or a byte count that a signed feed could choose.
+do {
+    let cancelledLine = UpdateStatusLine.text(for: .cancelled, strings: L10n.shared) ?? "<nil>"
+    let cancelledFa = UpdateStatusLine.text(for: .cancelled, strings: PersianL10n.table) ?? "<nil>"
+    let failedLine = UpdateStatusLine.text(for: .failed("The update download was cancelled."),
+                                           strings: L10n.shared) ?? "<nil>"
+    let failedFa = UpdateStatusLine.text(for: .failed("The update download was cancelled."),
+                                         strings: PersianL10n.table) ?? "<nil>"
+    check(describe(UpdateController.Phase.cancelled) == "cancelled",
+          "presentation: the state has its own name, not a failed(...) shape",
+          describe(UpdateController.Phase.cancelled))
+    check(UpdateController.Phase.cancelled
+            != UpdateController.Phase.failed("The update download was cancelled before it completed."),
+          "presentation: a cancellation is a different state from the same words as a failure")
+    check(cancelledLine != failedLine && cancelledFa != failedFa,
+          "presentation: the cancelled line is not a failure line in either language",
+          "\(cancelledLine) / \(failedLine) / \(cancelledFa) / \(failedFa)")
+    check(cancelledLine == "Update cancelled. Nothing was installed.",
+          "presentation: the English line is the shipped sentence", cancelledLine)
+    check(cancelledFa == "به‌روزرسانی لغو شد. چیزی نصب نشد.",
+          "presentation: the Persian line is its own translation, not the English one",
+          cancelledFa)
+    check(!cancelledLine.contains("%@") && !cancelledFa.contains("%@"),
+          "presentation: neither line leaks a format specifier, because none is supplied")
+    check(!cancelledFa.contains("/") && !cancelledFa.contains(":") && !cancelledLine.contains("?"),
+          "presentation: the cancelled lines name no path, host, scheme or query")
+    check(cancelledFa.contains("لغو") && cancelledFa.contains("نصب نشد"),
+          "presentation: the Persian line says cancelled and says nothing installed", cancelledFa)
+}
+
+// A cancelled attempt must not leave the panel busy: `check()` refuses to run while
+// `isBusy` is true, so a busy cancellation would strand the user with no retry and no
+// way to dismiss the state.
+do {
+    check(UpdateController.busy(for: .cancelled) == false,
+          "state: a cancellation is not busy, so the user can check again")
+    check(UpdateController.busy(for: .downloading("9.9.9")) == true,
+          "state: an in-flight install is still busy, so the cancel button has a job")
+    check(UpdateController.busy(for: .failed("x")) == false,
+          "state: a failure is not busy either, which is the behaviour cancellation inherits")
+    check(UpdateController.busy(for: .readyToRelaunch("9.9.9")) == false,
+          "state: a completed install is not busy")
+}
+
+// `cancelInstallation()` is the affordance the owner approved, and its whole safety
+// property is that it only *requests*. Clicking it with no install in flight, or before
+// the first gate runs, must not fabricate a state the app did not earn.
+do {
+    let journal = destURL("controller-journal.json")
+    let early = onMain { () -> (String, Bool) in
+        let controller = UpdateController(journalURL: journal)
+        let before = describe(controller.phase)
+        controller.cancelInstallation()
+        return (before + " -> " + describe(controller.phase), controller.recoveryFailure == nil)
+    }
+    check(early.0 == "idle -> idle",
+          "controller: cancelling with no attempt running changes no state, so no false "
+          + "cancellation can be reported", early.0)
+    check(early.1, "controller: building with an injected journal still finds no failure")
+
+    let flag = UpdateCancelFlag()
+    check(!flag.isRequested, "flag: a fresh attempt starts uncancelled")
+    flag.request()
+    flag.request()
+    check(flag.isRequested, "flag: a stop request is sticky, so a click cannot be lost by a race")
+    let seen = onMain { UpdateController.busy(for: UpdateController.Phase.cancelled) }
+    check(!seen, "flag: the phase a stop leads to is not busy, read back on the main actor")
 }
 
 // F-C invariant, last so every section above has already reported its count.
