@@ -89,13 +89,21 @@ WITNESSES = (
 )
 BLOB_KEYS = ((CIYML, "ci_blob"), (RELYML, "rel_blob"))
 IDENTITY_FILES = (CIYML, RELYML, HARNESS, READER, TABLE)
-REQUIRED_INPUTS = IDENTITY_FILES + tuple(w for w, _ in WITNESSES) + (PROBES, SELF)
-# Everything the OUT-OF-BAND anchor has to cover: the two programs that decide, the two workflows that run them,
+# R17-E1 (T1-b): the conformance pair is the program the platform-conformance job runs and greps its
+# verdict out of, and no witness sidecar describes it, so it joins the required inputs here and the
+# anchored surface below.
+CONFORMANCE_PAIR = ("Tests/Conformance/run-conformance.sh", "Tests/Conformance/conformance.py")
+REQUIRED_INPUTS = IDENTITY_FILES + tuple(w for w, _ in WITNESSES) + (PROBES, SELF) + CONFORMANCE_PAIR
+# Everything the OUT-OF-BAND anchor has to cover: the programs that decide, the workflows that run them,
 # and the five witnesses that describe the other files. Round 13 anchored only sha256(SELF || PROBES), which
 # round-13 acceptance showed leaves the entry point itself (ci.yml) and both workflows free to be edited while
 # the pinned digest still matched. Order is part of the digest and must equal the ci.yml for-list (V-A7
 # ci-gate-surface-list), because that shell loop is the second mechanism computing the same value.
-GATE_SURFACE = (SELF, PROBES, CIYML, RELYML) + tuple(w for w, _ in WITNESSES)
+# R17-E1 (T1-b) appends CONFORMANCE_PAIR. #265a case A01 forged Tests/Conformance/run-conformance.sh and
+# nothing in the tree or the anchor hashed its bytes, which is the residual §9.7 states and §9.9 item 2
+# leaves open. Measured ceiling, restated here so it is not oversold: anchor-tier detection only (row
+# anchor-covers-conformance-body), nothing for the continue-on-error class.
+GATE_SURFACE = (SELF, PROBES, CIYML, RELYML) + tuple(w for w, _ in WITNESSES) + CONFORMANCE_PAIR
 # The harness invokes these by absolute path (round 10/11 measurement). All exist on ubuntu-24.04 and on this
 # host; if one is missing the harness silently loses a guard, so an absent path is a refusal here.
 # Round 14 adds /usr/bin/python3 (the gate step's interpreter, so that `python3` on PATH stops being an
@@ -174,7 +182,7 @@ EXPECT = {
         'set -euo pipefail',
         'sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do if [ -x "$c" ]; then sha="$c"; break; fi; done',
         'test -n "$sha"',
-        'manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do printf \'%s  %s\\n\' "$("$sha" "$f" | /usr/bin/cut -d\' \' -f1)" "$f"; done)"',
+        'manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256 Tests/Conformance/run-conformance.sh Tests/Conformance/conformance.py; do printf \'%s  %s\\n\' "$("$sha" "$f" | /usr/bin/cut -d\' \' -f1)" "$f"; done)"',
         # Round 14 (TASK #263, AC-TIER): the three statements below are what makes "refused to run" a
         # different observable from "ran and found N bad". #265a measured 8 of 9 labelled RED rows showing
         # this step exit 1 with zero bytes, because the bare anchor `test` below was the first thing that
@@ -221,10 +229,10 @@ PROBE_KINDS = ("harness", "reader", "verifier", "exec", "open")
 # Pinned from the table that ships with this commit: exact ordered ids, so deleting or renaming a row is a
 # refusal rather than a quiet loss of coverage, and the R12 classes that must each keep at least one row.
 PROBE_IDS_PIN = (
-    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "harness-entry-pipefail-deleted", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "ci-verifier-status-swallowed", "anchor-covers-harness-body", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
+    "git-shim-hidden-workflow-tamper", "census-pin-value-lied", "census-unpinned-exit-added", "census-row-total-lied", "witness-signed-lie", "witness-emptied", "witness-lie-detected-out-of-band", "witness-file-deleted", "sidecars-all-deleted", "reader-canned-faithful", "reader-right-shape-wrong-names", "reader-truncated", "reader-empty-but-green", "release-strict-flag-removed", "release-tag-guard-removed", "release-trigger-branch-push", "override-missing", "override-not-an-interpreter", "override-real-interpreter", "stub-python-on-path", "harness-mode-644-exec-form", "harness-mode-644-detected", "gate-step-made-conditional", "assert-grep-deleted", "ci-verifier-step-unwired", "ci-verifier-anchor-removed", "ci-verifier-pipefail-deleted", "harness-entry-pipefail-deleted", "late-pipefail-verdict", "late-nounset-verdict", "late-errexit-verdict", "ci-verifier-step-continue-on-error", "ci-verifier-assert-continue-on-error", "ci-verifier-assert-unanchored", "ci-verifier-path-python", "ci-verifier-anchor-interpolated", "ci-gate-surface-narrowed", "conformance-entry-narrowed", "gate-surface-set-narrowed", "conformance-input-deleted", "anchor-covers-conformance-body", "ci-verifier-status-swallowed", "anchor-covers-harness-body", "verifier-unknown-switch", "verifier-oracle-switch-retired", "xw-second-reader-deleted", "empty-reader-guard-deleted", "rules-count-pin-deleted", "verifier-green-control", "probe-row-deleted", "probe-table-emptied", "probe-anchor-staled", "probe-table-absent", "open-ivc-message-blind", "open-self-replacement", "open-census-prose-blind", "open-witness-loop-deleted",
 )
 PROBE_CLASSES_PIN = (
-    "p4g-fakegit", "p3-scanner-blind", "s4-witness-blind", "s1-del-witness", "s2-del-sidecars", "p2-stub-signed", "p3-msg-blind", "p2-p3f-repro", "s3-inject-release", "p5-quoted-blinded", "override-missing", "p3-ivc-blind", "m1-mode644", "gate-step-skippable", "assert-blind", "verifier-unwired", "anchor-removed", "entry-pipefail", "step-continue-on-error", "assert-continue-on-error", "unanchored-needle", "path-interpreter", "anchor-interpolated", "surface-narrowed", "status-swallowed", "anchor-transitive-harness", "switch-disclosure", "s1b-xwdel", "p3f-guarddel", "p3g-strip", "control-green", "probe-table-tamper", "p3-ivc-lie2", "self-replacement", "p3-class-blind", "s4-loop-deleted",
+    "p4g-fakegit", "p3-scanner-blind", "s4-witness-blind", "s1-del-witness", "required-input-absent", "s2-del-sidecars", "p2-stub-signed", "p3-msg-blind", "p2-p3f-repro", "s3-inject-release", "p5-quoted-blinded", "override-missing", "p3-ivc-blind", "m1-mode644", "gate-step-skippable", "assert-blind", "verifier-unwired", "anchor-removed", "entry-pipefail", "step-continue-on-error", "assert-continue-on-error", "unanchored-needle", "path-interpreter", "anchor-interpolated", "surface-narrowed", "status-swallowed", "anchor-transitive-harness", "anchor-transitive-conformance", "switch-disclosure", "s1b-xwdel", "p3f-guarddel", "p3g-strip", "control-green", "probe-table-tamper", "p3-ivc-lie2", "self-replacement", "p3-class-blind", "s4-loop-deleted",
 )
 HARNESS_TIMEOUT = 900
 NEST_ENV = "R13_NESTED"
@@ -246,7 +254,7 @@ CLASS_DETECTORS = {
 }
 CLASS_RESIDUAL = {
     "self-replacement": "the judge cannot be its own witness. Mitigation, not detection: ci.yml compares an "
-                        "out-of-band digest over the nine-file gate surface with a second mechanism (its own "
+                        "out-of-band digest over the eleven-file gate surface with a second mechanism (its own "
                         "shell loop), and a repository Variable is out-of-band to the tree rather than an "
                         "independent trust root.",
     "p3-class-blind": "no refusal is available here on purpose: this boundary reads no harness prose as a "
@@ -329,7 +337,7 @@ def manifest_text(root):
     `<hex><space><space><repo-relative path>` plus a newline. This is deliberately the same shape the witness
     sidecars already use, so the shell loop in ci.yml and this function produce one value from two
     programs -- which is what round 13's `cat SELF PROBES | sha256sum` could not do, because the pair digest
-    covered two files out of the nine that decide the verdict."""
+    covered two files out of the nine that decided the verdict then, eleven now."""
     return b"".join(("%s  %s\n" % (digest_of(root, rel), rel)).encode("utf-8") for rel in GATE_SURFACE)
 
 
@@ -341,7 +349,8 @@ def gate_surface_digest(root):
         for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml \\
                  .github/workflows/release.yml Tools/test-release-gate.sha256 \\
                  Tools/ci-contract.sha256 Tools/release-contract.sha256 \\
-                 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do \\
+                 Tools/ci-workflow.sha256 Tools/release-workflow.sha256 \\
+                 Tests/Conformance/run-conformance.sh Tests/Conformance/conformance.py; do \\
           printf '%s  %s\\n' "$("$sha" "$f" | cut -d' ' -f1)" "$f"; done | "$sha" | cut -d' ' -f1)
 
     which is the ci.yml step body itself, so the value published for vars.GATE_VERIFIER_SHA256 is produced by
@@ -355,12 +364,19 @@ def scratch_parent():
 
 
 def copy_seed_tree(src_root, dst_root):
-    """Copy what the harness and the reader actually read: Tools/ and .github/. Measured at this head, that
-    subset alone reproduces the green run (rc 0, 33 lines, 17 ok, literal once, 0 stderr bytes, ~5 s), so no
-    build source is carried into the scratch tree and each probe copy costs well under a megabyte."""
+    """Copy what the harness, the reader and the anchor need: Tools/, .github/ and the two files on
+    GATE_SURFACE from Tests/Conformance/. Measured at this head, that subset alone reproduces the green run
+    (rc 0, 33 lines, 17 ok, literal once, 0 stderr bytes, ~5 s), so no build source is carried into the
+    scratch tree and each probe copy still costs well under a megabyte. Since T1-b the pair cannot be left
+    out: it is a required input now, so a seed tree without it would refuse on the missing file before any
+    row could test its own mutation."""
     os.makedirs(dst_root)
     for rel in ("Tools", ".github"):
         shutil.copytree(os.path.join(src_root, rel), os.path.join(dst_root, rel), symlinks=True)
+    for rel in CONFORMANCE_PAIR:
+        dst = os.path.join(dst_root, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(os.path.join(src_root, rel), dst)
 
 
 # ---------------------------------------------------------------- workflow structure, parsed here

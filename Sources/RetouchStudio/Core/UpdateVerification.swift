@@ -206,7 +206,11 @@ enum UpdateInstaller {
         // all run on the archive before this call.
         process.arguments = ["-x", "-k", "--noqtn", archive.path, workspace.path]
         do { try process.run() } catch {
-            throw UpdateInstallError.unpackFailed(error.localizedDescription)
+            // `redact` even though the payload is a Foundation error: this is the one
+            // place the tier surfaces a string it did not compose, and `ditto`'s launch
+            // failure can echo the argument vector — which contains both the staging
+            // path and, through the archive argument, a path the caller chose.
+            throw UpdateInstallError.unpackFailed(UpdateRedaction.redact(in: error.localizedDescription))
         }
         // Polled, not `waitUntilExit()`. The child is extraction work this tier
         // started on the user's behalf, and an uninterrupted `ditto` over a release
@@ -223,18 +227,32 @@ enum UpdateInstaller {
         // payload is thrown away with that directory rather than becoming a
         // partially installed bundle: the atomic step is `swap`, and it has not
         // started here.
-        while process.isRunning {
+        let extractionEnds = Date().addingTimeInterval(unpackDeadline)
+        while process.isRunning && Date() < extractionEnds {
             if cancelled() {
                 process.terminate()
                 // Reaped before the refusal is raised, not after it: a `ditto` still
                 // writing while the caller deletes the staging directory can make the
                 // removal fail with the directory non-empty, which would turn an
                 // honest cancellation into a residue fault. One signal is not enough
-                // to claim the child is gone.
-                process.waitUntilExit()
+                // to claim the child is gone, and neither is a wait with no bound:
+                // `reapExtraction` escalates and always answers.
+                try reapExtraction(process, why: "was asked to stop")
                 throw UpdateInstallError.cancelled(.unpack)
             }
             Thread.sleep(forTimeInterval: 0.02)
+        }
+        if process.isRunning {
+            // Only the bound can let the loop fall through here; a child that finished
+            // leaves through the condition. The stop is bounded and the refusal follows
+            // whether or not the signals took, because an extraction abandoned halfway
+            // has already told us it is not going to produce the payload. This is the
+            // residual's whole user-visible symptom: the unbounded `waitUntilExit()`
+            // this replaces left the install thread parked, so `phase` never resolved
+            // and the panel kept painting "installing" over a payload that would never
+            // arrive. Now it resolves in at most two `reapDeadline`s.
+            try reapExtraction(process, why: "outlived \(Int(unpackDeadline))s of extraction")
+            throw UpdateInstallError.unpackFailed("ditto did not finish unpacking within \(Int(unpackDeadline))s")
         }
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
@@ -345,14 +363,20 @@ enum UpdateInstaller {
             try fileManager.moveItem(at: currentApp, to: backup)
         } catch {
             try? fileManager.removeItem(at: journalURL)
-            throw UpdateInstallError.swapFailed(error.localizedDescription)
+            // Scrubbed, not echoed: the rename has two arguments and a Foundation
+            // error can quote either as a `file:` URL, and a second-layer refusal
+            // that reaches the panel must not be the one layer that skips the rule.
+            throw UpdateInstallError.swapFailed(UpdateRedaction.redact(in: error.localizedDescription))
         }
         do {
             try fileManager.moveItem(at: stagedApp, to: currentApp)
         } catch {
             try? fileManager.moveItem(at: backup, to: currentApp)
             try? fileManager.removeItem(at: journalURL)
-            throw UpdateInstallError.swapFailed(error.localizedDescription)
+            // The rollback above may itself have failed, and its text is the second
+            // half of this refusal's payload. Same rule as the site above: whatever
+            // Foundation quotes here, no URL-shaped token survives to the panel.
+            throw UpdateInstallError.swapFailed(UpdateRedaction.redact(in: error.localizedDescription))
         }
         try? fileManager.removeItem(at: backup)
         try? fileManager.removeItem(at: journalURL)
@@ -427,6 +451,106 @@ enum UpdateInstaller {
         }
         guard let left = identifier(a), let right = identifier(b) else { return false }
         return String(describing: left) == String(describing: right)
+    }
+
+    /// Longest extraction this tier will wait for. `unpack`'s own comment records the
+    /// measurement — about 1.5 s for a payload of a few thousand files on this machine —
+    /// so this is not a throughput budget. It is the point past which the install must
+    /// stop implying that it might still succeed. A `ditto` that finishes inside the
+    /// bound behaves exactly as it did before the bound existed.
+    static let unpackDeadline: TimeInterval = 900
+
+    /// Longest wait for a single stop signal to take effect. The number only exists
+    /// because `Process.terminate()` is SIGTERM, which a child is free to ignore.
+    /// Measured here before it was written: a `/bin/sh` child trapping TERM kept
+    /// `isRunning == true` through an unbounded wait, while `kill(pid, SIGKILL)`
+    /// returned 0 and `isRunning` went false inside one poll interval.
+    static let reapDeadline: TimeInterval = 60
+
+    /// The reap's poll interval, deliberately the same as the extraction loop's so the
+    /// wait is never coarser than the code that depends on it.
+    static let reapPoll: TimeInterval = 0.02
+
+    /// What happened to a child this tier asked to stop.
+    enum UpdateChildOutcome: Equatable {
+        /// SIGTERM took it. The ordinary case.
+        case terminated
+        /// SIGTERM was ignored and SIGKILL took it. The child is gone, but this tier
+        /// had to break its own process to be entitled to say so.
+        case forceKilled
+        /// Neither signal took it inside its bound. Callers must refuse: a live writer
+        /// under the staging tree forbids every clean claim made below it.
+        case survived
+    }
+
+    /// Stops a child and proves it is gone, or reports that it could not.
+    ///
+    /// The three primitives arrive as closures rather than as a `Process` so every
+    /// branch is reachable from the headless suite without leaving a stubborn real
+    /// process behind: `.survived` in particular cannot be produced deterministically
+    /// by any signal this tier is allowed to send a test child. `isRunning` is polled,
+    /// never assumed.
+    static func reapBounded(isRunning: () -> Bool,
+                            terminate: () -> Void,
+                            forceKill: () -> Void,
+                            softBound: TimeInterval,
+                            hardBound: TimeInterval,
+                            poll: TimeInterval) -> UpdateChildOutcome {
+        func gone(before deadline: Date) -> Bool {
+            while isRunning() && Date() < deadline { Thread.sleep(forTimeInterval: poll) }
+            return !isRunning()
+        }
+        terminate()
+        if gone(before: Date().addingTimeInterval(softBound)) { return .terminated }
+        forceKill()
+        if gone(before: Date().addingTimeInterval(hardBound)) { return .forceKilled }
+        return .survived
+    }
+
+    /// `Process`-shaped wrapper around the seam: it supplies the SIGKILL that
+    /// Foundation does not expose. `kill`'s return value is ignored on purpose — the
+    /// verdict is whether the child is still running, and a failure that means
+    /// "already gone" is a success as far as this function is concerned.
+    private static func stop(_ process: Process,
+                             softBound: TimeInterval,
+                             hardBound: TimeInterval) -> UpdateChildOutcome {
+        reapBounded(isRunning: { process.isRunning },
+                    terminate: { process.terminate() },
+                    forceKill: { kill(process.processIdentifier, SIGKILL) },
+                    softBound: softBound,
+                    hardBound: hardBound,
+                    poll: reapPoll)
+    }
+
+    /// Turns a reap verdict into the refusal it entitles the caller to raise, as a value.
+    ///
+    /// `reapBounded` is already testable through closures for the same reason: the branch
+    /// where no signal works cannot be produced deterministically against a real child. That
+    /// seam stops at the verdict, so the consequence of the verdict — the one place a live
+    /// writer under the staging tree is turned into a refusal — would otherwise be reachable
+    /// from the headless suite only by leaving a stubborn process behind. Returning the error
+    /// instead of throwing it makes `.survived` → refusal, and the two non-refusals → nil,
+    /// ordinary data.
+    static func extractionRefusal(_ outcome: UpdateChildOutcome,
+                                  why: String) -> UpdateInstallError? {
+        guard case .survived = outcome else { return nil }
+        return .unpackFailed(
+            "ditto \(why) and survived SIGTERM and SIGKILL (\(Int(reapDeadline))s each)")
+    }
+
+    /// Turns "the extraction child would not stop" into a refusal this tier already
+    /// owns. No new `UpdateInstallError` case: `unpackFailed` is what the callers'
+    /// cleanup paths already know how to render, and the residue rules downstream are
+    /// the same whether ditto refused a signal or never finished.
+    ///
+    /// Returns only when the child is gone, which is what makes the `waitUntilExit()`
+    /// below it safe: that call is the unbounded wait this slice exists to remove, and
+    /// it is now reachable solely for a process Foundation has already reaped.
+    private static func reapExtraction(_ process: Process, why: String) throws {
+        guard let refusal = extractionRefusal(
+            stop(process, softBound: reapDeadline, hardBound: reapDeadline), why: why)
+        else { return }
+        throw refusal
     }
 }
 

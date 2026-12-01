@@ -4405,3 +4405,337 @@ where this round changes a value they name, the new value is recorded here with 
   round 14's `a43c0fa7...` while this tree's surface hashes to a new digest, so the certified tier refuses
   until the Variable is updated out of band. The digest value, the exact REST path and the fact that a
   `/variables` path 404s are carried in the round 17 work log; no agent wrote the Variable.
+
+## Round 17-E1 execution addendum (TASK R17-E1, 2026-12-01): #282 closed, and with it the two mutation-pinning residuals #281 left out
+
+Subject head `6607c1db9b242c60a46a955cb4348ba004e12ac9` (tree `1bb6c986e519f38c68de47a63be9dec246da2ffd`,
+merge parent `b7cd3904`). One batched commit on `r17-e1-gate`, pushed forward-only to
+`refs/heads/preserve/r17-gate-hardening-<newhead>`. Nothing was merged, tagged, released or force-pushed:
+`main` and `develop` stay at `fd2ce021e24c1c31a15b6f5698e54ca7f77ddc3d`. No workflow triggers on
+`refs/heads/preserve/**`, so **every number below was measured on this machine and no runner has
+reproduced any of them**.
+
+### What moved, per file
+
+Line counts and blob ids are re-read from the tree this commit contains, not transcribed from an editor:
+`git show 6607c1db:<path>` for the before value, `git hash-object <path>` for the after value.
+
+| path | lines | blob (short) | why this batch touched it |
+| --- | --- | --- | --- |
+| `.github/workflows/ci.yml` | 679 -> 679 | `e8d05f61bad1` -> `5481ab1b12fc` | gate-surface for-list gains the conformance pair (:185); UPDATE NETWORK needle re-pinned (:294) -- line-neutral, still 679 lines |
+| `Sources/RetouchStudio/Core/UpdateController.swift` | 450 -> 459 | `c3583b34e0ed` -> `7e592f6f4262` | recovery refusal routed through the funnel (:109) and `diagnosticText` added (:190-192) |
+| `Sources/RetouchStudio/Core/UpdateVerification.swift` | 1050 -> 1174 | `0d93cb6b5d13` -> `b2040f868a94` | three funnel-routed throw sites, the bounded reap, the verdict-to-refusal seam |
+| `Tests/UpdateNetworkTests.swift` | 3509 -> 3871 | `0855650e55a5` -> `fb3ef7c25227` | section [20]: eight reap gates, three structural anchors, eight swap-site checks, the recorded S-4 boundary |
+| `Tools/ci-workflow.sha256` | 1 -> 1 | `c2671fecd6df` -> `c387cb6204c5` | re-signed: ci.yml's bytes moved |
+| `Tools/gate-probes.tsv` | 72 -> 79 | `b54963ce156d` -> `c4526bd45674` | seven new rows (three late-*-verdict, four T1-b) and rows re-anchored for the eleven-file surface and the new census total |
+| `Tools/release-contract.sha256` | 1 -> 1 | `f7f0269c4782` -> `110cbd056922` | re-signed: release-contract.tsv's bytes moved |
+| `Tools/release-contract.tsv` | 85 -> 93 | `7b71d5e3c092` -> `045b96254e5d` | ci_blob re-pinned; dated addendum records the anchor widening |
+| `Tools/test-release-gate.sh` | 2354 -> 2371 | `b318861d6fa5` -> `d276dc5a5c64` | four zero-count census rows forbid `set +o` in the harness (:519-522) and SELF_CENSUS_ROWS_PIN 261 -> 265 (:198, :250) |
+| `Tools/test-release-gate.sha256` | 1 -> 1 | `dbc5010acc63` -> `49cc94a0e0c4` | re-signed: the harness's bytes moved |
+| `Tools/verify-gate.py` | 1607 -> 1623 | `2baa2c0f82eb` -> `07b1e86d14f8` | CONFORMANCE_PAIR joins REQUIRED_INPUTS, GATE_SURFACE, the manifest copy and the seed tree; probe id and class pins |
+| `Docs/UPDATE_SYSTEM.md` | 436 -> 524 | `f4469b0a20ef` -> `187f38188137` | dated addendum: the closed residuals, the reap, the drift map |
+
+`ci.yml` stayed at **679 lines**: both edits replaced a line in place. That is the invariant the harness
+depends on -- `CI_INV_PIN` (`Tools/test-release-gate.sh:628`) and `CI_ANCHOR_PIN` (`:629`) key on ci.yml
+step and line positions, and every `ci.yml:NNN` citation in `Docs/` assumes them, so a shifted ci.yml
+would have invalidated the gate's own references. It did not move.
+
+### T1-b -- the conformance pair joined the anchored surface (item 4)
+
+#281's entry states the residual and #282's order was to land it: forging
+`Tests/Conformance/run-conformance.sh` produced rc 0 because neither conformance file was in
+`GATE_SURFACE`, and the deferred fix was an eleven-member surface. That is what landed, in seven
+coordinated places so no two of them can disagree:
+
+* `Tools/verify-gate.py:95` -- `CONFORMANCE_PAIR = ("Tests/Conformance/run-conformance.sh",
+  "Tests/Conformance/conformance.py")`.
+* `:96` -- the pair joins `REQUIRED_INPUTS`, so a missing conformance entry point is an *unavailable
+  boundary* (rc 2, named path) rather than a silently shorter hash.
+* `:106` -- `GATE_SURFACE = (SELF, PROBES, CIYML, RELYML) + tuple(w for w, _ in WITNESSES) + CONFORMANCE_PAIR`.
+* `:181`/`:185` -- `EXPECT["verifier_stmts"]` gained the new for-list line, kept **byte-equal** to
+  `.github/workflows/ci.yml:185`; that equality is itself the `ci-verifier-assert-body-exact` check, so the
+  two mechanisms that compute the digest cannot drift apart silently.
+* `:231`/`:234` -- `PROBE_IDS_PIN` 50 -> 57, `PROBE_CLASSES_PIN` 36 -> 38 (the two new classes are
+  `required-input-absent`, `anchor-transitive-conformance`).
+* `:344`/`:366` -- `gate_surface_digest` and `copy_seed_tree` now carry the pair into every scratch tree;
+  without that the delete/insert rows refuse on the missing input before their mutation is ever applied.
+* `.github/workflows/ci.yml:185` -- the shell for-list, the second mechanism computing the same digest.
+
+Seven rows in `Tools/gate-probes.tsv` execute the claim on every run. The four that belong to T1-b (pinned
+ids 38-41):
+
+| row | seeded mutation | measured |
+| --- | --- | --- |
+| `conformance-entry-narrowed` | the for-list drops one conformance path while `GATE_SURFACE` still hashes eleven | rc 1, `BAD  V-A7 ci-gate-surface-list` |
+| `gate-surface-set-narrowed` | the opposite direction: the tuple loses the pair, the for-list still names eleven | rc 1, `BAD  V-A7 ci-gate-surface-list` |
+| `conformance-input-deleted` | the entry point is gone | rc 2, `required input(s) absent`, named path |
+| `anchor-covers-conformance-body` | one inert statement appended to the entry point, nothing re-signed (`seal=none`) | rc 1, `BAD  V-A6 out-of-band integrity` |
+
+The last row is #265a case A01's attack made permanent and CI-executed. Its ceiling is written into the row
+and is not oversold here: **anchor-tier detection only** -- the digest mismatch refuses, the same class as
+`anchor-covers-harness-body` -- and nothing for the `continue-on-error` class, which stays the register's
+open item.
+
+### The three `late-*-verdict` pins (item 5)
+
+#281 recorded, and explicitly did not claim to close, that a `set +o <option>` placed *between* the
+harness's option-reading block and its `release gate fixtures: PASS` printf escaped every read that block
+performs (the three shapes R17-D1's own battery measured as `post/late-pipefail-verdict`,
+`post/late-nounset-verdict` and `post/late-errexit-verdict`: `rc=0 GREEN_LITERAL` at
+`/Users/roham/Documents/RetouchStudio-221-evidence/r17-exec-20261201/work/r17-d1-gate/mut/battery.summary:14-16`,
+i.e. the harness printed its PASS literal while the option it
+claimed to hold was off). Position cannot be closed in tree -- the
+block that reads can always be moved -- so this batch closes the **spelling**.
+`Tools/test-release-gate.sh` gained an explanatory note at `:506-518` and four zero-count census rows at
+`:519-522` (the separator below is a real tab, as in every other row of the census):
+
+```
+# @pin set +o pipefail	0
+# @pin set +o nounset	0
+# @pin set +o errexit	0
+# @pin set +o	0
+```
+
+The generic row is what the three named ones cannot cover: `opt=pipefail; set +o "$opt"` contains none of
+the three literal fragments. `SELF_CENSUS_ROWS_PIN` moved 261 -> 265 with them, and because the pin's own
+`# @pin` row (`:250`) quotes the literal value, that row moved too -- which is why `census-row-total-lied`
+was re-anchored in the same commit. The three rows named in the assignment insert each relaxation
+immediately before the PASS printf of a scratch copy and require refusal:
+
+```
+ok   late-pipefail-verdict -- harness honoured its claim (rc 1, token 'release gate shield self-census: this script must co' present, 'release gate fixtures: PASS' absent)
+ok   late-nounset-verdict  -- harness honoured its claim (rc 1, token 'release gate shield self-census: this script must co' present, 'release gate fixtures: PASS' absent)
+ok   late-errexit-verdict  -- harness honoured its claim (rc 1, token 'release gate shield self-census: this script must co' present, 'release gate fixtures: PASS' absent)
+```
+
+Those lines are from `logs/r17-e1-verifier-3.log`. Each refused **before the first fixture ran**, which is
+the point: the census reads the whole file at entry, so a drop cannot be later than the read. What it does
+not buy is unchanged and still stated in the harness comment: deleting the four rows *and* correcting the
+total is a coordinated edit, covered by `anchor-covers-harness-body`, not by this harness.
+
+### The update tier: swap witnesses, a bounded reap, and a funnel with no hole (items 1-3)
+
+**Item 1 -- `swapFailed` witnesses.** The two atomic-swap branches are
+`UpdateVerification.swift:369` (current -> backup rename fails) and `:379` (staged -> current fails after
+the rollback). Both now route their payload through `UpdateRedaction.redact(in:)`. The outside witness is
+`SignedURLRenameManager` (`Tests/UpdateNetworkTests.swift:3745`), a `FileManager` subclass whose `moveItem`
+failure text has Foundation's shape and quotes a **signed URL in each of two positions** -- the section [19]
+manager could not do this because it composed its message from `lastPathComponent`, which cannot contain
+`"://"`. Four checks per site, eight in total (`:3813`, `:3829`), assert the error case and the move-call
+count (1 and 3, so the rollback really ran), the absence of query/token/credential, the retention of
+scheme+host+wire path, the **exact** bounded sentence as a literal, and the state left on disk (journal
+removed, no `.backup-` residue, installed bundle fingerprint unchanged). Expecting a literal rather than
+`redact(in: signed)` is deliberate: rebuilding the expectation with the helper under audit stays green if
+the helper becomes an identity function, which is the failure this tier exists to prevent.
+
+**Item 2 -- bounded `waitUntilExit`.** `unpack` ended in one unbounded wait. It now has a typed verdict:
+`reapDeadline = 60` s and `reapPoll = 0.02` s (`:468`, `:472`), `UpdateChildOutcome` (`:475`) with
+`terminated` / `forceKilled` / `survived`, `reapBounded` (`:493`) taking `isRunning`/`terminate`/
+`forceKill` as closures so all three arms are reachable without leaving a stubborn real process, `stop`
+(`:514`) supplying the `kill(pid, SIGKILL)` Foundation does not expose, `extractionRefusal` (`:534`)
+turning the verdict into a value, and `reapExtraction` (`:549`) as its only caller. Both fall-through exits
+from the polling loop reap (`:240`, `:254`), so the single remaining `waitUntilExit()` (`:257`) is reachable
+only for a process Foundation already reaped -- asserted by `waits == 1 && reapCalls == 2 && polls == 1` at
+`Tests/UpdateNetworkTests.swift:3707`. Eight `reap gate` checks (`:3561`-`:3670`) witness it: gate 1
+`killCalls == 0` for an obedient child, gate 2 `forceKilled` for a TERM trapper, gate 3 `survived` returned
+in `elapsed < 1.5 s` against a 0.4 s budget, gate 4 the same against a real `/bin/sh` that has already
+installed `trap '' TERM` and dies with `terminationStatus == 9`, gates 5-8 the consequence (`survived` ->
+the exact sentence naming both signals and both bounds; `terminated`/`forceKilled` -> no refusal). The
+user-visible symptom the item named -- a hung install painting "installing" forever -- now resolves in at
+most two `reapDeadline`s.
+
+`extractionRefusal` exists because of the mutation rule. With the refusal inlined in a `private` throwing
+function, the keep-observation-drop-refusal mutation (answer the seam, do nothing with it) survived the
+whole suite; returning a value made that branch ordinary data. That is MU4 below, and it is why the seam is
+`static` rather than `private static` in a tier whose tests link the real sources.
+
+**Item 3 -- the funnel.** The census of every diagnostic path in the two update-tier files, taken at this
+commit by `/private/tmp/rs-r17e1/bin/funnel-audit.py` (output: `logs/r17-e1-funnel-audit.txt`), is:
+`UpdateVerification.swift` prints **ROUTED=3, OWN=18, RAW=0** and `UpdateController.swift` **ROUTED=1, OWN=7, RAW=0**. A foreign `localizedDescription` reaches a user-visible string at exactly three places in the
+installer -- `:213` (ditto launch), `:369`, `:379` -- and all three are routed, which is what
+`raw == 0 && routed == 3` (`Tests/UpdateNetworkTests.swift:3717`) pins against a fourth site appearing.
+`UpdateController.swift:109`'s recovery refusal goes through `diagnosticText` (`:190-192`), which is the
+same funnel, and `:303` is its second consumer; that anchor is textual (`:3728`-`:3736`) and the reason is
+recorded on the source: every payload that route can carry is a path or a number, and `recoveryFailure` has
+no setter outside `init`, so no input the suite can build reaches line 109 with a URL-shaped payload. Site
+7's six behavioural checks (`:2408`-`:2451`) feed the funnel a foreign `NSError` carrying a signed URL and
+pin the rewrite, the absence, the retained host/path, the second URL in the same sentence, idempotence, and
+that URL-free text is untouched.
+
+The owner's ruling is honoured as written: **the complete signed URL is never emitted**. Query, fragment
+and userinfo are removed structurally (never by token name), host and wire path are retained because an
+operator needs to know which mirror answered. One boundary is recorded rather than closed: `redact(in:)`
+inspects a token only once the text carries `"://"`, so a protocol-relative URL passes through with its
+query intact. `Tests/UpdateNetworkTests.swift:3848` asserts that as a recorded boundary -- one case of the
+S-4 class `Docs/UPDATE_SYSTEM.md:333` names -- so widening the precondition (-- which changes what a user
+reads on a refusal, an owner decision, not gate hardening --) turns a line red instead of happening by
+accretion.
+
+No file outside the two update-tier sources references `UpdateRedaction` at all (measured:
+`grep -rl UpdateRedaction Sources/RetouchStudio` -> `UpdateController.swift`,
+`UpdateVerification.swift`), and five other files still put a raw `localizedDescription` on screen or in a
+log -- `AIWorker.swift` 4 sites, `ModelManager.swift` 4, `SelfCheck.swift` 3, `EditorModel.swift` 2,
+`ModelCatalog.swift` 1. This batch neither audits nor closes them, and the assignment's path ownership is
+why: whether a worker or model-transport failure can name a token-bearing URL is that tier's own question,
+and if it can, nothing bounds it today. It belongs with the tier that owns those files, not in a digest this
+slice does not own.
+
+### Integers re-pinned in this batch, each by measurement
+
+| integer | was | now | how the new value was obtained |
+| --- | --- | --- | --- |
+| UPDATE NETWORK check total (`ci.yml:294` needle) | `392` | `413` | executed the suite: the printed line is `UPDATE NETWORK TESTS: PASS (413 checks)`, and the file's own F-C witness at `:3856` agrees (`checksBeforeInvariant = 412` at `:143`, plus the invariant itself). `Tools/release-contract.tsv:39` records that 392 is what the branch inherited |
+| `PROBE_IDS_PIN` | 50 | 57 | counted the ids of the shipped table, in order, header excluded |
+| `PROBE_CLASSES_PIN` | 36 | 38 | `V-D1` requires every pinned class to keep a row; the two new classes are `required-input-absent`, `anchor-transitive-conformance` |
+| `SELF_CENSUS_ROWS_PIN` | 261 | 265 | the harness's awk census counts its own `# @pin` rows; four were added |
+| outer verifier total | 106 (round 14) | 113 with the anchor flag, 112 without it | executed `--expect-integrity <anchor> --require-interpreter /usr/bin/python3`. **Invocation-shape note:** the same tree prints `112` without `--expect-integrity`, because `V-A6` is then reported as "not evaluated" and not counted. `ci.yml:198` asserts `\([0-9]+ checks, 0 bad\)` on purpose, so no literal there can go stale |
+| `ci_blob` (`Tools/release-contract.tsv:46`) | `e8d05f61bad1…` | `5481ab1b12fc…` | `git hash-object .github/workflows/ci.yml`; `Tools/ci-contract.py`'s `table-pins-ci-blob` rule re-verifies it: `CI CONTRACT: PASS (39 rules, 0 bad)` |
+| gate-surface anchor | `4a732abc64749b91393c3c56aa9a25e39954b9de553671b47631a08d897b1bbe` over 9 files | `38bb237de60fb589b7ec16289c274a508aac108ad31516979379f4e23c3896c0` over 11 files | recomputed by two mechanisms -- the ci.yml shell loop's shape and `verify-gate.py`'s `manifest_text` -- and reproduced from the committed tree after the commit, which cannot move it because no `Docs/` path is on the surface |
+
+Re-signed witnesses, because their target's bytes moved: `Tools/test-release-gate.sha256`
+`966acfd5…` -> `fbacd27b…`, `Tools/ci-workflow.sha256` `b712c42a…` -> `1edb2655…`,
+`Tools/release-contract.sha256` `6f6b486b…` -> `0f56d387…`. Not re-signed, because their targets did not
+move: `Tools/ci-contract.sha256`, `Tools/release-workflow.sha256` (`release.yml` is untouched this batch, so
+`rel_blob` is byte-identical).
+
+### Mutation battery (owner standing rule: a green suite proves nothing about a guard)
+
+8 cases, each replacing one decision this batch added or tightened in the real sources, recompiling
+`Tests/UpdateNetworkTests.swift` exactly as `Tests/run.sh:50` does (through
+`/private/tmp/rs-r17e1/bin/unit.sh`, which replicates `run_suite()`'s body), and restoring the pristine
+bytes with the restore verified by `shasum -a 256` against a copy captured before the first seed. A case
+counts as DETECTED only if all three hold (`bin/mutate2.py:12-14`, `:140-142`): the suite exits nonzero,
+**at least one failing check carries the label named for that case**, and the restore matches by digest. A
+nonzero run whose reds do not include a named label is classified MISALIGNED rather than as a witness, and
+a zero exit is SURVIVED. The last column is every additional failing check; all four of them (one each in
+MU1, MU2, MU5, MU7) are checks this batch wrote, so no case's verdict rests on pre-existing collateral:
+
+| case | decision seeded (campaign log's own words) | rc | suite verdict line | the named expectation, seen red | also red |
+| --- | --- | --- | --- | --- | --- |
+| **MU1** | the first swap catch stops routing its payload through the funnel | `1` | `UPDATE NETWORK TESTS: FAIL (3)` | `no UpdateInstallError constructor in the tier takes an error's r` | 1 |
+| **MU2** | the rollback catch stops routing its payload through the funnel | `1` | `UPDATE NETWORK TESTS: FAIL (3)` | `no UpdateInstallError constructor in the tier takes an error's r` | 1 |
+| **MU3** | the cancellation fall-through waits again instead of reaping, so the one-wait-and-two-reaps shape is lost | `1` | `UPDATE NETWORK TESTS: FAIL (1)` | `unpack has exactly one wait, it follows a bounded loop, and both` | 0 |
+| **MU4** | keep-observation-drop-refusal: the seam answers .survived and nobody acts on it | `1` | `UPDATE NETWORK TESTS: FAIL (2)` | `reap gate 5: a child that survived both signals is refused with ` | 0 |
+| **MU5** | the refusal stops distinguishing survived from terminated/forceKilled | `1` | `UPDATE NETWORK TESTS: FAIL (3)` | `reap gate 7: a child that obeyed SIGTERM raises no refusal` | 1 |
+| **MU6** | ditto's launch error reaches the panel verbatim | `1` | `UPDATE NETWORK TESTS: FAIL (1)` | `no UpdateInstallError constructor in the tier takes an error's r` | 0 |
+| **MU7** | UpdateController.diagnosticText stops redacting | `1` | `UPDATE NETWORK TESTS: FAIL (4)` | `site 7: the funnel changed the sentence it was handed` | 1 |
+| **MU8** | the bounded reap claims a SIGKILL it did not get, so a live writer is reported as gone | `1` | `UPDATE NETWORK TESTS: FAIL (1)` | `reap gate 3: a child no signal takes is reported as survived in ` | 0 |
+
+After the last case the tree was restored: `git status --porcelain` lists exactly the twelve files above and `shasum -a 256` matched the pristine copy for both mutated sources in every case (per-case `restore-verified=True` above).
+
+### Citation drift
+
+`/private/tmp/rs-r17e1/bin/cite-drift.py` walks every `path:NNN` citation in `Docs/`, `Tools/`, `Tests/`,
+`Sources/`, `.github/` and `work/` that points into a file this batch changed, and compares the bytes *at
+the cited number* between `6607c1db` and this commit: 23 land on identical bytes (unaffected),
+12 moved. `line now` is obtained by searching the current file for the head line's exact content, so
+it is a measurement rather than an arithmetic shift:
+
+| stale pointer | target | line then | line now | what it named at head |
+| --- | --- | --- | --- | --- |
+| `UPDATE_SYSTEM.md:325` | `UpdateVerification.swift` | `739` | `863` | `return .refuse(.redirectedToInsecureURL(UpdateRedaction.subj` |
+| `UPDATE_SYSTEM.md:467` | `UpdateNetworkTests.swift` | `3848` | `n/a (this batch wrote the citation)` | `<absent at head>` |
+| `UPDATE_SYSTEM.md:488` | `UpdateNetworkTests.swift` | `3561` | `n/a (this batch wrote the citation)` | `<absent at head>` |
+| `SECURITY_AUDIT_2026-11.md:257` | `test-release-gate.sh` | `725` | `rewritten by this batch` | `# is the same coordinated-edit floor rounds 7-9 recorded one` |
+| `SECURITY_AUDIT_2026-11.md:809` | `test-release-gate.sh` | `588` | `605` | `# has: delete this block together with its table rows and th` |
+| `CI_GATES.md:4270` | `verify-gate.py` | `98` | `rewritten by this batch` | `GATE_SURFACE = (SELF, PROBES, CIYML, RELYML) + tuple(w for w` |
+| `CI_GATES.md:4283` | `test-release-gate.sh` | `588` | `605` | `# has: delete this block together with its table rows and th` |
+| `CI_GATES.md:4302` | `UpdateNetworkTests.swift` | `128` | `rewritten by this batch` | `let checksBeforeInvariant = 391` |
+| `CI_GATES.md:4310` | `test-release-gate.sh` | `198` | `rewritten by this batch` | `SELF_CENSUS_ROWS_PIN="261"` |
+| `CI_GATES.md:4326` | `test-release-gate.sh` | `1550` | `1567` | `b = UP[q]; sub(/.*\//, "", b)` |
+| `CI_GATES.md:4345` | `ci.yml` | `294` | `rewritten by this batch` | `'UPDATE NETWORK TESTS: PASS \(392 checks\)'; do` |
+| `CI_GATES.md:4351` | `test-release-gate.sh` | `588` | `605` | `# has: delete this block together with its table rows and th` |
+
+Three groups, and the treatment differs because the append-only rule differs from the line-shift rule. One
+reading rule for the table: `line now` follows the **bytes that citation pointed at**, so for the third group
+below -- citations that were *already* wrong at the head -- it is not where the cited identifier lives.
+`CI_INV_PIN`'s real declaration was `:611` at the head and is `:628` here; the three `:588` rows land on
+`605` because that is where line 588's own text went.
+
+* **Correct at `6607c1db`, moved by this batch** (each `line now` re-measured by content search):
+  `Docs/UPDATE_SYSTEM.md:325` -> `UpdateVerification.swift:739`, the downgrade refusal, now `:863`;
+  the same entry's `:732-738` comment block, now `:856-862`; `Docs/CI_GATES.md:4270` ->
+  `verify-gate.py:98`'s `GATE_SURFACE`, now `:106`; `Docs/CI_GATES.md:4302` ->
+  `UpdateNetworkTests.swift:128`'s `let checksBeforeInvariant = 391`, now `:143` and now `412`;
+  `Docs/CI_GATES.md:4326` -> `test-release-gate.sh:1550`'s awk-exit site, now `:1567`.
+* **Same line, new value** -- no pointer moves, so nothing is stale, but the quoted text changed:
+  `ci.yml:294`'s needle `392` -> `413`, and `Tools/test-release-gate.sh:198`'s
+  `SELF_CENSUS_ROWS_PIN="261"` -> `"265"` (with its own pin row at `:250`).
+* **Already stale at the head**, recorded rather than repaired, because they belong to earlier rounds'
+  dated entries: `Docs/CI_GATES.md:4351` and `Docs/SECURITY_AUDIT_2026-11.md:809` cite
+  `test-release-gate.sh:588`/`:589` for `CI_INV_PIN`/`CI_ANCHOR_PIN`, whose real declarations were
+  `:611`/`:612` at the head and are `:628`/`:629` here; `Docs/SECURITY_AUDIT_2026-11.md:257` cites `:725`
+  for the non-writing `git hash-object <path>`, which was at `:790` and is at `:807`. Editing another
+  round's pointer in place would move a digest for a reason unrelated to this slice; correcting it by
+  measurement, in this section, is what the ledger rule allows.
+
+### Measured runs on the tree this commit contains
+
+`Tests/run.sh` is `set -euo pipefail` and stops at the first failing unit, so the chain's rc is a statement
+about the whole run rather than a tally:
+
+| unit | measured verdict line |
+| --- | --- |
+| StudioCore | `StudioCore: 288 checks passed` |
+| ABI TESTS | `ABI TESTS: PASS (104 checks)` |
+| ENGINE TESTS | `ENGINE TESTS: PASS` |
+| MODEL TESTS | `MODEL TESTS: PASS` |
+| MODEL STORE TESTS | `MODEL STORE TESTS: PASS` |
+| RUNTIME PROCESS TESTS | `RUNTIME PROCESS TESTS: PASS` |
+| RUNTIME V2 TESTS | `RUNTIME V2 TESTS: PASS` |
+| MASK QUALITY TESTS | `MASK QUALITY TESTS: PASS` |
+| AI DISCLOSURE TESTS | `AI DISCLOSURE TESTS: PASS (69 checks)` |
+| AI FAILURE TAXONOMY TESTS | `AI FAILURE TAXONOMY TESTS: PASS (71 checks)` |
+| RUNTIME INSTALL TESTS | `RUNTIME INSTALL TESTS: PASS (126 checks)` |
+| RUNTIME TRANSFER TESTS | `RUNTIME TRANSFER TESTS: PASS (218 checks, 0 skipped)` |
+| UPDATE NETWORK TESTS | `UPDATE NETWORK TESTS: PASS (413 checks)` |
+
+`RUNSH_RC=0` over 13 measured verdict lines, executed with
+`RETOUCH_WORKER_PYTHON=/private/tmp/rs-114fix/venv/bin/python3` (CPython 3.13.15), and `0` lines carrying
+`✗`. Thirteen lines is the honest tally, not fourteen: `Tests/run.sh:41-42` dispatch two shell runners
+(`run-studiocore.sh`, which itself runs the boundary gate, the independent build and the core suite, and
+`run-abi.sh`), and `:61-71` dispatch eleven `run_suite` compilations -- so the runner-level inventory and
+the verdict-line level inventory differ, and only the latter is measured here. The same chain was run first
+**without** that variable, and that run is the control rather than a number: `logs/r17-e1-runsh-full.log`
+reaches `RUNTIME V2 TESTS: FAIL (4)` after `ABI/ENGINE/MODEL/MODEL STORE/RUNTIME PROCESS` all PASS, carries
+exactly four `✗` lines, and all four print
+`set RETOUCH_WORKER_PYTHON or create worker/.venv with Tools/setup-worker-venv.sh`; the chain stops there
+under `set -euo pipefail`, and that wrapper did not capture an rc line, so the log proves the cause and not
+a count. Nothing in this batch's diff is involved, which is why the variable is set rather than the failures
+explained away.
+
+Gate tiers on the same tree are in `logs/r17-e1-tiers-final.log`: L1 `sha256 -c --strict` over all five
+sidecars -> `WITNESS_RC=0` with five `OK` lines; `./Tools/test-release-gate.sh` -> `release gate fixtures:
+PASS (17 runs, 0 bad)` rc 0; `Tools/ci-contract.py` -> `CI CONTRACT: PASS (39 rules, 0 bad)`;
+`Tools/verify-gate.py --expect-integrity 38bb237de60f… --require-interpreter /usr/bin/python3` ->
+`gate outer verifier: PASS (113 checks, 0 bad)` rc 0; `./Tests/Conformance/run-conformance.sh` ->
+`R1 conformance: PASS` rc 0. The same log's last block is `git status --porcelain` taken *after* all four
+tiers ran: it lists this batch's eleven non-`Docs/` edits and **no `Tests/Conformance/*` entry**, so running
+the harness, the verifier and the conformance program leaves the two newly anchored members untouched --
+which is what makes them safe to anchor at all. (The count is a coincidence worth naming: eleven paths are
+dirty in that snapshot and eleven members are anchored, but they are different sets --
+`UpdateVerification.swift`, `UpdateController.swift`, `UpdateNetworkTests.swift`, `test-release-gate.sh` and
+`release-contract.tsv` are dirty and unanchored, while `release.yml`, `Tools/ci-contract.sha256`,
+`Tools/release-workflow.sha256`, `run-conformance.sh` and `conformance.py` are anchored and clean.)
+
+### NOT VERIFIED, and what would close it
+
+* **No runner evidence exists for this head.** `refs/heads/preserve/**` triggers no workflow, and
+  `.github/workflows/ci.yml` is `pull_request`-only apart from the `Analyze` pair that push runs on
+  `main`/`develop`. To get runner proof the branch needs a `pull_request` against one of the merge-train
+  bases (`main`, `develop`, `w5-**`), or a dispatch on a workflow that accepts one. That is an integration
+  decision for the leader; this task did not invent a route to it.
+* **The owner re-pin is still owed, and is now larger by two files.** `GATE_VERIFIER_SHA256` still holds
+  round 14's nine-file `a43c0fa7…`, the head `6607c1db`'s own nine-file surface already hashes elsewhere
+  (`4a732abc64749b91393c3c56aa9a25e39954b9de553671b47631a08d897b1bbe`), and this tree's eleven-file surface hashes to `38bb237de60fb589b7ec16289c274a508aac108ad31516979379f4e23c3896c0`. So a CI run on
+  this head prints `MISMATCH - the verifier REFUSED TO RUN, this job is red before any rule was evaluated`
+  (`ci.yml:187`), the `test … = "$GATE_VERIFIER_SHA256"` on the next line (`ci.yml:190`) fails under the
+  step's own `set -euo pipefail`, and `verify-gate.py` is never invoked. That is the tier working as
+  designed, not a regression: the job cannot go green on a forged surface. No agent wrote the Variable.
+* **Live app**: no `ditto` was ever left running against a real release archive; the bound is proven against
+  scripted children and one real `/bin/sh`, not a 400 MB extraction. Whether a hung real `ditto` behaves as
+  gate 4's shell did is unmeasured, and the updater ships disabled.
+* **Windows**: untouched. `release.yml`, `rel_blob` and the Windows host checks are unchanged by this batch,
+  so nothing here *needs* a Windows run -- but nothing here was run on Windows either.
+* **Packaged acceptance** and `Docs/RELEASE_2.0.0_READINESS.md`: out of scope by assignment.
+

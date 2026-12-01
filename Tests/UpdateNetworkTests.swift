@@ -120,12 +120,27 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // 368 -> 392. The ci.yml literal is still 83 and stays there: converging it is task #264's
 // scope, deliberately untouched here.
 //
+// 391 + 21 = 391…412 (TASK R17-E1, dated 2026-12-01). Section [20] adds twenty-one sites: four
+// drive the bounded child-reap seam (three scripted children plus one real /bin/sh that has
+// already installed its TERM trap, killed by the escalation and not by the first signal), four
+// pin what the seam's `.survived` answer is *acted on* by — the refusal sentence, the reused
+// error case, and the two outcomes that must raise nothing, four anchor the wait shape and the
+// funnel-routed constructors in their own files, eight put a signed URL into the payload both
+// `swapFailed` branches emit and check the tree they leave, and one records the funnel's `"://"`
+// precondition as an open boundary rather than widening it.
+// The arithmetic above is not the evidence: the run that added the last four gates reported the
+// gap itself -- `seen 412, expected 408` (log
+// /private/tmp/rs-r17e1/logs/r17-e1-unit-20d.log, line 461), which is the invariant below doing
+// its job on my own edit -- and the re-pinned run then printed `PASS (413 checks)`. So the printed
+// total moves 392 -> 413 and the ci.yml literal is re-pinned to 413 in this same commit, unlike
+// the two notes above, each of which left 83 for task #264 to converge.
+//
 // Intentionally adding or removing a check site? Change this number AND the
 // 'UPDATE NETWORK TESTS: PASS (N checks)' literal in .github/workflows/ci.yml
 // in the same commit, then re-run the suite and prove the pin against its own
 // log. The number below is the count BEFORE the invariant check itself runs,
 // so the printed total is this value + 1.
-let checksBeforeInvariant = 391
+let checksBeforeInvariant = 412
 
 // F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
 // unbounded, so "the detached task never signals" was not a test failure — it
@@ -3201,12 +3216,12 @@ do {
 
 // ── A′. the nested raw-text constructors on the same route ────────────────────────
 //
-// `swap` has two `swapFailed(error.localizedDescription)` sites — the current→backup rename
-// and the staged→current promotion — and the second runs *after* an attempted restore.
-// Neither was ever executed by this tier: every case above either completed the swap or
-// stopped before it. Injecting a manager whose renames fail reaches both branches, and the
-// assertions are about the disk, because a failed swap that leaves a journal, a backup, or
-// a bundle that is not the installed one is the outcome the owner cannot recover from.
+// `swap` has two `swapFailed` sites — the current→backup rename and the staged→current
+// promotion — and the second runs *after* an attempted restore. Until TASK R17-E1 each took
+// `error.localizedDescription` verbatim, which is why section [20] now audits the sentence they
+// emit; what this block owns is the disk, because a failed swap that leaves a journal, a backup,
+// or a bundle that is not the installed one is the outcome the owner cannot recover from.
+// Injecting a manager whose renames fail is what reaches either branch at all.
 final class FailingRenameManager: FileManager {
     private(set) var moveCalls = 0
     /// 1 = the current→backup rename fails, 2 = the staged→current rename fails.
@@ -3486,6 +3501,353 @@ do {
           "re-startability: a second attempt at the same destination overwrites instead of erroring",
           "outcome=\(rs269Summary(secondResult)) bytes=\(twiceBytes.count)")
     try? fm.removeItem(at: twice)
+}
+
+// MARK: - [20] R17-E1: the child that will not die, and the foreign string that gets quoted
+
+print("\n[20] R17-E1: bounded reap, the swap payload witnesses, and the funnel's recorded boundary")
+
+// Two residuals from the update-tier register, both about what happens when a step this tier
+// started does not answer. The first is a child process: until this slice the extraction step
+// ended in an unbounded `waitUntilExit()`, so a `ditto` that ignored SIGTERM was
+// indistinguishable from a slow machine and the install thread simply stopped returning. The
+// second is a string: three constructors took `error.localizedDescription` verbatim, so
+// whatever Foundation chose to put in that sentence — including a request URL with its
+// signature — reached the About panel. Section [17] already audits the funnel itself, and
+// section [19] A′ already audits the *disk* outcome of both `swap` failure branches; what
+// neither can see is what those branches now *say*, which is what the payload witnesses below
+// are for. The funnel's own `"://"` precondition — an instance of the S-4 class
+// `Docs/UPDATE_SYSTEM.md:333` names — is recorded open at the end of this section, not widened.
+
+/// A scripted stand-in for the extraction child. `ignoresTerm` is not a hypothetical:
+/// `Process.terminate()` is SIGTERM, and SIGTERM is catchable — measured before this seam was
+/// written, a `/bin/sh` child that trapped TERM stayed `isRunning == true` indefinitely.
+/// `survivesKill` is the branch no real child can be made to produce deterministically, which
+/// is exactly why `reapBounded` takes three closures instead of a `Process`.
+final class ScriptedChild {
+    private(set) var terminateCalls = 0
+    private(set) var killCalls = 0
+    var alive = true
+    let ignoresTerm: Bool
+    let survivesKill: Bool
+    init(ignoresTerm: Bool = false, survivesKill: Bool = false) {
+        self.ignoresTerm = ignoresTerm
+        self.survivesKill = survivesKill
+    }
+    var isRunning: Bool { alive }
+    func terminate() { terminateCalls += 1; if !ignoresTerm { alive = false } }
+    func forceKill() { killCalls += 1; if !survivesKill { alive = false } }
+}
+
+/// Drives the shipped seam with a scripted child and millisecond bounds, so the suite pays the
+/// wait in the same proportions the tier does without sleeping for two `reapDeadline`s.
+func reapScripted(_ child: ScriptedChild, soft: TimeInterval, hard: TimeInterval)
+    -> (outcome: UpdateInstaller.UpdateChildOutcome, elapsed: TimeInterval) {
+    let started = Date()
+    let outcome = UpdateInstaller.reapBounded(isRunning: { child.isRunning },
+                                             terminate: { child.terminate() },
+                                             forceKill: { child.forceKill() },
+                                             softBound: soft, hardBound: hard, poll: 0.01)
+    return (outcome, Date().timeIntervalSince(started))
+}
+
+do {
+    // The ordinary case: one signal, no escalation. A seam that always escalated to SIGKILL
+    // would still pass the two checks below, which is why `killCalls == 0` is asserted here.
+    let obedient = ScriptedChild()
+    let quick = reapScripted(obedient, soft: 0.5, hard: 0.5)
+    check(quick.outcome == .terminated && obedient.terminateCalls == 1
+            && obedient.killCalls == 0 && !obedient.isRunning,
+          "reap gate 1: a child that obeys SIGTERM is reaped by the first signal and never escalated",
+          "outcome=\(quick.outcome) terminate=\(obedient.terminateCalls) kill=\(obedient.killCalls)")
+
+    // The case the register described: TERM is trapped, so the tier must break its own child to
+    // be entitled to delete the tree it was writing into. `.forceKilled` and not `.terminated`
+    // is the honest verdict, and the caller's refusal text depends on which one it got.
+    let stubborn = ScriptedChild(ignoresTerm: true)
+    let escalated = reapScripted(stubborn, soft: 0.3, hard: 0.3)
+    check(escalated.outcome == .forceKilled && stubborn.killCalls == 1 && !stubborn.isRunning,
+          "reap gate 2: a child that traps TERM is broken by SIGKILL and the verdict says so",
+          "outcome=\(escalated.outcome) terminate=\(stubborn.terminateCalls) kill=\(stubborn.killCalls)")
+
+    // The refusal branch. No signal the tier may send can produce this against a real process,
+    // so the seam's contract is the one thing under test: it must *return*, and it must return
+    // "survived" rather than keep waiting. The bound is measured, not assumed, because a caller
+    // that looped on the two signals instead of answering would otherwise stay green forever.
+    let unkillable = ScriptedChild(ignoresTerm: true, survivesKill: true)
+    let survived = reapScripted(unkillable, soft: 0.2, hard: 0.2)
+    check(survived.outcome == .survived && unkillable.terminateCalls == 1
+            && unkillable.killCalls == 1 && survived.elapsed < 1.5,
+          "reap gate 3: a child no signal takes is reported as survived in bounded time, "
+          + "not waited out", String(format: "outcome=%@ elapsed=%.2fs of 0.4s budget",
+                                     "\(survived.outcome)", survived.elapsed))
+
+    // And the seam against a real process, because the three scripted cases above only prove the
+    // closures are called in the right order — the SIGKILL escalation, the half this tier adds to
+    // Foundation, is only exercised here. Measured before this block was written, with four shells
+    // and a 3 s observation window: an untrapped `/bin/sh` under `terminate()` flipped
+    // `isRunning` in 0.03 s and died with status 15, while `trap '' TERM` survived the whole
+    // window and only died to `kill(pid, SIGKILL)` with status 9. So the child's own
+    // `terminationStatus` is the evidence that the escalation did the work, and 15 here means the
+    // signal the tier sends first is what killed it.
+    //
+    // The loop keeps `sh` as the parent of its own `sleep`, so the kill leaves at most a
+    // five-second orphan. `SIGKILL` cannot be caught or ignored, which is why the trailing
+    // `waitUntilExit()` is not the unbounded wait this slice exists to remove: either the seam
+    // already saw the child die, or the last possible signal is about to take it.
+    let shell = Process()
+    shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+    // The readiness file is not decoration. bash 3.2 (this machine's /bin/sh) has to *execute*
+    // the trap builtin before SIGTERM is ignorable, and a child launched and signalled ten
+    // milliseconds apart dies during its own startup: measured as a first run of this block,
+    // where the seam reported `.terminated` for a shell that never got as far as the trap. The
+    // poll below makes "the trap is installed" a condition instead of an assumption, with a bound
+    // so a machine that cannot start /bin/sh reports a failure rather than hanging the suite.
+    let ready = destURL("term-trapper-ready")
+    try? FileManager.default.removeItem(at: ready)
+    shell.arguments = ["-c", "trap '' TERM; : > '\(ready.path)'; while :; do sleep 5; done"]
+    var realOutcome = "could not launch"
+    var realStatus = Int32(-1)
+    do {
+        try shell.run()
+        let announcedBy = Date().addingTimeInterval(10)
+        while !FileManager.default.fileExists(atPath: ready.path) && Date() < announcedBy {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        realOutcome = String(describing: UpdateInstaller.reapBounded(
+            isRunning: { shell.isRunning },
+            terminate: { shell.terminate() },
+            forceKill: { kill(shell.processIdentifier, SIGKILL) },
+            softBound: 1.0, hardBound: 5.0, poll: 0.02))
+        shell.waitUntilExit()
+        realStatus = shell.terminationStatus
+    } catch {
+        // Left as a failed check with the launch error as its detail rather than a skip: a
+        // machine where /bin/sh is not runnable must say so on the log instead of quietly
+        // dropping the one behavioural witness for the SIGKILL path.
+        realOutcome = "launch failed: \(error.localizedDescription)"
+    }
+    check(realOutcome == "forceKilled" && realStatus == 9
+            && FileManager.default.fileExists(atPath: ready.path),
+          "reap gate 4: against a real /bin/sh child that has installed a TERM trap, the shipped "
+          + "SIGKILL escalation is what ends the wait",
+          "outcome=\(realOutcome) terminationStatus=\(realStatus) "
+          + "(9 = SIGKILL, 15 = the first signal took it) ready=\(ready.lastPathComponent)")
+    try? FileManager.default.removeItem(at: ready)
+    if shell.isRunning { kill(shell.processIdentifier, SIGKILL) }
+}
+
+// ── The consequence of the verdict: only `.survived` is a refusal ─────────────────────
+//
+// Gate 3 proves the seam answers "survived"; nothing above proves anyone acts on the answer.
+// That is exactly where a hang used to be readable as success: if `.survived` fell through to
+// the caller's cleanup path, an install with a live writer still inside the staging tree would
+// have reported a clean, refusal-free result. The two non-refusal arms are checked too, because
+// a seam that refused every outcome would also "fix" the hang while breaking every ordinary
+// install. The sentence is a literal, not a value rebuilt through the helper, for the reason
+// section [17] site 7 records.
+do {
+    let why = "outlived \(Int(UpdateInstaller.unpackDeadline))s of extraction"
+    let sentence = "ditto \(why) and survived SIGTERM and SIGKILL "
+        + "(\(Int(UpdateInstaller.reapDeadline))s each)"
+    let refusal = UpdateInstaller.extractionRefusal(.survived, why: why)
+    var detail = "<nil>"
+    var caseName = "<nil>"
+    if let refusal {
+        caseName = describeInstallError(refusal)
+        if case .unpackFailed(let text) = refusal { detail = text }
+    }
+    check(refusal != nil && detail == sentence,
+          "reap gate 5: a child that survived both signals is refused with a sentence naming both "
+          + "signals, both bounds and the reason the wait ended",
+          "case=\(caseName) detail=\(detail)")
+    check(caseName == "unpackFailed",
+          "reap gate 6: the survival refusal reuses the case the callers' cleanup paths already "
+          + "render, so no residue rule had to be widened for it", caseName)
+    check(UpdateInstaller.extractionRefusal(.terminated, why: why) == nil,
+          "reap gate 7: a child that obeyed SIGTERM raises no refusal", "terminated")
+    check(UpdateInstaller.extractionRefusal(.forceKilled, why: why) == nil,
+          "reap gate 8: escalating to SIGKILL is not itself a failure, so it raises no refusal",
+          "forceKilled")
+}
+
+// ── The three constructors, and the one wait, anchored where they live ────────────────
+//
+// The payload checks below would go red on a revert of the routing, so the anchors here are
+// not the primary witness. They exist for the shape the payload checks cannot see: an edit
+// that puts the unbounded wait back *behind* a new condition, or adds a fourth constructor that
+// takes a raw description. Same construction-site precedent as section [8].
+
+do {
+    let root = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
+    let verificationURL = URL(fileURLWithPath: root)
+        .appendingPathComponent("Sources/RetouchStudio/Core/UpdateVerification.swift")
+    let controllerURL = URL(fileURLWithPath: root)
+        .appendingPathComponent("Sources/RetouchStudio/Core/UpdateController.swift")
+    let verificationText = (try? Data(contentsOf: verificationURL)).flatMap {
+        String(data: $0, encoding: .utf8)
+    }
+    let controllerText = (try? Data(contentsOf: controllerURL)).flatMap {
+        String(data: $0, encoding: .utf8)
+    }
+    check(verificationText != nil && controllerText != nil,
+          "both update-tier sources are readable for the R17-E1 site anchors",
+          "RETOUCH_TESTS_ROOT=[\(root)]")
+    let verificationLines = (verificationText ?? "").components(separatedBy: "\n")
+    let controllerLines = (controllerText ?? "").components(separatedBy: "\n")
+
+    // One wait, and it is the guarded one: exactly the call shape the bounded loop is supposed
+    // to have left behind. The dot is what keeps the four comments in `unpack` that *name*
+    // `waitUntilExit()` from counting as call sites.
+    let waits = verificationLines.filter { $0.contains(".waitUntilExit()") }.count
+    let reapCalls = verificationLines.filter { $0.contains("try reapExtraction(process") }.count
+    let polls = verificationLines.filter {
+        $0.hasPrefix("        while process.isRunning && Date() < extractionEnds {")
+    }.count
+    check(waits == 1 && reapCalls == 2 && polls == 1,
+          "unpack has exactly one wait, it follows a bounded loop, and both fall-through paths "
+          + "run the reap", "waits=\(waits) reapCalls=\(reapCalls) boundedLoop=\(polls)")
+
+    // No constructor in the tier takes a foreign sentence verbatim any more, and the count of
+    // the routed form is pinned so a fourth raw site cannot be added unnoticed.
+    let raw = verificationLines.filter { $0.contains("Failed(error.localizedDescription)") }.count
+    let routed = verificationLines.filter {
+        $0.contains("Failed(UpdateRedaction.redact(in: error.localizedDescription))")
+    }.count
+    check(raw == 0 && routed == 3,
+          "no UpdateInstallError constructor in the tier takes an error's raw description, "
+          + "and three route through the funnel", "raw=\(raw) routed=\(routed)")
+
+    // `check()`'s recovery refusal is the third funnel site and the only one in the controller.
+    // It is anchored textually rather than behaviourally, and the reason is recorded on the
+    // source: every `UpdateInstallError` payload this route can carry is a path or a number, a
+    // single path component cannot contain "//", and `recoveryFailure` has no setter outside
+    // `init`. So there is no input the suite can build that reaches line 109 with a URL-shaped
+    // payload — which is a claim about today, and this anchor is what makes tomorrow's change
+    // visible instead of silent.
+    let rawRecovery = controllerLines.filter {
+        $0.contains(".failed(recoveryFailure.localizedDescription)")
+    }.count
+    let routedRecovery = controllerLines.filter {
+        $0.contains("phase = .failed(Self.diagnosticText(for: recoveryFailure))")
+    }.count
+    check(rawRecovery == 0 && routedRecovery == 1,
+          "the launch-time recovery refusal reaches its label through the funnel",
+          "raw=\(rawRecovery) routed=\(routedRecovery)")
+}
+
+// ── The swap payloads: the same two branches, audited on what they emit ───────────────
+
+/// A rename manager whose failure text has the shape Foundation's own has — a sentence quoting
+/// the endpoints — with one difference: the path it names carries a signed URL.
+/// `FailingRenameManager` in section [19] composes its message from `srcURL.lastPathComponent`,
+/// which can never contain `"://"`, so it cannot witness the disclosure clause at all.
+final class SignedURLRenameManager: FileManager {
+    private(set) var moveCalls = 0
+    /// 1 = the current→backup rename fails, 2 = the staged→current rename fails.
+    let failOn: Int
+    let message: String
+    init(failOn: Int, message: String) {
+        self.failOn = failOn
+        self.message = message
+    }
+    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+        moveCalls += 1
+        if moveCalls == failOn {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                          userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        try super.moveItem(at: srcURL, to: dstURL)
+    }
+}
+
+do {
+    let fm = FileManager.default
+    let parent = destURL("swap-redact")
+    try? fm.removeItem(at: parent)
+    try! fm.createDirectory(at: parent, withIntermediateDirectories: true)
+    let staging = parent.appendingPathComponent("Staging")
+    try! fm.createDirectory(at: staging, withIntermediateDirectories: true)
+    let installed = parent.appendingPathComponent("RetouchStudio.app")
+    let stagedApp = staging.appendingPathComponent("RetouchStudio.app")
+    writeBundle(at: installed, version: "1.0.0", executable: Data("OLD-BINARY".utf8))
+    writeBundle(at: stagedApp, version: "9.9.9", executable: Data("NEW-BINARY".utf8))
+    let oldFingerprint = bundleFingerprint(installed)
+    let signed = "The operation “RetouchStudio.app” couldn’t be moved because "
+        + "https://release.example/a/RetouchStudio-2.0.1.zip?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+        + "&X-Amz-Signature=SWAPSECRET is on a read-only volume "
+        + "(see https://cdn.example/b/status?token=SWAPTOKEN)."
+    // The expectation is a literal, not `UpdateRedaction.redact(in: signed)`. Computing the
+    // expected value with the same helper the site under audit calls would stay green if the
+    // helper became an identity function, which is the exact failure this tier is about; section
+    // [17]'s site 7 pins its sentence the same way for the same reason.
+    let bounded = "The operation “RetouchStudio.app” couldn’t be moved because "
+        + "https://release.example/a/RetouchStudio-2.0.1.zip is on a read-only volume "
+        + "(see https://cdn.example/b/status)."
+    let secrets = ["X-Amz-Algorithm", "X-Amz-Signature", "SWAPSECRET", "SWAPTOKEN", "token=",
+                   "AWS4-HMAC-SHA256"]
+    let keeps = ["https://release.example/a/RetouchStudio-2.0.1.zip",
+                 "https://cdn.example/b/status"]
+
+    /// One site per call. Neither branch consumes the fixture: site 1 fails before any rename
+    /// lands, and site 2 restores the backup and leaves the staged bundle in place, so the second
+    /// call starts from exactly the tree the first one saw.
+    func attempt(_ failOn: Int, _ journalName: String)
+        -> (caseName: String, payload: String, moveCalls: Int, journalLeft: Bool, backups: Int) {
+        let manager = SignedURLRenameManager(failOn: failOn, message: signed)
+        let journal = destURL(journalName)
+        var caseName = "no error"
+        var payload = ""
+        do { try UpdateInstaller.swap(stagedApp: stagedApp, over: installed,
+                                      journalURL: journal, fileManager: manager) }
+        catch let error as UpdateInstallError {
+            caseName = describeInstallError(error)
+            if case .swapFailed(let detail) = error { payload = detail }
+        } catch { caseName = "foreign" }
+        let backups = ((try? fm.contentsOfDirectory(atPath: parent.path)) ?? [])
+            .filter { $0.contains(".backup-") }.count
+        return (caseName, payload, manager.moveCalls, fm.fileExists(atPath: journal.path), backups)
+    }
+
+    let first = attempt(1, "journal-redact-one.json")
+    checkRedaction("swap site 1: the current→backup refusal",
+                   reached: first.caseName == "swapFailed" && first.moveCalls == 1
+                       && first.payload.contains("read-only volume"),
+                   text: first.payload, secrets: secrets, keeps: keeps)
+    check(first.payload == bounded && !first.journalLeft && first.backups == 0
+            && bundleFingerprint(installed) == oldFingerprint,
+          "swap site 1: the emitted sentence is the bounded one and nothing on disk moved",
+          "journal=\(first.journalLeft) backups=\(first.backups) payload=\(first.payload)")
+
+    let second = attempt(2, "journal-redact-two.json")
+    checkRedaction("swap site 2: the promotion refusal, raised after the rollback",
+                   reached: second.caseName == "swapFailed" && second.moveCalls == 3
+                       && second.payload.contains("read-only volume"),
+                   text: second.payload, secrets: secrets, keeps: keeps)
+    check(second.payload == bounded && !second.journalLeft && second.backups == 0
+            && bundleFingerprint(installed) == oldFingerprint,
+          "swap site 2: the rollback still restores the previous bundle and the sentence it "
+          + "refuses with is still bounded",
+          "journal=\(second.journalLeft) backups=\(second.backups) "
+          + "fingerprint=\(bundleFingerprint(installed))")
+    try? fm.removeItem(at: parent)
+    try? fm.removeItem(at: destURL("journal-redact-one.json"))
+    try? fm.removeItem(at: destURL("journal-redact-two.json"))
+}
+
+// The boundary of the funnel, recorded rather than closed. `redact(in:)` only inspects a token
+// once the text carries `"://"` somewhere, so a protocol-relative URL — the shape a signed CDN link
+// takes when a proxy rewrote it — passes through with its query intact: one case of the class
+// `Docs/UPDATE_SYSTEM.md:333` names S-4. It is deliberately NOT fixed here: widening it makes
+// every ordinary sentence that contains a `?` a rewrite candidate, which changes what a user
+// reads on a refusal, and that is an owner decision rather than gate hardening. The check exists
+// so that when someone does widen the funnel, this line goes red and the decision gets made in
+// the open instead of by accretion.
+do {
+    let blind = UpdateRedaction.redact(in: "retry //cdn.example/a.zip?sig=BLINDSECRET later")
+    check(blind.contains("BLINDSECRET"),
+          "R17-E1 recorded boundary (S-4 class): a scheme-less signed URL still passes the funnel "
+          + "— widening the precondition is an owner decision, not gate hardening", blind)
 }
 
 // F-C invariant, last so every section above has already reported its count.

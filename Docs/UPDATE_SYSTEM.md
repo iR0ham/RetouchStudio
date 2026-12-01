@@ -434,3 +434,91 @@ fixed in this entry: `UpdateInstaller.swap` interpolates Foundation's
 from launch-time recovery without redaction — the one remaining unbounded label surface.
 Bounding those, and S-4's full-URL sweep, are separate items from this closure.
 
+## Addendum 2026-12-01 (TASK R17-E1) — the three residuals named above are closed, and the child
+## that would not die now has a verdict
+
+This section is append-only. Nothing in the 2026-11-28 or 2026-11-30 entries is edited; where this
+round closes a claim they recorded as open, the closure and its measurement are written here.
+
+**The closure of the raw-text disclosure list.** The 2026-11-30 entry's "Still NOT VERIFIED" block
+left three surfaces publishing a foreign string verbatim: `UpdateInstaller.swap`'s two
+`swapFailed` payloads (`:348`, `:355` then), and `UpdateController.swift:109`'s
+`recoveryFailure.localizedDescription`. All three now reach their label through
+`UpdateRedaction.redact(in:)`, and the file has grown above them, so the current positions are:
+
+| site | then | now | what is emitted |
+| --- | --- | --- | --- |
+| `unpack`, ditto launch failure | (not listed) | `UpdateVerification.swift:213` | `unpackFailed(redact(...))` |
+| `swap`, current→backup rename fails | `:348` | `:369` | `swapFailed(redact(...))` |
+| `swap`, promotion fails after rollback | `:355` | `:379` | `swapFailed(redact(...))` |
+| `UpdateController.check()` recovery refusal | `UpdateController.swift:109` | `:109` (unchanged) | `phase = .failed(Self.diagnosticText(for: recoveryFailure))`, and `diagnosticText` (`:190-192`) is the funnel; `:303` uses the same helper |
+
+`Tests/UpdateNetworkTests.swift` section [20] witnesses the two swap branches from the outside:
+`SignedURLRenameManager` (`:3745`) is a `FileManager` subclass whose `moveItem` failure text has
+Foundation's shape and quotes a **signed URL** in each of two positions, which the section [19]
+manager could not do because it composed its message from `lastPathComponent`. Eight checks assert
+the case name, the move-call count, the exact bounded sentence, and the tree left behind (journal
+removed, no `.backup-` residue, the installed bundle's fingerprint unchanged). The expectation is a
+literal, not a value rebuilt through `redact(in:)`: rebuilding it would stay green if the helper
+became an identity function, which is the failure this tier exists to prevent.
+
+**One boundary is recorded rather than closed.** `redact(in:)` inspects a token only once the text
+carries `"://"`, so a protocol-relative URL — the shape a signed CDN link takes when a proxy has
+rewritten it — passes through with its query intact. `Tests/UpdateNetworkTests.swift:3848`-`:3850`
+asserts that behaviour as a *recorded* boundary — one case of the S-4 class this file names at `:333` — so
+that widening the precondition turns a line red
+instead of changing what a user reads on a refusal by accretion. Widening it is an owner decision,
+not gate hardening, and it is not taken in this slice.
+
+**The bounded child reap.** `unpack` used to end in `process.waitUntilExit()`, which is a wait with
+no verdict: an unstoppable `ditto` neither passed nor failed the suite, it just stopped returning.
+The tier now owns the whole stop sequence:
+
+* `UpdateInstaller.reapBounded` (`UpdateVerification.swift:493`) takes `isRunning`/`terminate`/
+  `forceKill` as closures so every arm is reachable headlessly, waits `softBound` for SIGTERM,
+  escalates with `kill(pid, SIGKILL)` — which Foundation does not expose — waits `hardBound`
+  again, and returns `terminated` / `forceKilled` / `survived` (`:475`). Bounds:
+  `reapDeadline = 60` s (`:468`), `reapPoll = 0.02` s (`:472`).
+* `extractionRefusal` (`:534`) turns the verdict into the refusal, and `reapExtraction` (`:549`) is
+  the only caller. No new error case: the refusal is `unpackFailed`, the case the callers' cleanup
+  paths and the residue rules already render.
+* Both fall-through exits from the polling loop run the reap (`:240`, `:254`), so the single
+  remaining `waitUntilExit()` (`:257`) is reachable only for a process the reap already saw die.
+
+Section [20]'s eight `reap gate` checks (`Tests/UpdateNetworkTests.swift:3561`-`:3670`) are the
+witnesses: gates 1-3 drive the seam with scripted children and assert the *signal that ended it*
+(`killCalls == 0` for the obedient child, so a seam that always escalated cannot pass), that a
+TERM-trapping child is reported `forceKilled`, and that an unkillable child returns `survived` in
+bounded time (`elapsed < 1.5 s` against a 0.4 s budget — a caller that looped instead of answering
+would go red here rather than running forever). Gate 4 repeats it against a real `/bin/sh` that has
+already installed `trap '' TERM`, and asserts `terminationStatus == 9`: SIGKILL did the work, not
+the first signal. The readiness file in that gate is not decoration — this machine's `/bin/sh` is
+bash 3.2 and must *execute* the trap builtin before TERM is ignorable, and a child launched and
+signalled ten milliseconds apart dies during its own startup; measured on the first run of the
+block, where the seam reported `.terminated` for a shell that never reached the trap. Gates 5-8 pin
+the consequence of the verdict: `.survived` yields the exact sentence naming both signals and both
+bounds, the refusal is `unpackFailed`, and neither `terminated` nor `forceKilled` raises anything.
+
+**Line drift for pointers into these files.** `UpdateVerification.swift` gained **+124** lines in
+seven hunks, at head positions `:209`, `:226`, `:233`, `:238`, `:348`, `:355`, `:430` (the
+`git diff -U0` hunk headers). Every line above the first hunk is byte-identical and every line below
+the last moved by exactly +124, so the 2026-11-30 entry's pointers stay as it wrote them and the map is:
+
+| cited at 2026-11-30 | content | now |
+| --- | --- | --- |
+| `:462` | `static func subject(_ url: URL)` | `:586` |
+| `:503` | `static func subject(_ raw: String)` | `:627` |
+| `:530` | `static func redact(in text: String)` | `:654` |
+| `:593` | `case .redirectedToInsecureURL(let url):` | `:717` |
+| `:732-738` | the downgrade-rule comment | `:856-862` (uniform +124: the clause did not grow, only moved) |
+| `:739` | the downgrade refusal | `:863` |
+
+`Tools/make-dmg.sh:62` cites `UpdateVerification.swift:129`, which sits above the first insertion:
+that is checked rather than assumed, and line 129 still reads
+`/// the owner's decision forbids.` — the sentence that comment is about.
+
+Nothing here is live-app evidence. `updater` ships disabled, no About-panel click, no relaunch, no
+`/Applications` write, no real HTTPS feed, no signed manifest minted, and no `ditto` was ever left
+running against a real release archive: the bound is proven against scripted children and one real
+shell, not against a 400 MB extraction. Whether a real hung `ditto` behaves as gate 4's shell did is
+**NOT VERIFIED**.

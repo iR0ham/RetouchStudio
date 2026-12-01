@@ -182,7 +182,7 @@ jobs:
           set -euo pipefail
           sha=""; for c in /usr/bin/sha256sum /sbin/sha256sum; do if [ -x "$c" ]; then sha="$c"; break; fi; done
           test -n "$sha"
-          manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256; do printf '%s  %s\n' "$("$sha" "$f" | /usr/bin/cut -d' ' -f1)" "$f"; done)"
+          manifest="$(for f in Tools/verify-gate.py Tools/gate-probes.tsv .github/workflows/ci.yml .github/workflows/release.yml Tools/test-release-gate.sha256 Tools/ci-contract.sha256 Tools/release-contract.sha256 Tools/ci-workflow.sha256 Tools/release-workflow.sha256 Tests/Conformance/run-conformance.sh Tests/Conformance/conformance.py; do printf '%s  %s\n' "$("$sha" "$f" | /usr/bin/cut -d' ' -f1)" "$f"; done)"
           have="$(printf '%s\n' "$manifest" | "$sha" | /usr/bin/cut -d' ' -f1)"
           if [ "$have" = "${GATE_VERIFIER_SHA256:-}" ]; then anchor_state="MATCH - the verifier below is the deciding step"; else anchor_state="MISMATCH - the verifier REFUSED TO RUN, this job is red before any rule was evaluated"; fi
           printf 'gate boundary anchor: %s\n' "$anchor_state" > "$RUNNER_TEMP/verifier.log"
@@ -291,7 +291,7 @@ jobs:
             'AI FAILURE TAXONOMY TESTS: PASS \(71 checks\)' \
             'RUNTIME INSTALL TESTS: PASS' \
             'RUNTIME TRANSFER TESTS: PASS \([0-9]+ checks, [0-9]+ skipped\)' \
-            'UPDATE NETWORK TESTS: PASS \(392 checks\)'; do
+            'UPDATE NETWORK TESTS: PASS \(413 checks\)'; do
             grep -qE "$verdict" "$RUNNER_TEMP/macos-integration.log"
             echo "found: $verdict"
           done

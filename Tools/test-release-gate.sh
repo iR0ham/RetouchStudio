@@ -195,7 +195,7 @@ trap 'rm -rf "$WORK"' EXIT
 # ci.yml is byte-frozen this round (blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176), so R7-6 ships as THIS
 # census plus a BLOCKED item and is nowhere described as solving the deletion class. Recorded in
 # Docs/CI_GATES.md dated 2026-11-29.
-SELF_CENSUS_ROWS_PIN="261"
+SELF_CENSUS_ROWS_PIN="265"
 # @pin gate_key="$(awk	1
 # @pin gate_sig="$(awk	1
 # @pin pub_key="$(awk	1
@@ -247,7 +247,7 @@ SELF_CENSUS_ROWS_PIN="261"
 # @pin if [ -n "$self_err" ]; then	1
 # @pin self_certified=yes	1
 # @pin [ "$self_certified" = yes ]	1
-# @pin SELF_CENSUS_ROWS_PIN="261"	1
+# @pin SELF_CENSUS_ROWS_PIN="265"	1
 # @pin if [ "$RUNS" != "$run_stream" ]; then	1
 # @pin if [ "$BAD" != "$bad_mark" ] || [ "$bad_mark" != "$bad_stream" ]; then	1
 # @pin if [ "$ok_mark" != "$ok_stream" ]; then	1
@@ -503,6 +503,23 @@ SELF_CENSUS_ROWS_PIN="261"
 # @pin if ( : "${r17_gate_unbound_option_probe}" ) 2>/dev/null; then r17_opts="$r17_opts nounset-effect-off"; fi	1
 # @pin if ! [[ -o pipefail ]]; then r17_opts="$r17_opts opttable-pipefail-off"; fi	1
 # @pin if ! [[ -o errexit ]]; then r17_opts="$r17_opts opttable-errexit-off"; fi	1
+# Round 17-E1 (TASK R17-E1, dated 2026-12-01): the residual the note above names and does not claim to close.
+# A `set +o <option>` placed between the verdict block and the PASS printf escaped every read that block
+# performs, which the R17-D1 battery measured as `post/late-pipefail-verdict`, `late-nounset-verdict` and
+# `late-errexit-verdict`: rc 0, literal printed, because the drop happened after the last read. Position
+# cannot be closed in-tree -- the block that reads can always be edited or preceded -- but the SPELLING can.
+# This harness has no legitimate reason to relax a shell option anywhere in itself: `set -euo pipefail` is its
+# contract, so each relaxation form is now forbidden at zero count and the census refuses it on whichever line
+# it lands, before the first fixture runs and long before the verdict. The named rows say WHICH option an edit
+# dropped; the generic row is what the named ones cannot cover, because `opt=pipefail; set +o "$opt"` contains
+# none of the three fragments. Both shapes are executed by Tools/gate-probes.tsv rows late-pipefail-verdict,
+# late-nounset-verdict and late-errexit-verdict, so this closure is re-proved on every run and not only claimed
+# here. What it does not buy is unchanged and still stated: deleting these rows AND correcting the total is a
+# coordinated edit, which is the out-of-band anchor's job (gate-probes row anchor-covers-harness-body).
+# @pin set +o pipefail	0
+# @pin set +o nounset	0
+# @pin set +o errexit	0
+# @pin set +o	0
 self_census="$(awk -F'\t' '
   substr($0, 1, 7) == "# @pin " { np++; pat[np] = substr($1, 8); want[np] = $2; next }
   index($0, "SELF_CENSUS_ROWS_PIN=\"") == 1 { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); rows_pin = t }

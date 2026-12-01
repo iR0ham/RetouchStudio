@@ -106,7 +106,7 @@ final class UpdateController: ObservableObject {
         // is the one thing this controller must not do quietly, so the refusal is
         // the phase and no network request is made.
         if let recoveryFailure {
-            phase = .failed(recoveryFailure.localizedDescription)
+            phase = .failed(Self.diagnosticText(for: recoveryFailure))
             return
         }
         phase = .checking
@@ -171,13 +171,22 @@ final class UpdateController: ObservableObject {
     nonisolated static let manifestTooLargeMessage = "The update manifest is larger than 1 MB."
 
     /// The one funnel from an arbitrary error to text this tier may show a user.
-    /// Both catch sites below receive errors this tier does not own — a JSON decoder
+    /// The catch sites below receive errors this tier does not own — a JSON decoder
     /// failure, a URLSession transport error whose user info names the request — so
     /// this is where the owner's rule of 2026-11-30 ("never include the complete
     /// signed URL in rejection messages, logs, or user-visible diagnostics") is
     /// enforced for material the guards at `fetch` and at the downloader admission
     /// could not have touched. `UpdateRedaction.redact` is idempotent, so a payload a
     /// throw site already bounded passes through byte-identical.
+    /// `check()`'s launch-recovery refusal was the last site that read a
+    /// `localizedDescription` directly (SEC-HYGIENE round 17, residual rank 2). Its
+    /// payload is a typed `UpdateInstallError`, and every case composes its own text from
+    /// a path or a number, so no live leak was ever demonstrated here — which is exactly
+    /// why it goes through the funnel anyway: "this case cannot carry a URL today" is a
+    /// claim about today, and one added case makes it false with nothing left to notice.
+    /// The site is anchored textually in `Tests/UpdateNetworkTests.swift` section [20],
+    /// because no `UpdateInstallError` case can be made to carry a URL-shaped payload from
+    /// the filesystem, so no outside behaviour can reach this branch with one.
     nonisolated static func diagnosticText(for error: Error) -> String {
         UpdateRedaction.redact(in: error.localizedDescription)
     }
