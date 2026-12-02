@@ -343,7 +343,7 @@ group).
   direction. The refusals for the tamper cases therefore came from
   `Tools/validate-bundle.sh`, `Tools/worker-integrity.py` and
   `Tools/validate-m3-fixture.py` — scripts run outside the shipped binary, of which
-  only `Tools/validate-bundle.sh` exists on `main` — and from
+  only `Tools/validate-bundle.sh` existed on `main` at `5aac9c3a` — dated correction 2026-12-02: at the merge target `fd2ce021` all three exist, measured as `git cat-file -e fd2ce021:Tools/validate-bundle.sh`, `git cat-file -e fd2ce021:Tools/worker-integrity.py` and `git cat-file -e fd2ce021:Tools/validate-m3-fixture.py` each exiting 0, while the same two commands against `5aac9c3a` exit non-zero for `worker-integrity.py` and `validate-m3-fixture.py`; the `5aac9c3a` reading is the one §6.1's opening paragraph already scopes with `git ls-tree 5aac9c3a Tools/` — and from
   `build.sh:221` (`codesign --verify --deep --strict`) plus `build.sh:224`
   (`./Tools/validate-bundle.sh … || exit 1`), the same two calls appearing on the
   acceptance branch at `:241` and `:249`, all of which run while the bundle is
@@ -433,6 +433,22 @@ gate rows above are unchanged: the artefact is still unmerged, still ad-hoc
 signed, still never clean-installed, and no CI job has run. The record:
 `EVIDENCE-MANIFEST-HEAD-15.txt` (165 lines, 19,949 bytes, sha256
 `77ccc2c213c25a2f0f30c564000fad501983030463db0c081a6ccab71c5f87fc`).
+
+**Dated correction 2026-12-02 — two of the four clauses in the paragraph above are
+the 2026-11-26 record, not the merge-target state.** "the artefact is still unmerged"
+is superseded: the branch merged with PR #140 and `main` is `fd2ce021` (see the dated
+state note at the head of §6.1). "no CI job has run" is superseded: the workflow is
+registered as `M3 Packaged Real Inference` with state `active`, and dispatched run
+`46064851852` against `fd2ce021` (2026-11-27T20:37:03Z) did execute a job —
+re-measured with `gh api` on 2026-12-02 — whose `packaged-real-inference` steps
+"Set up job", "Export the ephemeral evidence roots" and "Check out the reviewed M3
+revision" succeeded, step 4 "Record the exact run and artifact identity" failed, and
+the later steps including "Run packaged real MPS inference" were skipped. The true
+sentence at the merge target is the one already recorded under the zero-job bullet:
+the packaged workflow loads, registers and can start, and **no inference step in it
+has ever executed**. "still ad-hoc signed" and "still never clean-installed" stand
+unchanged, and "Every other §6.1 statement stands" is to be read with this correction
+applied.
 
 - **Identity.** Branch head `d4ada2ac6337e4bc07fdc99442410852174a6bcc` before and
   after the build; `git diff --stat` against that head produced zero bytes of

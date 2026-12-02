@@ -84,9 +84,9 @@ suite list. Verified line by line:
   `Tests/run.sh:66` (Mask Quality) or the `Tests/run-abi.sh` call at
   `Tests/run.sh:42` keeps the job green, because no assertion asks for either
   line. A new suite added to `Tests/run.sh` is likewise unenforced until someone
-  hand-adds its literal. This is the defect recorded as **A4** in
-  `Docs/RELEASE_2.0.0_READINESS.md:881-883`; that ticket's own citation
-  "`ci.yml:164-175`" is stale — the assertion step is `ci.yml:179-207`.
+  hand-adds its literal. This is **A4**, the "Four smaller items from the same
+  review" row of `Docs/RELEASE_2.0.0_READINESS.md` — `:881` at `fd2ce021`, `:883`
+  at this head; its "`ci.yml:164-175`" cite is stale (step is `ci.yml:179-207`).
 - What *is* still caught, so this is not a claim that the gate is hollow: a
   **failing** suite fails the run. `Tests/run.sh:8` is `set -euo pipefail`,
   `Tests/MaskQualityTests.swift:858` exits 1 on failure and
@@ -743,7 +743,7 @@ was taken and the cause was in the harness, not in Rosetta.**
   product code changed.
 - Measured on this head, this machine (MacBook Air M3), one variable at a time,
   same command in both runs
-  (`RETOUCH_WORKER_PYTHON=<a project-local virtual-environment interpreter> RETOUCH_ARCH=x86_64 Tests/run.sh`):
+  (`RETOUCH_WORKER_PYTHON=<a virtual-environment interpreter under the system temp volume — redacted 2026-11-26 under the docs-path policy; "project-local" was wrong, corrected 2026-12-02, no change to this record's substance> RETOUCH_ARCH=x86_64 Tests/run.sh`):
   at `36dd06d` without the constant, `MODEL STORE TESTS: FAIL (11)` — the ten
   child-process checks named in finding 5 plus their summary line; with the
   constant, the full x86_64 matrix is green: `StudioCore: 288 checks passed`,
@@ -813,10 +813,22 @@ single-source item additionally needs a file the workflow can read, so they are
 separate engineering follow-ups rather than part of the documentation pass that
 produced this section.
 
+**Line-scoping note 2026-12-02.** Every `ci.yml:` number in this section is its
+position at `5aac9c3a`, where they were measured (that revision's `ci.yml` is 580
+lines). `ci.yml` is 597 lines at `fd2ce021`, and the drift is **not uniform**, so
+these pins must not be read as current positions: the two earliest upload steps are
+unchanged at `ci.yml:56-57` and `ci.yml:120-121`; the verdict-assertion step moved
+from `:179-207` to `:192-224` (+13) and now carries sixteen patterns — one derived
+from `Tests/expected-worker-tests.txt` at `:197` and fifteen literals at
+`:198-212`; and every step from `macos-integration` onward moved by +17
+(`Upload suite log` `:226-227`, `Upload the closure log` `:303-304`, `Upload gate
+logs` `:508-509`, the counter-example `:582-587`, `Upload the published host on
+failure` `:589-590`), measured with `grep -n "name: Upload"` on both revisions.
+
 **CI-LOG-PERSIST-1 — a green run archives no log.** Every log-uploading step in
 `ci.yml` is gated on failure, so when a job passes there is no archived artifact to
 audit afterwards and the claim "CI was green on this head" cannot be re-checked line
-by line: `ci.yml:56-57` (`studioscore-boundary`, `Upload gate log`),
+by line (every number at `5aac9c3a`): `ci.yml:56-57` (`studioscore-boundary`, `Upload gate log`),
 `ci.yml:120-121` (`platform-conformance`, `Upload gate log`), `ci.yml:209-210`
 (`macos-integration`, `Upload suite log`), `ci.yml:286-287`
 (`worker-lock-closure`, `Upload the closure log`), `ci.yml:491-492`
@@ -834,14 +846,15 @@ lands, "the archived macOS log proves X" is only available for a **failed**
 attempt.
 
 **CI-VERDICT-SINGLE-SOURCE-2 — the assertion list has no source of truth.**
-`ci.yml:179-207` hardcodes eleven verdict literals while only the worker count
+`ci.yml:179-207` (at `5aac9c3a`) hardcodes eleven verdict literals while only the worker count
 is derived from a file (`Tests/expected-worker-tests.txt`, used at
 `ci.yml:184`). The list this needs already exists in prose form —
 `Tests/run.sh:41-42` and `Tests/run.sh:61-70` enumerate exactly the gates and
 suites that run — what is missing is a machine-readable file the workflow can
 iterate, so the fix is to drive the loop from one authoritative suite/verdict list
 and have `Tests/run.sh` consume the same source. That closes the mechanism behind
-**A4** (`Docs/RELEASE_2.0.0_READINESS.md:881-883`) rather than patching one suite
+**A4** (the **A4** row of `Docs/RELEASE_2.0.0_READINESS.md`: `:881` at `fd2ce021`,
+`:883` at this head) rather than patching one suite
 name at a time, and it needs a `Tests/` file besides the workflow, which is why it
 is a follow-up and not a documentation edit. Naming the two currently-unasserted
 verdicts by hand would leave the same hole for the next suite.
