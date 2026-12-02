@@ -1,7 +1,7 @@
 # Golden Image Corpus
 
 **Project:** Retouch Studio
-**Repository:** `/Users/roham/RetouchStudio`
+**Repository:** the local checkout of <https://github.com/iR0ham/RetouchStudio>
 **Baseline commit:** `main` at `01da9005663127a513dae704785243f5b5ec8fab`
 **Document date:** 2026-11-11
 **Scope:** Milestone 3 — corpus creation and engine characterization. No engine algorithm, project format, Recovery/autosave path, runtime installer or dependency was changed.
@@ -284,10 +284,11 @@ Behaviour:
 7. **Additive fixtures are declared first.** A new fixture may join `MANIFEST.json` without a recapture only when an approved, versioned baseline (`baselines.geometry.v1.json`) names its ID and fingerprints. The harness refuses to extend the manifest for an undeclared fixture, and verify mode requires every manifest entry except the declared addition to keep its SHA-256 and decoded key.
 ## 11. Citation format correction (2026-12-03, documentation sweep)
 
-The single `file:///Users/roham/RetouchStudio/…` link in §6 (the F12 preview
-render at `ImageProcessor.swift:193`) addressed one contributor's working tree and
-therefore resolved to a line the repository no longer holds. It is now anchored to
-this document's baseline commit `01da9005663127a513dae704785243f5b5ec8fab`, where
+The single source link in §6 (the F12 preview render at
+`ImageProcessor.swift:193`) was a `file://` URL into one contributor's local
+working tree, so it resolved to whatever that tree holds rather than to a line in
+the repository. It is now anchored to this document's baseline commit
+`01da9005663127a513dae704785243f5b5ec8fab`, where
 `Sources/RetouchStudio/Core/ImageProcessor.swift` is 1239 lines and line 193 is
 inside the preview render the paragraph describes. The `**Repository:**` header no
 longer names a personal path. No fixture, digest, count or integrity rule changed.

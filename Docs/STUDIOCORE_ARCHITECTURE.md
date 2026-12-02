@@ -2,7 +2,7 @@
 
 **Status:** Design deliverable, not implemented
 **Milestone:** 4 — StudioCore Architecture & Extraction Design
-**Repository:** `/Users/roham/RetouchStudio`
+**Repository:** the local checkout of <https://github.com/iR0ham/RetouchStudio>
 **Baseline branch / commit:** `main` / `7cfc8594f416c987386e0abe103cc75121de073a`
 **Date:** 2026-11-11
 **Companions:** [STUDIOCORE_INTERFACE_DESIGN.md](STUDIOCORE_INTERFACE_DESIGN.md), [CROSS_PLATFORM_TECHNOLOGY_DECISIONS.md](CROSS_PLATFORM_TECHNOLOGY_DECISIONS.md), [STUDIOCORE_EXTRACTION_ROADMAP.md](STUDIOCORE_EXTRACTION_ROADMAP.md)

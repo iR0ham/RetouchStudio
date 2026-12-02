@@ -1,7 +1,7 @@
 # Image Comparison Methodology
 
 **Project:** Retouch Studio
-**Repository:** `/Users/roham/RetouchStudio`
+**Repository:** the local checkout of <https://github.com/iR0ham/RetouchStudio>
 **Baseline commit:** `main` at `01da9005663127a513dae704785243f5b5ec8fab`
 **Document date:** 2026-11-11
 **Scope:** how to compare a future image-engine implementation, or a different build of this one, against the golden corpus. This document does not authorize a port and does not claim that any non-macOS platform has been tested.
@@ -289,9 +289,9 @@ measurement exists:
   measurements and an owner decision; it must not be invented here.
 ## 10. Citation format correction (2026-12-03, documentation sweep)
 
-§2's link to `ImageProcessor.swift:1113` pointed at
-`file:///Users/roham/RetouchStudio/…`, a personal working tree whose current line
-1113 is no longer the code this document describes. The link is now anchored to the
+§2's link to `ImageProcessor.swift:1113` was a `file://` URL into a
+personal working tree whose current line 1113 is no longer the code this document
+describes. The link is now anchored to the
 declared baseline commit `01da9005663127a513dae704785243f5b5ec8fab`, where the
 `renderCGImage(..., format: .RGBA8)` call sits at that line. The `**Repository:**`
 header no longer names a personal path. The comparison unit, the tolerances and the
