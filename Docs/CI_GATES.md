@@ -84,9 +84,9 @@ suite list. Verified line by line:
   `Tests/run.sh:66` (Mask Quality) or the `Tests/run-abi.sh` call at
   `Tests/run.sh:42` keeps the job green, because no assertion asks for either
   line. A new suite added to `Tests/run.sh` is likewise unenforced until someone
-  hand-adds its literal. This is **A4**, the "Four smaller items from the same
-  review" row of `Docs/RELEASE_2.0.0_READINESS.md` — `:881` at `fd2ce021`, `:883`
-  at this head; its "`ci.yml:164-175`" cite is stale (step is `ci.yml:179-207`).
+  hand-adds its literal. This is **A4**, the first prose item of the "Four smaller
+  items from the same review" run at `Docs/RELEASE_2.0.0_READINESS.md:881` (`:883`
+  at this head); its "`ci.yml:164-175`" cite is stale (step `ci.yml:179-207` at `5aac9c3a`).
 - What *is* still caught, so this is not a claim that the gate is hollow: a
   **failing** suite fails the run. `Tests/run.sh:8` is `set -euo pipefail`,
   `Tests/MaskQualityTests.swift:858` exits 1 on failure and
@@ -853,7 +853,7 @@ is derived from a file (`Tests/expected-worker-tests.txt`, used at
 suites that run — what is missing is a machine-readable file the workflow can
 iterate, so the fix is to drive the loop from one authoritative suite/verdict list
 and have `Tests/run.sh` consume the same source. That closes the mechanism behind
-**A4** (the **A4** row of `Docs/RELEASE_2.0.0_READINESS.md`: `:881` at `fd2ce021`,
+**A4** (the prose item at `Docs/RELEASE_2.0.0_READINESS.md`: `:881` at `fd2ce021`,
 `:883` at this head) rather than patching one suite
 name at a time, and it needs a `Tests/` file besides the workflow, which is why it
 is a follow-up and not a documentation edit. Naming the two currently-unasserted
