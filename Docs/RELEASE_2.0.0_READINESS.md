@@ -40,7 +40,7 @@ Hard rules for this document:
 | D7 | No publish / upload / retag / delete / modify of the existing `v1.0.0` release without explicit authorization | `v1.0.0` and its 388 MB public runtime asset are frozen; nothing in this plan touches them |
 | D8 | No destructive or irreversible operations without approval | |
 | D9 | No paid services without approval | |
-| D10 | The owner's local checkout, personal data and unrelated work are untouched | All work runs in isolated clones under `/private/tmp`; `/Users/roham/RetouchStudio` (HEAD `40b157f`, dirty with the owner's own files) is never written |
+| D10 | The owner's local checkout, personal data and unrelated work are untouched | All work runs in isolated clones under the system temporary directory; the owner's personal checkout (HEAD `40b157f`, dirty with his own files) is never written |
 | D11 | **No launching the application or opening GUI windows** until the owner authorizes a bounded acceptance session | Caps what can ever reach VERIFIED before §9 (§11) |
 | D12 | Preserve the existing Better Harness workflow; no new plugins/infrastructure without demonstrated need | No new CI platform, no new runner, no new tooling layer |
 
@@ -210,7 +210,7 @@ Executable headlessly except where noted:
 
 - **No GUI.** No application window, no `.app` launch, no `Contents/MacOS/RetouchStudio` execution by any member. Verification is headless or static. (Owner ruling 2026-11-21, reaffirmed as D11.)
 - **No process-killing automation.** The 2026-11-21 incident that SIGKILLed ~25 processes retired that mechanism permanently; constraints are enforced by not acting, never by a watchdog.
-- The owner's checkout (`/Users/roham/RetouchStudio`, HEAD `40b157f`, dirty) and `~/Library/Application Support/RetouchStudio` are read-only to this team; large downloads are not performed on his machine without authorization.
+- The owner's personal checkout (his local clone of this repository, HEAD `40b157f`, dirty) and this app's Application Support directory are read-only to this team; large downloads are not performed on his machine without authorization.
 - No commit/push to release channels, no tag, no publication, no modification of `v1.0.0` or its assets.
 - Golden-corpus fixtures are never regenerated; private test portraits are never committed.
 
@@ -390,7 +390,7 @@ counted.
 ### E.4 G-SAM2 — correction accepted, provenance measured, route decided
 
 The Researcher verified my correction and recorded the root cause: his reading
-was from `/Users/roham/RetouchStudio` at `40b157f` (2026-11-17), **38 commits
+was from his own local checkout at `40b157f` (2026-11-17), **38 commits
 behind** `origin/main`, where the fields really are `null`. At `cd5741b76`
 `Resources/model-catalog.json:76-77` carries `156008466` and
 `7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69`, the same
@@ -480,7 +480,7 @@ absent on this machine, so CI is the only compile evidence — recorded as such.
 | G-UPD | VERIFIED (config) / NOT VERIFIED (UI) | independent design review now running (§6 permits it because the reviewer is free); cannot block 2.0.0. Inertness re-confirmed at `c3bdced`: `RSUpdateFeedURL` appears only in `UpdateController.swift:156-162`, never in `Resources/Info.plist`. |
 
 Nothing in this addendum was published, tagged, merged or deployed, and
-`/Users/roham/RetouchStudio` was not modified.
+the owner's personal checkout was not modified.
 
 ### E.8 Correction to E.7 (2026-11-22, same day) — the updater design review did not happen
 
@@ -568,7 +568,7 @@ Two things from that report were nevertheless useful, and one of them corrects
    the third time this week that a member's *history* narrative failed against a
    `git` command; the *reproductions* in the same reports held up, which is the
    distinction worth keeping.
-3. **Boundary re-verified:** `/Users/roham/RetouchStudio` is still `40b157f` with
+3. **Boundary re-verified:** the owner's personal checkout is still `40b157f` with
    exactly the same three pre-existing owner paths
    (`CompareCanvas.swift`, `Tests/ModelTests.swift` modified, `ToastPlacement.swift`
    untracked). Nobody has written to it.
@@ -2333,7 +2333,7 @@ and update this record. Before touching anything the repository state was re-rea
 `5ce98ec2ecf22e4e76e8333a44675db42fd72cea`; `gh pr list --state open` returns `[]`; the tag list is still
 exactly one entry, `refs/tags/v1.0.0` (`dde13e5` → commit `d4e7d58`); the only release is still
 "Archived — Retouch Studio 1.0.0 (Legacy)", pre-release, 2026-11-09; and the personal checkout at
-`/Users/roham/RetouchStudio` is on `develop` at `40b157f`, its two stashes intact, with the same three
+the owner's personal checkout is on `develop` at `40b157f`, its two stashes intact, with the same three
 pre-existing dirty paths (`Views/CompareCanvas.swift`, `Tests/ModelTests.swift`, untracked
 `Views/ToastPlacement.swift`, all mtime 2026-11-17 19:41). Nothing here was staged, stashed, reset or
 cleaned. **All four conditions VERIFIED.**

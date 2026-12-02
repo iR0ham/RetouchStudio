@@ -1,7 +1,7 @@
 # Image Engine Characterization
 
 **Project:** Retouch Studio
-**Repository:** `/Users/roham/RetouchStudio`
+**Repository:** the local checkout of <https://github.com/iR0ham/RetouchStudio>
 **Baseline commit:** `main` at `01da9005663127a513dae704785243f5b5ec8fab`
 **Document date:** 2026-11-11
 **Scope:** Milestone 3 — describe what the current macOS image engine does, which of it is captured by the golden corpus, and which parts are **not** characterized. No engine code was modified for this document.
@@ -359,10 +359,10 @@ any Windows/Linux renderer. The light Windows renderer in `Windows/` (crop,
 orientation and the nine global adjustments) is not characterized here.
 ## 12. Citation format correction (2026-12-03, documentation sweep)
 
-Every `file:line` reference in this document pointed at
-`file:///Users/roham/RetouchStudio/…`, i.e. at one contributor's working tree. Two
-things were wrong with that: the path identifies a person's machine, and the line
-numbers were read at this document's baseline commit
+Every `file:line` reference in this document pointed at a
+`file://` URL into one contributor's local working tree. Two
+things were wrong with that: the URL names a person's machine instead of the
+repository, and the line numbers were read at this document's baseline commit
 `01da9005663127a513dae704785243f5b5ec8fab`, which that tree no longer holds.
 
 The 46 links here now point at the same paths and lines anchored to that baseline

@@ -1,7 +1,7 @@
 # Export determinism
 
 **Project:** Retouch Studio
-**Repository:** `/Users/roham/RetouchStudio`
+**Repository:** the local checkout of <https://github.com/iR0ham/RetouchStudio>
 **Document date:** 2026-11-22
 **Branch base:** `main` at `90d70bf` (all `file:line` references below were read in that tree)
 **Scope:** what RetouchStudio actually guarantees about the bytes an export writes,
