@@ -118,7 +118,7 @@ Consequences:
 
 ## 6. Known fixture limitation: F12 grayscale
 
-`F12_GRAY_8.png` decodes correctly as `kCGColorSpaceGenericGrayGamma2_2` (640×480, centre sample 146/146/146). The engine's loader nevertheless returns `nil` for it because the preview render at [ImageProcessor.swift:193](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L193) requests `.RGBA8` with the source's gray colour space.
+`F12_GRAY_8.png` decodes correctly as `kCGColorSpaceGenericGrayGamma2_2` (640×480, centre sample 146/146/146). The engine's loader nevertheless returns `nil` for it because the preview render at [ImageProcessor.swift:193](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L193) requests `.RGBA8` with the source's gray colour space.
 
 This is recorded as an **observed engine limitation**, not as grayscale support and not as a corpus failure. The harness stores the observation in `baselines.json`:
 
@@ -282,3 +282,12 @@ Behaviour:
 5. **Keep private photos out.** The corpus has no mechanism to ingest user images and must not gain one for this purpose.
 6. **One authorised export renewal.** On 2026-11-15 the Product Owner approved the sRGB output policy (W4-4 Option A) and authorised renewing exactly one tracked artifact, `Exports/F11_export_256.png`, because its source is Display P3. No fixture, reference PNG or baseline digest changed, and every other export kept its hash; see `Docs/OUTPUT_COLOR_POLICY.md`.
 7. **Additive fixtures are declared first.** A new fixture may join `MANIFEST.json` without a recapture only when an approved, versioned baseline (`baselines.geometry.v1.json`) names its ID and fingerprints. The harness refuses to extend the manifest for an undeclared fixture, and verify mode requires every manifest entry except the declared addition to keep its SHA-256 and decoded key.
+## 11. Citation format correction (2026-12-03, documentation sweep)
+
+The single `file:///Users/roham/RetouchStudio/…` link in §6 (the F12 preview
+render at `ImageProcessor.swift:193`) addressed one contributor's working tree and
+therefore resolved to a line the repository no longer holds. It is now anchored to
+this document's baseline commit `01da9005663127a513dae704785243f5b5ec8fab`, where
+`Sources/RetouchStudio/Core/ImageProcessor.swift` is 1239 lines and line 193 is
+inside the preview render the paragraph describes. The `**Repository:**` header no
+longer names a personal path. No fixture, digest, count or integrity rule changed.
