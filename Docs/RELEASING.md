@@ -40,7 +40,7 @@ Two consequences that no earlier version of this checklist stated:
 
 ```bash
 git status                                  # expect a clean tree
-./Tests/run.sh                              # Engine, Model, Runtime Process and Runtime V2 suites
+./Tests/run.sh                              # 2 boundary gates + 10 suites (Tests/run.sh:41-42, :61-70)
 cd "$RETOUCH_WORKER_ROOT" && ../.venv/bin/python -m unittest discover -s tests   # worker suite, if shipping the helper
 ```
 

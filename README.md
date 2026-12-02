@@ -132,12 +132,12 @@ At runtime the app prefers a helper packaged inside the app, then a downloaded p
 ./Tests/run.sh
 ```
 
-`Tests/run.sh` compiles the source tree with `swiftc` — every Swift file under `Sources/RetouchStudio` except `App.swift` and `SelfCheck.swift` — and runs four suites against real rendered pixels or real child processes:
+`Tests/run.sh` compiles the source tree with `swiftc` — every Swift file under `Sources/RetouchStudio` except `App.swift` and `SelfCheck.swift` — and runs two boundary gates (`Tests/run-studiocore.sh` and `Tests/run-abi.sh`, `Tests/run.sh:41-42`) and ten suites (`Tests/run.sh:61-70`) against real rendered pixels or real child processes:
 
 - `EngineTests.swift` — the image pipeline, analysis, geometry, makeup, looks, export and mask behaviour.
-- `ModelTests.swift` — project round-trips, presets, settings, localisation completeness and recovery.
-- `RuntimeProcessTests.swift` — helper ownership, leases, runtime transactions and process lifecycle.
-- `RuntimeV2Tests.swift` — the protocol-v2 registry, lock identity and recovery ordering.
+- `ModelTests.swift` — project round-trips, presets, settings, localisation completeness and recovery; `ModelStoreTests.swift` — the model catalogue, provenance and redirect policy.
+- `RuntimeProcessTests.swift` — helper ownership, leases, runtime transactions and process lifecycle; `RuntimeV2Tests.swift` — the protocol-v2 registry, lock identity and recovery ordering.
+- `MaskQualityTests.swift`, `AIUnavailableDisclosureTests.swift`, `AIFailureTaxonomyTests.swift`, `RuntimeInstallTests.swift`, `RuntimeTransferTests.swift` — mask scoring, the no-helper disclosure, the AI error taxonomy, and the runtime install and transfer transactions.
 
 `RETOUCH_ARCH=x86_64 ./Tests/run.sh` runs the same suites against an x86_64 build (through Rosetta on Apple silicon). Two opt-in harnesses sit beside it:
 
