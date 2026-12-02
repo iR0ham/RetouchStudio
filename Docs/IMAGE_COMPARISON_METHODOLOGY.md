@@ -35,7 +35,7 @@ The harness never compares encoded file bytes for case outputs. It compares deco
 - the image's **own colour space** (`image.colorSpace ?? sRGB`), not a forced sRGB conversion;
 - `interpolationQuality = .none`, so no resampling is introduced by the comparison itself.
 
-Case outputs are produced by `ImageProcessor.renderCGImage(..., format: .RGBA8)` at [ImageProcessor.swift:1113](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1113), using the fixture's colour space, then copied into the canonical buffer above.
+Case outputs are produced by `ImageProcessor.renderCGImage(..., format: .RGBA8)` at [ImageProcessor.swift:1113](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1113), using the fixture's colour space, then copied into the canonical buffer above.
 
 Consequences:
 
@@ -287,3 +287,12 @@ measurement exists:
   and the rotation direction (a negated angle must be measurably further from
   the reference) and prints MAE/PSNR. A numeric bound must come from CI
   measurements and an owner decision; it must not be invented here.
+## 10. Citation format correction (2026-12-03, documentation sweep)
+
+§2's link to `ImageProcessor.swift:1113` pointed at
+`file:///Users/roham/RetouchStudio/…`, a personal working tree whose current line
+1113 is no longer the code this document describes. The link is now anchored to the
+declared baseline commit `01da9005663127a513dae704785243f5b5ec8fab`, where the
+`renderCGImage(..., format: .RGBA8)` call sits at that line. The `**Repository:**`
+header no longer names a personal path. The comparison unit, the tolerances and the
+non-claims in §8 are unchanged.
