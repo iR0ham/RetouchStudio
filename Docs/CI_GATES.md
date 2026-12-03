@@ -912,10 +912,11 @@ push, which makes it out-of-band to the tree, not an independent trust root.
 `UPDATE NETWORK TESTS` literal anywhere in `ci.yml` and no `Tests/UpdateNetworkTests.swift`.
 On the update lineage the pair moves with every added suite: `ci.yml:294` holds the post-
 invariant total and `let checksBeforeInvariant` holds the pre-invariant count, so the two
-always differ by exactly one — 413 at `:294` / 412 at `Tests/UpdateNetworkTests.swift:143` on
-`addba1f2`; 422 / 421 at `:181` on `9166b395` and `d1693644`; 436 / 435 at `:208` on
-`4579a6f1` and `b792cdb1`. A number quoted without its head is wrong for at least two of the
-three lineages. `Tests/run.sh` is likewise per-head: at this head (blob `967c09aa`, 70 lines)
+always differ by exactly one, and the `ci.yml` needle sits on line 294 at all six of these heads.
+The second number is the `Tests/UpdateNetworkTests.swift` site, which does move: `addba1f2` 413 / 412
+at `:143`, `9166b395` and `d1693644` 422 / 421 at `:181`, `4579a6f1` and `b792cdb1` 436 / 435 at `:208`.
+Every pair was re-read from that head's own blob. A number quoted without its head is wrong for at
+least two of the three lineages. `Tests/run.sh` is likewise per-head: at this head (blob `967c09aa`, 70 lines)
 it is two boundary gates plus ten `run_suite` calls, and `Tools/run.sh` does not exist here or
 on `main` — the only runner script is `Tests/run.sh`.
 
