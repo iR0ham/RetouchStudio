@@ -178,7 +178,34 @@ func check(_ condition: Bool, _ label: String, _ detail: String = "") {
 // Executed, not inferred: the invariant printed `seen 421, expected 421` and the unit printed
 // `UPDATE NETWORK TESTS: PASS (422 checks)` (logs/r18-c-runsh-full.log:4715 and :4718), so the ci.yml literal
 // moves 421 -> 422 in this same commit.
-let checksBeforeInvariant = 421
+//
+// 421 + 4 = 425 (TASK R18-F, MF-1, dated 2026-12-01). Four sites for the swap outcome no block
+// reached before: the staged→current promotion fails AND the rollback that follows it fails too.
+// `FailingRenameManager` could only fail one numbered rename, so the nested case was unreachable
+// and the shipped code's unconditional `removeItem(at: journalURL)` after a failed restore went
+// unwitnessed. Measured on the unmodified source first (r18-f-logs/mf1-red.log:475 printed
+// `seen 425, expected 421`, and all four new lines were ✗ with `journal=false` and
+// `recovery=none installed=<no readable bundle>`); the source fix in the same commit makes them ✓.
+// No funnel site moved: the new refusal reuses `restoreFailed`, already thrown by `recover`, so the
+// routed-site anchor below still counts three.
+//
+// 425 + 5 = 430 (TASK R18-F, MF-4, dated 2026-12-01). Five sites for the journal's own
+// versioning and flush discipline: the encoded record carries `version`, a legacy keyless journal
+// on a real tree still recovers, a journal from a future writer is refused *and kept*, the flush
+// sits between the write and the first rename, and `UpdateJournal` declares the field instead of
+// relying on a key that happens to be in the JSON. Four of the five printed ✗ against the
+// unmodified source (r18-f-logs/red-mf148-base.log, the same run that carries the MF-1 and MF-8
+// pre-fix rows) before the version field and `makeDurable` existed; the fifth is the legacy
+// keyless-journal control, which passes before and after on purpose, because its only job is to
+// fail the day a missing version key stops meaning version 1.
+//
+// 430 + 5 = 435 (TASK R18-F, MF-8, dated 2026-12-01). Five sites for the two `unpack` refusals
+// that interpolate plist values: credentials gone from the payload and the panel text, the host
+// still named, the version branch's query gone, an ordinary mismatch byte-identical to the pre-fix
+// sentence, and the construction-site count. These are payload checks, not `unpack` behaviour
+// checks: no new refusal, no new failure class, no reworded existing one — which is exactly what
+// site (c) is there to prove.
+let checksBeforeInvariant = 435
 
 // F-D (SEC-HYGIENE round 3, dated 2026-11-28): the wait below used to be
 // unbounded, so "the detached task never signals" was not a test failure — it
@@ -3262,12 +3289,15 @@ do {
 // Injecting a manager whose renames fail is what reaches either branch at all.
 final class FailingRenameManager: FileManager {
     private(set) var moveCalls = 0
-    /// 1 = the current→backup rename fails, 2 = the staged→current rename fails.
-    let failOn: Int
-    init(failOn: Int) { self.failOn = failOn }
+    /// The attempts that must fail: 1 = the current→backup rename, 2 = the
+    /// staged→current promotion, 3 = the promotion's own rollback. A set so the
+    /// nested failure — the reason the rollback exists — is reachable at all.
+    let failOn: Set<Int>
+    init(failOn: Int) { self.failOn = [failOn] }
+    init(failOn: [Int]) { self.failOn = Set(failOn) }
     override func moveItem(at srcURL: URL, to dstURL: URL) throws {
         moveCalls += 1
-        if moveCalls == failOn {
+        if failOn.contains(moveCalls) {
             throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
                           userInfo: [NSLocalizedDescriptionKey:
                               "The operation couldn’t be completed (rename of "
@@ -3354,6 +3384,98 @@ do {
           + "residue claim", cleanThrew)
     try? fm.removeItem(at: parent)
     try? fm.removeItem(at: journalTwo)
+}
+
+// ── A″. site 3: the promotion fails and the rollback fails behind it ───────────────
+//
+// Site 2 above witnesses the restore that *works*. The branch that needs the journal is
+// the one where that same restore fails: `current` does not exist, the previous bundle is
+// parked at a dotted name nothing else looks for, and the shipped code deleted the journal
+// on its way out. `recover` short-circuits on an absent journal (UpdateVerification.swift:389)
+// and reports `.none`, so the launch path finds neither an application bundle nor a record
+// that one was ever moved. Keeping the journal converts that into a transaction `recover`
+// can finish, which is the whole difference between a failed update and an unbootable app.
+do {
+    let fm = FileManager.default
+    let parent = destURL("swap-fail-restore")
+    try? fm.removeItem(at: parent)
+    try! fm.createDirectory(at: parent, withIntermediateDirectories: true)
+    let staging = parent.appendingPathComponent("Staging")
+    try! fm.createDirectory(at: staging, withIntermediateDirectories: true)
+    let installed = parent.appendingPathComponent("RetouchStudio.app")
+    let stagedApp = staging.appendingPathComponent("RetouchStudio.app")
+    writeBundle(at: installed, version: "1.0.0", executable: Data("OLD-BINARY".utf8))
+    writeBundle(at: stagedApp, version: "9.9.9", executable: Data("NEW-BINARY".utf8))
+    let oldFingerprint = bundleFingerprint(installed)
+    let newFingerprint = bundleFingerprint(stagedApp)
+    let journalThree = destURL("journal-swap-third.json")
+    try? fm.removeItem(at: journalThree)
+
+    let third = FailingRenameManager(failOn: [2, 3])
+    var errorThree: Error?
+    var swapThree = "no error"
+    do { try UpdateInstaller.swap(stagedApp: stagedApp, over: installed,
+                                  journalURL: journalThree, fileManager: third) }
+    catch { errorThree = error }
+    if let installError = errorThree as? UpdateInstallError { swapThree = describeInstallError(installError) }
+    let backups = ((try? fm.contentsOfDirectory(atPath: parent.path)) ?? [])
+        .filter { $0.contains(".backup-") }
+    check(swapThree == "restoreFailed" && third.moveCalls == 3,
+          "swap site 3: a failed promotion whose rollback also fails refuses as the restore it "
+          + "is, not as the promotion that started it", swapThree + " moveCalls=\(third.moveCalls)")
+    check(fm.fileExists(atPath: journalThree.path) && !fm.fileExists(atPath: installed.path)
+            && backups.count == 1 && bundleFingerprint(stagedApp) == newFingerprint
+            && bundleFingerprint(parent.appendingPathComponent(backups.first ?? "")) == oldFingerprint,
+          "swap site 3: the journal survives, so the interrupted install still names both "
+          + "bundles instead of leaving one at an unrecorded path",
+          "journal=\(fm.fileExists(atPath: journalThree.path)) backups=\(backups) "
+          + "installed=\(fm.fileExists(atPath: installed.path))")
+
+    // The journal is only worth keeping if `recover` can finish the transaction with it.
+    var recoveryThree = "<threw>"
+    do { recoveryThree = "\(try UpdateInstaller.recover(journalURL: journalThree))" }
+    catch { }
+    check(recoveryThree == "completed" && bundleFingerprint(installed) == newFingerprint
+            && !fm.fileExists(atPath: journalThree.path),
+          "swap site 3 recovery: with the staged bundle still on disk the promotion completes on "
+          + "the next pass and the record clears itself",
+          "recovery=\(recoveryThree) installed=\(bundleFingerprint(installed)) "
+          + "journal=\(fm.fileExists(atPath: journalThree.path))")
+    try? fm.removeItem(at: parent)
+    try? fm.removeItem(at: journalThree)
+
+    // The other half of the same record: staged is gone (discarded, or never copied back),
+    // so only the backup can be salvaged. Without the journal this state is indistinguishable
+    // from "there was never an install".
+    let parentB = destURL("swap-fail-restore-b")
+    try? fm.removeItem(at: parentB)
+    try! fm.createDirectory(at: parentB, withIntermediateDirectories: true)
+    let stagingB = parentB.appendingPathComponent("Staging")
+    try! fm.createDirectory(at: stagingB, withIntermediateDirectories: true)
+    let installedB = parentB.appendingPathComponent("RetouchStudio.app")
+    let stagedB = stagingB.appendingPathComponent("RetouchStudio.app")
+    writeBundle(at: installedB, version: "1.0.0", executable: Data("OLD-BINARY".utf8))
+    writeBundle(at: stagedB, version: "9.9.9", executable: Data("NEW-BINARY".utf8))
+    let journalFour = destURL("journal-swap-fourth.json")
+    try? fm.removeItem(at: journalFour)
+    let fourth = FailingRenameManager(failOn: [2, 3])
+    do { try UpdateInstaller.swap(stagedApp: stagedB, over: installedB,
+                                  journalURL: journalFour, fileManager: fourth) }
+    catch { }
+    try? fm.removeItem(at: stagedB)
+    var recoveryFour = "<threw>"
+    do { recoveryFour = "\(try UpdateInstaller.recover(journalURL: journalFour))" }
+    catch { }
+    check(recoveryFour == "rolledBack" && bundleFingerprint(installedB) == oldFingerprint
+            && !fm.fileExists(atPath: journalFour.path)
+            && ((try? fm.contentsOfDirectory(atPath: parentB.path)) ?? [])
+                .filter { $0.contains(".backup-") }.isEmpty,
+          "swap site 3 recovery without the staged bundle: the kept journal restores the "
+          + "previous version, clears the record, and leaves no backup sibling",
+          "recovery=\(recoveryFour) installed=\(bundleFingerprint(installedB)) "
+          + "journal=\(fm.fileExists(atPath: journalFour.path))")
+    try? fm.removeItem(at: parentB)
+    try? fm.removeItem(at: journalFour)
 }
 
 // ── C. the cap's priority over the stop ──────────────────────────────────────────
@@ -4027,6 +4149,205 @@ do {
           "redaction table L3 (boundary): a scheme-less token carrying userinfo keeps the credential "
           + "while the scheme-bearing token beside it loses its query — the gate needs `://`, so "
           + "widening it to any `//` authority is an owner decision", l3)
+}
+
+// ── [21] MF-4: the journal's version tag and its durability ─────────────────────────
+//
+// `UpdateJournal` was three plain strings with no version marker, and `swap` wrote it with
+// `.atomic` and no flush. Both halves of that gap are the trigger `Docs/UPDATER_TRANSACTION_DESIGN.md:104-107`
+// describes: a record that cannot tell a future reader what it means, and a record whose bytes
+// are not on stable storage before the renames the record exists to make recoverable begin.
+// Rows 1 and 3 are behavioural. Rows 4 and 5 anchor the flush, which no headless suite can
+// observe — power loss is not a fixture — so the *ordering* is what can be made to go red.
+// Row 2 is the back-compat control: it passes before and after, and its job is to fail the day
+// the version tag stops meaning "absent is version 1".
+do {
+    let fm = FileManager.default
+
+    // 1. What the tier writes now, read back as data rather than as a substring, because
+    //    JSONEncoder's key order is not part of the contract.
+    let encoded = try! JSONEncoder().encode(UpdateJournal(current: "/Applications/RetouchStudio.app",
+                                                          staged: "/tmp/a/RetouchStudio.app",
+                                                          backup: "/tmp/b"))
+    let asObject = (try? JSONSerialization.jsonObject(with: encoded)) as? [String: Any] ?? [:]
+    check(asObject["version"] as? Int == 1,
+          "journal version: the record `swap` writes carries a version marker, and the marker is 1",
+          "keys=\(asObject.keys.sorted()) version=\(String(describing: asObject["version"]))")
+
+    // 2. Control — the promise at `UpdateVerification.swift:402` is that a record left by an older
+    //    build is still interpretable on disk. A keyless journal must decode as version 1 and finish
+    //    its own branch, which means it must not land in either refusal. This row passes before and
+    //    after the source change on purpose: its job is to go red the day "key absent" stops
+    //    meaning "version 1". The tree is real (`current` exists, `staged` and `backup` do not) so
+    //    the record reaches `.cleared` instead of falling off the end into `unrecoverableJournal`.
+    let legacyWorld = destURL("journal-legacy-world")
+    let legacyCurrent = legacyWorld.appendingPathComponent("RetouchStudio.app")
+    let legacy = destURL("journal-legacy.json")
+    try! fm.createDirectory(at: legacyCurrent.deletingLastPathComponent(),
+                            withIntermediateDirectories: true)
+    try! Data("bundle".utf8).write(to: legacyCurrent)
+    let legacyJSON = """
+    {"current":"\(legacyCurrent.path)","staged":"\(legacyWorld.appendingPathComponent("staged.app").path)","backup":"\(legacyWorld.appendingPathComponent(".backup").path)"}
+    """
+    try! Data(legacyJSON.utf8).write(to: legacy)
+    var legacyOutcome = "<threw>"
+    do { legacyOutcome = "\(try UpdateInstaller.recover(journalURL: legacy))" } catch { }
+    check(legacyOutcome == "cleared" && !fm.fileExists(atPath: legacy.path),
+          "journal version: a record written before the version key existed is still read as "
+          + "version 1 rather than refused",
+          "outcome=\(legacyOutcome) kept=\(fm.fileExists(atPath: legacy.path))")
+
+    // 3. The inertness half: a record this build cannot interpret must be refused, and must not
+    //    be consumed. Silently decoding a future layout is how a v2 journal would be *deleted* by
+    //    a v1 reader that thought it had cleaned up.
+    let future = destURL("journal-future.json")
+    try! Data(#"{"version":2,"current":"X","staged":"Y","backup":"Z"}"#.utf8).write(to: future)
+    var futureOutcome = "<no error>"
+    do { futureOutcome = "\(try UpdateInstaller.recover(journalURL: future))" }
+    catch let error as UpdateInstallError { futureOutcome = describeInstallError(error) }
+    check(futureOutcome == "unreadableJournal" && fm.fileExists(atPath: future.path),
+          "journal version: a record naming a version this build cannot interpret is refused and "
+          + "left on disk instead of being tidied away",
+          "outcome=\(futureOutcome) kept=\(fm.fileExists(atPath: future.path))")
+
+    // 4-5. Source anchors for the flush and the field.
+    let testsRoot = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
+    let verificationURL = URL(fileURLWithPath: testsRoot)
+        .appendingPathComponent("Sources/RetouchStudio/Core/UpdateVerification.swift")
+    let lines = (try? String(contentsOf: verificationURL, encoding: .utf8) ?? "")
+        .map { $0.components(separatedBy: "\n") } ?? []
+    let writeLine = lines.firstIndex { $0.contains("encode(journal).write(to: journalURL") }
+    let firstRename = lines.firstIndex { $0.contains("moveItem(at: currentApp, to: backup)") }
+    let flushLine = lines.firstIndex { $0.contains("makeDurable(journalURL)") }
+    check(writeLine != nil && firstRename != nil && flushLine != nil
+            && writeLine! < flushLine! && flushLine! < firstRename!,
+          "journal durability: the record is flushed after it is written and before the first "
+          + "rename it is supposed to protect",
+          "write=\(String(describing: writeLine)) flush=\(String(describing: flushLine)) "
+          + "rename=\(String(describing: firstRename))")
+    let structAt = lines.firstIndex { $0.contains("struct UpdateJournal") }
+    var body: [String] = []
+    if let structAt {
+        body = Array(lines[(structAt + 1)...].prefix(while: { !$0.hasPrefix("}") }))
+    }
+    check(body.contains { $0.contains("var version") },
+          "journal version: `UpdateJournal` declares the field rather than relying on a key that "
+          + "happens to be in the JSON",
+          "structAt=\(String(describing: structAt)) bodyLines=\(body)")
+    try? fm.removeItem(at: legacy)
+    try? fm.removeItem(at: legacyWorld)
+    try? fm.removeItem(at: future)
+}
+
+// ── [22] MF-8 · the two refusals that quote the archive's own words ──────────────────
+//
+// TASK R18-F, dated 2026-12-01. `unpack` built two `wrongBundle` sentences by
+// interpolating values read out of the downloaded bundle. A release asset is
+// attacker-chosen text, so an Info.plist whose identifier *is* a signed URL used to be
+// spliced verbatim into `errorDescription` (`UpdateVerification.swift:169`) and rendered
+// on the About panel — the same disclosure path F-C closed for transport errors. Both
+// sites now go through the funnel. What must *not* move is the refusal itself: same
+// trigger, same words, same diagnostic value. So these checks buy three separate things:
+// the credential cannot be rebuilt, the host is still named, and an ordinary mismatch is
+// returned byte-for-byte. That third one is what keeps this hardening and not a silent
+// behaviour change.
+
+do {
+    let fm = FileManager.default
+
+    /// Both strings a user could actually see for a `wrongBundle` refusal: the associated
+    /// payload and the localized sentence the panel renders from it. A check on the payload
+    /// alone would pass a fix that redacted one and forgot the other.
+    func refusal(_ archive: URL, into workspace: URL, expected: String,
+                 bundle: String) -> (payload: String, panel: String) {
+        do {
+            _ = try UpdateInstaller.unpack(archive: archive, into: workspace,
+                                           expectedVersion: expected,
+                                           bundleIdentifier: bundle)
+            return ("<no refusal>", "<no refusal>")
+        } catch let error as UpdateInstallError {
+            guard case .wrongBundle(let reason) = error else {
+                return ("<other refusal: \(error)>", "<other refusal>")
+            }
+            return (reason, (error as? LocalizedError)?.errorDescription ?? "<none>")
+        } catch {
+            return ("<other error: \(error)>", "<other error>")
+        }
+    }
+
+    // (a) The identifier is a signed URL. Signature and query are gone; the host is not.
+    let idApp = destURL("mf8-evil-id.app")
+    writeBundle(at: idApp, version: "9.9.9", executable: Data("#!/bin/sh\n".utf8),
+                identifier: "https://cdn.retouch.example/RetouchStudio-9.9.9.app.zip"
+                    + "?X-Amz-Signature=AKIAXEXAMPLESECRET")
+    let idZip = destURL("mf8-evil-id.zip")
+    _ = zipBundle(idApp, to: idZip)
+    let idWorkspace = destURL("mf8-evil-id-workspace")
+    let idResult = refusal(idZip, into: idWorkspace, expected: "9.9.9",
+                           bundle: "app.retouchstudio.test")
+    check(!idResult.payload.contains("X-Amz-Signature")
+            && !idResult.payload.contains("AKIAXEXAMPLESECRET")
+            && !idResult.panel.contains("X-Amz-Signature")
+            && !idResult.panel.contains("AKIAXEXAMPLESECRET")
+            && !idResult.payload.contains("?") && !idResult.panel.contains("?"),
+          "MF-8: a bundle whose identifier is a signed URL cannot put its credentials on the "
+          + "About panel",
+          "payload=[\(idResult.payload)] panel=[\(idResult.panel)]")
+    check(idResult.payload.contains("bundle identifier")
+            && idResult.payload.contains("cdn.retouch.example"),
+          "MF-8: the redacted identifier refusal still names the host it rejected",
+          "payload=[\(idResult.payload)]")
+
+    // (b) The version branch quotes the other plist field, same shape.
+    let verApp = destURL("mf8-evil-version.app")
+    writeBundle(at: verApp, version: "https://cdn.retouch.example/v/9?sig=SECRETVER",
+                executable: Data("#!/bin/sh\n".utf8))
+    let verZip = destURL("mf8-evil-version.zip")
+    _ = zipBundle(verApp, to: verZip)
+    let verWorkspace = destURL("mf8-evil-version-workspace")
+    let verResult = refusal(verZip, into: verWorkspace, expected: "9.9.9",
+                            bundle: "app.retouchstudio.test")
+    check(!verResult.payload.contains("SECRETVER") && !verResult.panel.contains("SECRETVER")
+            && verResult.payload.contains("expected 9.9.9"),
+          "MF-8: a version refusal quoting a URL-shaped version drops its query and still "
+          + "states what was wanted",
+          "payload=[\(verResult.payload)] panel=[\(verResult.panel)]")
+    try? fm.removeItem(at: verWorkspace)
+
+    // (c) Control: a real mismatch has no `://`, so the funnel is a pass-through and the
+    //     sentence is the pre-fix text byte-for-byte.
+    let plainApp = destURL("mf8-plain-id.app")
+    writeBundle(at: plainApp, version: "9.9.9", executable: Data("#!/bin/sh\n".utf8),
+                identifier: "com.someother.app")
+    let plainZip = destURL("mf8-plain-id.zip")
+    _ = zipBundle(plainApp, to: plainZip)
+    let plainWorkspace = destURL("mf8-plain-id-workspace")
+    let plainResult = refusal(plainZip, into: plainWorkspace, expected: "9.9.9",
+                              bundle: "app.retouchstudio.test")
+    check(plainResult.payload == "bundle identifier com.someother.app"
+            && plainResult.panel == "The unpacked application is not the expected release: "
+                + "bundle identifier com.someother.app",
+          "MF-8: an ordinary identifier mismatch still reads exactly as it did before the funnel",
+          "payload=[\(plainResult.payload)] panel=[\(plainResult.panel)]")
+    try? fm.removeItem(at: plainWorkspace)
+
+    // (d) The shape, at the construction site: two refusals quote plist values and both
+    //     are funnelled; the two that carry this tier's own static text stay plain, so the
+    //     count is pinned rather than "at least one". Same precedent as section [8].
+    let root = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
+    let lines = ((try? String(contentsOf: URL(fileURLWithPath: root)
+        .appendingPathComponent("Sources/RetouchStudio/Core/UpdateVerification.swift"))) ?? "")
+        .components(separatedBy: "\n")
+    let quoted = lines.filter { $0.contains("wrongBundle(") && $0.contains("info[") }
+    let funnelled = quoted.filter { $0.contains("wrongBundle(UpdateRedaction.redact(in:") }
+    check(quoted.count == 2 && funnelled.count == 2,
+          "MF-8: every `wrongBundle` that interpolates a value from the archive routes through "
+          + "the funnel, and there are still exactly two of them",
+          "quoted=\(quoted.count) funnelled=\(funnelled.count)")
+
+    for url in [idApp, idZip, verApp, verZip, plainApp, plainZip, idWorkspace] {
+        try? fm.removeItem(at: url)
+    }
 }
 
 // F-C invariant, last so every section above has already reported its count.
