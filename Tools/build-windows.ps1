@@ -46,10 +46,13 @@ $env:DOTNET_NOLOGO = '1'
 # The upgrade MSI teardown raced a lingering file handle on the runner (run
 # 47140303120), so waits poll with explicit deadlines instead of bare sleeps,
 # and the final failure is always a naming throw, never a silent continue.
+# Run 47157851247 then measured the floor: the handle on the 124 MB package
+# was STILL held a full 60 s after the uninstall returned (throw fired at
+# +60.2 s), so the release window has to be minutes, not seconds.
 $guiSmokeExitWaitSeconds   = 10    # smoke app: exit window after Stop-Process -Force
-$cleanupProcessWaitSeconds = 30    # cleanup: msiexec exit window before deleting packages
-$cleanupRemoveAttempts     = 12    # cleanup: removal tries per leftover file
-$cleanupRemoveDelayMs      = 5000  # cleanup: pause between removal tries (12 -> max ~55 s/file)
+$cleanupProcessWaitSeconds = 60    # cleanup: msiexec/TiWorker exit window before deleting
+$cleanupRemoveAttempts     = 20    # cleanup: removal tries per leftover file
+$cleanupRemoveDelayMs      = 15000 # cleanup: pause between tries (20 -> max ~285 s/file)
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
@@ -1180,16 +1183,21 @@ if (-not $SkipPackage -and -not $SkipPublish) {
             # smoke process not yet fully exited after Stop-Process -Force.
             # The runner log shows only the race itself; WHICH agent held it is
             # inferred, not proven, so this releases what it can name (waits
-            # for msiexec and the smoke pid above) and then retries deletion
-            # per file within a bounded budget. Every retry attempt count is
+            # for the msiexec client, the TiWorker service agent and the smoke
+            # pid) and then retries deletion per file within a bounded budget.
+            # Run 47157851247 measured the floor: the 60 s window still lost,
+            # the throw fired at +60.2 s naming the lock -- so the budget is
+            # minutes, not seconds. Every retry attempt count is
             # printed so a future reader sees whether the race was hit and
             # survived. If the handle never releases the throw keeps this leg
             # RED naming path, attempts, waited time and the underlying
             # error -- never a silent continue: an upgrade package surviving
             # here would ship beside the real one on a release run. The stray
             # check below still verifies the outcome.
-            if (-not (Wait-ForProcessExit 'msiexec' $cleanupProcessWaitSeconds)) {
-                Write-Host "   cleanup: msiexec still running after ${cleanupProcessWaitSeconds}s; relying on the bounded removal retries"
+            foreach ($installerProcess in @('msiexec', 'TiWorker')) {
+                if (-not (Wait-ForProcessExit $installerProcess $cleanupProcessWaitSeconds)) {
+                    Write-Host "   cleanup: $installerProcess still running after ${cleanupProcessWaitSeconds}s; relying on the bounded removal retries"
+                }
             }
             $cleanupWorstAttempts = 0
             foreach ($leftover in @($upgradeMsi,
