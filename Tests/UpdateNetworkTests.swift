@@ -2782,6 +2782,35 @@ func checkStoppedCleanly(_ label: String, _ fixture: InstallFixture, _ phase: Up
           fixture.residue.joined(separator: " "))
 }
 
+/// Bounded wait for the fixture server's handler thread to publish its terminal
+/// `noteWrite` for a route, or for the deadline to pass.
+///
+/// Why this exists (R18-T4, sealed acceptance of run 47051177546, macOS Integration):
+/// `cancel mid-transfer` read its two server witnesses the moment `runInstall`
+/// returned, but the throttled handler only records when its NEXT one-byte write to
+/// the just-closed socket fails — a client-side verdict is published before the
+/// server-side one. On a loaded runner the read won: `sawAbort` false and the
+/// `bytesWritten` `-1` sentinel, so two correct checks failed against correct code
+/// (`sent -1 of 3251`). The witnesses are right; the READ was early. This synchronises
+/// on the published state — it is the same deadline-poll shape `pump` uses, pointed at
+/// the fixture's own lock-guarded counters instead of the main actor.
+///
+/// Cost model: when the note already exists (every settled run) the first loop
+/// iteration returns and nothing is added to the suite time. When the note NEVER
+/// arrives, the wait is bounded and the case falls through to the original checks,
+/// which then fail with their own truthful messages — a timeout here is still a verdict
+/// about the tier, never a silent pass. No `check` site is added or removed: the
+/// pinned count at `checksBeforeInvariant` is untouched by construction.
+@discardableResult
+func awaitServerNote(timeout: TimeInterval = 5, _ settled: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if settled() { return true }
+        Thread.sleep(forTimeInterval: 0.02)
+    }
+    return settled()
+}
+
 // Two payload bundles: a small one for the cases that must not depend on extraction
 // time, and one with enough files that `ditto` is verifiably still running when the
 // poll answers, so "cancel during unpack" is a real interruption rather than a race.
@@ -2882,6 +2911,12 @@ do {
     let probe = StageProbe { stage, n in stage == .download && n >= 3 }
     let phase = runInstall(fixture, probe)
     checkStoppedCleanly("cancel mid-transfer", fixture, phase)
+    // The R18-T4 race, closed: wait for the handler's terminal note before reading
+    // the witnesses. Any note (failed write OR finished body) satisfies it; only a
+    // failed write sets `sawAbort`, so a transfer that really ran to the end still
+    // fails the two checks below with the same truthful messages — the wait removes
+    // the read-before-publish window, not the verdict.
+    awaitServerNote { server.bytesWritten(to: fixture.route) != -1 }
     check(server.sawAbort(fixture.route),
           "cancel mid-transfer: the server's socket saw the client leave")
     let sent = server.bytesWritten(to: fixture.route)
@@ -3619,6 +3654,14 @@ do {
     check(rs269OK(againResult) && againBytes == body,
           "re-startability: retrying the aborted route returns the whole payload, not the tail of a dead socket",
           "outcome=\(rs269Summary(againResult)) bytes=\(againBytes.count) of \(body.count)")
+    // The comment above asserted the abort witness "after the retry, where it is
+    // settled" — but the retry is a different socket and does not schedule the dead
+    // connection's handler, so "settled" was an assumption, not a synchronisation.
+    // Enforce it with the same bounded wait the mid-transfer case uses. The needed
+    // state here is specifically the ABORT record: this route's `bytesWritten` also
+    // carries the retry's complete body, so a sentinel-based wait could be satisfied
+    // by request 2 while request 1 is still unrecorded.
+    awaitServerNote { server.sawAbort(abortedRoute) }
     let routeRequests = server.paths().filter { $0 == abortedRoute }.count
     check(routeRequests == 2 && server.sawAbort(abortedRoute),
           "re-startability: the aborted route was asked twice and its first response really died "
