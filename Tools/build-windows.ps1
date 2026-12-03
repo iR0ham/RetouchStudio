@@ -42,6 +42,18 @@ $ErrorActionPreference = 'Stop'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 
+# R18-I-FIX6: every post-proof cleanup wait below is a NAMED, BOUNDED budget.
+# The upgrade MSI teardown raced a lingering file handle on the runner (run
+# 47140303120), so waits poll with explicit deadlines instead of bare sleeps,
+# and the final failure is always a naming throw, never a silent continue.
+# The bounded-deletion design then measured its own ceiling: the handle on
+# the 124 MB package was still held after 60 s at run 47157851247, and still
+# held after 345.3 s and 20 removal attempts at run 47162348018. The
+# upgrade-proof package now builds into the runner temp instead, so no in-job
+# deletion ever waits on that handle again; only the smoke-exit budget
+# remains from that design.
+$guiSmokeExitWaitSeconds   = 10    # smoke app: exit window after Stop-Process -Force
+
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
 
@@ -61,6 +73,84 @@ if (-not (Get-Command swiftc -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     throw 'dotnet is not on PATH; install the .NET SDK'
 }
+
+# Every packaging decision below - which DLLs travel, which names must never
+# ship, which notices are mandatory, what the zip and the MSI must contain -
+# lives in Tools/windows-payload-rules.json and is executed by
+# Tools/windows-payload.py. The reason is verifiability: the same rule table and
+# the same engine run on the macOS development machine and on the Windows legs, so
+# a rule cannot be exercised only by shipping a bad artifact and auditing it later.
+# That sentence was aspirational until this round: Tools/test-windows-payload.py,
+# the suite that decides whether a rule-table edit is safe, was named in no
+# workflow, so the engine ran on every Windows leg while its tests ran on whoever
+# remembered to run them. It is now executed as a step of this script, below
+# where the interpreter is resolved, so the suite and the engine get the same
+# python. The interpreter is resolved here and required, not probed and skipped.
+$payloadRules = Join-Path $PSScriptRoot 'windows-payload-rules.json'
+$payloadTool = Join-Path $PSScriptRoot 'windows-payload.py'
+$payloadSuite = Join-Path $PSScriptRoot 'test-windows-payload.py'
+# The apphost CodeView clear is part of the packaging path, not an optional repair, so its tool is
+# required here exactly like the rule engine: a checkout that lost the file must stop the leg rather
+# than publish a payload whose disclosures were left in and never re-checked.
+$stripTool = Join-Path $PSScriptRoot 'strip-apphost-codeview.py'
+$python = $null
+foreach ($candidate in @('python', 'python3', 'py')) {
+    if (Get-Command $candidate -ErrorAction SilentlyContinue) {
+        $python = $candidate
+        break
+    }
+}
+if (-not $python) {
+    throw 'no Python 3 interpreter is on PATH; the Windows packaging rules cannot run'
+}
+foreach ($required in @($payloadRules, $payloadTool, $payloadSuite, $stripTool)) {
+    if (-not (Test-Path $required -PathType Leaf)) {
+        throw "packaging input $required is missing from this checkout"
+    }
+}
+# The version floor comes from --version rather than from running a snippet:
+# quoting a one-liner for a native command depends on
+# $PSNativeCommandArgumentPassing, whose legacy value strips the quotes so the
+# probe would fail for the wrong reason. A Python that prints nothing usable on
+# stdout (a 2.x interpreter, or the py launcher with no runtime installed) fails
+# the match below and stops the build.
+$pythonVersion = [string](& $python --version)
+if ($pythonVersion -notmatch '(\d+)\.(\d+)') {
+    throw "cannot read a version from '$python --version': '$pythonVersion'"
+}
+if ([int]$matches[1] -lt 3 -or
+        ([int]$matches[1] -eq 3 -and [int]$matches[2] -lt 9)) {
+    throw "$python reports $pythonVersion; Tools/windows-payload.py needs Python 3.9 or newer"
+}
+Write-Host "   packaging rules run under $python ($pythonVersion)"
+
+# The rule engine is only as trustworthy as the suite that tests it, and until this round that suite
+# ran nowhere automatically: Tools/test-windows-payload.py appeared in no workflow, so its unit cases
+# were a local habit rather than a gate, while the engine they cover decided every Windows payload.
+# It is invoked from inside this script, rather than as its own workflow step, because this script is
+# already what the windows-app job runs (:560) and because the interpreter has just been resolved and
+# version-checked above -- the suite and the engine therefore get the same python, with no second
+# PATH probe and no setup-python on a job that has none. A non-zero exit stops the leg twice over:
+# the explicit verdict line, then the throw that ci.yml's log assertion can see.
+Step 'testing the packaging rule engine'
+# The suite's own output is captured and echoed rather than discarded, because a verdict line this
+# script prints about itself only proves the script got here. Replace the call below with a stub and
+# $LASTEXITCODE still holds the python version probe's zero, so a bare `Write-Host '...: PASS'` would
+# satisfy the ci.yml needle for a suite that never ran. Requiring the unittest runner's own summary
+# line first means the call cannot be removed, replaced, or have its output swallowed without this
+# leg going red. The marker is the runner's format, not a test count, so adding a case here never
+# pins a number a later round has to re-measure.
+$payloadSuiteOut = @(& $python $payloadSuite 2>&1)
+foreach ($line in $payloadSuiteOut) { Write-Host "   $line" }
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "WINDOWS PAYLOAD RULE TESTS: FAIL ($payloadSuite exited $LASTEXITCODE)"
+    throw "Tools/test-windows-payload.py exited $LASTEXITCODE; the packaging rules are untested, so the payload decision is unverified"
+}
+if (@($payloadSuiteOut -match '^Ran [0-9]+ tests').Count -eq 0) {
+    Write-Host 'WINDOWS PAYLOAD RULE TESTS: FAIL (exited 0 with no unittest summary line)'
+    throw "$payloadSuite exited 0 without a 'Ran N tests' line, so a suite which ran cannot be told apart from a call which never happened"
+}
+Write-Host 'WINDOWS PAYLOAD RULE TESTS: PASS'
 
 # Git for Windows ships a coreutils link.exe in usr\bin, and the hosted runner
 # PATH can reach it before MSVC's linker. Put the real VC tools directory first.
@@ -83,7 +173,13 @@ $nativeDir = Join-Path $root 'build/windows/native'
 $appDir = Join-Path $root 'build/windows/app'
 $aiTestDir = Join-Path $root 'build/windows/ai'
 $cacheDir = Join-Path $root 'build/windows/swift-cache'
-New-Item -ItemType Directory -Force -Path $nativeDir, $cacheDir | Out-Null
+# Declared with the other build directories rather than inside the packaging
+# step: the payload manifest and the packaging proof are written here even when
+# -SkipGuiSmoke keeps the packaging step itself off, and an artifact directory
+# that only exists in one branch of the script is how an empty -OutputDir
+# happened.
+$distDir = Join-Path $root 'build/windows/dist'
+New-Item -ItemType Directory -Force -Path $nativeDir, $cacheDir, $distDir | Out-Null
 
 # 1. StudioCore as a static library, the same module the macOS app and the
 #    Windows core job compile.
@@ -132,47 +228,61 @@ if ($dumpbin) {
 
 # 3. The Swift runtime the DLL needs. A machine without the toolchain installed
 #    must still run the app, so the runtime DLLs are copied next to the exe.
-Step 'collecting the Swift runtime'
+#
+#    The set is computed, not globbed. tools/windows-payload.py starts from the
+#    seed names in the rule table, walks the real PE import and delay-import
+#    tables of every module it decides to keep, and stops with a failure if any
+#    import cannot be satisfied from the toolchain directories. A broad
+#    `Get-ChildItem -Filter *.dll` cannot do that: it copies whatever the
+#    directory happens to hold, which is how 99 SwiftPM / Swift Build / compiler
+#    modules and 12 import libraries and debug symbols reached a 755-file,
+#    499,257,409-byte artifact. Writing nothing on an unresolved import is the
+#    point - a glob "fixes" that case by shipping the whole toolchain.
+Step 'collecting the Swift runtime by rule and import closure'
 $targetInfo = & swiftc -print-target-info | ConvertFrom-Json
 Assert-ExitCode 'swiftc -print-target-info'
 # Only ship Swift's redistributable runtime locations. The directory containing
 # swiftc.exe is the compiler toolchain (LLVM, LLDB, SourceKit, SwiftSyntax,
 # build-system and indexing tools), not an application runtime directory.
-# Copying every DLL from that directory bloats the app by hundreds of MiB.
 $runtimeDirs = @($targetInfo.paths.runtimeLibraryPaths) +
     @($targetInfo.paths.runtimeResourcePaths)
-# The runtime location is not purely runtime either: it also carries the
-# compiler/debugger side (LLDB, SourceKit, the index store, the SwiftScan
-# plugin, clang and LTO), and the zip shipped all of it. No StudioCore runtime
-# module imports these, which the publish step below checks from the import
-# tables, so they are never copied.
+$sourceArgs = @()
+foreach ($directory in $runtimeDirs) {
+    if ($directory -and (Test-Path $directory)) {
+        $sourceArgs += @('--source', $directory)
+    }
+}
+if ($sourceArgs.Count -eq 0) {
+    throw 'swiftc -print-target-info named no existing runtime directory'
+}
+$selectionReport = Join-Path $distDir 'swift-runtime-selection.json'
+$selectionProvenance = Join-Path $distDir 'swift-runtime-provenance.tsv'
+& $python $payloadTool select --rules $payloadRules --dest $nativeDir `
+    --root studioscore_core.dll --overwrite `
+    --provenance $selectionProvenance --report $selectionReport @sourceArgs
+Assert-ExitCode 'Swift runtime selection'
+$selection = Get-Content $selectionReport -Raw | ConvertFrom-Json
+Write-Host "   $(@($selection.copied).Count) modules selected, $($selection.copiedBytes) bytes"
+if (@($selection.leftOut).Count -gt 0) {
+    Write-Host ("   left out {0} toolchain modules ({1:N1} MiB) that no payload import needs" -f
+        @($selection.leftOut).Count, ($selection.leftOutBytes / 1MB))
+}
+# Every one of these names is refused by the rule table, so the check below is a
+# second gate rather than the only one. They are kept here because their absence
+# is the requirement: if the toolchain ever stops shipping them, nothing breaks.
 $toolchainOnlyDlls = @(
     'liblldb.dll', 'sourcekitdInProc.dll', '_InternalSwiftScan.dll',
     'libclang.dll', 'LTO.dll', 'libIndexStore.dll',
     '_InternalSwiftStaticMirror.dll'
 )
-$copied = @{}
-$leftOut = @{}
-foreach ($directory in $runtimeDirs) {
-    if ($directory -and (Test-Path $directory)) {
-        Get-ChildItem $directory -Filter *.dll -File | ForEach-Object {
-            if ($toolchainOnlyDlls -contains $_.Name) {
-                $leftOut[$_.Name] = $_.Length
-                return
-            }
-            if (-not $copied.ContainsKey($_.Name)) {
-                Copy-Item $_.FullName $nativeDir -Force
-                $copied[$_.Name] = $true
-            }
-        }
+$payloadRuleTable = Get-Content $payloadRules -Raw | ConvertFrom-Json
+$refusedLower = @($payloadRuleTable.refusedNames | ForEach-Object { $_.ToLowerInvariant() })
+foreach ($name in $toolchainOnlyDlls) {
+    if ($refusedLower -notcontains $name.ToLowerInvariant()) {
+        throw "$name is no longer refused by $payloadRules, so the deny table drifted from this script"
     }
 }
-Write-Host "   copied $($copied.Count) runtime DLLs"
-if ($leftOut.Count -gt 0) {
-    $leftOutMiB = ($leftOut.Values | Measure-Object -Sum).Sum / 1MB
-    Write-Host ("   left out {0} toolchain DLLs ({1:N1} MiB): {2}" -f
-        $leftOut.Count, $leftOutMiB, (($leftOut.Keys | Sort-Object) -join ', '))
-}
+Write-Host "   the rule table still refuses all $($toolchainOnlyDlls.Count) documented toolchain names"
 
 # 4. The pinned runtime package is verified before anything consumes it, so a
 #    cache or feed substitution cannot silently change the shipped CPU provider.
@@ -196,77 +306,266 @@ Write-Host '   ONNX Runtime 1.32.0 matches the recorded size and SHA-256'
 
 # The worker the tests launch is a framework-dependent publish of the real
 # project. The app gets its own self-contained publish under AI/ below.
+#
+# This publish deliberately keeps its debug symbols: $aiTestDir is a scratch directory that never
+# reaches a zip, an MSI or a user's machine, and the symbols are what turn a worker crash on the
+# Windows leg into a stack with line numbers. The two publishes below are the ones that ship, and
+# they are the ones the rule table's `denyExtensions` applies to.
+#
+# Because this publish keeps symbols, nothing that ships may be built while its outputs are still
+# lying around: the clean which opens step 4b is what stops the shipping publishes reusing them.
 Step 'publishing the AI worker for the runtime tests'
 & dotnet publish (Join-Path $root 'Windows/RetouchStudio.AI.Worker/RetouchStudio.AI.Worker.csproj') `
     -c $Configuration -r win-x64 --self-contained false -o $aiTestDir
 Assert-ExitCode 'AI worker publish'
 $env:RETOUCH_AI_WORKER = Join-Path $aiTestDir 'RetouchStudio.AI.Worker.exe'
 
+# The rule tool prints one verdict line and writes the full report; until now this script showed the
+# report only when a check FAILED, so a green leg carried no numbers at all and a reader of the log
+# could not tell "0 blocking findings" from "the scan never opened a file". This printer restates the
+# summary fields of the report the verdict was computed from -- read from that file, never recomputed
+# here -- so every payload that passes leaves its counts in the log. It refuses rather than printing
+# nothing: a report that stopped being written, or lost a field, cannot pass quietly.
+function Show-PayloadSummary([string]$ReportPath, [string]$Label) {
+    if (-not (Test-Path $ReportPath -PathType Leaf)) {
+        throw "the payload check wrote no report at $ReportPath, so its counts cannot be shown"
+    }
+    $fields = @('blocking', 'bytes', 'files', 'modules', 'reported', 'verdict')
+    $lines = @(Get-Content $ReportPath | Where-Object {
+        $_ -match '^  "([A-Za-z_]+)":' -and $fields -contains $Matches[1] })
+    if ($lines.Count -ne $fields.Count) {
+        throw "the payload report $ReportPath holds $($lines.Count) of the $($fields.Count) summary fields this script promises to show"
+    }
+    Write-Host "   payload report ($Label):"
+    foreach ($line in $lines) { Write-Host ('     ' + $line.Trim()) }
+}
+
 # 4b. A self-contained publish, so the folder runs from a zip with no installed
 #     .NET runtime.
 if (-not $SkipPublish) {
+    # -p:DebugType=none is only an instruction to a compile step that MSBuild may decide to skip, so
+    # the intermediates the earlier publishes produced are removed first. Deleting the configuration
+    # subfolder rather than the whole obj directory keeps `project.assets.json` and the generated
+    # NuGet props intact, so nothing has to re-resolve the ONNX Runtime package this script verified
+    # above; deleting bin as well matters because a project reference is satisfied from the referenced
+    # project's output folder, which is where the symbol-bearing DLL actually sat.
+    #
+    # The glob is limited to the managed project directories, and only the current configuration is
+    # touched. Windows/native and Windows/installer are deliberately outside it: the Swift DLL this run
+    # built lives under build/, and the WiX step below owns its own outputs.
+    Step 'clearing the managed intermediates the shipping publishes consume'
+    $staleIntermediates = @(foreach ($project in Get-ChildItem (Join-Path $root 'Windows') -Directory -Filter 'RetouchStudio.*') {
+        foreach ($leaf in @('bin', 'obj')) {
+            $intermediate = Join-Path (Join-Path $project.FullName $leaf) $Configuration
+            if (Test-Path $intermediate) { $intermediate }
+        }
+    })
+    foreach ($intermediate in $staleIntermediates) { Remove-Item $intermediate -Recurse -Force }
+    # Fail closed, in the same shape as the prune guard below: a directory which refuses to go would
+    # leave this run publishing from the very intermediates it just promised to discard, and a warm
+    # obj is silent -- the payload check is the only thing that would ever notice. Finding nothing to
+    # delete is not a failure: an untouched tree is already cold, which is the state this step wants.
+    $cleanSurvivors = @($staleIntermediates | Where-Object { Test-Path $_ })
+    if ($cleanSurvivors.Count -ne 0) {
+        throw "managed intermediate(s) survived the clean: $($cleanSurvivors -join ', ')"
+    }
+    Write-Host "   removed $($staleIntermediates.Count) managed $Configuration intermediate(s) before publishing"
+
     Step 'publishing the WPF host (win-x64, self-contained)'
     # The assembly takes the same version as the zip and the MSI. Without this
     # the binary keeps Directory.Build.props' Version while the artifacts are
     # named from the tag, so a release would ship a mislabelled executable.
+    #
+    # DebugType/DebugSymbols are set here, and not only pruned below, because `dotnet publish` emits
+    # a .pdb beside every assembly it produces by default: the payload the round-18 review audited
+    # carried four root .pdb files and two under AI/. Suppressing emission at the publish is the
+    # difference between "the shipped tree never contains debug symbols" and "some later step deletes
+    # them if it runs", and the prune below is there to catch what suppression cannot reach.
+    #
+    # The clean immediately above exists because those two flags alone did not work, and the reason is
+    # worth keeping. Run 47038400556 reported five first-party `D:\a\` blocks; the bytes of its own
+    # artifact (build-windows-app-publish, sha-256 3dc1839d4eb3fae9...) say they were two different
+    # defects and only three of them belong to this script:
+    #   RetouchStudio.AI.dll and AI/RetouchStudio.AI.dll, both at file offset 0x18540 with the same
+    #   debug-directory GUID b838ea91..., carry the CodeView record `D:\a\RetouchStudio\RetouchStudio\
+    #   Windows\RetouchStudio.AI\obj\Release\net10.0\RetouchStudio.AI.pdb`, and AI/RetouchStudio.AI.
+    #   Worker.dll at 0x2444 carries the same kind of record for `obj\Release\net10.0\win-x64\`.
+    # An assembly's debug directory is written by the compile that produced it, and both obj paths
+    # above belong to the AI-worker test publish above: it deliberately keeps symbols, and DebugType
+    # is not an input to MSBuild's up-to-date check, so the shipping publish reused the symbol-bearing
+    # binary instead of recompiling it. The flags were real and the step they configure never ran.
+    # The same artifact proves the flags themselves are correct: RetouchStudio.dll,
+    # RetouchStudio.Core.dll and RetouchStudio.Imaging.dll were compiled cold by this publish, at the
+    # same command line and including the project references, and none of the three carries a record.
+    #
+    # PathMap, ContinuousIntegrationBuild and Deterministic do not reach this at all: they rewrite the
+    # source paths recorded inside a PDB, and the finding is the PDB path in the debug directory of an
+    # assembly whose compile was skipped.
     & dotnet publish (Join-Path $root 'Windows/RetouchStudio.App/RetouchStudio.App.csproj') `
         -c $Configuration -r win-x64 --self-contained true -o $appDir `
-        -p:Version=$PackageVersion
+        -p:Version=$PackageVersion -p:DebugType=none -p:DebugSymbols=false
     Assert-ExitCode 'dotnet publish'
 
     Step 'publishing the AI worker and its native payload into the app'
     $appAiDir = Join-Path $appDir 'AI'
     & dotnet publish (Join-Path $root 'Windows/RetouchStudio.AI.Worker/RetouchStudio.AI.Worker.csproj') `
         -c $Configuration -r win-x64 --self-contained true -o $appAiDir `
-        -p:Version=$PackageVersion
+        -p:Version=$PackageVersion -p:DebugType=none -p:DebugSymbols=false
     Assert-ExitCode 'AI worker app publish'
 
     # The package's licence and third-party notices travel beside the native
-    # payload they cover.
+    # payload they cover, and they are required. This loop used to be guarded by
+    # `if (Test-Path $source)`, so a package layout that stopped shipping them
+    # produced a payload with no notice and a green build. Each notice must now
+    # exist, be non-empty, survive the copy with the same byte count, and then
+    # satisfy the rule table's size floor and content markers in the check below.
     foreach ($notice in @('LICENSE', 'ThirdPartyNotices.txt')) {
         $source = Join-Path (Split-Path $nupkg -Parent) $notice
-        if (Test-Path $source) {
-            Copy-Item $source $appAiDir -Force
+        if (-not (Test-Path $source -PathType Leaf)) {
+            throw "the ONNX Runtime package ships no $notice (looked in $(Split-Path $nupkg -Parent))"
+        }
+        $sourceLength = (Get-Item $source).Length
+        if ($sourceLength -eq 0) {
+            throw "the ONNX Runtime package's $notice is empty"
+        }
+        Copy-Item $source (Join-Path $appAiDir $notice) -Force
+        $landed = Join-Path $appAiDir $notice
+        if (-not (Test-Path $landed -PathType Leaf)) {
+            throw "$notice was not copied into $appAiDir"
+        }
+        if ((Get-Item $landed).Length -ne $sourceLength) {
+            throw "$notice changed size during the copy: $sourceLength to $((Get-Item $landed).Length)"
+        }
+        Write-Host "   $notice ($sourceLength bytes) travels with the native payload"
+    }
+
+    # Copy exactly what the closure selected, not whatever the native directory
+    # accumulated. StudioCore.lib, the .swiftmodule and any object file the link
+    # step left behind stay out of the app.
+    foreach ($entry in @($selection.copied)) {
+        Copy-Item (Join-Path $nativeDir $entry.name) $appDir -Force
+        if (-not (Test-Path (Join-Path $appDir $entry.name) -PathType Leaf)) {
+            throw "$($entry.name) did not reach the app payload"
+        }
+    }
+    Write-Host "   $(@($selection.copied).Count) runtime modules copied from the selection"
+
+    # 4c-codeview. Clear the Microsoft template's CodeView disclosure out of the two shipping
+    # apphosts. `dotnet publish` renames the runtime pack's prebuilt `apphost.exe`; that template
+    # was linked on Microsoft's own CI and its IMAGE_DEBUG_TYPE_CODEVIEW record names
+    # D:\a\_work\1\s\src\runtime\...\apphost.pdb at file offset 0x21644 in both files. No MSBuild
+    # property reaches those bytes -- DebugType/DebugSymbols below act on the compile of our
+    # assembly, not on a launcher that was already linked -- so the only honest options were to
+    # stop shipping an apphost (breaks the double-click entry point), to reclassify our own
+    # filename as third-party (a detector change to make the gate pass), or to remove the
+    # disclosure. This is the third. The tool is confined to the two named paths, writes only a
+    # disclosing CodeView record and that record's own directory entry, keeps the file byte count
+    # identical, and refuses non-zero on anything it cannot verify, so a payload with the
+    # disclosure left in still fails the check below rather than passing a weaker one.
+    Step 'clearing the apphost CodeView disclosures'
+    # The needles come from --rules, not from the command line: a pattern ending in a backslash is
+    # mangled by $PSNativeCommandArgumentPassing's legacy value, and reading them from the table
+    # keeps one source of truth for what counts as a disclosure.
+    $stripTargets = @((Join-Path $appDir 'RetouchStudio.exe'),
+                     (Join-Path $appAiDir 'RetouchStudio.AI.Worker.exe'))
+    $stripArgs = @($stripTool, '--rules', $payloadRules)
+    foreach ($target in $stripTargets) { $stripArgs += @('--target', $target) }
+    $stripOut = @(& $python @stripArgs 2>&1)
+    foreach ($line in $stripOut) { Write-Host "   $line" }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "APPHOST CODEVIEW STRIP: FAIL ($stripTool exited $LASTEXITCODE)"
+        throw "Tools/strip-apphost-codeview.py exited $LASTEXITCODE; the apphost disclosures are unresolved and the payload would ship a build path"
+    }
+    # The tool's own verdict line, not just its exit code, because a call replaced by a stub exits 0.
+    if (@($stripOut -match '^APPHOST CODEVIEW STRIP: PASS$').Count -eq 0) {
+        Write-Host 'APPHOST CODEVIEW STRIP: FAIL (exited 0 with no verdict line)'
+        throw "$stripTool exited 0 without printing its verdict, so a strip which ran cannot be told apart from a call which never happened"
+    }
+    foreach ($target in $stripTargets) {
+        if (-not (Test-Path $target -PathType Leaf)) {
+            throw "the apphost $target is missing from the payload after the CodeView clear"
         }
     }
 
-    Get-ChildItem $nativeDir -Filter *.dll -File | ForEach-Object {
-        Copy-Item $_.FullName $appDir -Force
+    # 4c-pre. Prune the build artifacts a publish and a native package produce but a runnable payload
+    # never needs. This is where a static-import library arrives even with symbol emission switched
+    # off above: the ONNX Runtime package ships onnxruntime.lib, onnxruntime_providers_azure.lib and
+    # onnxruntime_providers_shared.lib beside the DLLs the import closure needs, and the payload the
+    # round-18 review audited carried six .lib files totalling 43,852,960 bytes and six .pdb files
+    # totalling 188,340 bytes. All twelve are denied by Tools/windows-payload-rules.json:205-208 at
+    # block severity, so the honest reading is that the new gate refuses the old artifact -- which is
+    # the correct verdict for a payload, and a guaranteed red Windows leg for a build script that had
+    # no way to produce anything else. Pruning here, then proving the prune, is the fix; the rule
+    # check below stays the decider, because a prune that silently missed a file is exactly the
+    # failure this round exists to close. Only the symbol and object family is pruned: .met, .cs,
+    # .wxs, .jsx and .stat are left to refuse loudly, because a Swift module metadata file or a
+    # C# source file in a shipped payload is a leak to investigate, not housekeeping to hide.
+    $artifactExtensions = @($payloadRuleTable.buildArtifacts.pruneExtensions)
+    if ($artifactExtensions.Count -eq 0) {
+        throw "$payloadRules carries no buildArtifacts.pruneExtensions, so the payload has no defined build-artifact prune"
     }
-
-    # The runtime the host will launch must travel with the host: the worker
-    # executable, the protocol library and ORT's native DLL, with no Python.
-    foreach ($required in @('AI/RetouchStudio.AI.Worker.exe',
-            'AI/RetouchStudio.AI.dll', 'AI/onnxruntime.dll')) {
-        if (-not (Test-Path (Join-Path $appDir $required) -PathType Leaf)) {
-            throw "the published app is missing $required"
+    # The prune list comes from the rule table, and it is only allowed to name extensions the table
+    # already denies. Without this check the list could grow to an extension the check accepts, which
+    # would delete a file that should have been shipped and turn the gate into a cover-up.
+    foreach ($extension in $artifactExtensions) {
+        if ($extension -notin $payloadRuleTable.denyExtensions.PSObject.Properties.Name) {
+            throw "buildArtifacts.pruneExtensions names $extension, which denyExtensions does not deny: pruning it would remove a file the rule check would have accepted"
         }
     }
+    $prunable = @(Get-ChildItem $appDir -File -Recurse |
+        Where-Object { $_.Extension -in $artifactExtensions })
+    if ($prunable.Count -gt 0) {
+        $prunedBytes = ($prunable | Measure-Object -Property Length -Sum).Sum
+        foreach ($artifact in $prunable) {
+            Write-Host ("   pruning {0} ({1:N0} bytes, {2})" -f
+                $artifact.FullName.Substring($appDir.Length + 1), $artifact.Length, $artifact.Extension)
+            Remove-Item $artifact.FullName -Force
+        }
+        Write-Host ("   {0} build artifacts pruned from the app payload ({1:N0} bytes)" -f
+            $prunable.Count, $prunedBytes)
+    }
+    $survivors = @(Get-ChildItem $appDir -File -Recurse |
+        Where-Object { $_.Extension -in $artifactExtensions })
+    if ($survivors.Count -ne 0) {
+        throw "$($survivors.Count) build artifact(s) survived the prune: " +
+            (($survivors | ForEach-Object { $_.Name }) -join ', ')
+    }
+    Write-Host '   no static-import library or debug symbol remains in the app payload'
+    # The sentence above is prose a reader parses; this line is the machine-checkable verdict the
+    # Windows App assert step needles. It is emitted only after the survivor guard has refused a
+    # non-empty list, so a prune loop that was deleted, commented out or short-circuited prints
+    # nothing and turns the leg red -- the same fail-closed shape `WINDOWS PAYLOAD CHECK:` has from
+    # Tools/windows-payload.py.
+    Write-Host 'WINDOWS PAYLOAD PRUNE: PASS'
+
+    # 4c. The assembled payload is verified against the rule table before it is
+    # packaged: required files, notice bytes, denied extensions, refused names,
+    # directory layout, the executables allow-list, module architecture, the
+    # import closure and the packaged version identity. This replaces a scan that
+    # looked only at the root of $appDir and only for seven names.
+    Step 'verifying the payload against the packaging rules'
+    $payloadManifest = Join-Path $distDir 'windows-payload-manifest.tsv'
+    $payloadReport = Join-Path $distDir 'windows-payload-report.json'
+    & $python $payloadTool check --rules $payloadRules --payload $appDir `
+        --version $PackageVersion --manifest-out $payloadManifest `
+        --report-out $payloadReport
+    if ($LASTEXITCODE -ne 0) {
+        Get-Content $payloadReport -Raw | Write-Host
+        throw "the payload violates the packaging rules (exit $LASTEXITCODE); see $payloadReport"
+    }
+    Show-PayloadSummary $payloadReport 'app'
+
+    # The rule gate above is what makes this sentence true, so it is reported from the site that is
+    # decided by the gate rather than from a hand-written file loop: 'AI/RetouchStudio.AI.Worker.exe',
+    # 'AI/RetouchStudio.AI.dll' and 'AI/onnxruntime.dll' are entries 11, 12 and 15 of the required
+    # list in Tools/windows-payload-rules.json (:231-235), and a payload missing any of them exits
+    # non-zero above. Round 18 review found the sentence itself had been dropped when the old
+    # three-file Test-Path loop was replaced by the rule check, while ci.yml's unchanged
+    # "Assert every Windows verdict was reported" needle still demanded it -- a guaranteed red
+    # Windows App leg on a green build, not a cosmetic log line. The other four needles in that loop
+    # were audited in the same pass and all four are still emitted (two from this script, two from
+    # Windows/RetouchStudio.AI.Tests/Program.cs, unchanged from the base head).
     Write-Host '   AI worker, protocol library and ORT CPU payload present'
-
-    # Guard against accidentally shipping compiler/debugger tooling again.
-    # These are not part of the StudioCore runtime dependency closure.
-    foreach ($name in $toolchainOnlyDlls) {
-        if (Test-Path (Join-Path $appDir $name) -PathType Leaf) {
-            throw "Unexpected Swift toolchain DLL in app payload: $name"
-        }
-    }
-    if ($dumpbin) {
-        # Leaving a DLL out is only safe if nothing in the payload imports it.
-        Step 'checking the payload does not import toolchain DLLs'
-        $modules = @(Get-ChildItem $appDir -File |
-            Where-Object { $_.Extension -in '.dll', '.exe' })
-        foreach ($module in $modules) {
-            $imports = & dumpbin /nologo /dependents $module.FullName | Out-String
-            Assert-ExitCode "dumpbin /dependents $($module.Name)"
-            foreach ($name in $toolchainOnlyDlls) {
-                if ($imports -match "(?im)^\s+$([regex]::Escape($name))\s*$") {
-                    throw "$($module.Name) imports $name, so it cannot be left out"
-                }
-            }
-        }
-        Write-Host "   $($modules.Count) payload modules import none of the $($toolchainOnlyDlls.Count) excluded DLLs"
-    }
 
     $appBytes = (Get-ChildItem $appDir -File -Recurse | Measure-Object -Property Length -Sum).Sum
     Write-Host ("   app payload: {0:N1} MiB" -f ($appBytes / 1MB))
@@ -291,6 +590,7 @@ if (-not $SkipTests) {
         -c $Configuration
     Assert-ExitCode 'AI runtime tests'
 }
+
 
 # 6. A real window from the published exe is the only proof that the GUI, the
 #    XAML and the native core all start together. A hosted runner session does
@@ -335,6 +635,21 @@ function Invoke-GuiSmoke([string]$Exe, [string]$Label) {
     }
     if (-not $process.HasExited) {
         Stop-Process -Id $process.Id -Force
+        # Stop-Process -Force is asynchronous: the kernel may still be tearing
+        # the process down when the next line runs. Poll the known pid until
+        # it is really gone (or the named budget passes) so a smoke run cannot
+        # leave a handle behind for later cleanup to trip over. An already
+        # exited process returns from HasExited without a single sleep.
+        $exitDeadline = (Get-Date).AddSeconds($script:guiSmokeExitWaitSeconds)
+        $process.Refresh()
+        while (-not $process.HasExited) {
+            if ((Get-Date) -ge $exitDeadline) {
+                Write-Host "   smoke: pid $($process.Id) had not exited after ${script:guiSmokeExitWaitSeconds}s of Stop-Process"
+                break
+            }
+            Start-Sleep -Milliseconds 200
+            $process.Refresh()
+        }
     }
     Remove-Item Env:RETOUCHSTUDIO_NO_DIALOG, Env:RETOUCHSTUDIO_SMOKE -ErrorAction SilentlyContinue
     if ($null -eq $title) {
@@ -459,10 +774,12 @@ if (-not $SkipUiSmoke -and -not $SkipGuiSmoke -and -not $SkipPublish) {
 }
 
 # 7. The zip is what a release would ship, so the artifact itself is extracted
-#    and started, not just the publish folder it was made from.
+#    and started, not just the publish folder it was made from. Its membership is
+#    also compared file by file against the payload the rule check just passed,
+#    because Compress-Archive takes `app\*` and can therefore add or lose a file
+#    without changing any other verdict.
 if (-not $SkipPackage -and -not $SkipGuiSmoke -and -not $SkipPublish) {
     Step 'packaging the published app'
-    $distDir = Join-Path $root 'build/windows/dist'
     & (Join-Path $root 'Tools/package-windows.ps1') `
         -AppDir $appDir -Version $PackageVersion -OutputDir $distDir
     Assert-ExitCode 'packaging'
@@ -479,6 +796,16 @@ if (-not $SkipPackage -and -not $SkipGuiSmoke -and -not $SkipPublish) {
     }
     $size = (Get-Item $zip).Length
     Write-Host "   $zipName ($size bytes), sha256 $hash"
+
+    Step 'comparing the zip members with the verified payload'
+    & $python $payloadTool check --rules $payloadRules --payload $appDir `
+        --version $PackageVersion --zip $zip `
+        --report-out (Join-Path $distDir 'windows-payload-report-zip.json')
+    if ($LASTEXITCODE -ne 0) {
+        Get-Content (Join-Path $distDir 'windows-payload-report-zip.json') -Raw | Write-Host
+        throw "the zip does not carry exactly the verified payload (exit $LASTEXITCODE)"
+    }
+    Show-PayloadSummary (Join-Path $distDir 'windows-payload-report-zip.json') 'zip'
 
     Step 'smoke-running the packaged zip'
     $temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
@@ -600,14 +927,175 @@ function Get-NextPackageVersion([string]$Version) {
     $next + $Version.Substring($matches[0].Length)
 }
 
-function Build-Msi([string]$Wix, [string]$Version) {
+function Get-MsiFilePaths([string]$Msi, [string]$OutTsv) {
+    # Write the MSI's own File table back out as relpath<TAB>bytes<TAB>FileKey,
+    # with each row's path rebuilt from the MSI itself. File.FileName is a bare
+    # "short|long" name -- the MSI Filename data type puts the 8.3 short name
+    # first ("projec~1.txt|Project Status.txt") and never carries a directory
+    # -- so the installed location has to come from the Component and Directory
+    # tables, relative to INSTALLFOLDER, the directory heat was pointed at
+    # (-dr, Tools/package-windows-msi.ps1). Without the reconstruction every
+    # payload file in a subdirectory is compared against a generated 8.3 short
+    # name it can never equal, which is exactly how the first runner execution
+    # of this check failed with 1221 blocking rows. This is how the build
+    # proves the installer carries exactly the payload that passed the rule
+    # check: heat harvests whatever the folder holds, so a file that entered
+    # the publish output also enters the package, and the File table read is
+    # what catches that. Windows Installer is part of the operating system, so
+    # no third-party library is needed. The objects are late-bound, which in
+    # PowerShell means InvokeMember instead of method syntax.
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.GetType().InvokeMember(
+        'OpenDatabase', 'InvokeMethod', $null, $installer, @($Msi, 0))
+
+    # Fetch every row of a view and release it before the next query.
+    function Read-MsiRows($Database, [string]$Query) {
+        $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod',
+            $null, $Database, @($Query))
+        $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+        $records = [System.Collections.Generic.List[object]]::new()
+        while ($true) {
+            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            if ($null -eq $record) { break }
+            $records.Add($record)
+        }
+        $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
+        return ,$records
+    }
+    function Get-MsiString($Record, [int]$Field) {
+        return $Record.GetType().InvokeMember('StringData', 'GetProperty', $null, $Record, $Field)
+    }
+    function Get-LongFilename([string]$Value) {
+        # "short|long": the payload-identifying name is the side after the pipe.
+        $pipe = $Value.IndexOf('|')
+        if ($pipe -ge 0) { return $Value.Substring($pipe + 1) }
+        return $Value
+    }
+    function Get-TargetDirectoryName([string]$DefaultDir) {
+        # DefaultDir is "[target-dir-name]:[source-dir-name]" (a bare name
+        # serves both sides); the installed tree follows the target side.
+        $colon = $DefaultDir.IndexOf(':')
+        if ($colon -ge 0) { return (Get-LongFilename $DefaultDir.Substring(0, $colon)) }
+        return (Get-LongFilename $DefaultDir)
+    }
+
+    function Format-MsiNameSample([string]$Value) {
+        # The census lines below print raw table values, so they must never be
+        # able to echo a filesystem path back into the runner log: a value with
+        # a separator or a drive prefix is replaced wholesale.
+        if ($Value -match '[\\/]') { return '<separator-redacted>' }
+        if ($Value -match '^[A-Za-z]:') { return '<drive-prefix-redacted>' }
+        if ($Value.Length -gt 60) { return $Value.Substring(0, 60) + '...' }
+        return $Value
+    }
+
+    $componentDirectory = @{}
+    foreach ($record in (Read-MsiRows $database 'SELECT `Component`.`Component`, `Component`.`Directory_` FROM `Component`')) {
+        $componentDirectory[[string](Get-MsiString $record 1)] = [string](Get-MsiString $record 2)
+    }
+    $directoryParent = @{}
+    $directoryName = @{}
+    $defaultDirSamples = [System.Collections.Generic.List[string]]::new()
+    foreach ($record in (Read-MsiRows $database 'SELECT `Directory`.`Directory`, `Directory`.`Directory_Parent`, `Directory`.`DefaultDir` FROM `Directory`')) {
+        $id = [string](Get-MsiString $record 1)
+        $parent = Get-MsiString $record 2
+        if ($null -eq $parent) { $parent = '' }
+        $directoryParent[$id] = [string]$parent
+        $rawDefault = [string](Get-MsiString $record 3)
+        if ($defaultDirSamples.Count -lt 5) { $defaultDirSamples.Add($rawDefault) }
+        $directoryName[$id] = Get-TargetDirectoryName $rawDefault
+    }
+    if (-not $directoryName.ContainsKey('INSTALLFOLDER')) {
+        # Every reconstructed path is relative to this row. Without it the
+        # generator would silently place the whole payload somewhere unknown.
+        throw 'the Directory table has no INSTALLFOLDER row; heat did not run with -dr INSTALLFOLDER'
+    }
+
+    # Walk a component's directory chain up to INSTALLFOLDER and join the long
+    # target names below it. Anything that cannot be placed relative to
+    # INSTALLFOLDER -- unknown component, undefined directory, parent cycle,
+    # or a chain that leaves the installed tree -- aborts the build naming the
+    # offending row, because guessing here would let a misplaced file pass as a
+    # payload match or fail as an unrelated path diff.
+    function Get-InstalledRelPath([string]$Key, [string]$Component, [string]$FileName) {
+        if (-not $componentDirectory.ContainsKey($Component)) {
+            throw "File '$Key' names component '$Component', which is not in the Component table"
+        }
+        $current = $componentDirectory[$Component]
+        $segments = [System.Collections.Generic.List[string]]::new()
+        $visited = [System.Collections.Generic.List[string]]::new()
+        while ($current -and $current -ne 'INSTALLFOLDER') {
+            if ($visited -contains $current) {
+                throw "Directory table contains a '$current' parent cycle"
+            }
+            $visited.Add($current)
+            if (-not $directoryName.ContainsKey($current)) {
+                throw "File '$Key' names directory '$current', which is not defined in the Directory table"
+            }
+            $segments.Insert(0, $directoryName[$current])
+            $current = $directoryParent[$current]
+        }
+        if ($current -ne 'INSTALLFOLDER') {
+            $top = if ($segments.Count -gt 0) { $segments[0] } else { '(none)' }
+            throw "File '$Key' installs under directory chain '$($segments -join '/')" +
+                " (top '$top'), which does not reach INSTALLFOLDER"
+        }
+        $long = Get-LongFilename $FileName
+        if ($segments.Count -gt 0) {
+            return (($segments -join '/') + '/' + $long)
+        }
+        return $long
+    }
+
+    $rows = [System.Collections.Generic.List[string]]::new()
+    $pipeRows = 0
+    $aliasRows = 0
+    $fileNameSamples = [System.Collections.Generic.List[string]]::new()
+    foreach ($record in (Read-MsiRows $database 'SELECT `File`.`File`, `File`.`FileName`, `File`.`FileSize`, `File`.`Component_` FROM `File`')) {
+        $key = Get-MsiString $record 1
+        $name = Get-MsiString $record 2
+        $size = Get-MsiString $record 3
+        $component = Get-MsiString $record 4
+        $text = [string]$name
+        if ($text.Contains('|')) {
+            $pipeRows = $pipeRows + 1
+            $halves = $text.Split('|')
+            if ($halves[0] -cne $halves[$halves.Count - 1]) { $aliasRows = $aliasRows + 1 }
+        }
+        if ($fileNameSamples.Count -lt 5) { $fileNameSamples.Add($text) }
+        $rows.Add((Get-InstalledRelPath $key $component $name) + "`t" + $size + "`t" + $key)
+    }
+    if ($rows.Count -eq 0) {
+        throw "$Msi has no File table rows; the installer is not a compressed payload"
+    }
+    [System.IO.File]::WriteAllText($OutTsv, ($rows -join "`n") + "`n",
+        [System.Text.UTF8Encoding]::new($false))
+    Write-Host "   recorded $($rows.Count) MSI file rows in $(Split-Path $OutTsv -Leaf)"
+    # Bounded raw-column census: it shows, from the package itself, whether
+    # WiX really wrote "short|long" File.FileName values and "short|long"
+    # DefaultDir values, so a future format change is visible in the log
+    # instead of only in a 1221-row comparison failure. Values are sanitized;
+    # no absolute runner path is ever printed.
+    Write-Host "   msi filename census: $($rows.Count) rows, $pipeRows hold a pipe, $aliasRows hold a distinct short alias"
+    Write-Host ("   msi filename samples: " + (($fileNameSamples | ForEach-Object { Format-MsiNameSample $_ }) -join ', '))
+    Write-Host ("   msi defaultdir samples: " + (($defaultDirSamples | ForEach-Object { Format-MsiNameSample $_ }) -join ', '))
+    return $rows.Count
+}
+
+function Build-Msi([string]$Wix, [string]$Version, [string]$OutDir) {
+    # The release package goes to dist (it is the upload surface); the
+    # upgrade-proof package goes to a caller-supplied temp directory, so a
+    # file Windows Installer may still hold after uninstall never enters the
+    # published tree and never has to be deleted in-job. Default stays dist
+    # for the release build.
+    if (-not $OutDir) { $OutDir = $distDir }
     # heat, candle and light write their progress to stdout; Out-Host keeps that
     # in the log without mixing it into this function's return value.
     & (Join-Path $root 'Tools/package-windows-msi.ps1') `
-        -AppDir $appDir -Version $Version -OutputDir $distDir -WixDir $Wix | Out-Host
+        -AppDir $appDir -Version $Version -OutputDir $OutDir -WixDir $Wix | Out-Host
     Assert-ExitCode 'MSI packaging'
     $name = "RetouchStudio-$Version-windows-x64.msi"
-    $path = Join-Path $distDir $name
+    $path = Join-Path $OutDir $name
     $manifest = "$path.sha256"
     if (-not (Test-Path $path -PathType Leaf)) { throw "$path was not written" }
     if (-not (Test-Path $manifest -PathType Leaf)) { throw "$manifest was not written" }
@@ -618,7 +1106,39 @@ function Build-Msi([string]$Wix, [string]$Version) {
     }
     $size = (Get-Item $path).Length
     Write-Host "   $name ($size bytes), sha256 $hash"
+    Get-MsiFilePaths $path "$path.paths.tsv" | Out-Null
     return $path
+}
+
+# End-state gate for the published tree. release.yml uploads
+# build/windows/dist with the version-blind globs '*.msi' and '*.msi.sha256',
+# so the only MSI-family files that may exist when this script finishes are
+# the release package and its portable sidecar; when no release package was
+# built, no MSI at all may remain. An upgrade-proof artifact, a stale version
+# or a duplicate sidecar is listed by leaf name in the throw, never silently
+# accepted. This is strictly stronger than the stray-MSI check it replaces.
+# Companion diagnostics of the release package (census TSV, payload reports,
+# wixpdb) are not part of the upload glob and stay untouched here.
+function Assert-ReleaseDistOnly([string]$ReleaseMsi) {
+    $leaf = if ($ReleaseMsi) { Split-Path $ReleaseMsi -Leaf } else { '' }
+    $want = if ($leaf) { 1 } else { 0 }
+    $msiCount = 0
+    $sidecarCount = 0
+    $extra = @()
+    foreach ($file in @(Get-ChildItem $distDir -File -ErrorAction SilentlyContinue)) {
+        if ($file.Name -like '*.msi') {
+            if ($leaf -and $file.Name -eq $leaf) { $msiCount++ } else { $extra += $file.Name }
+        }
+        elseif ($file.Name -like '*.msi.sha256') {
+            if ($leaf -and $file.Name -eq "$leaf.sha256") { $sidecarCount++ } else { $extra += $file.Name }
+        }
+    }
+    if ($msiCount -ne $want -or $sidecarCount -ne $want -or $extra.Count -gt 0) {
+        $required = if ($leaf) { "exactly '$leaf' and '$leaf.sha256'" } else { 'no MSI-family artifact at all' }
+        $extraText = if ($extra.Count -gt 0) { ", extra: $($extra -join ', ')" } else { '' }
+        throw "dist must hold $required when the build finishes; found $msiCount release MSI(s) and $sidecarCount sidecar(s)$extraText"
+    }
+    Write-Host "   dist end state: $(if ($leaf) { "'$leaf' plus its portable sidecar" } else { 'no MSI-family artifact' }), nothing else MSI-family"
 }
 
 if (-not $SkipPackage -and -not $SkipPublish) {
@@ -637,6 +1157,22 @@ if (-not $SkipPackage -and -not $SkipPublish) {
             throw "the MSI build did not return one file; it returned '$msi'"
         }
 
+        # The package must contain exactly the verified payload: same paths, same
+        # byte counts. Membership is read from the finished MSI, not from the
+        # harvest input, so a stray file in the publish folder cannot survive into
+        # the installer without failing here. The version rule is checked with the
+        # primary version only; the upgrade package below carries the same
+        # binaries, which is proved by membership rather than by version.
+        Step 'comparing the MSI file table with the verified payload'
+        & $python $payloadTool check --rules $payloadRules --payload $appDir `
+            --version $PackageVersion --msi-paths "$msi.paths.tsv" `
+            --report-out (Join-Path $distDir 'windows-payload-report-msi.json')
+        if ($LASTEXITCODE -ne 0) {
+            Get-Content (Join-Path $distDir 'windows-payload-report-msi.json') -Raw | Write-Host
+            throw "the MSI does not carry exactly the verified payload (exit $LASTEXITCODE)"
+        }
+        Show-PayloadSummary (Join-Path $distDir 'windows-payload-report-msi.json') 'msi'
+
         if (-not $SkipGuiSmoke) {
             Step 'installing, starting and uninstalling the MSI'
             Assert-CleanInstall
@@ -650,7 +1186,14 @@ if (-not $SkipPackage -and -not $SkipPublish) {
             # place, leaving one entry and the new version.
             Step 'upgrading an installed version'
             $upgradeVersion = Get-NextPackageVersion $PackageVersion
-            $upgradeMsi = Build-Msi $wix $upgradeVersion
+            # The proof package is built into the runner temp tree, not dist:
+            # Windows Installer holds the source package of a just-uninstalled
+            # product far longer than any in-job budget (345.3 s and still
+            # locked at run 47162348018), so the file must never be something
+            # this script has to delete or the upload may see. GitHub removes
+            # the temp tree after the job.
+            $temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+            $upgradeMsi = Build-Msi $wix $upgradeVersion (Join-Path $temp 'retouchstudio-upgrade-proof')
             if ($upgradeMsi -isnot [string] -or -not (Test-Path $upgradeMsi -PathType Leaf)) {
                 throw "the upgrade MSI build did not return one file; it returned '$upgradeMsi'"
             }
@@ -660,24 +1203,41 @@ if (-not $SkipPackage -and -not $SkipPublish) {
             Uninstall-Msi $upgradeMsi
             Write-Host "   upgraded in place from $(Get-MsiVersion $PackageVersion) to $(Get-MsiVersion $upgradeVersion)"
 
-            # The upgrade package exists only to prove the rule. Leaving it in
-            # dist would publish two versions as the release's installers, so
-            # only the package built for this run stays.
-            foreach ($leftover in @($upgradeMsi,
-                                   "$upgradeMsi.sha256",
-                                   [IO.Path]::ChangeExtension($upgradeMsi, '.wixpdb'))) {
-                if (Test-Path $leftover -PathType Leaf) {
-                    Remove-Item $leftover -Force
+            # Teardown contract. The upgrade package exists only to prove the
+            # rule, and run 47140303120 proved that a freshly uninstalled
+            # package can stay held by Windows Installer long after msiexec /x
+            # returns: 0.1 s of budget at 254a6985, a 60.2 s wait-then-throw
+            # at 61245420, and STILL locked at 345.3 s after 20 removal
+            # attempts at 31c53dc4 (run 47162348018). No in-job budget closes
+            # that window, so this block deletes no package file at all: the
+            # proof set was built into the runner temp above (Build-Msi
+            # -OutDir) and is left to the runner's own after-job removal. The
+            # msiexec/TiWorker waits and the bounded Remove-Item loop retire
+            # with the deletion -- msiexec exits are already awaited
+            # synchronously by Install-Msi/Uninstall-Msi with -PassThru -Wait,
+            # and no run ever named TiWorker at the throw. What remains is the
+            # outcome that always mattered, asserted positively and by leaf
+            # name only: no upgrade artifact may sit in dist, and dist must
+            # hold exactly the release package plus its portable sidecar of
+            # the MSI-family upload glob.
+            $proofLeaf = Split-Path $upgradeMsi -Leaf
+            foreach ($ghost in @($proofLeaf,
+                                 "$proofLeaf.sha256",
+                                 "$proofLeaf.paths.tsv",
+                                 [IO.Path]::ChangeExtension($proofLeaf, '.wixpdb'))) {
+                if (Test-Path (Join-Path $distDir $ghost) -PathType Leaf) {
+                    throw "the upgrade proof artifact '$ghost' is present in dist although the proof built to the temp tree"
                 }
             }
-            $stray = @(Get-ChildItem $distDir -Filter 'RetouchStudio-*-windows-x64.msi' |
-                       Where-Object { $_.FullName -ne $msi })
-            if ($stray.Count -gt 0) {
-                throw "dist holds an extra MSI after the upgrade test: $($stray.Name -join ', ')"
-            }
-            Write-Host "   dist holds the one package for this run: $(Split-Path $msi -Leaf)"
+            Assert-ReleaseDistOnly $msi
+            Write-Host 'WINDOWS MSI CLEANUP: PASS'
         }
     }
 }
 
+# Final gate before the PASS line: whatever path this run took, the upload
+# surface must end in the release-only state. With no MSI built at all the
+# same assertion demands an MSI-free dist, so a stale package can never ride
+# the version-blind release.yml glob.
+Assert-ReleaseDistOnly $msi
 Write-Host 'WINDOWS APP BUILD: PASS'

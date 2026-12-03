@@ -203,7 +203,7 @@ is a build, not an inference.
   protocol-2 handshake, foreign-contract refusal, shutdown exit and the protocol-1 refusal.
 - **No Windows code path has ever loaded model weights.** `Docs/W5_ROADMAP.md` states it plainly
   in W5-3's status and in W5-4's BLOCKED condition; `Docs/RELEASE_2.0.0_READINESS.md` §3 G-WIN
-  records 396 host checks with the same limit.
+  records 405 host checks (2026-11-27 runs; the row there keeps the 396-check record of run `44936922862`) with the same limit.
 - The Windows download client has the same fail-closed posture as macOS: `ModelStore.cs` builds
   its `HttpClient` on `SocketsHttpHandler { AllowAutoRedirect = false, … }`, so all nine
   `huggingface.co` file URLs fail there too. W5-2's exit was met on Windows against the same
@@ -300,7 +300,7 @@ Every cell names its evidence class. A dash means nothing at that class exists �
 | Model loaded | Dev runtime only — DEV-RUNTIME | n/a | NEVER |
 | Real inference | Dev runtime only, `upscale.4x` — DEV-RUNTIME | n/a | NEVER |
 | User-visible AI feature working | NONE | NONE | NONE |
-| Editor, analysis, export, batch, recovery, bilingual shell | Working, accepted by the owner's session — LIVE-APP | Working — CI-RUN | Builds and passes 396 host checks — CI-RUN; not owner-accepted |
+| Editor, analysis, export, batch, recovery, bilingual shell | Working, accepted by the owner's session — LIVE-APP | Working — CI-RUN | Builds and passes 405 host checks — CI-RUN; not owner-accepted |
 
 **There is no SHIPPED-WORKING AI cell on any platform at `5ce98ec`.**
 
