@@ -82,6 +82,21 @@ _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 # straight out of the payload.
 _FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
+# os.open() passes its flags to the C library, and on Windows the C library gives a
+# descriptor a newline translation mode: _open() takes it from O_TEXT / O_BINARY when
+# the caller names one and from a process-wide default when it does not. In text mode
+# _read() folds each CRLF to LF while the descriptor is read, so hashing through
+# os.open() + os.read() can digest fewer bytes than st_size reports -- a wrong manifest
+# digest for exactly the payload entries whose bytes contain a CRLF pair, and no wrong
+# digest anywhere else. Run 47028658007 measured that signature on the windows-app leg:
+# eleven synthetic PE images matched their zip members and the three payload files the
+# suite writes as text did not, while the reported payload total of 13061 bytes was the
+# fixture's all-CRLF size (13056 bytes with LF endings), so the bytes on disk were the
+# same CRLF bytes the zip had been built from. Naming O_BINARY, which POSIX does not
+# define, makes the read mode explicit instead of inherited; the hashed-length test in
+# sha256_of() below refuses to hide the symptom if a CRT ignores the flag.
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
 
 def refuse_indirection(path: Path) -> None:
     """Refuse, before opening, any entry that is a link rather than itself.
@@ -107,15 +122,24 @@ def refuse_indirection(path: Path) -> None:
 
 def sha256_of(path: Path) -> str:
     hasher = hashlib.sha256()
+    hashed = 0
     refuse_indirection(path)
-    descriptor = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_CLOEXEC)
+    descriptor = os.open(path, os.O_RDONLY | _O_BINARY | _O_NOFOLLOW | _O_CLOEXEC)
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
             raise RuleError(f"payload entry is not a regular file: {path}")
+        expected = info.st_size
         while chunk := os.read(descriptor, 4 << 20):
             hasher.update(chunk)
+            hashed += len(chunk)
     finally:
         os.close(descriptor)
+    if hashed != expected:
+        raise RuleError(
+            f"payload entry reported {expected} bytes but yielded {hashed} while "
+            f"being hashed: {path}"
+        )
     return hasher.hexdigest()
 
 

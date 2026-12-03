@@ -428,11 +428,59 @@ class NoFollowTests(unittest.TestCase):
                          hashlib.sha256(b"12345").hexdigest())
         if hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_CLOEXEC"):
             # The Unix open() request must keep asking for exactly what it asked for
-            # before this repair: read-only, no-follow, close-on-exec.
+            # before this repair: read-only, no-follow, close-on-exec. O_BINARY is not
+            # defined on this platform, so it contributes nothing to the value.
             self.assertEqual(seen["flags"],
                              os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
         else:  # pragma: no cover - Windows only
-            self.assertEqual(seen["flags"], os.O_RDONLY)
+            self.assertEqual(seen["flags"],
+                             os.O_RDONLY | getattr(os, "O_BINARY", 0))
+
+    def test_hashing_a_crlf_file_digests_the_exact_bytes(self) -> None:
+        # The digest must be over the bytes on disk, whatever their line endings. On a
+        # Windows leg opened in the C library's default text mode, os.read() folds every
+        # CRLF to LF, so this row is the one that distinguishes "the file's bytes" from
+        # "the file's bytes with the newlines the CRT chose": a payload that carries CRLF
+        # text is normal (notices, licenses, JSON written by PowerShell), and the manifest
+        # digest has to match what the packer put in the zip and the MSI.
+        raw = b"line one\r\nline two\r\n\r\ntrailing\r"
+        target = self.root / "NOTICE.txt"
+        target.write_bytes(raw)
+        self.assertGreaterEqual(raw.count(b"\r\n"), 2)
+        digest = payload.sha256_of(target)
+        self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
+        self.assertNotEqual(digest,
+                            hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest())
+
+    def test_hashing_refuses_a_short_read(self) -> None:
+        # If a descriptor ever does yield fewer bytes than it reports, that is a refusal
+        # naming both counts -- not a silently wrong digest, and not a digest of content
+        # the payload entry never held.
+        target = self.root / "one.dll"
+        target.write_bytes(b"0123456789")
+
+        class TranslateReads:
+            """Forward payload.os, but drop the last byte of the first chunk."""
+
+            def __init__(self, real):
+                self._real = real
+                self.dropped = False
+
+            def __getattr__(self, name):
+                return getattr(self._real, name)
+
+            def read(self, fd, size):
+                data = self._real.read(fd, size)
+                if data and not self.dropped:
+                    self.dropped = True
+                    return data[:-1]
+                return data
+
+        proxy = TranslateReads(os)
+        self._patch(payload, "os", proxy)
+        with self.assertRaisesRegex(payload.RuleError, "yielded 9 while") as caught:
+            payload.sha256_of(target)
+        self.assertIn("reported 10 bytes", str(caught.exception))
 
     def test_symlink_is_refused_before_any_open(self) -> None:
         real = self.root / "real.dll"
