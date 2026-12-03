@@ -283,6 +283,9 @@ Write-Host '   ONNX Runtime 1.32.0 matches the recorded size and SHA-256'
 # reaches a zip, an MSI or a user's machine, and the symbols are what turn a worker crash on the
 # Windows leg into a stack with line numbers. The two publishes below are the ones that ship, and
 # they are the ones the rule table's `denyExtensions` applies to.
+#
+# Because this publish keeps symbols, nothing that ships may be built while its outputs are still
+# lying around: the clean which opens step 4b is what stops the shipping publishes reusing them.
 Step 'publishing the AI worker for the runtime tests'
 & dotnet publish (Join-Path $root 'Windows/RetouchStudio.AI.Worker/RetouchStudio.AI.Worker.csproj') `
     -c $Configuration -r win-x64 --self-contained false -o $aiTestDir
@@ -292,6 +295,34 @@ $env:RETOUCH_AI_WORKER = Join-Path $aiTestDir 'RetouchStudio.AI.Worker.exe'
 # 4b. A self-contained publish, so the folder runs from a zip with no installed
 #     .NET runtime.
 if (-not $SkipPublish) {
+    # -p:DebugType=none is only an instruction to a compile step that MSBuild may decide to skip, so
+    # the intermediates the earlier publishes produced are removed first. Deleting the configuration
+    # subfolder rather than the whole obj directory keeps `project.assets.json` and the generated
+    # NuGet props intact, so nothing has to re-resolve the ONNX Runtime package this script verified
+    # above; deleting bin as well matters because a project reference is satisfied from the referenced
+    # project's output folder, which is where the symbol-bearing DLL actually sat.
+    #
+    # The glob is limited to the managed project directories, and only the current configuration is
+    # touched. Windows/native and Windows/installer are deliberately outside it: the Swift DLL this run
+    # built lives under build/, and the WiX step below owns its own outputs.
+    Step 'clearing the managed intermediates the shipping publishes consume'
+    $staleIntermediates = @(foreach ($project in Get-ChildItem (Join-Path $root 'Windows') -Directory -Filter 'RetouchStudio.*') {
+        foreach ($leaf in @('bin', 'obj')) {
+            $intermediate = Join-Path (Join-Path $project.FullName $leaf) $Configuration
+            if (Test-Path $intermediate) { $intermediate }
+        }
+    })
+    foreach ($intermediate in $staleIntermediates) { Remove-Item $intermediate -Recurse -Force }
+    # Fail closed, in the same shape as the prune guard below: a directory which refuses to go would
+    # leave this run publishing from the very intermediates it just promised to discard, and a warm
+    # obj is silent -- the payload check is the only thing that would ever notice. Finding nothing to
+    # delete is not a failure: an untouched tree is already cold, which is the state this step wants.
+    $cleanSurvivors = @($staleIntermediates | Where-Object { Test-Path $_ })
+    if ($cleanSurvivors.Count -ne 0) {
+        throw "managed intermediate(s) survived the clean: $($cleanSurvivors -join ', ')"
+    }
+    Write-Host "   removed $($staleIntermediates.Count) managed $Configuration intermediate(s) before publishing"
+
     Step 'publishing the WPF host (win-x64, self-contained)'
     # The assembly takes the same version as the zip and the MSI. Without this
     # the binary keeps Directory.Build.props' Version while the artifacts are
@@ -302,6 +333,26 @@ if (-not $SkipPublish) {
     # carried four root .pdb files and two under AI/. Suppressing emission at the publish is the
     # difference between "the shipped tree never contains debug symbols" and "some later step deletes
     # them if it runs", and the prune below is there to catch what suppression cannot reach.
+    #
+    # The clean immediately above exists because those two flags alone did not work, and the reason is
+    # worth keeping. Run 47038400556 reported five first-party `D:\a\` blocks; the bytes of its own
+    # artifact (build-windows-app-publish, sha-256 3dc1839d4eb3fae9...) say they were two different
+    # defects and only three of them belong to this script:
+    #   RetouchStudio.AI.dll and AI/RetouchStudio.AI.dll, both at file offset 0x18540 with the same
+    #   debug-directory GUID b838ea91..., carry the CodeView record `D:\a\RetouchStudio\RetouchStudio\
+    #   Windows\RetouchStudio.AI\obj\Release\net10.0\RetouchStudio.AI.pdb`, and AI/RetouchStudio.AI.
+    #   Worker.dll at 0x2444 carries the same kind of record for `obj\Release\net10.0\win-x64\`.
+    # An assembly's debug directory is written by the compile that produced it, and both obj paths
+    # above belong to the AI-worker test publish above: it deliberately keeps symbols, and DebugType
+    # is not an input to MSBuild's up-to-date check, so the shipping publish reused the symbol-bearing
+    # binary instead of recompiling it. The flags were real and the step they configure never ran.
+    # The same artifact proves the flags themselves are correct: RetouchStudio.dll,
+    # RetouchStudio.Core.dll and RetouchStudio.Imaging.dll were compiled cold by this publish, at the
+    # same command line and including the project references, and none of the three carries a record.
+    #
+    # PathMap, ContinuousIntegrationBuild and Deterministic do not reach this at all: they rewrite the
+    # source paths recorded inside a PDB, and the finding is the PDB path in the debug directory of an
+    # assembly whose compile was skipped.
     & dotnet publish (Join-Path $root 'Windows/RetouchStudio.App/RetouchStudio.App.csproj') `
         -c $Configuration -r win-x64 --self-contained true -o $appDir `
         -p:Version=$PackageVersion -p:DebugType=none -p:DebugSymbols=false
