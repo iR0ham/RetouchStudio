@@ -292,6 +292,26 @@ Step 'publishing the AI worker for the runtime tests'
 Assert-ExitCode 'AI worker publish'
 $env:RETOUCH_AI_WORKER = Join-Path $aiTestDir 'RetouchStudio.AI.Worker.exe'
 
+# The rule tool prints one verdict line and writes the full report; until now this script showed the
+# report only when a check FAILED, so a green leg carried no numbers at all and a reader of the log
+# could not tell "0 blocking findings" from "the scan never opened a file". This printer restates the
+# summary fields of the report the verdict was computed from -- read from that file, never recomputed
+# here -- so every payload that passes leaves its counts in the log. It refuses rather than printing
+# nothing: a report that stopped being written, or lost a field, cannot pass quietly.
+function Show-PayloadSummary([string]$ReportPath, [string]$Label) {
+    if (-not (Test-Path $ReportPath -PathType Leaf)) {
+        throw "the payload check wrote no report at $ReportPath, so its counts cannot be shown"
+    }
+    $fields = @('blocking', 'bytes', 'files', 'modules', 'reported', 'verdict')
+    $lines = @(Get-Content $ReportPath | Where-Object {
+        $_ -match '^  "([A-Za-z_]+)":' -and $fields -contains $Matches[1] })
+    if ($lines.Count -ne $fields.Count) {
+        throw "the payload report $ReportPath holds $($lines.Count) of the $($fields.Count) summary fields this script promises to show"
+    }
+    Write-Host "   payload report ($Label):"
+    foreach ($line in $lines) { Write-Host ('     ' + $line.Trim()) }
+}
+
 # 4b. A self-contained publish, so the folder runs from a zip with no installed
 #     .NET runtime.
 if (-not $SkipPublish) {
@@ -446,6 +466,12 @@ if (-not $SkipPublish) {
             (($survivors | ForEach-Object { $_.Name }) -join ', ')
     }
     Write-Host '   no static-import library or debug symbol remains in the app payload'
+    # The sentence above is prose a reader parses; this line is the machine-checkable verdict the
+    # Windows App assert step needles. It is emitted only after the survivor guard has refused a
+    # non-empty list, so a prune loop that was deleted, commented out or short-circuited prints
+    # nothing and turns the leg red -- the same fail-closed shape `WINDOWS PAYLOAD CHECK:` has from
+    # Tools/windows-payload.py.
+    Write-Host 'WINDOWS PAYLOAD PRUNE: PASS'
 
     # 4c. The assembled payload is verified against the rule table before it is
     # packaged: required files, notice bytes, denied extensions, refused names,
@@ -462,6 +488,7 @@ if (-not $SkipPublish) {
         Get-Content $payloadReport -Raw | Write-Host
         throw "the payload violates the packaging rules (exit $LASTEXITCODE); see $payloadReport"
     }
+    Show-PayloadSummary $payloadReport 'app'
 
     # The rule gate above is what makes this sentence true, so it is reported from the site that is
     # decided by the gate rather than from a hand-written file loop: 'AI/RetouchStudio.AI.Worker.exe',
@@ -697,6 +724,7 @@ if (-not $SkipPackage -and -not $SkipGuiSmoke -and -not $SkipPublish) {
         Get-Content (Join-Path $distDir 'windows-payload-report-zip.json') -Raw | Write-Host
         throw "the zip does not carry exactly the verified payload (exit $LASTEXITCODE)"
     }
+    Show-PayloadSummary (Join-Path $distDir 'windows-payload-report-zip.json') 'zip'
 
     Step 'smoke-running the packaged zip'
     $temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
@@ -905,6 +933,7 @@ if (-not $SkipPackage -and -not $SkipPublish) {
             Get-Content (Join-Path $distDir 'windows-payload-report-msi.json') -Raw | Write-Host
             throw "the MSI does not carry exactly the verified payload (exit $LASTEXITCODE)"
         }
+        Show-PayloadSummary (Join-Path $distDir 'windows-payload-report-msi.json') 'msi'
 
         if (-not $SkipGuiSmoke) {
             Step 'installing, starting and uninstalling the MSI'
