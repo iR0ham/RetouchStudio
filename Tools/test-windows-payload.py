@@ -1277,8 +1277,19 @@ class AppHostCodeViewStripTests(FixtureCase):
         return self.strip.strip_image_file(str(path), needles or list(self.NEEDLES))
 
     def refusal(self, path: Path) -> str:
+        """Assert the refusal, and assert that refusing cost nothing.
+
+        Fail-closed means two things at once: the tool says no, and the payload it said no about is
+        still the bytes that came from the publish. A refusal which wrote a partial clear would leave
+        an apphost with a zeroed path behind a live debug entry and no disclosure to show for it --
+        corrupt, and quieter than the failure it replaced. Every refusal case in this class goes
+        through here, so none of them can pass by raising while damaging the file.
+        """
+        before = path.read_bytes()
         with self.assertRaises(self.strip.StripError) as caught:
             self.strip.strip_image_file(str(path), list(self.NEEDLES))
+        self.assertEqual(path.read_bytes(), before,
+                         "the strip refused, so it must not have written anything")
         return str(caught.exception)
 
     def disclosing_image(self, **overrides) -> bytes:
