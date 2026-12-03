@@ -77,6 +77,10 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 $payloadRules = Join-Path $PSScriptRoot 'windows-payload-rules.json'
 $payloadTool = Join-Path $PSScriptRoot 'windows-payload.py'
 $payloadSuite = Join-Path $PSScriptRoot 'test-windows-payload.py'
+# The apphost CodeView clear is part of the packaging path, not an optional repair, so its tool is
+# required here exactly like the rule engine: a checkout that lost the file must stop the leg rather
+# than publish a payload whose disclosures were left in and never re-checked.
+$stripTool = Join-Path $PSScriptRoot 'strip-apphost-codeview.py'
 $python = $null
 foreach ($candidate in @('python', 'python3', 'py')) {
     if (Get-Command $candidate -ErrorAction SilentlyContinue) {
@@ -87,7 +91,7 @@ foreach ($candidate in @('python', 'python3', 'py')) {
 if (-not $python) {
     throw 'no Python 3 interpreter is on PATH; the Windows packaging rules cannot run'
 }
-foreach ($required in @($payloadRules, $payloadTool, $payloadSuite)) {
+foreach ($required in @($payloadRules, $payloadTool, $payloadSuite, $stripTool)) {
     if (-not (Test-Path $required -PathType Leaf)) {
         throw "packaging input $required is missing from this checkout"
     }
@@ -433,6 +437,43 @@ if (-not $SkipPublish) {
         }
     }
     Write-Host "   $(@($selection.copied).Count) runtime modules copied from the selection"
+
+    # 4c-codeview. Clear the Microsoft template's CodeView disclosure out of the two shipping
+    # apphosts. `dotnet publish` renames the runtime pack's prebuilt `apphost.exe`; that template
+    # was linked on Microsoft's own CI and its IMAGE_DEBUG_TYPE_CODEVIEW record names
+    # D:\a\_work\1\s\src\runtime\...\apphost.pdb at file offset 0x21644 in both files. No MSBuild
+    # property reaches those bytes -- DebugType/DebugSymbols below act on the compile of our
+    # assembly, not on a launcher that was already linked -- so the only honest options were to
+    # stop shipping an apphost (breaks the double-click entry point), to reclassify our own
+    # filename as third-party (a detector change to make the gate pass), or to remove the
+    # disclosure. This is the third. The tool is confined to the two named paths, writes only a
+    # disclosing CodeView record and that record's own directory entry, keeps the file byte count
+    # identical, and refuses non-zero on anything it cannot verify, so a payload with the
+    # disclosure left in still fails the check below rather than passing a weaker one.
+    Step 'clearing the apphost CodeView disclosures'
+    # The needles come from --rules, not from the command line: a pattern ending in a backslash is
+    # mangled by $PSNativeCommandArgumentPassing's legacy value, and reading them from the table
+    # keeps one source of truth for what counts as a disclosure.
+    $stripTargets = @((Join-Path $appDir 'RetouchStudio.exe'),
+                     (Join-Path $appAiDir 'RetouchStudio.AI.Worker.exe'))
+    $stripArgs = @($stripTool, '--rules', $payloadRules)
+    foreach ($target in $stripTargets) { $stripArgs += @('--target', $target) }
+    $stripOut = @(& $python @stripArgs 2>&1)
+    foreach ($line in $stripOut) { Write-Host "   $line" }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "APPHOST CODEVIEW STRIP: FAIL ($stripTool exited $LASTEXITCODE)"
+        throw "Tools/strip-apphost-codeview.py exited $LASTEXITCODE; the apphost disclosures are unresolved and the payload would ship a build path"
+    }
+    # The tool's own verdict line, not just its exit code, because a call replaced by a stub exits 0.
+    if (@($stripOut -match '^APPHOST CODEVIEW STRIP: PASS$').Count -eq 0) {
+        Write-Host 'APPHOST CODEVIEW STRIP: FAIL (exited 0 with no verdict line)'
+        throw "$stripTool exited 0 without printing its verdict, so a strip which ran cannot be told apart from a call which never happened"
+    }
+    foreach ($target in $stripTargets) {
+        if (-not (Test-Path $target -PathType Leaf)) {
+            throw "the apphost $target is missing from the payload after the CodeView clear"
+        }
+    }
 
     # 4c-pre. Prune the build artifacts a publish and a native package produce but a runnable payload
     # never needs. This is where a static-import library arrives even with symbol emission switched
