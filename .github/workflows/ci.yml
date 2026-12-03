@@ -643,18 +643,18 @@ jobs:
 
       # A green job alone only means the script stopped. These lines are what the
       # run proved about Windows AI, and the missing-argument refusal among them:
-      # a script that threw partway simply never prints the later verdicts, so
+      # a script that threw partway, or a suite call that was deleted, prints no verdict, so
       # this step is what fails the job and the log is kept as the evidence.
       - name: Assert every Windows verdict was reported
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'windows-app.log'
           foreach ($verdict in @(
-            'WINDOWS APP BUILD: PASS',
-            'AI RUNTIME TESTS: PASS',
+            'WINDOWS APP BUILD: PASS', 'AI RUNTIME TESTS: PASS',
             'ONNX Runtime 1.32.0 matches the recorded size and SHA-256',
             'AI worker, protocol library and ORT CPU payload present',
-            'upscale stays blocked without an approved artifact')) {
+            'upscale stays blocked without an approved artifact',
+            'WINDOWS PAYLOAD RULE TESTS: PASS', 'WINDOWS PAYLOAD PRUNE: PASS', 'WINDOWS PAYLOAD CHECK: PASS')) {
             if (-not (Select-String -Path $log -Pattern $verdict -SimpleMatch -Quiet)) {
               throw "the Windows log never reported: $verdict"
             }
