@@ -5177,3 +5177,180 @@ only, and the assert step at `ci.yml:657` needs three verdict literals. `121 -> 
   Authenticode re-signing are outside what was measured here. The strip refuses a certificate-bearing
   image, so on a signed build the ordering (strip before packaging, signing after) must be confirmed on a
   leg that actually signs.
+
+## Round 18-I-FIX4: both lineages in one candidate, and the controlled re-sign that required (TASK R18-I-FIX4, 2026-12-03)
+
+This section is the record of the consolidation merge whose first parent is the gate lineage head
+`aed2698e` (branch `r18/i-fix3-6a8c640`, the Apphost CodeView strip) and whose second parent is the
+updater re-derivation `df6f2be6` (branch `r18/f4-*`). Nothing here merges into `develop` or `main`.
+
+### A. Ancestry, measured before anything was merged
+
+The task brief asserted two containments that the graph does not support, so every pair was asked of
+`git merge-base --is-ancestor` and the exit code recorded (`0` = the row commit is an ancestor of the
+column commit, `1` = it is not). Full output: `logs/containment-matrix.txt`, `logs/anatomy.txt`.
+
+| ancestor \ contained in | develop `fd2ce021` | #143 `8a20cbfc` | #144 `b801c849` | #145 `6a8c6406` | #146 `e730f148` | #147 `9fd59eb7` | FIX3 `aed2698e` | F4 `df6f2be6` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| develop `fd2ce021` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| #143 `8a20cbfc` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| #144 `b801c849` | 1 | 1 | 0 | 1 | 1 | 1 | 1 | 1 |
+| #145 `6a8c6406` | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 1 |
+| #146 `e730f148` | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 |
+| #147 `9fd59eb7` | 1 | 1 | 1 | 1 | 1 | 0 | 1 | 1 |
+| FIX3 `aed2698e` | 1 | 1 | 1 | 1 | 1 | 1 | 0 | 1 |
+| F4 `df6f2be6` | 1 | 1 | 0 | 1 | 1 | 1 | 1 | 0 |
+
+What that proves, and what it refutes:
+
+* `8a20cbfc` is carried by #144, #145, #146, #147 and FIX3, and `6a8c6406` is carried by #146, #147
+  and FIX3. So #143 and #145 need no separate merge: they close as merged-by-inclusion when the
+  lineage that contains them lands.
+* `b801c849` (#144) is an ancestor of nothing but itself. The brief's phrasing invited the conclusion
+  that the gate branches already carry it; they do not. #144 is the only ref that contains both
+  lineages, and it is a merge of `8a20cbfc` with `df6f2be6` -- it does not contain `6a8c6406`, so it
+  is not the consolidation vehicle either.
+* `df6f2be6` is contained only in `b801c849`. FIX3 does not carry the updater work, which is exactly
+  why this merge exists.
+* #146 and #147 are siblings: neither contains the other, both contain #145, and each adds exactly one
+  unique commit -- `e730f14` "WITNESS (do not merge): delete the payload rule suite step entirely" and
+  `9fd59eb` "WITNESS2 (do not merge): stub the rule-suite call, keep both guards". They are mutation
+  witnesses published as draft PRs, not integration candidates.
+
+`merge-base(aed2698e, df6f2be6)` = `9166b39556a4b67639c8d6294e7cb1080efc5838`.
+
+### B. The overlap is four paths, not five
+
+`Logs/overlap-paths.txt` lists the paths both sides changed since that merge base:
+`.github/workflows/ci.yml`, `Tools/ci-workflow.sha256`, `Tools/release-contract.sha256`,
+`Tools/release-contract.tsv`. **`Docs/CI_GATES.md` is not one of them** -- the file is blob
+`18273d44…` at `9166b395`, `8a20cbfc`, `df6f2be6` and `b801c849`, and only the gate lineage edited it
+(`25a95050…` at FIX3). The brief predicted a fifth conflict there; there was none to resolve, and this
+section is added to the surviving side without a merge conflict.
+
+`Tests/UpdateNetworkTests.swift` also did not conflict: it is absent from develop's lineage overlap
+because only the updater side touched it since the merge base. The merged tree therefore carries blob
+`789022a6…` -- the F4 version -- and **not** the `2bf3b745…` the brief named. The brief's *consequence*
+(436 checks) is nevertheless what the merged tree prints, so the correction is about identity, not
+about the number.
+
+### C. How each overlapping path was resolved
+
+1. `Tools/release-contract.tsv` (1 textual conflict, row 46 `ci_blob`). Resolved append-only: the
+   merged note keeps the fifth re-pin verbatim, then the R18-F **sixth** re-pin addendum (2026-12-01)
+   from `df6f2be6`, then the R18-I-FIX2 **seventh** re-pin addendum (2026-12-03) from `aed2698e`, then
+   this commit's **eighth** re-pin. Both parents' blob values stay quoted inside the note even though
+   neither is this row's value any more, because the ledger does not delete evidence. The row is 93
+   lines and one `ci_blob` row, the same shape each parent had.
+2. `.github/workflows/ci.yml`. Git merged it with no hunk conflict, and the result was proven to be a
+   union rather than a guess: diffed against `aed2698e` the only changed lines are the `:294` needle
+   `422 -> 436` (the R18-F side), and diffed against `df6f2be6` the only changed lines are the
+   `:646` comment and the three `WINDOWS PAYLOAD …: PASS` needles at `:653-657` (the R18-I-FIX2 side).
+   679 lines, zero conflict markers, `CI_INV_PIN` / `CI_ANCHOR_PIN` unmodified.
+3. `Tools/ci-workflow.sha256` and `Tools/release-contract.sha256`. Regenerated with the repository's
+   own procedure -- `/sbin/sha256sum <target>` written verbatim over the sidecar from the merged bytes
+   in this same commit -- never hand-composed. `Tools/release-contract.sha256` was signed after the
+   tsv was final, so it digests the resolved row and not the conflicted one.
+4. `Tools/test-release-gate.sha256` was **not** re-signed here. It did not conflict; the merge took the
+   FIX3 harness (`e7d7a5c244` blob / `8787b23c…` sha256), which is the side that changed it since the
+   merge base.
+
+### D. The count pins agree with what the merged chain prints
+
+`.github/workflows/ci.yml:294` reads `'UPDATE NETWORK TESTS: PASS \(436 checks\)'`; the mirror in the
+merged `Tests/UpdateNetworkTests.swift` is `let checksBeforeInvariant = 435` at `:208`, i.e. `N` and
+`N-1` as the F-C skip-site contract requires. This is the F4 side's value: fourteen update-tier check
+sites were added in round 18-F, and the gate lineage's 422/421 pair no longer describes this tree. That agreement is a reading of two literals; whether the merged chain *prints* 436 is
+answered separately by an executed `./Tests/run.sh`, recorded in `R18-I-FIX4.md`, not here. The
+F-C skip-site invariant itself is intact in the merged file: `let checksBeforeInvariant = 435` at
+`:208` with its arithmetic trail (430 + 5), and the invariant check "no check site was silently
+skipped (F-C)" last at `:4357`.
+
+### E. The anchor of the merged tree, and the member-by-member proof
+
+Computed with the repository recipe -- `Tools/verify-gate.py`'s own `manifest_text` and
+`gate_surface_digest` over the eleven `GATE_SURFACE` members in their defined order, lines written to a
+file and hashed once -- and reproduced independently by a shell loop whose bytes matched the manifest
+byte-for-byte (`logs/anchor-consolidated-manifest.txt`,
+`logs/anchor-shell-loop-merged.txt`, `logs/anchor-member-table.txt`):
+
+```
+a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc
+```
+
+11 lines, 1035 bytes, trailing newline. Three members moved relative to `aed2698e`, and the other eight
+are byte-identical:
+
+| member | sha256 at `aed2698e` | sha256 at the consolidated head | state |
+| --- | --- | --- | --- |
+| `Tools/verify-gate.py` | `9a59f6d9d837d7d21a6e94d5c185c5d5b4b3885a1c656b51fd8e2bbe72dccada` | identical | same |
+| `Tools/gate-probes.tsv` | `6aa2d96a59d50862339923ac4510e7dc9d4d910273b9f21f0c86ca1f1892eae7` | identical | same |
+| `.github/workflows/ci.yml` | `88342a53e3fb44d5c3eced04ab2ab168bee4d21461504e65d45d42435d1bd296` | `10bc70aa6adb853a34e0a7391a31a2a97fa7c726cb7cbc54027e7d4f9055b3f8` | MOVED (merge) |
+| `.github/workflows/release.yml` | `fca820ca2241a9374cff70db105a0c70472984ba82d2ca3bb842828466fed344` | identical | same |
+| `Tools/test-release-gate.sha256` | `8787b23c1179d93019a14d06efb6a0e146e6e49669db6df1a70051b6d7529acf` | identical | same |
+| `Tools/ci-contract.sha256` | `dfd052296322cc536f92ba8fbc207e0f1778e194608b218d732a4d9e1657b46e` | identical | same |
+| `Tools/release-contract.sha256` | `8ed8a62ff9574c615490e560969fc6a724abb8ee4cceab546276421d46834adc` | `87e5ee3d09a613bf0498d83c57a7f6f4befab7b5b637ec7eccbba12052c97639` | MOVED (re-sign) |
+| `Tools/ci-workflow.sha256` | `1c8c3d5dfaa4763952541438e9adfcdf2be29a1097e163de12e35dfbab3d3da9` | `80e3bc3e4aff3bfc99522a8a90db16c8ca137a484ca775a2702b779b3047396d` | MOVED (re-sign) |
+| `Tools/release-workflow.sha256` | `245df15643ae9ef430a2012fa6d95e5d4df43aba78e1005863ed3c0dda291860` | identical | same |
+| `Tests/Conformance/run-conformance.sh` | `c7d4fd5a094935ac3d84d520f9ddedd706fc368df717f2d3a32722c77fa208e9` | identical | same |
+| `Tests/Conformance/conformance.py` | `4d8e5901d8a0d3f2ea68f1990ad2788f06142a606fcf096d469a138240af8d3a` | identical | same |
+
+Anchors of the parents, measured the same way from their committed blobs, so the lineage stays
+traceable: `aed2698e` = `4f79b1d5d3dd462f70f4492ba610c480ab79db9c534d39f4df4e4d459aeba23d`,
+`df6f2be6` = `84ebe429ae69046d35656ba0ba5a6e9624bd9377d67814cef284347b401ae493` (equal to its own base
+`b792cdb1`, which is what round 18-F claimed for it), and this consolidation = `a0e32b7f…`. An anchor
+is a property of a head, so `4f79b1d5…` and `84ebe429…` are not superseded by `a0e32b7f…` -- they stay
+true for the heads they were measured on, and only a checkout of *this* tree may quote *this* digest.
+
+**This is the controlled re-sign.** Two sidecar members moved because the merged workflow and the
+merged contract row moved, not because a witness was relaxed; the anti-softening witnesses in
+`Tools/test-release-gate.sh` are re-run against the re-signed sidecars and the mutation pass over them
+is recorded in `R18-I-FIX4.md`, not claimed here.
+
+### F. Line-reference correction for the R17-E1 item-2 paragraph (`:4536`-`:4557`)
+
+The `UpdateVerification.swift` citations written at `addba1f26` were exact for that head and are stale
+in the merged tree, because the F4 lineage inserts 86 lines above them. Measured in this tree
+(`git grep`-free direct scan of the committed blob, `logs/anatomy.txt` companions):
+
+| symbol | cited as | `addba1f26` (verified) | consolidated head |
+| --- | --- | --- | --- |
+| `reapDeadline` | `:468` | `:468` | `:554` |
+| `reapPoll` | `:472` | `:472` | `:558` |
+| `UpdateChildOutcome` | `:475` | `:475` | `:561` |
+| `reapBounded` | `:493` | `:493` | `:579` |
+| `stop` | `:514` | `:514` | `:600` |
+| `extractionRefusal` | `:534` | `:534` | `:620` |
+| `reapExtraction` | `:549` | `:549` | `:635` |
+| remaining `process.waitUntilExit()` | `:257` | `:257` | `:310` |
+| `waits == 1 && reapCalls == 2 && polls == 1` | `Tests/UpdateNetworkTests.swift:3707` | `:3707` | `Tests/UpdateNetworkTests.swift:3892` |
+
+So the round-18-F assertion that `extractionRefusal` sits at `:523` in the addendum's head is refuted:
+it is `:534` at `addba1f26`, and `:620` here. The paragraph above was not rewritten; this table is the
+dated correction, and the historical line numbers stay quoted because they were true when written.
+
+### G. NOT VERIFIED in this section
+
+* No merge into `develop` or `main`, no tag, no GitHub Release, no `GATE_VERIFIER_SHA256` Variable
+  write happened here.
+* The Windows App leg of the strip (PR #148, run `47065073092`) had not finished when this section was
+  written; `Tools/build-windows.ps1` has still never executed on a runner to completion, so the strip's
+  real-binary verdict, worker executability after stripping, package content, MSI behaviour, signing and
+  notarisation remain open. The macOS Integration and Conformance legs of that run are red/in progress
+  and are being diagnosed by the Test Engineer, not here.
+* The anchor `a0e32b7f…` is a local measurement of a local tree. Until a runner checks this head out and
+  `Tools/verify-gate.py --expect-integrity` is executed against it, it has no GitHub-side evidence.
+
+### H. What this candidate deliberately does not contain
+
+`git ls-remote origin` measured for this task returns `refs/heads/develop` = `refs/heads/main` =
+`fd2ce021`, `refs/pull/145/head` = `6a8c6406`, `refs/pull/146/head` = `e730f148`,
+`refs/pull/147/head` = `9fd59eb7`, `refs/pull/148/head` = `aed2698e`, and no `r18/**` ref beyond the
+fourteen listed in `logs/open-prs.txt` and `logs/anatomy.txt`. Shared project memory dated the same day
+records a further round-18 fix at `72ed9161` (a `Tests/run.sh:55` per-unit exit-code capture plus a
+`ci.yml` growth from 679 to 687 lines and an UPDATE NETWORK needle move to 451, with a new anchor
+`b9711961…`). **No such commit or ref exists on the remote at the time of writing**, and it is not
+reachable from either parent of this merge. If that work is published and becomes the #145 head, this
+candidate must be forward-merged against it rather than re-derived, and the 679-line invariant, the
+`:294` needle and the anchor recorded in section E all move again. Until then, the merge base and the
+pins above describe exactly two parents: `aed2698e` and `df6f2be6`.
