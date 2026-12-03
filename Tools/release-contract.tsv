@@ -1,0 +1,93 @@
+# Tools/release-contract.tsv -- the data half of the CI contract (SEC-HYGIENE round 10, TASK #256, M2).
+#
+# One declaration per line: kind <TAB> value <TAB> note. Tools/ci-contract.py is the logic half and reads
+# this file; nothing else parses it. The split exists because the whole point of the contract layer is that
+# a workflow change must be made in TWO tracked places at once -- the workflow, and this table -- so that a
+# reviewer sees a semantic edit in a diff rather than a silent one. Keep Tools/ci-contract.sha256 in step
+# with this file (see Docs/CI_GATES.md, dated addendum "CI enforcement outside the harness", round 10).
+#
+# Values were read off the frozen heads, not written from memory: ci.yml blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176,
+# release.yml blob 3a74d70973469896f1f8e34ac6a7be7aa73a8f74.
+#
+# Dated addendum, 2026-11-29 (SEC-HYGIENE round 13, TASK #250, controlled re-lock): ci.yml is no longer the
+# round-10 head quoted above. Two steps were appended after :135 -- "Run the outer gate verifier" and "Assert
+# the outer gate verifier verdict" -- so ci.yml moved from blob ab5080d1aa3ccd47b1087faf63e00cb3ba485176 (sha256
+# 537eabbc16c620789351f3bba85800e3ed0f56e07d9a5fa23c192d7d01cc88a3) to the ci_blob value in this file, and the
+# witness sidecars plus the harness's CI_INV_PIN step census (56 -> 58 steps, platform-conformance 10 -> 12)
+# moved with it in the same commit. release.yml is byte-identical and every line number the harness pins is
+# still exact: gate-run=118 assert=123 golden=128 versions=78 licence=88, because the insertion point is after
+# the golden-corpus step. Nothing else in this table changed; the rule census stays at 39.
+# Dated addendum, 2026-11-29 (round 13, TASK #250, out-of-band anchor): the verifier step's invocation line now
+# carries --expect-integrity "${{ vars.GATE_VERIFIER_SHA256 }}", so ci.yml's blob moved again (see the ci_blob row)
+# while the harness, its CI_INV_PIN and every pinned line number are untouched. An unset repository Variable
+# expands to an empty string, and Tools/verify-gate.py treats supplied-but-empty as a named refusal: the anchor
+# fails closed. The step census is unchanged because the edit replaced one line inside an existing step.
+# Dated addendum, 2026-11-30 (SEC-HYGIENE round 14, TASK #260, the entry point became a checked proposition):
+# ci.yml moved again. "Run the outer gate verifier" now (a) resolves sha256sum from two absolute candidates
+# instead of PATH, (b) hashes a nine-file gate surface -- Tools/verify-gate.py, Tools/gate-probes.tsv, both
+# workflows and all five sidecars -- instead of round 13's two files, and (c) names /usr/bin/python3 as the
+# interpreter and demands the same path from --require-interpreter. "Assert the outer gate verifier verdict"
+# now matches the verdict with an anchored `grep -qE` on whole lines instead of round 13's substring `grep -q`,
+# which round-13 acceptance showed can never fail because the step echoes its own pattern. Two steps were
+# already counted, so 58 steps / platform-conformance 12 is unchanged and every harness line number stays exact
+# (gate-run=118 assert=123 golden=128 versions=78 licence=88). rel_blob stays byte-identical; the sidecars and
+# the out-of-band digest move with this row and are republished in Docs/CI_GATES.md, dated addendum "Round 14".
+# Dated addendum, 2026-12-01 (round 17-E1, TASK R17-E1, T1-b): ci.yml moved again and the ci_blob row below
+# is re-pinned in the same commit. Two changes, both inside the verifier step's existing body: the gate-
+# surface for-list gained Tests/Conformance/run-conformance.sh and Tests/Conformance/conformance.py, so the
+# anchor now covers eleven files rather than the nine this table's round-14 addendum describes, and the
+# UPDATE NETWORK needle converged on the count re-measured by executing the tier (413, not the 392 this
+# branch inherited). No step was added, so 58 steps / platform-conformance 12 and every harness line number
+# stay exact. rel_blob is byte-identical; the two conformance files carry no sidecar, which is precisely
+# what the anchor widening is for.
+kind	value	note
+ci_file	.github/workflows/ci.yml	census reads this path relative to the repository root
+release_file	.github/workflows/release.yml	the workflow that actually publishes
+ci_blob	315797b92807e74f2e2a598cee6faaaf8b79be5d	fifth re-pin in the ledger, same day (TASK R18-C, 2026-12-01). Seven lines changed across five edit sites (:53-54, :109, :283-284, :293, :294), no line added or removed, so the file is still 679 lines and CI_INV_PIN / CI_ANCHOR_PIN stay exact: 53 and 54 and 283-284 took [1-9][0-9]* so a suite reporting zero passing checks can no longer satisfy a "checks passed" needle (H6); 293 did the same for its checks field while its skipped field keeps [0-9]+ because the transfer suite legitimately reports 0 skipped; 109 gained the chained core_abi=1 status_count=7 assertion (H2); 294 moved 413 -> 422. The 422 is what the tier prints when it is actually executed: 421 check() sites run before the F-C invariant and the invariant is the 422nd, and the six H3 sites (one funnel-shape precondition plus five redaction-table rows) plus the L3 boundary row took 414 to 421. It replaces the 416 this row first recorded, which came from handoff H7's arithmetic -- three new sites declared where two exist -- and was never executed because run.sh stops at unit 8 on a host with no worker venv. The intermediate 01be827e, needle 421, was a real tree but a pre-L3 one; the executed evidence is `seen 421, expected 421` then `UPDATE NETWORK TESTS: PASS (422 checks)` from the full ./Tests/run.sh chain. The 5481ab1b value the previous clause recorded is now the base head's.  Dated addendum, 2026-12-01 (round 18, TASK R18-F): sixth re-pin, same day. One character class changed at :294 -- the UPDATE NETWORK verdict needle moved 422 -> 436 -- because the tier now prints `seen 435, expected 435` and `UPDATE NETWORK TESTS: PASS (436 checks)`: fourteen new check sites were added in the update tier -- the MF-1 swap-site rows, the MF-4 journal version and durability rows, the MF-8 throw-site funnel rows, and the pinned source anchor for the redaction gate -- and the mirror at Tests/UpdateNetworkTests.swift:208 took 421 -> 435, the invariant being the 436th site. No line was added or removed, so ci.yml is still 679 lines and CI_INV_PIN / CI_ANCHOR_PIN stay exact. New identity measured in this worktree, not copied: blob 315797b92807e74f2e2a598cee6faaaf8b79be5d, sha256 07fda37b5948dba190de699a4f1aab7a85e831460354bac8cc7449499fe689fd, and Tools/ci-workflow.sha256 was re-signed from those bytes in the same commit. The 1c7add2a value this row carried is the R18-C head and stays quoted here because the ledger is append-only.
+rel_blob	3a74d70973469896f1f8e34ac6a7be7aa73a8f74	git hash-object of .github/workflows/release.yml as measured on this branch; same purpose as ci_blob
+ci_job_conformance	platform-conformance	the job the brief calls "Analyze"; no job is named Analyze in this repository
+gate_step_name	Run release gate fixtures	ci.yml:118 -- the only step that executes Tools/test-release-gate.sh
+gate_command	./Tools/test-release-gate.sh	ci.yml:121
+gate_pipefail	set -euo pipefail	ci.yml:120 -- what carries the harness exit code into the job status
+gate_tee	tee -a $RUNNER_TEMP/conformance.log	ci.yml:121 -- -a, because the conformance step already wrote this log
+ci_log_file	$RUNNER_TEMP/conformance.log	the single log the gate step writes and the assert step reads
+assert_step_name	Assert the release gate verdict	ci.yml:123
+assert_flag	-qxF	ci.yml:126 -- -x whole-line, -F fixed-string; a weaker flag set is a semantic weakening
+assert_verb	grep	the only form of assertion the contract accepts here
+golden_step_name	Assert the golden corpus is unchanged	ci.yml:128 -- the anchor every tracked sidecar depends on
+golden_test	git status --porcelain	ci.yml:131 -- tested unpiped; a pipe into head/tail voids it
+golden_refusal	exit 1	ci.yml:134 -- reachable from the golden_test condition
+version_step_name	Assert the macOS and Windows version sources agree	ci.yml:78
+version_command	./Tools/check-versions.sh	ci.yml:79 -- bare statement, no trailing soft-fail
+licence_step_name	Assert the licence records match the worker table	ci.yml:88
+licence_command	python3 Docs/licence-evidence-apply.py --check	ci.yml:92 -- bare statement, no trailing soft-fail
+toolchain_step_name	Record toolchain	ci.yml:72 -- the step that makes python3 a precondition of this job
+toolchain_guard	sys.version_info >= (3, 10)	ci.yml:75 -- so the contract layer's interpreter is gated by CI itself
+soft_fail	|| true	accepted nowhere in an asserting step body
+soft_fail	&& true	accepted nowhere in an asserting step body
+soft_fail	; true	accepted nowhere in an asserting step body
+inert_statement	:	shell no-op: a statement beginning with this token asserts nothing
+noop_comment	#	a line whose first non-blank byte is this is not executable
+rel_job	release	the job that runs Publish
+rel_gate_step_name	Verify every checksum before publishing	release.yml:195 -- the gate body the harness extracts and certifies
+rel_gate_pipefail	set -euo pipefail	release.yml:197
+rel_strict_verify	sha256sum -c --strict	release.yml:345 (operand omitted) -- --strict is what makes a missing file a failure instead of an empty pass
+rel_manifest_glob	manifests=(*.sha256)	release.yml:305 -- the list is globbed, not enumerated
+rel_manifest_count	${#manifests[@]} -eq 0	release.yml:306 -- emptiness is measured from the array, never from a literal
+rel_allow_fn	is_uploaded_manifest	release.yml:296
+rel_allow_count	4	measured at release.yml:298-301: arm64 dmg, x86_64 dmg, windows zip, windows msi. The round-10 brief said "exactly 3 members"; the frozen head holds 4 and the comment at release.yml:294 says "Keep these four patterns in sync". The contract encodes the measured truth and cross-checks it against the upload globs.
+rel_upload_glob_arm64	*.dmg	upload step at release.yml:56-61 (macos-arm64)
+rel_upload_glob_x86	*.dmg	upload step at release.yml:86-91 (macos-x86_64)
+rel_upload_glob_win	*.zip *.msi	upload step at release.yml:155-162 (windows-app)
+rel_publish_step_name	Publish	release.yml:372
+rel_version_step_name	Assert the tag matches the version sources	release.yml:188
+rel_version_command	./Tools/check-versions.sh "${GITHUB_REF_NAME#v}"	release.yml:189 -- the tag-to-version agreement gate, bare statement
+rel_tag_guard	startsWith(github.ref, 'refs/tags/v')	release.yml:174 -- a manual dispatch must never publish
+rel_needs	macos-arm64 macos-x86_64 windows-core windows-app	release.yml:181 -- the job dependency set the condition enumerates
+rel_result_guard	result == 'success'	release.yml:175-177
+rel_cancel_guard	!cancelled()	release.yml:174
+rel_notes_guard	if [[ ! -f "$NOTES" ]]; then	release.yml:381 -- the guard must be negative: missing notes is the refusal
+rel_notes_refusal	exit 1	release.yml:383
+rel_publish_command	gh release create "$GITHUB_REF_NAME" artifacts/*	release.yml:385
+harness_literal	prefix:release gate fixtures: PASS (	what Tools/test-release-gate.sh prints, closed by "<N> runs, <M> bad)"
+harness_literal_regex	^release gate fixtures: PASS \([0-9]+ runs, [0-9]+ bad\)$	the shape ci.yml:126 must assert exactly

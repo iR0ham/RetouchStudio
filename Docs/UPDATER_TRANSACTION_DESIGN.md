@@ -598,3 +598,26 @@ What it must NOT do: print `Ran N tests`; print or alter `ENGINE TESTS: PASS`/`A
 ## Appendix B — What was and was not executed
 
 **Read (MEASURED):** `App.swift`, `SelfCheck.swift`, `UpdateVerification.swift`, `UpdateController.swift`, `ChildProcess.swift`, `build.sh`, `Tests/run.sh`, `Tests/EngineTests.swift`, `ci.yml`, `Resources/Info.plist`, `Views/InfoViews.swift`, `Models/*.swift` bundle sites, the `v1.0.0` tag tree. **Ran:** `gh run view 44903017542` (job timings) and the earlier headless decode replica in `/private/tmp/rs-upd-feasibility` (also recorded in the accepted FEASIBILITY.md). **Not run:** the app, any built bundle, `build.sh`, any CI job. No window was opened. No repository file, branch, commit, push or PR was created; `/Users/roham/RetouchStudio` and the other members' workspaces were not touched.
+
+## Appendix C — Dated anchor errata (2026-11-28, measured at `fd2ce021`)
+
+This design document cites `build.sh` line numbers that predate the M3 packaging
+work (`build.sh:212-213` and `:228` in §4.3.1, `:154-160`/`:185-187`/`:212-220`
+in the CI-step section, `:225-226` in the Rosetta row, `:179-183` in the
+artefact-identity row). At `fd2ce021` `build.sh` is 285 lines and those numbers
+do not resolve to the code they name. The mechanisms themselves were re-read at
+this head, with these results — recorded as positions, so a future reader can
+confirm them without re-deriving:
+
+| Mechanism this document relies on | Real location at `fd2ce021` | Does the design claim still hold? |
+|---|---|---|
+| The existing self-test gate runs the bundled binary | `:254-265` (`SELFTEST_ARGS` at `:254`, `if "$BUNDLED_BINARY" …` at `:258`, abort at `:264`) | **Yes.** The design's requirement that `runIfRequested()` keep its byte-for-byte behaviour and exit codes is still about this block. |
+| Intel slice self-test, skipped when Rosetta is absent | `:270-273` (`arch -x86_64 /usr/bin/true` probe at `:271`, `arch -x86_64 "$BUNDLED_BINARY" --selftest` at `:273`) | **Yes**, including the conclusion that an `RETOUCH_ARCH=arm64` job never reaches it. |
+| `RETOUCH_SKIP_WORKER` selection | `:244-248`, consumed by `./Tools/validate-bundle.sh` at `:249` | **Yes** — it changes the bundle policy only; the self-test still executes. |
+| Ad-hoc versus Developer ID signing | decision at `:206-218` (`SIGN_ARGS=(--force)` at `:216`, ad-hoc warning at `:218`), bundle signing at `:240-241` | **Yes**, and the Apple Developer Program was declined on 2026-11-21, so ad-hoc is permanent (see `Docs/RELEASE_2.0.0_READINESS.md` G-SIGN). |
+
+**Not re-verified, deliberately:** whether each historical citation was correct
+at the head it was written against. Nothing in this appendix changes a finding,
+a decision, or an honesty label in the body — the design's substance is
+unaffected by the drift, which is why the body text was left intact rather than
+silently repointed.

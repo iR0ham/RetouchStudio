@@ -891,6 +891,12 @@ final class PersianL10n: L10n {
     override var updateReady: String { "نسخهٔ %@ نصب شد. برای استفاده دوباره برنامه را باز کنید." }
     override var updateInstall: String { "دانلود و نصب" }
     override var updateRelaunch: String { "بازگشایی دوباره" }
+    // Mirrors `modelsCancel` / `modelsDownloadCancelled` ("دانلود لغو شد. چیزی نصب
+    // نشد.") so both cancellation stories use the same Persian wording. Static
+    // text with no interpolated value, so there is no bidi run to isolate and no
+    // unit token that could need the Latin form.
+    override var updateCancel: String { "لغو" }
+    override var updateCancelled: String { "به‌روزرسانی لغو شد. چیزی نصب نشد." }
     override var aboutDeveloper: String { "توسعه‌دهنده" }
     override var aboutDeveloperRole: String { "نقش" }
     override var aboutDeveloperRoleValue: String { "طراحی و توسعه" }

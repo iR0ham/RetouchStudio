@@ -336,6 +336,12 @@ final class AIRuntimeInstaller: ObservableObject {
         // Values are read on the main actor and captured; the transaction runs
         // off it under its own lock.
         let support = environment.support
+        // The cancellation token lives on the transaction, not here, so this layer must
+        // not install an extractor at all: `AIRuntime.InstallHooks` already carries a
+        // token-aware default, and the transaction prefers it. Reaching in from here was
+        // the wrong layer and it was a real bug — an assignment made *after*
+        // `makeHooks` outranked any fake that replaces only the two-argument `extract`,
+        // so a test environment stopped controlling the step it had stubbed.
         let hooks = environment.makeHooks(support, package)
         let runtimeChanged = environment.runtimeChanged
         let runtimeValidated = environment.runtimeValidated

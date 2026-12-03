@@ -65,7 +65,7 @@ struct ModelManagerView: View {
 
             if manager.isDownloading { installBar }
             if let notice = manager.notice {
-                Text(notice)
+                Text(BidiSafe.untrusted(notice))
                     .font(Theme.Font.caption)
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -481,7 +481,12 @@ struct ModelManagerView: View {
                         .font(Theme.Font.face(size: 9.5))
                         .foregroundStyle(Theme.positive)
                 case .failed(let detail):
-                    Text(detail)
+                    // Verdict details quote transfer evidence — hosts, paths,
+                    // error text — which is attacker-influenceable even though
+                    // the redirect refusal itself already redacts the query.
+                    // Present it as one bidi-safe run; same class as the
+                    // update-failure line in the About panel.
+                    Text(BidiSafe.untrusted(detail))
                         .font(Theme.Font.face(size: 9.5))
                         .foregroundStyle(Theme.warning)
                         .lineLimit(2)

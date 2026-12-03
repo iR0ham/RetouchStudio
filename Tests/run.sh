@@ -68,3 +68,4 @@ run_suite Tests/AIUnavailableDisclosureTests.swift aidisclosuretests
 run_suite Tests/AIFailureTaxonomyTests.swift aifailuretaxonomytests
 run_suite Tests/RuntimeInstallTests.swift runtimeinstalltests
 run_suite Tests/RuntimeTransferTests.swift runtimetransfertests
+run_suite Tests/UpdateNetworkTests.swift updatenetworktests

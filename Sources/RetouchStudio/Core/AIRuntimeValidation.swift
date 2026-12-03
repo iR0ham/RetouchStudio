@@ -447,7 +447,7 @@ enum AIRuntimeValidation {
         }
 
         _ = try? probeCall(socketPath: socket.path, method: "shutdown", timeout: 2)
-        stop(process)
+        let reap = stopProbe(process)
         try? handle.close()
 
         if !connected {
@@ -458,23 +458,64 @@ enum AIRuntimeValidation {
             return HandshakeIssue(code: "startup", detail: lastDetail)
         }
         if let healthIssue { return healthIssue }
+        // A helper that answered ping and health and then refused to die is not a pass: the
+        // probe directory below it is `defer`-removed while a writer may still hold it, and the
+        // runtime is about to be published as validated. The startup and health codes stay more
+        // specific than this one, so the check runs after them and carries its own code — a
+        // reap refusal must never be re-read as a startup failure.
+        if let note = probeReapNote(reap) {
+            return HandshakeIssue(code: "shutdown", detail: note)
+        }
         return nil
     }
 
-    private static func stop(_ process: Process) {
-        guard process.isRunning else {
-            process.waitUntilExit()
-            return
-        }
-        process.terminate()
-        let deadline = Date().addingTimeInterval(3)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
-        }
-        process.waitUntilExit()
+    /// Longest wait for the probe's SIGTERM to take effect before the tier escalates to
+    /// SIGKILL. The number is the one the deleted deadline loop already granted, kept as a
+    /// name so the seam and the rows that pin it read the same value.
+    static let probeTermBound: TimeInterval = 3
+
+    /// Stops a probe child and proves it is gone, or reports that it could not.
+    ///
+    /// `stop` used to send SIGKILL and then `waitUntilExit()` with no bound at all. That is
+    /// the wrong order of trust: `waitUntilExit()` cannot answer "did my signal work", it can
+    /// only wait for a child that stops, so a child that outlived SIGKILL — an
+    /// uninterruptible wait, a volume under the probe directory that stopped answering — hung
+    /// the whole validation stage instead of reporting itself. This is the same vocabulary the
+    /// extraction path already uses (`UpdateInstaller.reapBounded`, `AIRuntime.waitForExtraction`
+    /// and the `ExtractionWait` verdict that replaced the app tier's unbounded wait), applied
+    /// to the probe: signal, poll, escalate, return a verdict instead of a hope.
+    ///
+    /// The bounds are arguments with the tier's defaults so a headless row can drive the
+    /// stubborn cases in seconds; the shipped call sites take the defaults, which is what makes
+    /// rows S1-S3 measure the product rather than the test.
+    static func stopProbe(_ process: Process,
+                          termBound: TimeInterval = AIRuntimeValidation.probeTermBound,
+                          killBound: TimeInterval = AIRuntime.reapDeadline,
+                          poll: TimeInterval = AIRuntime.reapPoll)
+        -> UpdateInstaller.UpdateChildOutcome {
+        let outcome = UpdateInstaller.reapBounded(
+            isRunning: { process.isRunning },
+            terminate: { process.terminate() },
+            forceKill: { kill(process.processIdentifier, SIGKILL) },
+            softBound: termBound, hardBound: killBound, poll: poll)
+        // Foundation still has to reap the child before `terminationStatus` means anything, and
+        // that call is the unbounded wait this exists to remove — so it now runs only for a
+        // verdict that already proved the process is gone.
+        if outcome != .survived { process.waitUntilExit() }
+        return outcome
+    }
+
+    /// Turns a probe reap verdict into the report note it entitles the caller to raise.
+    ///
+    /// `UpdateInstaller.extractionRefusal` is the precedent, including the reason for returning
+    /// a value instead of throwing: the branch where no signal works cannot be produced
+    /// deterministically against a real child, so the consequence of the verdict has to be
+    /// reachable as data. Both clean verdicts give nil, which is the whole of the "nothing
+    /// changed for a cooperating helper" claim.
+    static func probeReapNote(_ outcome: UpdateInstaller.UpdateChildOutcome) -> String? {
+        guard case .survived = outcome else { return nil }
+        return "the probe child survived SIGTERM (\(Int(probeTermBound))s) and "
+            + "SIGKILL (\(Int(AIRuntime.reapDeadline))s), so it may still be writing the probe"
     }
 
     private static func logTail(at url: URL) -> String {
@@ -591,16 +632,17 @@ enum AIRuntimeValidation {
                 Thread.sleep(forTimeInterval: 0.05)
             }
             let timedOut = process.isRunning
-            if timedOut {
-                process.terminate()
-                Thread.sleep(forTimeInterval: 0.5)
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            }
-            process.waitUntilExit()
+            // The old tail of this branch was `terminate()`, a fixed half-second guess, a
+            // conditional SIGKILL and then an unbounded `waitUntilExit()` — with `status` read
+            // below it as though the answer were known. One verdict now decides both. A
+            // timed-out command gets the probe's full TERM bound (3 s) before the tier
+            // escalates, which is slower to stop and honest about whether it did.
+            let outcome = timedOut ? stopProbe(process) : nil
+            if outcome != .survived { process.waitUntilExit() }
             try? outHandle.close()
             try? errHandle.close()
             return CommandResult(
-                status: process.terminationStatus,
+                status: outcome == .survived ? -1 : process.terminationStatus,
                 timedOut: timedOut,
                 stdout: String(decoding: (try? Data(contentsOf: out)) ?? Data(), as: UTF8.self),
                 stderr: String(decoding: (try? Data(contentsOf: err)) ?? Data(), as: UTF8.self))
