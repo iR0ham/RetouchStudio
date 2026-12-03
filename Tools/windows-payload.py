@@ -60,9 +60,55 @@ class Violation(Exception):
     """A single block-level packaging violation, carrying its own message."""
 
 
+# `os.O_NOFOLLOW` and `os.O_CLOEXEC` are C-library extensions. CPython documents
+# O_CLOEXEC under "the above constants are only available on Unix" and O_NOFOLLOW
+# under "extensions and not present if they are not defined by the C library", so
+# Windows CPython defines neither and naming them outright raised AttributeError
+# while the arguments of os.open() were still being evaluated -- before any
+# syscall, therefore for every call site. On the windows-app leg that killed
+# sha256_of() inside inventory() and left 76 of the 113 packaging rule tests
+# unexecuted (run 47008775072, attempts 1 and 2). Resolving the constants where
+# they exist keeps the Unix open() flags byte-for-byte identical to before; the
+# no-follow decision then no longer depends on a flag that only half the
+# platforms have, because refuse_indirection() below makes it on every platform.
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+
+# Windows marks every reparse point -- symbolic link, junction, mount point -- with
+# this attribute in lstat's st_file_attributes. S_ISLNK cannot see the others:
+# CPython models a junction as a separate kind of object from a symlink (there is a
+# dedicated os.path.isjunction(), and os.path.realpath only learned to resolve
+# junctions in 3.8), so a fix that only tests S_ISLNK still follows a junction
+# straight out of the payload.
+_FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+
+def refuse_indirection(path: Path) -> None:
+    """Refuse, before opening, any entry that is a link rather than itself.
+
+    A manifest digest has to be the digest of the payload entry that the inventory
+    named, never of whatever it points at. On Unix os.open() enforces that with
+    O_NOFOLLOW; there is no such flag on Windows, so the same decision is made here
+    from lstat(): a symbolic link by st_mode, and any reparse point -- junctions
+    included -- by st_file_attributes, with the reparse tag named in the refusal.
+    The post-open regular-file test in sha256_of() stays as the second half, so an
+    entry swapped for a link between this lstat and the open is still caught by the
+    descriptor's own type rather than hashed through.
+    """
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode):
+        raise RuleError(f"payload entry is a symbolic link: {path}")
+    if getattr(info, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT:
+        raise RuleError(
+            "payload entry is a reparse point (tag 0x%08x): %s"
+            % (getattr(info, "st_reparse_tag", 0), path)
+        )
+
+
 def sha256_of(path: Path) -> str:
     hasher = hashlib.sha256()
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    refuse_indirection(path)
+    descriptor = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_CLOEXEC)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise RuleError(f"payload entry is not a regular file: {path}")

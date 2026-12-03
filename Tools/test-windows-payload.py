@@ -30,6 +30,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import struct
 import sys
 import tempfile
@@ -357,6 +358,122 @@ class InventoryTests(unittest.TestCase):
         records, problems = payload.inventory(directory)
         self.assertEqual([r["path"] for r in records], ["real.dll"])
         self.assertEqual([p["rule"] for p in problems], ["symlink"])
+
+
+class _FakeStatResult:
+    """A stand-in for os.stat_result with the Windows-only attributes filled in.
+
+    `os.stat_result` cannot carry `st_file_attributes` on a POSIX build, so a
+    reparse point -- the object class S_ISLNK cannot see on Windows -- can only be
+    represented by an object with the same attributes. `refuse_indirection()` reads
+    nothing else, which is what makes the case runnable on every host instead of
+    only on a Windows one that may lack the privilege to make a junction.
+    """
+
+    def __init__(self, mode, file_attributes=None, reparse_tag=None) -> None:
+        self.st_mode = mode
+        self.st_size = 0
+        if file_attributes is not None:
+            self.st_file_attributes = file_attributes
+        if reparse_tag is not None:
+            self.st_reparse_tag = reparse_tag
+
+
+class NoFollowTests(unittest.TestCase):
+    """`sha256_of()` must record the entry's own bytes on every platform.
+
+    Red B of run 47008775072: the engine named `os.O_NOFOLLOW` and `os.O_CLOEXEC`
+    outright. Windows CPython defines neither (CPython documents O_CLOEXEC under
+    "only available on Unix" and O_NOFOLLOW under "extensions and not present if
+    they are not defined by the C library"), and the lookup failed while the
+    arguments of `os.open()` were still being evaluated -- before any syscall, so
+    for every call site. 76 of the 113 rows errored and the payload decision was
+    never reached. These cases pin the property, not the flag: the simulated-Windows
+    rows force the module's own constants to 0 and still require a refusal, because
+    that is the state the windows-app leg is in.
+    """
+
+    ABSENT = object()
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="rsnofollow-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def _patch(self, target, name, value) -> None:
+        original = getattr(target, name, self.ABSENT)
+        if original is self.ABSENT:
+            self.addCleanup(delattr, target, name)
+        else:
+            self.addCleanup(setattr, target, name, original)
+        setattr(target, name, value)
+
+    def _refusing_lstat(self, result) -> None:
+        """Force lstat's answer while making any open() a hard failure."""
+        self._patch(payload.os, "lstat", lambda path, *a, **k: result)
+        self._patch(payload.os, "open", lambda *a, **k: self.fail(
+            "sha256_of() opened the entry although the pre-open refusal should have stopped it"))
+
+    def test_plain_file_hashes_and_the_posix_flags_are_unchanged(self) -> None:
+        target = self.root / "a.dll"
+        target.write_bytes(b"12345")
+        seen = {}
+        real_open = os.open
+
+        def spy(path, flags, *a, **k):
+            seen["flags"] = flags
+            return real_open(path, flags, *a, **k)
+
+        self._patch(payload.os, "open", spy)
+        self.assertEqual(payload.sha256_of(target),
+                         hashlib.sha256(b"12345").hexdigest())
+        if hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_CLOEXEC"):
+            # The Unix open() request must keep asking for exactly what it asked for
+            # before this repair: read-only, no-follow, close-on-exec.
+            self.assertEqual(seen["flags"],
+                             os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        else:  # pragma: no cover - Windows only
+            self.assertEqual(seen["flags"], os.O_RDONLY)
+
+    def test_symlink_is_refused_before_any_open(self) -> None:
+        real = self.root / "real.dll"
+        real.write_bytes(b"target-bytes")
+        link = self.root / "link.dll"
+        try:
+            link.symlink_to(real)
+        except OSError as exc:
+            if sys.platform == "win32":
+                # Unprivileged Windows runners refuse with WinError 1314 (or 1311).
+                # Failing to build the fixture is not the rule passing, so the row names
+                # itself unexercised there; the mode-shaped half is covered by
+                # test_refusal_survives_absent_unix_flags, which needs no privilege.
+                self.skipTest("this Windows runner cannot create a symbolic link (%s), so the "
+                              "S_ISLNK half of the refusal is unexercised here" % exc)
+            raise
+        with self.assertRaisesRegex(payload.RuleError, "symbolic link"):
+            payload.sha256_of(link)
+
+    def test_reparse_point_is_refused_by_attribute_not_by_mode(self) -> None:
+        # A junction looks like an ordinary directory entry to S_ISLNK and like an
+        # ordinary file to a post-open S_ISREG test; only st_file_attributes names it.
+        target = self.root / "junction-like.dll"
+        target.write_bytes(b"payload")
+        self._refusing_lstat(_FakeStatResult(
+            stat.S_IFREG | 0o644, file_attributes=0x400, reparse_tag=0xA0000003))
+        with self.assertRaisesRegex(payload.RuleError, "reparse point") as caught:
+            payload.sha256_of(target)
+        self.assertIn("0xa0000003", str(caught.exception))
+
+    def test_refusal_survives_absent_unix_flags(self) -> None:
+        # The Windows state: the constants do not exist, so the module fell back to 0.
+        # Deleting the flags is the one-line "fix" this row exists to forbid -- the
+        # protection has to come from the refusal, not from the flag.
+        self._patch(payload, "_O_NOFOLLOW", 0)
+        self._patch(payload, "_O_CLOEXEC", 0)
+        target = self.root / "plain.dll"
+        target.write_bytes(b"payload")
+        self._refusing_lstat(_FakeStatResult(stat.S_IFLNK | 0o777))
+        with self.assertRaisesRegex(payload.RuleError, "symbolic link"):
+            payload.sha256_of(target)
 
 
 class SyntheticPeTests(unittest.TestCase):
