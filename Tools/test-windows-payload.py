@@ -1543,15 +1543,115 @@ class ManifestAndComparisonTests(FixtureCase):
         self.assertEqual(payload.read_manifest_file(msi_style),
                          [{"path": "RetouchStudio.exe", "bytes": 162304, "sha256": ""}])
 
-    def test_reader_strips_the_msi_short_name_alias(self) -> None:
-        # The MSI File table may store FileName as "long|short". The alias after
-        # the pipe is not part of the path, so a package that carries 8.3 names
-        # must still compare equal to the payload it was harvested from.
+    def test_reader_takes_the_long_side_of_the_msi_short_long_alias(self) -> None:
+        # The MSI Filename data type is "short|long": the generated 8.3 short
+        # name FIRST, then the file's real long name after the single pipe
+        # (Microsoft Learn, "Filename" data type: "projec~1.txt|Project
+        # Status.txt" -- "No full-path syntax is allowed"). WiX v3 writes
+        # exactly that pair: Compiler.cs:374 GetMsiFilenameValue returns
+        # "{0}|{1}" with the short name in {0}, and :6444 stores it into
+        # File.FileName. So the payload-identifying name is the side AFTER the
+        # pipe (the long half); the side BEFORE it is the 8.3 alias. A name
+        # with no pipe is 8.3-valid and already final (WiX emits it verbatim).
+        # File.FileName itself is a bare name -- installed directories come
+        # from the Directory table -- but a dump may prefix-join a directory
+        # onto the row; that prefix is kept. msi=True selects the reading.
         alias = self.root / "alias.tsv"
-        alias.write_text("AI\\onnxruntime.dll|ONNXRU~1.DLL\t2680832\tfile42\n",
-                         encoding="utf-8")
-        self.assertEqual(payload.read_manifest_file(alias),
-                         [{"path": "AI/onnxruntime.dll", "bytes": 2680832, "sha256": ""}])
+        alias.write_text(
+            "AI/onnxru~1.dll|onnxruntime.dll\t2680832\tfile42\n"
+            "onnxru~1.dll|onnxruntime.dll\t2680832\tfile43\n"
+            "pl/k3x9_2ab.dll|PresentationCore.resources.dll\t323584\tfile44\n"
+            "LICENSE\t1094\tfile45\n"
+            "AI/hostpolicy.dll\t118272\tfile46\n"
+            "AI\\wbase1.dll|WindowsBase.dll\t2680832\tfile47\n",
+            encoding="utf-8")
+        self.assertEqual(payload.read_manifest_file(alias, msi=True), [
+            {"path": "AI/onnxruntime.dll", "bytes": 2680832, "sha256": ""},
+            {"path": "onnxruntime.dll", "bytes": 2680832, "sha256": ""},
+            {"path": "pl/PresentationCore.resources.dll", "bytes": 323584,
+             "sha256": ""},
+            {"path": "LICENSE", "bytes": 1094, "sha256": ""},
+            {"path": "AI/hostpolicy.dll", "bytes": 118272, "sha256": ""},
+            {"path": "AI/WindowsBase.dll", "bytes": 2680832, "sha256": ""},
+        ])
+
+    def test_reader_leaves_non_msi_rows_untouched(self) -> None:
+        # read_manifest_file is shared with the zip census, whose member names
+        # are real relative paths. Pipe semantics therefore apply ONLY when
+        # msi=True; the census keeps its byte-identical behaviour even for
+        # values that could not exist on a Windows file system, and its
+        # backslash normalisation stays.
+        census = self.root / "census.tsv"
+        census.write_text(
+            "20816\t%s\tpl/we|ird.dll\nAI\\host.dll\t3\tzz\n" % ("a" * 64),
+            encoding="utf-8")
+        self.assertEqual(payload.read_manifest_file(census), [
+            {"path": "pl/we|ird.dll", "bytes": 20816, "sha256": "a" * 64},
+            {"path": "AI/host.dll", "bytes": 3, "sha256": ""},
+        ])
+
+    def test_reader_refuses_malformed_msi_filenames(self) -> None:
+        # Two pipes cannot be a Filename value (WiX writes at most one short
+        # and one long half); an empty long half names nothing to install; a
+        # separator in the long half contradicts "No full-path syntax is
+        # allowed". All three abort instead of guessing which half was meant.
+        for index, line in enumerate((
+                "a|b|c.dll\t10\tfile1",
+                "onnxru~1.dll|\t10\tfile2",
+                "short.dll|AI/onnxruntime.dll\t10\tfile3",
+                "AI/x|a\\b.dll\t10\tfile4",
+        )):
+            bad = self.root / ("bad-%d.tsv" % index)
+            bad.write_text(line + "\n", encoding="utf-8")
+            with self.assertRaises(payload.RuleError):
+                payload.read_manifest_file(bad, msi=True)
+
+    def test_compare_refuses_duplicate_paths_instead_of_collapsing(self) -> None:
+        # 629 MSI rows became 618 keys because File.FileName carries no
+        # directory: `LICENSE` in the application root and `LICENSE` inside
+        # AI/ share one bare name, and the keyed dict silently overwrote.
+        # With the directory column the two rows stay distinct; if an
+        # inventory still repeats a path, compare_records reports it at block
+        # severity rather than losing the row.
+        msi = self.root / "collapse.tsv"
+        msi.write_text("LICENSE\t1094\tfile1\nAI/LICENSE\t1094\tfile2\n",
+                       encoding="utf-8")
+        rows = payload.read_manifest_file(msi, msi=True)
+        self.assertEqual([r["path"] for r in rows], ["LICENSE", "AI/LICENSE"])
+        payload_side = [{"path": p, "bytes": 1094, "sha256": "a" * 64}
+                        for p in ("LICENSE", "AI/LICENSE")]
+        result = payload.compare_records(payload_side, rows, "payload", "msi")
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertEqual(result["duplicates"], {"left": [], "right": []})
+        collapsed = [dict(record, path="LICENSE") for record in rows]
+        result = payload.compare_records(payload_side, collapsed,
+                                         "payload", "msi")
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertEqual(result["duplicates"]["right"],
+                         [{"path": "LICENSE", "count": 2}])
+
+    def test_compare_marks_digest_check_unavailable(self) -> None:
+        # The MSI dump's third column is a File key, never a digest, so an
+        # empty digestMismatch on that side was structurally vacuous while
+        # reading like a pass. A side with no digests at all now yields
+        # digestMismatch null plus an explicit marker; when both sides carry
+        # digests the list semantics are unchanged.
+        left = [{"path": "a.dll", "bytes": 1, "sha256": "b" * 64}]
+        keyed = [{"path": "a.dll", "bytes": 1, "sha256": ""}]
+        result = payload.compare_records(left, keyed, "payload", "msi")
+        self.assertIsNone(result["digestMismatch"])
+        self.assertEqual(result["digestCheck"], "unavailable")
+        self.assertEqual(result["verdict"], "PASS")
+        both = [{"path": "a.dll", "bytes": 1, "sha256": "b" * 64}]
+        result = payload.compare_records(left, both, "payload", "zip")
+        self.assertEqual(result["digestMismatch"], [])
+        self.assertEqual(result["digestCheck"], "compared")
+        self.assertEqual(result["verdict"], "PASS")
+        clash = [{"path": "a.dll", "bytes": 1, "sha256": "c" * 64}]
+        result = payload.compare_records(left, clash, "payload", "zip")
+        self.assertEqual(result["digestMismatch"], ["a.dll"])
+        self.assertEqual(result["digestCheck"], "compared")
+        self.assertEqual(result["verdict"], "FAIL")
 
     def test_reader_rejects_a_line_without_size(self) -> None:
         bad = self.root / "bad.tsv"
@@ -1838,30 +1938,79 @@ class CommandTests(FixtureCase):
         self.assertIn("WINDOWS PAYLOAD CHECK: PASS", out)
 
     def test_msi_membership_missing_file_blocks(self) -> None:
+        # The fixtures carry the directory column the reconstruction emits:
+        # every row is payload-relative (or, for one row, the raw
+        # "short|long" alias form a bare File table dump would hold), and
+        # only the genuinely absent harvested file blocks. A nested path must
+        # resolve -- it is no longer compared against a bare name.
+        records = payload.inventory(self.directory)[0]
+        rows = []
+        for index, record in enumerate(records):
+            if record["path"] == "AI/LICENSE":
+                continue  # the MSI is missing this harvested file
+            if record["path"] == "RetouchStudio.dll":
+                rows.append("ge7re0us.dll|RetouchStudio.dll\t%d\tfile%d"
+                            % (record["bytes"], index))
+            else:
+                rows.append("%s\t%d\tfile%d"
+                            % (record["path"], record["bytes"], index))
         msi = self.root / "msi.tsv"
-        msi.write_text("RetouchStudio.exe\t%d\tfile1\n"
-                       % (self.directory / "RetouchStudio.exe").stat().st_size,
-                       encoding="utf-8")
+        msi.write_text("\n".join(rows) + "\n", encoding="utf-8")
         code, out = self.cli(["check", "--rules", str(self.rules_path),
                               "--payload", str(self.directory), "--msi-paths", str(msi)])
         self.assertEqual(code, 1)
-        self.assertIn("msi-missing-file", out)
-        self.assertIn("coreclr.dll", out)
+        self.assertRegex(out, r"BLOCK\s+msi-missing-file\s+AI/LICENSE\b")
+        # the alias row resolved onto the payload file: matched rows are
+        # never printed, so the name appears in no finding at all
+        self.assertNotIn("msi-extra-file", out)
+        self.assertNotIn("RetouchStudio.dll", out)
+
+    def test_msi_malformed_filename_fails_closed(self) -> None:
+        # A long half holding a path contradicts the Filename data type; the
+        # check aborts with the reader error (rc 2) rather than comparing a
+        # guessed half.
+        msi = self.root / "bad.tsv"
+        msi.write_text("AI/onnxru~1.dll|AI/ghost.dll\t10\tfile1\n",
+                       encoding="utf-8")
+        code, _out = self.cli(["check", "--rules", str(self.rules_path),
+                               "--payload", str(self.directory),
+                               "--msi-paths", str(msi)])
+        self.assertEqual(code, 2)
+
+    def test_msi_duplicate_path_blocks(self) -> None:
+        # The 629-into-618 collapse class: an inventory row that repeats a
+        # path is a refusal (duplicate-msi-path), never a silent overwrite.
+        records = payload.inventory(self.directory)[0]
+        rows = ["%s\t%d\tfile%d" % (r["path"], r["bytes"], index)
+                for index, r in enumerate(records)]
+        duplicate = next(r for r in records if r["path"] == "AI/LICENSE")
+        rows.append("AI/LICENSE\t%d\tdup\n" % duplicate["bytes"])
+        msi = self.root / "dupe.tsv"
+        msi.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory),
+                              "--msi-paths", str(msi)])
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"BLOCK\s+duplicate-msi-path\s+AI/LICENSE\b")
+        self.assertIn("WINDOWS PAYLOAD CHECK: FAIL", out)
 
     def test_msi_membership_extra_row_blocks(self) -> None:
         """A heat harvest that carries a file the payload does not have is the other
-        half of the ZIP/MSI parity assertion."""
+        half of the ZIP/MSI parity assertion. The extra row arrives in the spec's
+        directory-prefixed "short|long" form, so the reported path must be the
+        resolved long name under its directory -- never the 8.3 alias half."""
         msi = self.root / "msi.tsv"
         records = payload.inventory(self.directory)[0]
         rows = ["%s\t%d\tfile%d" % (r["path"], r["bytes"], index)
                 for index, r in enumerate(records)]
-        rows.append("swift-frontend.dll\t4242\tfileX")
+        rows.append("pl/sw4stfr0.dll|swift-frontend.dll\t4242\tfileX")
         msi.write_text("\n".join(rows) + "\n", encoding="utf-8")
         code, out = self.cli(["check", "--rules", str(self.rules_path),
                               "--payload", str(self.directory), "--msi-paths", str(msi)])
         self.assertEqual(code, 1)
         self.assertIn("msi-extra-file", out)
-        self.assertIn("swift-frontend.dll", out)
+        self.assertIn("pl/swift-frontend.dll", out)
+        self.assertNotIn("sw4stfr0", out)
 
     def test_select_command_writes_provenance(self) -> None:
         toolchain = self.root / "tc"

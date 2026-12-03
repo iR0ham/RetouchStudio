@@ -900,37 +900,157 @@ function Get-NextPackageVersion([string]$Version) {
 }
 
 function Get-MsiFilePaths([string]$Msi, [string]$OutTsv) {
-    # Write the MSI's own File table back out as relpath<TAB>bytes<TAB>FileKey.
-    # This is the only way to prove the installer carries exactly the payload that
-    # passed the rule check: heat harvests whatever the folder holds, so a file
-    # that entered the publish output also enters the package, and a cabinet read
-    # of the finished MSI is what catches that. Windows Installer is part of the
-    # operating system, so no third-party library is needed. The objects are
-    # late-bound, which in PowerShell means InvokeMember instead of method syntax.
+    # Write the MSI's own File table back out as relpath<TAB>bytes<TAB>FileKey,
+    # with each row's path rebuilt from the MSI itself. File.FileName is a bare
+    # "short|long" name -- the MSI Filename data type puts the 8.3 short name
+    # first ("projec~1.txt|Project Status.txt") and never carries a directory
+    # -- so the installed location has to come from the Component and Directory
+    # tables, relative to INSTALLFOLDER, the directory heat was pointed at
+    # (-dr, Tools/package-windows-msi.ps1). Without the reconstruction every
+    # payload file in a subdirectory is compared against a generated 8.3 short
+    # name it can never equal, which is exactly how the first runner execution
+    # of this check failed with 1221 blocking rows. This is how the build
+    # proves the installer carries exactly the payload that passed the rule
+    # check: heat harvests whatever the folder holds, so a file that entered
+    # the publish output also enters the package, and the File table read is
+    # what catches that. Windows Installer is part of the operating system, so
+    # no third-party library is needed. The objects are late-bound, which in
+    # PowerShell means InvokeMember instead of method syntax.
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $database = $installer.GetType().InvokeMember(
         'OpenDatabase', 'InvokeMethod', $null, $installer, @($Msi, 0))
-    $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database,
-        @('SELECT `File`.`File`, `File`.`FileName`, `File`.`FileSize` FROM `File`'))
-    $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
-    $rows = [System.Collections.Generic.List[string]]::new()
-    while ($true) {
-        $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
-        if ($null -eq $record) { break }
-        $key = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)
-        $name = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 2)
-        $size = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 3)
-        # The File table uses backslash separators for the harvested
-        # subdirectories; the payload inventory and the zip use forward ones.
-        $rows.Add($name.Replace('\', '/') + "`t" + $size + "`t" + $key)
+
+    # Fetch every row of a view and release it before the next query.
+    function Read-MsiRows($Database, [string]$Query) {
+        $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod',
+            $null, $Database, @($Query))
+        $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+        $records = [System.Collections.Generic.List[object]]::new()
+        while ($true) {
+            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            if ($null -eq $record) { break }
+            $records.Add($record)
+        }
+        $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
+        return ,$records
     }
-    $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
+    function Get-MsiString($Record, [int]$Field) {
+        return $Record.GetType().InvokeMember('StringData', 'GetProperty', $null, $Record, $Field)
+    }
+    function Get-LongFilename([string]$Value) {
+        # "short|long": the payload-identifying name is the side after the pipe.
+        $pipe = $Value.IndexOf('|')
+        if ($pipe -ge 0) { return $Value.Substring($pipe + 1) }
+        return $Value
+    }
+    function Get-TargetDirectoryName([string]$DefaultDir) {
+        # DefaultDir is "[target-dir-name]:[source-dir-name]" (a bare name
+        # serves both sides); the installed tree follows the target side.
+        $colon = $DefaultDir.IndexOf(':')
+        if ($colon -ge 0) { return (Get-LongFilename $DefaultDir.Substring(0, $colon)) }
+        return (Get-LongFilename $DefaultDir)
+    }
+
+    function Format-MsiNameSample([string]$Value) {
+        # The census lines below print raw table values, so they must never be
+        # able to echo a filesystem path back into the runner log: a value with
+        # a separator or a drive prefix is replaced wholesale.
+        if ($Value -match '[\\/]') { return '<separator-redacted>' }
+        if ($Value -match '^[A-Za-z]:') { return '<drive-prefix-redacted>' }
+        if ($Value.Length -gt 60) { return $Value.Substring(0, 60) + '...' }
+        return $Value
+    }
+
+    $componentDirectory = @{}
+    foreach ($record in (Read-MsiRows $database 'SELECT `Component`.`Component`, `Component`.`Directory_` FROM `Component`')) {
+        $componentDirectory[[string](Get-MsiString $record 1)] = [string](Get-MsiString $record 2)
+    }
+    $directoryParent = @{}
+    $directoryName = @{}
+    $defaultDirSamples = [System.Collections.Generic.List[string]]::new()
+    foreach ($record in (Read-MsiRows $database 'SELECT `Directory`.`Directory`, `Directory`.`Directory_Parent`, `Directory`.`DefaultDir` FROM `Directory`')) {
+        $id = [string](Get-MsiString $record 1)
+        $parent = Get-MsiString $record 2
+        if ($null -eq $parent) { $parent = '' }
+        $directoryParent[$id] = [string]$parent
+        $rawDefault = [string](Get-MsiString $record 3)
+        if ($defaultDirSamples.Count -lt 5) { $defaultDirSamples.Add($rawDefault) }
+        $directoryName[$id] = Get-TargetDirectoryName $rawDefault
+    }
+    if (-not $directoryName.ContainsKey('INSTALLFOLDER')) {
+        # Every reconstructed path is relative to this row. Without it the
+        # generator would silently place the whole payload somewhere unknown.
+        throw 'the Directory table has no INSTALLFOLDER row; heat did not run with -dr INSTALLFOLDER'
+    }
+
+    # Walk a component's directory chain up to INSTALLFOLDER and join the long
+    # target names below it. Anything that cannot be placed relative to
+    # INSTALLFOLDER -- unknown component, undefined directory, parent cycle,
+    # or a chain that leaves the installed tree -- aborts the build naming the
+    # offending row, because guessing here would let a misplaced file pass as a
+    # payload match or fail as an unrelated path diff.
+    function Get-InstalledRelPath([string]$Key, [string]$Component, [string]$FileName) {
+        if (-not $componentDirectory.ContainsKey($Component)) {
+            throw "File '$Key' names component '$Component', which is not in the Component table"
+        }
+        $current = $componentDirectory[$Component]
+        $segments = [System.Collections.Generic.List[string]]::new()
+        $visited = [System.Collections.Generic.List[string]]::new()
+        while ($current -and $current -ne 'INSTALLFOLDER') {
+            if ($visited -contains $current) {
+                throw "Directory table contains a '$current' parent cycle"
+            }
+            $visited.Add($current)
+            if (-not $directoryName.ContainsKey($current)) {
+                throw "File '$Key' names directory '$current', which is not defined in the Directory table"
+            }
+            $segments.Insert(0, $directoryName[$current])
+            $current = $directoryParent[$current]
+        }
+        if ($current -ne 'INSTALLFOLDER') {
+            $top = if ($segments.Count -gt 0) { $segments[0] } else { '(none)' }
+            throw "File '$Key' installs under directory chain '$($segments -join '/')" +
+                " (top '$top'), which does not reach INSTALLFOLDER"
+        }
+        $long = Get-LongFilename $FileName
+        if ($segments.Count -gt 0) {
+            return (($segments -join '/') + '/' + $long)
+        }
+        return $long
+    }
+
+    $rows = [System.Collections.Generic.List[string]]::new()
+    $pipeRows = 0
+    $aliasRows = 0
+    $fileNameSamples = [System.Collections.Generic.List[string]]::new()
+    foreach ($record in (Read-MsiRows $database 'SELECT `File`.`File`, `File`.`FileName`, `File`.`FileSize`, `File`.`Component_` FROM `File`')) {
+        $key = Get-MsiString $record 1
+        $name = Get-MsiString $record 2
+        $size = Get-MsiString $record 3
+        $component = Get-MsiString $record 4
+        $text = [string]$name
+        if ($text.Contains('|')) {
+            $pipeRows = $pipeRows + 1
+            $halves = $text.Split('|')
+            if ($halves[0] -cne $halves[$halves.Count - 1]) { $aliasRows = $aliasRows + 1 }
+        }
+        if ($fileNameSamples.Count -lt 5) { $fileNameSamples.Add($text) }
+        $rows.Add((Get-InstalledRelPath $key $component $name) + "`t" + $size + "`t" + $key)
+    }
     if ($rows.Count -eq 0) {
         throw "$Msi has no File table rows; the installer is not a compressed payload"
     }
     [System.IO.File]::WriteAllText($OutTsv, ($rows -join "`n") + "`n",
         [System.Text.UTF8Encoding]::new($false))
     Write-Host "   recorded $($rows.Count) MSI file rows in $(Split-Path $OutTsv -Leaf)"
+    # Bounded raw-column census: it shows, from the package itself, whether
+    # WiX really wrote "short|long" File.FileName values and "short|long"
+    # DefaultDir values, so a future format change is visible in the log
+    # instead of only in a 1221-row comparison failure. Values are sanitized;
+    # no absolute runner path is ever printed.
+    Write-Host "   msi filename census: $($rows.Count) rows, $pipeRows hold a pipe, $aliasRows hold a distinct short alias"
+    Write-Host ("   msi filename samples: " + (($fileNameSamples | ForEach-Object { Format-MsiNameSample $_ }) -join ', '))
+    Write-Host ("   msi defaultdir samples: " + (($defaultDirSamples | ForEach-Object { Format-MsiNameSample $_ }) -join ', '))
     return $rows.Count
 }
 

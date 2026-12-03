@@ -43,16 +43,33 @@ CORE_DIR="build/studiocore/$TARGET_ARCH"
 
 run_suite() {
   local suite="$1" name="$2"
-  local work out
+  local work out log rc
   work="$(mktemp -d)"
   cp "$suite" "$work/main.swift"
   out="$work/$name"
+  log="$work/compile.log"
+  # Two rules keep this compile honest (ticket #321). Trust the compiler exit
+  # status, and anchor the diagnostic needle on ": error: " instead of a bare
+  # "error:": swiftc warning frames echo source text, and this tree quotes
+  # "<other error: \(error)>" inside UpdateNetworkTests.swift, so the old bare
+  # needle aborted the whole chain at a successful compile.
+  set +e
   swiftc -O -D RETOUCH_TESTING -target "${TARGET_ARCH}-apple-macosx14.0" -sdk "$SDK" -o "$out" \
     -I "$CORE_DIR" \
     "$work/main.swift" \
     $SOURCES "$CORE_DIR/libStudioCore.a" \
     -framework SwiftUI -framework AppKit -framework CoreImage \
-    -framework Vision -framework UniformTypeIdentifiers 2>&1 | grep -E "error:" && exit 1
+    -framework Vision -framework UniformTypeIdentifiers >"$log" 2>&1
+  rc=$?
+  set -e
+  if grep -E ": error: " "$log"; then
+    echo "suite compile reported errors: $name" >&2
+    exit 1
+  fi
+  if [ "$rc" -ne 0 ]; then
+    cat "$log" >&2
+    exit 1
+  fi
   # The suites are compiled from a scratch copy, so fixture lookups cannot use
   # #filePath. Hand the checkout root over instead.
   RETOUCH_TESTS_ROOT="$PWD" "$out"

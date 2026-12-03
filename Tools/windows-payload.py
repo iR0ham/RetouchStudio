@@ -240,12 +240,18 @@ def _rel(root: Path, path: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def read_manifest_file(path: Path) -> list[dict]:
+def read_manifest_file(path: Path, *, msi: bool = False) -> list[dict]:
     """Read a recorded manifest, accepting the layouts this project has used.
 
     * `path<TAB>bytes<TAB>sha256` - what `check --manifest-out` writes here;
     * `bytes<TAB>sha256<TAB>path` - the R17-T1 zip census;
-    * `path<TAB>bytes<TAB>filekey` - the R17-T1 MSI File table dump.
+    * `path<TAB>bytes<TAB>filekey` - the MSI File table dump. The third
+      column of that layout is the File *key* (heat names it `fil...`),
+      never a digest, so MSI rows carry no content hash and no digest
+      comparison is possible from them. With `msi=True` the name column is
+      additionally read as the Windows Installer Filename data type by
+      `_msi_target_name`; the other readers keep their byte-identical
+      behaviour without it.
     """
     rows: list[dict] = []
     with open(path, encoding="utf-8", newline="") as handle:
@@ -265,13 +271,44 @@ def read_manifest_file(path: Path) -> list[dict]:
                 digest = fields[2] if len(fields) > 2 and _looks_like_digest(fields[2]) else ""
             else:
                 raise RuleError(f"manifest line has no byte count: {line!r}")
-            # A Windows file name cannot contain a pipe, so a pipe in the name
-            # column is the MSI File table's "long|short" alias form. Only the
-            # long name identifies the payload file.
-            name = name.split("|", 1)[0]
+            if msi:
+                name = _msi_target_name(name)
             rows.append({"path": name.replace("\\", "/"), "bytes": size,
                          "sha256": digest.lower()})
     return rows
+
+
+def _msi_target_name(value: str) -> str:
+    """Resolve an MSI File.FileName value to the installed file's name.
+
+    The Filename data type is "short|long" -- the 8.3 short name first, the
+    real long name after one vertical bar (Microsoft Learn, "Filename":
+    "projec~1.txt|Project Status.txt"). WiX v3 writes exactly that pair:
+    Compiler.cs:374 GetMsiFilenameValue returns "{0}|{1}" with the generated
+    short name in {0}, stored into File.FileName at :6444. A name that is
+    itself 8.3-valid is written bare, with no pipe. The data type forbids
+    full-path syntax, so directories arrive only when a dump prefix-joins
+    them onto the row; that prefix is kept, and the long half names the
+    file. Malformed forms -- two or more pipes, an empty long half, or a
+    separator inside the long half -- are refused instead of guessed.
+    """
+    head, sep, tail = value.partition("|")
+    if not sep:
+        return value
+    if "|" in tail:
+        raise RuleError(
+            f"MSI Filename column holds more than one pipe: {value!r}")
+    if not tail:
+        raise RuleError(
+            f"MSI Filename column has an empty long name: {value!r}")
+    if "/" in tail or "\\" in tail or ":" in tail:
+        raise RuleError(
+            "MSI Filename long half is a path, but the data type allows no "
+            f"full-path syntax: {value!r}")
+    slash = max(head.rfind("/"), head.rfind("\\"))
+    if slash >= 0:
+        return head[:slash + 1] + tail
+    return tail
 
 
 def _looks_like_digest(value: str) -> bool:
@@ -838,6 +875,20 @@ def zip_records(path: Path, with_digests: bool = True) -> list[dict]:
     return records
 
 
+def _duplicate_paths(records: list[dict]) -> list[dict]:
+    """Paths a side lists more than once, as {path, count} sorted by path.
+
+    Collapsing them into a dictionary would hide the collision: the R18-I
+    incident turned 629 MSI rows into 618 comparable ones because 11 short
+    names shared a long half, and the checker never mentioned it.
+    """
+    counts: dict[str, int] = {}
+    for record in records:
+        counts[record["path"]] = counts.get(record["path"], 0) + 1
+    return [{"path": path, "count": count}
+            for path, count in sorted(counts.items()) if count > 1]
+
+
 def compare_records(left: list[dict], right: list[dict], left_name: str,
                     right_name: str) -> dict:
     left_by = {record["path"]: record for record in left}
@@ -848,11 +899,22 @@ def compare_records(left: list[dict], right: list[dict], left_name: str,
         path for path in set(left_by) & set(right_by)
         if left_by[path]["bytes"] != right_by[path]["bytes"]
     )
-    digest_mismatch = sorted(
-        path for path in set(left_by) & set(right_by)
-        if left_by[path]["sha256"] and right_by[path]["sha256"]
-        and left_by[path]["sha256"] != right_by[path]["sha256"]
-    )
+    # A digest comparison is only real if both sides can carry digests. The
+    # MSI File table dump names File keys ("fil..."), not hashes, so its
+    # sha256 fields are empty and an empty mismatch list would be a pass
+    # that never compared anything. Report it as unavailable instead.
+    digest_check = ("compared"
+                    if any(r["sha256"] for r in left)
+                    and any(r["sha256"] for r in right)
+                    else "unavailable")
+    digest_mismatch = None
+    if digest_check == "compared":
+        digest_mismatch = sorted(
+            path for path in set(left_by) & set(right_by)
+            if left_by[path]["sha256"] and right_by[path]["sha256"]
+            and left_by[path]["sha256"] != right_by[path]["sha256"]
+        )
+    duplicates = {"left": _duplicate_paths(left), "right": _duplicate_paths(right)}
     return {
         "left": {"name": left_name, "files": len(left),
                  "bytes": sum(r["bytes"] for r in left)},
@@ -861,9 +923,13 @@ def compare_records(left: list[dict], right: list[dict], left_name: str,
         "onlyInLeft": only_left,
         "onlyInRight": only_right,
         "sizeMismatch": size_mismatch,
+        "digestCheck": digest_check,
         "digestMismatch": digest_mismatch,
+        "duplicates": duplicates,
         "verdict": "PASS" if not (only_left or only_right or size_mismatch
-                                  or digest_mismatch) else "FAIL",
+                                  or digest_mismatch
+                                  or duplicates["left"]
+                                  or duplicates["right"]) else "FAIL",
     }
 
 
@@ -939,15 +1005,23 @@ def command_check(arguments: argparse.Namespace) -> int:
             report["violations"].append({"rule": "zip-extra-member", "path": path,
                                         "detail": "the zip carries a file the payload does not have",
                                         "severity": "block"})
-        for path in comparison["sizeMismatch"] + comparison["digestMismatch"]:
+        for path in comparison["sizeMismatch"] + (comparison["digestMismatch"] or []):
             report["violations"].append({"rule": "zip-member-differs", "path": path,
                                         "detail": "the zip member differs from the payload file",
+                                        "severity": "block"})
+        for dup in comparison["duplicates"]["right"]:
+            report["violations"].append({"rule": "zip-duplicate-member", "path": dup["path"],
+                                        "detail": "the zip lists the same member %d times" % dup["count"],
+                                        "severity": "block"})
+        for dup in comparison["duplicates"]["left"]:
+            report["violations"].append({"rule": "duplicate-payload-path", "path": dup["path"],
+                                        "detail": "the payload inventory lists the same path %d times" % dup["count"],
                                         "severity": "block"})
         report["blocking"] = sum(1 for v in report["violations"] if v["severity"] == "block")
         report["reported"] = sum(1 for v in report["violations"] if v["severity"] == "report")
         report["verdict"] = "FAIL" if report["blocking"] else "PASS"
     if arguments.msi_paths:
-        msi_rows = read_manifest_file(Path(arguments.msi_paths))
+        msi_rows = read_manifest_file(Path(arguments.msi_paths), msi=True)
         comparison = compare_records(records, msi_rows, "payload",
                                      os.path.basename(arguments.msi_paths))
         comparisons.append(comparison)
@@ -962,6 +1036,14 @@ def command_check(arguments: argparse.Namespace) -> int:
         for path in comparison["sizeMismatch"]:
             report["violations"].append({"rule": "msi-file-differs", "path": path,
                                         "detail": "the MSI file row differs from the payload file",
+                                        "severity": "block"})
+        for dup in comparison["duplicates"]["right"]:
+            report["violations"].append({"rule": "duplicate-msi-path", "path": dup["path"],
+                                        "detail": "%d MSI rows resolve to the same installed path" % dup["count"],
+                                        "severity": "block"})
+        for dup in comparison["duplicates"]["left"]:
+            report["violations"].append({"rule": "duplicate-payload-path", "path": dup["path"],
+                                        "detail": "the payload inventory lists the same path %d times" % dup["count"],
                                         "severity": "block"})
         report["blocking"] = sum(1 for v in report["violations"] if v["severity"] == "block")
         report["reported"] = sum(1 for v in report["violations"] if v["severity"] == "report")
