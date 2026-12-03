@@ -4930,8 +4930,8 @@ five it already required:
 
 | Needle | Printed by | Reaches the log only if |
 | --- | --- | --- |
-| `WINDOWS PAYLOAD RULE TESTS: PASS` | `Tools/build-windows.ps1:137` | `Tools/test-windows-payload.py` exited 0 **and** its own output carried a `Ran N tests` line -- the guard at `:129-135` throws otherwise |
-| `WINDOWS PAYLOAD PRUNE: PASS` | `Tools/build-windows.ps1:486` | the survivor guard at `:476-479` did not throw |
+| `WINDOWS PAYLOAD RULE TESTS: PASS` | `Tools/build-windows.ps1:141` | `Tools/test-windows-payload.py` exited 0 **and** its own output carried a `Ran N tests` line -- the guards at `:133-140` throw otherwise |
+| `WINDOWS PAYLOAD PRUNE: PASS` | `Tools/build-windows.ps1:527` | the survivor guard at `:517-520` did not throw |
 | `WINDOWS PAYLOAD CHECK: PASS` | `Tools/windows-payload.py:1005` | the report's own `verdict` field read `PASS` -- the literal is interpolated, never asserted |
 
 This closes the gap the round-2 `winpkg` review recorded as NF-2: the rule engine's suite had never been
@@ -5006,3 +5006,174 @@ measurement for Microsoft's own template and is listed as a follow-up.
   the task register, not here.
 * Whether the clean changes any published byte outside the three debug-directory records is unmeasured until a
   runner produces a payload report for this head.
+
+
+## Apphost CodeView strip: the last two `D:\a\` blocks (TASK R18-I-FIX3, 2026-12-03)
+
+Head: `6a8c64069529cc933d57d53b04f0a927f9fad4d8` (PR #145's head). Branch:
+`r18/i-fix3-6a8c640`. The remedy chosen is recommendation (1) of the three that the previous section
+(FIX2 §C) listed as owner decisions: post-publish PE surgery on the debug directory. Recommendations (2)
+(`-p:UseAppHost=false` plus a `dotnet exec` launcher) and (3) (classifying the apphost as non-first-party
+in `Tools/windows-payload-rules.json`) were rejected -- the first breaks the double-click entry point, the
+second changes a detector to make a gate pass. No rule, severity, needle, `blockExtensions` entry or
+`firstPartyPrefixes` value was edited anywhere in this slice.
+
+### A. What changed, and where
+
+| Path | Change | Anchor member? |
+| --- | --- | --- |
+| `Tools/strip-apphost-codeview.py` | new, 450 lines -- the clear, its refusals and its audit log | no |
+| `Tools/build-windows.ps1` | `+41` lines: `$stripTool` declared at `:83` and added to the required-tool loop at `:94`; the step `clearing the apphost CodeView disclosures` at `:441-476`, between "runtime modules copied" (`:439`) and the `4c-pre` prune (`:478`) | no |
+| `Tools/test-windows-payload.py` | `+310` lines in two commits, 17 cases in the new `AppHostCodeViewStripTests`; suite total `Ran 121 tests` -> `Ran 138 tests` | no |
+| `Tools/windows-payload-rules.json` | `:431` `comment` text only (see §D); no rule field changed | no |
+| `Docs/CI_GATES.md` | this section, plus two row numbers in the previous section's §A re-based on the new script numbering | no |
+
+The step refuses the leg three ways: a non-zero tool exit, the absence of one literal
+`APPHOST CODEVIEW STRIP: PASS` line in the captured output, or a missing target afterwards. Its needles
+come from `--rules Tools/windows-payload-rules.json`, never from `argv`, because a pattern ending in a
+backslash does not survive `$PSNativeCommandArgumentPassing`'s legacy value.
+
+The slice is four commits on `r18/i-fix3-6a8c640`: `cbee2cb` (tool + build step), `2d840b1` (the 17 cases),
+`52b84df` (the no-write-on-refusal invariant), and the docs commit carrying this section and the rules
+comment. Disclosed ordering defect: `2d840b1`'s message describes the byte-identity assertion that only
+`52b84df` adds, so that commit alone does not contain what its sentence claims. Neither commit was amended
+after writing; the correction is here instead.
+
+### B. Measured on Microsoft's real binaries, not on the fixture
+
+Executed against the two apphost files of the archived `build-windows-app-publish` artifact, copied to
+scratch (the archive itself was not modified). Interpreter `/opt/homebrew/bin/python3.13`, under
+`-W error` after the docstring was made raw.
+
+| File | bytes | sha256 before | sha256 after | ranges written |
+| --- | --- | --- | --- | --- |
+| `RetouchStudio.exe` | 162304 -> 162304 | `bec0d2cd17863ba79219974139d44301dd8ecb8f2ab4464e3535d9898d1d0c34` | `340cd10cb7d13283c05e3eaf6c72be116aa89572c35a38ac0c62ccd280137050` | `0x21644-0x216a5` (97) + `0x20790-0x2079c` (12) |
+| `AI/RetouchStudio.AI.Worker.exe` | 162816 -> 162816 | `9261984f3737816c34c40ac356d6251994abbd8fc3516565d29f3d753d222de4` | `5733f89589bc6fbd54e72254c02fc6eb492853c76494ae7afd20a85c027f2761` | `0x21644-0x216a5` (97) + `0x20790-0x2079c` (12) |
+
+* 109 bytes written per file; **103 differ**, because six bytes of the entry tail were already zero. Both
+  files keep their exact length and every other byte is bit-identical. The needle sits at `0x21644` in
+  both, as recorded before the strip.
+* Debug directory before: `[0] type=2 size=121 rva=0x22e2c ptr=0x2162c; [1] type=12 size=20; [2] type=13
+  size=988; [3] type=20 size=4`. After: `[0] type=2 size=0 rva=0x0 ptr=0x0`, entries 1-3 byte-identical.
+  The record keeps its `RSDS` signature, GUID and age; only the path bytes are erased.
+* Second invocation over the same files writes nothing (`written: no`) and leaves the digests unchanged.
+* Payload check over an APFS clone of the whole payload with the two files replaced:
+  `blocking: 5 -> 3`, files carrying any disclosure pattern `46 -> 44`, third-party `report` findings
+  unchanged at 41, `verdict: FAIL` in both cases. The three survivors are the managed-assembly family that
+  FIX2 §C attributes to the symbol-bearing AI-worker test publish -- the residue the FIX2 intermediate-
+  directory clean addresses, not this slice. **A payload from this archived run can therefore never show
+  `blocking: 0` locally; only a publish made after that clean can.**
+* `createdump.exe` and `AI/createdump.exe` carry the same template record and are counted (reported, not
+  blocked) because their filename is Microsoft's own. That is the whole reason the strip acts on exactly
+  two paths: the apphosts block solely because `dotnet publish` renamed Microsoft's launcher to our
+  product name.
+
+### C. Mutation witness for the tool
+
+`mut/run-mutations.py` (scratch) inverts or deletes one decision per run and re-executes the real suite
+against the mutated copy; the pristine copy is re-established before each row. Baseline: `rc=0`,
+`Ran 138 tests ... OK`.
+
+| id | mutation | result | failing tests |
+| --- | --- | --- | --- |
+| M01 | hollow the path range | DETECTED | 6 |
+| M02 | drop `plan()`'s post-condition | DETECTED | 3 |
+| M03 | clear the whole record (signature, GUID, age too) | DETECTED | 1 |
+| M04 | drop the Authenticode refusal | DETECTED | 1 |
+| M05 | invent a span for a record in no section | DETECTED | 1 |
+| M06 | drop the record-overlap refusal | DETECTED | 1 |
+| M07 | drop the `RSDS` layout refusal | DETECTED | 1 |
+| M08 | drop the entry-tail clear | DETECTED | 8 |
+| M09 | clear non-disclosing records too | DETECTED | 1 |
+| M10 | write `0xEE` instead of zeros | DETECTED | 6 |
+| M11 | report a stale after-digest | DETECTED | 3 |
+| M12 | delete the `PASS` verdict line | DETECTED | 1 |
+| M13 | drop the re-read size check | SURVIVED -- unreachable | 0 |
+| M14 | drop the re-read needle check | SURVIVED -- unreachable | 0 |
+
+12 of 14 detected. M13 and M14 are recorded as defence-in-depth rather than as gaps: an in-place zero write
+cannot change a file's length, and `plan()` already refuses before any byte is written, so no input this
+tool accepts can reach either check. M10 exists precisely to prove that the re-read zero-verification is
+not dead code.
+
+### D. Requirement (6): the rules comment was false and is now true
+
+`Tools/windows-payload-rules.json:431` claimed the disclosure patterns are "never in a shipped binary". FIX2
+§C had already refuted that by measurement, and the copy cited here is a shipped binary. The comment now
+states the measured facts -- that the pattern was found in the two shipping apphosts at `0x21644` in
+Microsoft's own template record, that an apphost is a shipped binary so the hit blocks, and that
+`Tools/strip-apphost-codeview.py` clears it before the check runs without narrowing the rule. Only the
+`comment` string changed; `disclosure.patterns`, severities and prefixes are untouched, so what the detector
+decides is unchanged and it still blocks a first-party path anywhere else
+(`test_the_detector_still_blocks_a_path_outside_the_debug_record`).
+
+### E. Corrections to the section above, with the evidence
+
+1. **`RetouchStudio.App.exe` is a misname.** The shipped apphost is
+   `build/windows/app/RetouchStudio.exe` (`bec0d2cd17863ba7...`); the other is
+   `build/windows/app/AI/RetouchStudio.AI.Worker.exe` (`9261984f3737816c...`), both read from the
+   `PAYLOAD-MANIFEST.sha256` of the same artifact. The offset `0x21644` and the record content are as
+   recorded. Historical text is left in place; this is the dated correction.
+2. **"expected to be `blocking: 2`" is superseded.** On a payload that also carries the un-cleaned AI
+   intermediates the measured figure is 5, and after this strip the archived tree still measures 3 (§B).
+   `blocking: 2` was only ever the apphost share of the count, and it is now repaired rather than
+   awaiting a decision.
+3. **"listed as a follow-up" for the rules comment is closed by §D.**
+4. **A prerequisite count was one commit stale.** `Ran 120 tests` is the *base* head's total
+   (`R18-I-FIX2.md:558`); the leg for `6a8c64069529cc933d57d53b04f0a927f9fad4d8` printed
+   `Ran 121 tests in 4.760s` (`phase-i-fix2/logs/windowsapp-144063200178.log:1158`), which is the number
+   this slice starts from.
+
+### F. Line drift introduced by this slice
+
+`Tools/build-windows.ps1` grew 4 lines before old `:80` and 37 more before old `:436`, so every citation of
+it below those points now reads low. Registering rather than editing, because the affected documents are
+not this slice's deliverable:
+
+| Citation site | Cites | Correct line now |
+| --- | --- | --- |
+| `Docs/CI_GATES.md:249` | `:160-162` | `:164-166` |
+| `Docs/RELEASE_2.0.0_ACCEPTANCE.md:821` | `:225` | `:229` |
+| `Docs/RELEASE_2.0.0_READINESS.md:279`, `:3338` | `:138` | `:142` |
+| `Docs/RELEASE_2.0.0_READINESS.md:1528`, `:3064` | `:225` | `:229` |
+| `Docs/RELEASE_2.0.0_READINESS.md:1796` | `:226` | `:230` |
+| `Docs/RELEASE_2.0.0_READINESS.md:2398` | `:214` | `:218` |
+| `Docs/RELEASE_2.0.0_READINESS.md:2438` | `:238` | `:242` |
+| `Docs/RELEASE_2.0.0_READINESS.md:3400` | `:224` | `:228` |
+
+`Docs/CI_GATES.md:251` cites `:37-38`, above the first insertion, and is still correct. The `:160-162` row
+needs more than the shift: at `:164-166` now, exactly as at `:160-162` before it, those lines declare build
+directories rather than stamping a version -- that cite was already stale when this slice found it, and the
+lines it means are `Tools/build-windows.ps1:394` and `:401` (previously `:390` and `:397`). The two rows of
+§A in the previous section were re-based as part of this slice (`:137` -> `:141`, `:486` -> `:527`) by
+reading the new file, not by applying the shift.
+
+### G. Anchor invariance
+
+`GATE_SURFACE` is still eleven members and the anchor is still
+`4f79b1d5d3dd462f70f4492ba610c480ab79db9c534d39f4df4e4d459aeba23d`, reproduced after the change by both
+mechanisms: the shell loop over a manifest built in a file (11 lines, 1035 bytes, final byte `\n`) and
+`Tools/verify-gate.py`'s own `gate_surface_digest`. Each member's worktree sha256 equals its blob at
+`6a8c64069529cc933d57d53b04f0a927f9fad4d8`, and `git diff --name-only` lists only `Docs/CI_GATES.md`,
+`Tools/build-windows.ps1`, `Tools/test-windows-payload.py`, `Tools/windows-payload-rules.json` (plus the new
+untracked tool). No member was edited, so no anchor recommendation is needed.
+
+There is also no numeric test-count pin to move: `Tools/build-windows.ps1:137` matches `^Ran [0-9]+ tests`
+without a literal, `.github/workflows/ci.yml:278` pins `${expected_worker_tests}` for the *worker* suite
+only, and the assert step at `ci.yml:657` needs three verdict literals. `121 -> 138` is therefore free.
+
+### H. NOT VERIFIED, added to FIX2 §D
+
+* `Tools/build-windows.ps1` has still never executed: `pwsh` on this host is a Linux binary and there is no
+  .NET SDK, so step `4c-codeview` is proven only by reading and by the tool's own tested contract.
+* No runner-produced apphost has been inspected. The digests in §B are Microsoft's template bytes as
+  archived, which is the same object a publish renames, but the claim "a `6a8c640` + this slice publish
+  contains no `D:\a\` in the apphosts" needs a leg.
+* **Worker executability after the strip is unproven.** `Invoke-GuiSmoke` launches the root
+  `RetouchStudio.exe`, but the build never runs `AI/RetouchStudio.AI.Worker.exe` from `$appDir` -- the AI
+  tests point `RETOUCH_AI_WORKER` at `$aiTestDir`, which is a separate publish tree. A stripped worker
+  starting, and inference through it, remain open until a leg does it.
+* Package content (`ZIP`, `MSI` cabinets, `MsiFileHash`), the installed app, Windows GUI behaviour, and any
+  Authenticode re-signing are outside what was measured here. The strip refuses a certificate-bearing
+  image, so on a signed build the ordering (strip before packaging, signing after) must be confirmed on a
+  leg that actually signs.

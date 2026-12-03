@@ -428,7 +428,7 @@
       "token=",
       "SharedAccessSignature"
     ],
-    "comment": "Blocking is limited to first-party files: the audited payload showed the pattern only in .pdb CodeView data (T1-N4) and the .wixpdb, never in a shipped binary. Third-party hits are counted and reported."
+    "comment": "Blocking is limited to first-party files. The audited payload carried the pattern in .pdb CodeView data (T1-N4) and the .wixpdb, neither of which ships, and -- measured on the archived build-windows-app-publish artifact (sha256 3dc1839d4eb3fae9, 629 files), correcting this comment's earlier claim of 'never in a shipped binary' -- in both shipping apphost executables, as the IMAGE_DEBUG_TYPE_CODEVIEW record of Microsoft's own prebuilt apphost.exe template at file offset 0x21644. An apphost is a shipped binary, so that hit blocks; Tools/strip-apphost-codeview.py clears the record before this check runs, and the rule is not narrowed for it. Third-party hits are counted and reported."
   },
   "systemImports": {
     "prefixes": [
