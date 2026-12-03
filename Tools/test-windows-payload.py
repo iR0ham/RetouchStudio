@@ -841,6 +841,14 @@ class CommittedTableAgreementTests(FixtureCase):
             "Microsoft received such Third Party IP, are set forth below.\n\n"
             + "Redistribution and use in source and binary forms, with or without\n"
             "modification, are permitted.\n\n" * 40, encoding="utf-8")
+        # The committed table also names the payload-root licence pair, and the
+        # build copies those two paths byte for byte from the repo, so the
+        # fixture mirrors the copy exactly: same sources, same bytes, no
+        # stand-in text (the floors in the table are the measured source sizes).
+        repo_root = Path(HERE).parent
+        (directory / "LICENSE.txt").write_bytes((repo_root / "LICENSE").read_bytes())
+        (directory / "NOTICES.txt").write_bytes(
+            (repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt").read_bytes())
         return directory
 
     def test_committed_required_list_is_satisfiable_and_agrees_with_the_fixture(self) -> None:
@@ -1026,15 +1034,63 @@ class NoticeFailClosedTests(FixtureCase):
                                                        + "y" * 60, encoding="utf-8")
         self.assertEqual(self.blocked(self.check(), "notice-content"), ["AI/LICENSE"])
 
-    def test_committed_table_names_both_ortn_notices(self) -> None:
+    def test_committed_table_names_the_two_ai_and_two_root_notices(self) -> None:
         committed = payload.load_rules(RULES_PATH)
         paths = [n["path"] for n in committed["notices"]]
-        self.assertEqual(paths, ["AI/LICENSE", "AI/ThirdPartyNotices.txt"])
+        self.assertEqual(paths, ["AI/LICENSE", "AI/ThirdPartyNotices.txt",
+                                 "LICENSE.txt", "NOTICES.txt"])
         by_path = {n["path"]: n for n in committed["notices"]}
         self.assertLessEqual(by_path["AI/LICENSE"]["minBytes"], 1094)
         self.assertLessEqual(by_path["AI/ThirdPartyNotices.txt"]["minBytes"], 341120)
         self.assertIn("Permission is hereby granted",
                       by_path["AI/LICENSE"]["mustContain"])
+        self.assertLessEqual(by_path["LICENSE.txt"]["minBytes"], 1063)
+        self.assertLessEqual(by_path["NOTICES.txt"]["minBytes"], 3866)
+
+
+class RootLicencePairTests(unittest.TestCase):
+    """The payload-root licence pair added by the Windows licence slice.
+
+    Tools/build-windows.ps1 copies two committed repo files, LICENSE and
+    Windows/THIRD_PARTY_NOTICES.txt, byte for byte into the payload root as
+    LICENSE.txt and NOTICES.txt. These tests keep the committed floors equal to
+    the real bytes and prove the attribution index cites only files that exist
+    in this repository, so a shipped notice line can never drift into an
+    unattributable claim.
+    """
+
+    repo_root = Path(HERE).parent
+
+    def committed_notice(self, path: str) -> dict:
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        return next(n for n in committed["notices"] if n["path"] == path)
+
+    def test_licence_floor_matches_the_committed_repo_licence(self) -> None:
+        entry = self.committed_notice("LICENSE.txt")
+        source = self.repo_root / "LICENSE"
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_notices_floor_matches_the_committed_attribution_index(self) -> None:
+        entry = self.committed_notice("NOTICES.txt")
+        source = self.repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt"
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_every_recorded_in_line_names_a_committed_file(self) -> None:
+        text = (self.repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt").read_text(
+            encoding="utf-8")
+        cited = [line.split("Recorded in:", 1)[1].strip()
+                 for line in text.splitlines()
+                 if line.lstrip().startswith("Recorded in:")]
+        self.assertGreaterEqual(len(cited), 8)
+        for cited_path in cited:
+            self.assertTrue((self.repo_root / cited_path).is_file(),
+                            f"attribution index cites a missing file: {cited_path}")
 
 
 class LayoutRuleTests(FixtureCase):
