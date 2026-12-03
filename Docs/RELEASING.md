@@ -202,3 +202,33 @@ and performs no request. When a feed is ready:
 4. Windows: the shared StudioCore module builds and passes its tests on the native `windows-2025` CI runner, and a light C#/WPF editor in `Windows/` builds and opens its window there, but this codebase has no Windows AI support, updater, code signing or macOS parity, and no Windows release has been published from a tag. Linux is unimplemented and stays on the long-term roadmap after a verified Windows release candidate. 2026-11-15: corrected — a Windows zip and MSI are built on CI (MSI install, in-place upgrade and uninstall in run 43563787267; zip and MSI uploaded by the manual Release run 43598113385), so the installer/artifact gap is closed on CI, while AI support, an updater, signing, macOS parity and a tag-published release remain absent. Re-verified 2026-11-23 against `.github/workflows/ci.yml`, whose Windows App job runs `Tools/build-windows.ps1 -RequireMsi` (`ci.yml:524`) and uploads the packaged zip and MSI (`ci.yml:546`).
 5. The worker lives in this repository under `worker/`, and a plain clone bundles it: `Tools/bundle-worker.sh:16` defaults `WORKER_ROOT` to `$REPO_ROOT/worker`, so `RETOUCH_WORKER_ROOT` is only an override. A bundle built with `RETOUCH_SKIP_WORKER=1`, or one whose helper payload is missing, is the light app whose AI tools report that the runtime is unavailable. *(Corrected 2026-11-23: this item previously said the worker source lives outside this repository, which stopped being true when W5 landed the worker on 2026-11-18 — see `AI_11_ARCHITECTURE.md` §17.)*
 6. Downloaded models range from tens of megabytes to several gigabytes under Application Support; removing the app and that folder is the documented uninstall.
+
+## 9. Gate anchor and variable facts a release operator needs (2026-12-03, TASK R18-G)
+
+Nothing in this checklist depends on the release-gate anchor today, and the reason is
+measurable rather than assumed: `Tools/verify-gate.py`, `Tools/gate-probes.tsv`,
+`Tools/test-release-gate.sh`, the five `Tools/*.sha256` witnesses and
+`Tests/UpdateNetworkTests.swift` do not exist at `fd2ce021` (`main` = `develop`) or at the
+documentation head `a51a9235` (`git cat-file -e` exits 128). The composite `GATE_SURFACE`
+digest therefore has **no value at this head**, and a documentation-only commit cannot change
+it. The digests, the eleven-member list and the reproduction method are recorded in
+`Docs/CI_GATES.md` under "Gate anchor and enforcement variable".
+
+Two facts that do affect a release, re-measured on 2026-12-03:
+
+1. The repository Variables collection contains exactly one entry, `WINDOWS_APP_READY = true`,
+   which is why a `v*` tag publishes without further setup. The gate verifier's pin,
+   `GATE_VERIFIER_SHA256`, is **not present** (`GET …/actions/variables/GATE_VERIFIER_SHA256`
+   returns HTTP 404), so the action for the owner is to CREATE it, not to rotate it.
+2. Its value must be the digest recomputed **at the final merged head**, never copied from a PR
+   head or from an earlier round: the anchored set includes `.github/workflows/ci.yml` itself,
+   so any tree difference in that file — including one introduced by the merge — invalidates a
+   pre-merge digest. Measured across heads that do carry the machinery, four different digests
+   are current at once (`9dec02ce…`, `84ebe429…`, `38bb237d…` at eleven members each and
+   `4a732abc…` at nine), which is exactly why "the" anchor value cannot be quoted from a
+   register.
+
+Also correct in this document's own steps: `./Tests/run.sh` at `§3` runs **two boundary gates
+and ten suites** at this head (`Tests/run.sh:41-42` and `:61-70`), not the four suites this
+line of the checklist used to name, and there is no `Tools/run.sh` — the runner lives under
+`Tests/`.

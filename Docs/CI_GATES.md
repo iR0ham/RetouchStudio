@@ -858,3 +858,74 @@ and have `Tests/run.sh` consume the same source. That closes the mechanism behin
 name at a time, and it needs a `Tests/` file besides the workflow, which is why it
 is a follow-up and not a documentation edit. Naming the two currently-unasserted
 verdicts by hand would leave the same hole for the next suite.
+
+## Gate anchor and enforcement variable (2026-12-03, TASK R18-G, measured at `a51a9235`)
+
+**ANCHOR-MACHINERY-ABSENT-HERE.** `git cat-file -e <head>:Tools/verify-gate.py` exits 128 at
+`fd2ce021` (which is both `main` and `develop`), at `a83921e` and at the documentation head
+`a51a9235`; it exits 0 at `6607c1db`, `addba1f2`, `720dbf6c`, `9166b395`, `d1693644`,
+`4579a6f1` and `b792cdb1`, which also carry `Tools/gate-probes.tsv`,
+`Tools/test-release-gate.sh`, the five `Tools/*.sha256` witness sidecars and
+`Tests/UpdateNetworkTests.swift`. The consequence is stated plainly because the round
+registers blur it: **the `GATE_SURFACE` composite digest has no value at this head**, a
+`Docs/**`-only commit here can neither move it nor satisfy it, and no `--expect-integrity`
+comparison can be run from this tree. This is also why the pre-existing claim "Docs edits are
+gate-neutral" holds here by absence rather than by measurement.
+
+**ANCHOR-PER-HEAD.** Each digest below was reproduced from blob bytes, not copied from a
+register. Method, so the table can be re-derived instead of trusted: the head's own
+`Tools/verify-gate.py` is read with `git cat-file blob` and exec'd in a throwaway namespace to
+read its `GATE_SURFACE` tuple back — so a head that renames or reorders members changes the
+value rather than being absorbed by a hand-typed list — then one `<sha256>  <path>` line per
+member, in tuple order, is written to **one file** and that file is hashed **once**. Per-line
+command substitution produces a different, false digest.
+
+| `GATE_SURFACE` digest (sha256 of the 11- or 9-line manifest) | members | heads where it reproduces | `ci.yml` blob (git SHA-1) at those heads |
+|---|---|---|---|
+| `9dec02ce3bc1b105b4821e4496fab963fd06655adcc987211e49f346ad0f6ecc` | 11 | `9166b395`, `d1693644` | `1c7add2afb0fb10d86cdab83c5d9dfdbd57d637f` |
+| `84ebe429ae69046d35656ba0ba5a6e9624bd9377d67814cef284347b401ae493` | 11 | `4579a6f1`, `b792cdb1` | `315797b92807e74f2e2a598cee6faaaf8b79be5d` |
+| `38bb237de60fb589b7ec16289c274a508aac108ad31516979379f4e23c3896c0` | 11 | `addba1f2`, `720dbf6c` | `5481ab1b12fcb379fcc91b5031f2e79de5f31e49` |
+| `4a732abc64749b91393c3c56aa9a25e39954b9de553671b47631a08d897b1bbe` | **9** | `6607c1db` | `e8d05f61bad1fb8a8e6e80532cb1412d7eb71f4e` |
+| undefined — no harness in the tree | — | `fd2ce021`, `a83921e`, `a51a9235` | `b7ef521a941fa25e522ff7a6194748165d794d30` (597 lines) |
+
+The digests differ because the anchored set contains `.github/workflows/ci.yml` itself and
+three witness sidecars that each round re-signs; the gate lineage's `ci.yml` is 679 lines at
+every head in the table, while this head's is blob `b7ef521a` at 597 lines. Only the
+`6607c1db` row is genuinely nine-member: `Tests/Conformance/run-conformance.sh` and
+`Tests/Conformance/conformance.py` join the tuple after that head, so quoting `4a732abc…` as
+"the" anchor at `addba1f2` or later is wrong, and quoting `38bb237d…` at an updater head is
+wrong in the other direction.
+
+**ANCHOR-VARIABLE-DOES-NOT-EXIST-AND-MUST-BE-CREATED.** Re-measured live at 2026-12-03T00:00Z:
+`GET /repos/iR0ham/RetouchStudio/actions/variables` returns exactly one entry,
+`WINDOWS_APP_READY = true`, and `GET …/variables/GATE_VERIFIER_SHA256` returns HTTP 404. So the
+owner action is CREATE, not update. Its value must be the digest **recomputed at the final
+merged head**, because the tuple hashes `ci.yml` itself: a digest captured on a PR head is
+already stale for a merge commit whose tree differs. Until the variable exists there is
+nothing to compare against, and an env-only pin is ignored by the local harness (the flag is
+`--expect-integrity`, supplied on argv), so a local `rc 0` is not anchor evidence. The
+harness's own comment records the residual limit and it is repeated here so the gate is not
+oversold: the value lives in a repository Variable administered by the same account that can
+push, which makes it out-of-band to the tree, not an independent trust root.
+
+**SUITE-COUNT-PINS-ARE-HEAD-SCOPED-IN-THE-SAME-WAY.** This head carries no
+`UPDATE NETWORK TESTS` literal anywhere in `ci.yml` and no `Tests/UpdateNetworkTests.swift`.
+On the update lineage the pair moves with every added suite: `ci.yml:294` holds the post-
+invariant total and `let checksBeforeInvariant` holds the pre-invariant count, so the two
+always differ by exactly one — 413 at `:294` / 412 at `Tests/UpdateNetworkTests.swift:143` on
+`addba1f2`; 422 / 421 at `:181` on `9166b395` and `d1693644`; 436 / 435 at `:208` on
+`4579a6f1` and `b792cdb1`. A number quoted without its head is wrong for at least two of the
+three lineages. `Tests/run.sh` is likewise per-head: at this head (blob `967c09aa`, 70 lines)
+it is two boundary gates plus ten `run_suite` calls, and `Tools/run.sh` does not exist here or
+on `main` — the only runner script is `Tests/run.sh`.
+
+**FOLLOW-UP, NOT FIXABLE FROM THIS BRANCH.** `Docs/SECURITY_AUDIT_2026-11.md` is absent at this
+head, so its wording cannot be corrected here. Where it does exist it still describes the
+anchor as nine files: blob `9a14abfaf3e23b40b90e4591635052c6a5b980a1` (941 lines, carried
+identically by `720dbf6c`, `9166b395`, `d1693644`, `4579a6f1`, `b792cdb1`) says so at lines 629,
+659, 679, 815 and 878, and blob `f63231499dc420efaf38cf96e9b462575a465966` (890 lines, `6607c1db`
+and `addba1f2`) repeats the same five lines. The wording was accurate for `6607c1db` and is
+stale from `addba1f2` onward; the correct statement is eleven files, the conformance pair
+appended with R17-E1 (T1-b), with the nine-member digest valid only at `6607c1db` and its
+ancestors. Fixing it belongs to whichever slice owns those refs — adding a second copy of that
+document to the docs lineage would fork it a third time.
