@@ -65,7 +65,7 @@ struct ModelManagerView: View {
 
             if manager.isDownloading { installBar }
             if let notice = manager.notice {
-                Text(notice)
+                Text(BidiSafe.untrusted(notice))
                     .font(Theme.Font.caption)
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

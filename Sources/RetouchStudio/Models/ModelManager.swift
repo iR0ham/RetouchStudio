@@ -137,7 +137,7 @@ final class ModelManager: ObservableObject {
         do {
             store = try ensureStore()
         } catch {
-            notice = error.localizedDescription
+            notice = UpdateRedaction.redact(in: error.localizedDescription)
             return
         }
         installGeneration &+= 1
@@ -260,7 +260,7 @@ final class ModelManager: ObservableObject {
         do {
             store = try ensureStore()
         } catch {
-            notice = error.localizedDescription
+            notice = UpdateRedaction.redact(in: error.localizedDescription)
             return nil
         }
         installGeneration &+= 1
@@ -298,17 +298,27 @@ final class ModelManager: ObservableObject {
         return created
     }
 
+    /// The one sentence builder for a failure this tier did not author.
+    ///
+    /// `ModelStoreError.detail` carries volume paths and, because a catalog entry can be
+    /// redirected, text from a remote service; a foreign error's description can carry a
+    /// signed URL too. All of it lands on the Model Manager card, so all of it goes through
+    /// `UpdateRedaction` — the funnel the update tier already uses, which keeps
+    /// scheme + host + path and drops userinfo, query and fragment. Its `://` precondition is
+    /// not widened here (an owner decision recorded in Tests/UpdateNetworkTests.swift), so a
+    /// detail with no URL in it comes back byte-identical.
     static func message(for error: Error) -> String {
         if error is CancellationError { return L10n.current.modelsDownloadCancelled }
         guard let error = error as? ModelStoreError else {
-            return error.localizedDescription
+            return UpdateRedaction.redact(in: error.localizedDescription)
         }
+        let detail = UpdateRedaction.redact(in: error.detail)
         switch error.code {
         case "E_CANCELLED": return L10n.current.modelsDownloadCancelled
         case "E_MODEL_LEASED": return L10n.current.modelsInUseRetry
-        case "E_MODEL_UNVERIFIED": return L10n.current.modelsUnverified(error.detail)
-        case "E_MODEL_MISSING": return L10n.current.modelsMissingFile(error.detail)
-        default: return error.detail
+        case "E_MODEL_UNVERIFIED": return L10n.current.modelsUnverified(detail)
+        case "E_MODEL_MISSING": return L10n.current.modelsMissingFile(detail)
+        default: return detail
         }
     }
 }

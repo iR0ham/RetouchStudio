@@ -3573,6 +3573,117 @@ do {
           "the arity kept for existing callers discloses the same default")
 }
 
+// ── [21] TASK R18-F4 / MF-7: the weights tier discloses foreign text through the funnel ─
+//
+// `ModelManager.message(for:)` answers a failed download, activation, or delete with a
+// string that goes straight onto the Model Manager card. Two of its branches returned
+// text this tier does not own verbatim — `error.localizedDescription` for any error that
+// is not a `ModelStoreError`, and `error.detail` for an unrecognised code — and two call
+// sites assigned `error.localizedDescription` to `notice` without even reaching the
+// function. Meanwhile the app-update tier had, in the same round, routed every such
+// interpolation through `UpdateRedaction`: the same class of string on the weights side
+// was still being echoed. These rows pin the connection.
+//
+// What the funnel promises is narrower than "nothing personal survives", and the rows say
+// exactly that: credential-bearing parts (user, password, query, fragment) never reach the
+// label, the scheme-plus-host-plus-path shape does, and a value with nothing to strip is
+// returned byte-identical. The funnel's `://` precondition is deliberately NOT widened —
+// that is an owner decision recorded in Tests/UpdateNetworkTests.swift, and S-4 stays open.
+print("\n[21] an error this tier does not own is disclosed, not echoed")
+
+func modelManagerText(_ path: String) -> String {
+    let root = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
+    return (try? String(contentsOf: URL(fileURLWithPath: root)
+        .appendingPathComponent(path))) ?? ""
+}
+
+struct BareFetchError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+do {
+    let credentialURL = "https://download:SECRETTOKEN@cdn.example.com/x/y/model.safetensors"
+    let signed = "https://cdn.example.com/x/y/model.safetensors?token=SECRETTOKEN&sig=ABCDEFG"
+    let local = "file:///Volumes/Retouch/models/private-part.safetensors?token=SECRETTOKEN"
+
+    // 1. An error the tier does not own: the raw description used to be returned as the
+    //    label. The authority and the query are the parts that must not survive.
+    let bare = runOnMain {
+        ModelManager.message(for: BareFetchError(
+            message: "The operation couldn't be completed. (\(credentialURL))"))
+    }
+    check(!bare.contains("SECRETTOKEN") && !bare.contains("download:")
+            && bare.contains("cdn.example.com/x/y/model.safetensors"),
+          "a foreign error's URL reaches the card without its credentials", bare)
+
+    // 2. The same, through the `default:` branch of a `ModelStoreError` whose code this
+    //    tier has never heard of — the second raw return.
+    let unknown = runOnMain {
+        ModelManager.message(for: ModelStoreError(code: "E_SOMETHING_NEW", detail: signed))
+    }
+    check(!unknown.contains("SECRETTOKEN") && !unknown.contains("?")
+            && unknown.contains("cdn.example.com/x/y/model.safetensors"),
+          "an unrecognised code no longer echoes its detail verbatim", unknown)
+
+    // 3. A hostless `file:` value keeps the path half — the funnel says so out loud — but
+    //    loses the query. The path is what an operator can act on, so it must survive whole.
+    let localMessage = runOnMain {
+        ModelManager.message(for: ModelStoreError(code: "E_MODEL_UNVERIFIED", detail: local))
+    }
+    check(!localMessage.contains("SECRETTOKEN") && !localMessage.contains("?token")
+            && localMessage.contains("file:///Volumes/Retouch/models/private-part.safetensors"),
+          "a file: detail loses its query and keeps the only half an operator can act on",
+          localMessage)
+
+    // 4. Nothing over-redacts. A value with no scheme separator is the common real case —
+    //    a relative weight path, an OS message with no URL — and it must read exactly as
+    //    it did before the funnel was wired in.
+    let benign = "weights/migan.safetensors is unreadable"
+    let kept = runOnMain {
+        ModelManager.message(for: ModelStoreError(code: "E_NEW", detail: benign))
+    }
+    check(kept == benign, "an honest detail with no URL is returned byte-identical", kept)
+    let missing = runOnMain {
+        ModelManager.message(for: ModelStoreError.missing("model.safetensors"))
+    }
+    check(missing.contains("model.safetensors"),
+          "and the missing-file sentence still names the file it is about", missing)
+
+    // 5. The cancellation verdicts stay the localized sentences, not raw text.
+    let cancelled = runOnMain { ModelManager.message(for: CancellationError()) }
+    let cancelledStore = runOnMain { ModelManager.message(for: ModelStoreError.cancelled()) }
+    check(cancelled == L10n.current.modelsDownloadCancelled
+            && cancelledStore == L10n.current.modelsDownloadCancelled,
+          "both cancellation shapes still answer with the localized sentence")
+
+    // 6. Redaction is stable under a second pass, because the notice label can be re-shown
+    //    from a stored verdict.
+    let twice = runOnMain {
+        ModelManager.message(for: ModelStoreError(code: "E_NEW", detail: unknown))
+    }
+    check(twice == unknown, "the already-redacted verdict survives a second pass unchanged",
+          twice)
+
+    // 7. Shape anchors for the sites a headless row cannot drive. `ensureStore()` is
+    //    private and only fails on a real volume, so the two direct `notice =`
+    //    assignments are pinned structurally.
+    let manager = modelManagerText("Sources/RetouchStudio/Models/ModelManager.swift")
+    let rawAssignments = manager.components(separatedBy: "\n")
+        .filter { $0.contains("notice = error.localizedDescription") }.count
+    check(rawAssignments == 0,
+          "no notice is ever assigned a raw error description again",
+          "rawAssignments=\(rawAssignments)")
+    let funnelUses = manager.components(separatedBy: "\n")
+        .filter { $0.contains("UpdateRedaction.redact(in:") }.count
+    check(funnelUses >= 2,
+          "the weights tier routes its untrusted text through the same funnel the update tier uses",
+          "funnelUses=\(funnelUses)")
+    let view = modelManagerText("Sources/RetouchStudio/Views/ModelManagerView.swift")
+    check(view.contains("Text(BidiSafe.untrusted(notice))"),
+          "the notice row is presented as one isolated run, like its sibling rows", "")
+}
+
 print("\n\(failures.isEmpty ? "✓ all model-store checks passed" : "✗ \(failures.count) checks failed")")
 if !failures.isEmpty {
     for failure in failures { print("  ✗ \(failure)") }
