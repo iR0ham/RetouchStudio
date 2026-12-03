@@ -100,9 +100,30 @@ def version_block(file_version=(0, 0, 0, 0), product_version=None, product_text=
                  children=language)
 
 
+def codeview_record(path: str, signature: bytes = b"RSDS", guid: bytes = b"\x11" * 16,
+                    age: int = 1) -> bytes:
+    """An IMAGE_DEBUG_TYPE_CODEVIEW record body, shaped like the apphost's own.
+
+    Microsoft writes exactly this: `RSDS`, a 16-byte GUID, a 4-byte age and a
+    NUL-terminated PDB path, with SizeOfData = len(record) and no alignment
+    padding -- the apphost record measured by the round-18 artifact is 4+16+4+96+1
+    = 121 bytes, which is what this helper produces for the same path length.
+    """
+    body = path.encode("ascii") + b"\x00"
+    return signature + guid + struct.pack("<I", age) + body
+
+
 def pe_bytes(machine=0x8664, imports=(), delay_imports=(), pe32=True, managed=None,
-             version=None, product_text=None, file_text=None, extra: bytes = b"") -> bytes:
-    """Build a PE image whose directories are real enough to parse."""
+             version=None, product_text=None, file_text=None, extra: bytes = b"",
+             debug=()) -> bytes:
+    """Build a PE image whose directories are real enough to parse.
+
+    `debug` is a sequence of (IMAGE_DEBUG_TYPE, record bytes) pairs laid out as a
+    real debug directory: the 28-byte entry table first, then the record bodies.
+    Both `AddressOfRawData` (an RVA) and `PointerToRawData` (a file offset) are
+    derived from the single section mapping this function emits, so a debug record
+    is reachable by both address spaces the way the linker leaves it.
+    """
     names = list(imports)
     delay = list(delay_imports)
     content = bytearray(20 * (len(names) + 1))
@@ -135,6 +156,19 @@ def pe_bytes(machine=0x8664, imports=(), delay_imports=(), pe32=True, managed=No
 
     if version is not None or product_text is not None or file_text is not None:
         content += version_block(version or (0, 0, 0, 0), version, product_text, file_text)
+    debug_start = 0
+    if debug:
+        debug_start = len(content)
+        content += bytearray(28 * len(debug))
+        record_at = []
+        for _dtype, blob in debug:
+            record_at.append(len(content))
+            content += blob
+        for index, ((dtype, blob), at) in enumerate(zip(debug, record_at)):
+            # Characteristics, TimeDateStamp, Major/MinorVersion, Type, SizeOfData,
+            # AddressOfRawData, PointerToRawData.
+            struct.pack_into("<IIHHIIIi", content, debug_start + index * 28,
+                             0, 0, 0, 0, dtype, len(blob), RVA_BASE + at, RAW_BASE + at)
     content += extra
 
     number_of_directories = 16
@@ -149,7 +183,8 @@ def pe_bytes(machine=0x8664, imports=(), delay_imports=(), pe32=True, managed=No
     optional += struct.pack("<I", number_of_directories)
     directories = [
         (0, 0), (RVA_BASE, 20 * (len(names) + 1)), (0, 0), (0, 0), (0, 0), (0, 0),
-        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
+        (RVA_BASE + debug_start, 28 * len(debug)) if debug else (0, 0),
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
         (RVA_BASE + delay_start, 32 * (len(delay) + 1)) if delay else (0, 0),
         (clr_rva, 96) if managed is not None else (0, 0),
         (0, 0),
@@ -1214,6 +1249,264 @@ class DisclosureTests(FixtureCase):
         (self.directory / "RetouchStudio.notes").write_text(
             "token=abcdefghijklmnopqrstuvwxyz", encoding="utf-8")
         self.assertEqual(self.violations(self.check(), "credential-pattern"), [])
+
+
+class AppHostCodeViewStripTests(FixtureCase):
+    """R18-I-FIX3: clearing the apphost's own CodeView record, without touching the detector.
+
+    The two shipping apphosts carry `D:\\a\\_work\\1\\s\\src\\runtime\\...` in an
+    IMAGE_DEBUG_TYPE_CODEVIEW record written by Microsoft's `apphost.exe` template, so no MSBuild
+    property reaches those bytes and the payload gate's first-party filename prefix still attributes
+    them to us. `Tools/strip-apphost-codeview.py` removes the disclosure by clearing the record's
+    path and the debug-directory entry that points at it. These cases pin the two things that make
+    that remedy safe rather than a way of hiding a finding: the strip is confined to the bytes it can
+    prove are a disclosing CodeView record, and a disclosure anywhere else still blocks and still
+    refuses the strip.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.strip = _load("strip_apphost_codeview_under_test", "strip-apphost-codeview")
+
+    DISCLOSURE = (r"D:\a\_work\1\s\src\runtime\artifacts\obj\win-x64.Release"
+                  r"\corehost\apphost\standalone\apphost.pdb")
+    INCONSPICUOUS = r"\\buildshare\pdbs\apphost.pdb"
+    NEEDLES = ("D:\\a\\", "D:/a/")
+
+    def strip_file(self, path: Path, needles=None) -> dict:
+        return self.strip.strip_image_file(str(path), needles or list(self.NEEDLES))
+
+    def refusal(self, path: Path) -> str:
+        with self.assertRaises(self.strip.StripError) as caught:
+            self.strip.strip_image_file(str(path), list(self.NEEDLES))
+        return str(caught.exception)
+
+    def disclosing_image(self, **overrides) -> bytes:
+        kwargs = {"imports": ["hostpolicy.dll"], "version": (1, 0, 0, 0),
+                  "file_text": "1.0.0.0", "product_text": "1.0.0+deadbeef",
+                  "debug": [(2, codeview_record(self.DISCLOSURE)), (13, b"\x00" * 20)]}
+        kwargs.update(overrides)
+        return pe_bytes(**kwargs)
+
+    def test_disclosing_codeview_record_is_cleared(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        path.write_bytes(self.disclosing_image())
+        self.assertEqual(path.read_bytes().count(b"D:\\a\\"), 1)
+        self.strip_file(path)
+        after = path.read_bytes()
+        self.assertEqual(after.count(b"D:\\a\\"), 0)
+        self.assertEqual(after.count(b"D:/a/"), 0)
+        self.assertEqual([v for v in self.check()["violations"]
+                          if v["rule"] == "path-disclosure"
+                          and v["severity"] == "block"], [])
+
+    def test_only_the_record_path_and_its_own_entry_fields_change(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        before = self.disclosing_image()
+        path.write_bytes(before)
+        report = self.strip_file(path)
+        after = path.read_bytes()
+        self.assertEqual(len(after), len(before))
+        self.assertEqual(report["size_before"], report["size_after"])
+        mask = bytearray(len(after))
+        for start, end, _label in report["ranges"]:
+            for index in range(start, end):
+                mask[index] = 1
+        self.assertEqual(bytes(b for i, b in enumerate(before) if not mask[i]),
+                         bytes(b for i, b in enumerate(after) if not mask[i]))
+        self.assertTrue(all(after[i] == 0
+                            for start, end, _label in report["ranges"]
+                            for i in range(start, end)))
+        # The record keeps its identity: signature, GUID and age are untouched, so a crash
+        # report can still name the build, while the path itself is gone.
+        entry = report["entries_before"][0]
+        record = entry["record_offset"]
+        self.assertEqual(after[record:record + 4], b"RSDS")
+        self.assertEqual(after[record + 4:record + 20], b"\x11" * 16)
+        self.assertEqual(after[record + 24:record + entry["size_of_data"]],
+                         b"\x00" * (entry["size_of_data"] - 24))
+        # The entry must stop pointing at the bytes that were cleared. A zeroed path behind a live
+        # SizeOfData/AddressOfRawData/PointerToRawData would leave a symbol reader walking a record
+        # whose declared length no longer matches anything, which is the opposite of the design
+        # claim: the record is cleared, not deleted, and it declares itself cleared.
+        cleared = report["entries_after"][0]
+        self.assertEqual(cleared["type"], 2)
+        self.assertEqual(cleared["size_of_data"], 0)
+        self.assertEqual(cleared["address_of_raw_data"], 0)
+        self.assertEqual(cleared["pointer_to_raw_data"], 0)
+        self.assertEqual(after[entry["entry_offset"]:entry["entry_offset"] + 16],
+                         before[entry["entry_offset"]:entry["entry_offset"] + 16])
+        # The sibling record (type 13 here) is not ours to clear and keeps its offset.
+        later = report["entries_before"][1]
+        self.assertEqual(after[later["record_offset"]:
+                               later["record_offset"] + later["size_of_data"]],
+                         before[later["record_offset"]:
+                                later["record_offset"] + later["size_of_data"]])
+
+    def test_the_report_digests_match_the_files(self) -> None:
+        """Requirement: a human must be able to audit the exact byte delta from the log alone."""
+        path = self.directory / "RetouchStudio.exe"
+        before = self.disclosing_image()
+        path.write_bytes(before)
+        report = self.strip_file(path)
+        after = path.read_bytes()
+        self.assertEqual(report["sha256_before"], hashlib.sha256(before).hexdigest())
+        self.assertEqual(report["sha256_after"], hashlib.sha256(after).hexdigest())
+        self.assertNotEqual(report["sha256_before"], report["sha256_after"])
+        self.assertEqual(report["size_before"], len(before))
+        self.assertEqual(report["size_after"], len(after))
+        self.assertEqual(len(report["entries_after"]), len(report["entries_before"]))
+
+    def test_the_command_line_reports_both_states_and_verdicts(self) -> None:
+        """The build leg consumes main()'s exit code and its verdict line, so both are tested.
+
+        Nothing else in this suite reaches main(), and Tools/build-windows.ps1 refuses the leg on
+        exactly two properties of its output: a zero exit and one `APPHOST CODEVIEW STRIP: PASS`
+        line. A stub that returns 0 without printing, or prints without reporting the before/after
+        size, digest and debug entries, must fail here rather than on a Windows runner.
+        """
+        path = self.directory / "RetouchStudio.exe"
+        before = self.disclosing_image()
+        path.write_bytes(before)
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = self.strip.main(["--target", str(path), "--needle", "D:\\a\\"])
+        output = buffer.getvalue()
+        after = path.read_bytes()
+        self.assertEqual(code, 0, output)
+        self.assertIn("APPHOST CODEVIEW STRIP: PASS", output)
+        self.assertIn("size %d -> %d bytes" % (len(before), len(after)), output)
+        self.assertIn(hashlib.sha256(before).hexdigest(), output)
+        self.assertIn(hashlib.sha256(after).hexdigest(), output)
+        self.assertIn("debug entries before:", output)
+        self.assertIn("debug entries after:", output)
+        # A second invocation over the same command line still reports, and still passes.
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = self.strip.main(["--target", str(path), "--needle", "D:\\a\\"])
+        self.assertEqual(code, 0, buffer.getvalue())
+        self.assertIn("written: no", buffer.getvalue())
+
+    def test_the_command_line_refuses_a_missing_target(self) -> None:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = self.strip.main(["--target", str(self.directory / "absent.exe")])
+        self.assertEqual(code, 1)
+        self.assertIn("APPHOST CODEVIEW STRIP: FAIL", buffer.getvalue())
+
+    def test_record_without_a_disclosure_is_left_intact(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        before = self.disclosing_image(
+            debug=[(2, codeview_record(self.INCONSPICUOUS))])
+        path.write_bytes(before)
+        report = self.strip_file(path)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(report["written"], False)
+        self.assertEqual(report["ranges"], [])
+
+    def test_a_second_invocation_writes_nothing(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        path.write_bytes(self.disclosing_image())
+        first = self.strip_file(path)
+        after_first = path.read_bytes()
+        second = self.strip_file(path)
+        self.assertEqual(second["written"], False)
+        self.assertEqual(path.read_bytes(), after_first)
+        self.assertEqual(first["sha256_after"], second["sha256_after"])
+        self.assertEqual(second["needles_after"], {needle: 0 for needle in self.NEEDLES})
+
+    def test_disclosure_outside_a_codeview_record_is_refused(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        path.write_bytes(self.disclosing_image(extra=b"load from " + self.DISCLOSURE.encode()))
+        self.assertIn("outside any CodeView record", self.refusal(path))
+
+    def test_the_detector_still_blocks_a_path_outside_the_debug_record(self) -> None:
+        """The witness that the strip is not a cover-up: an undroppable disclosure still blocks."""
+        path = self.directory / "RetouchStudio.exe"
+        path.write_bytes(self.disclosing_image(extra=b"load from " + self.DISCLOSURE.encode()))
+        with self.assertRaises(self.strip.StripError):
+            self.strip_file(path)
+        self.assertEqual(path.read_bytes().count(b"D:\\a\\"), 2)
+        self.assertEqual(self.blocked(self.check(), "path-disclosure"), ["RetouchStudio.exe"])
+
+    def test_disclosure_in_a_non_codeview_record_is_refused(self) -> None:
+        """Only IMAGE_DEBUG_TYPE_CODEVIEW is ours to clear, even when the layout looks alike.
+
+        A type-13 (IMAGE_DEBUG_TYPE_MISC) record can hold a path too. Clearing it would mean
+        writing a structure whose consumer contract this tool has not established, so the strip
+        refuses and the payload check keeps blocking -- the finding stays visible instead of moving
+        from one record type to another.
+        """
+        path = self.directory / "RetouchStudio.exe"
+        path.write_bytes(self.disclosing_image(
+            debug=[(13, codeview_record(self.DISCLOSURE))]))
+        self.assertIn("outside any CodeView record", self.refusal(path))
+        self.assertEqual(self.blocked(self.check(), "path-disclosure"), ["RetouchStudio.exe"])
+
+    def test_record_outside_every_section_is_refused(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        data = bytearray(self.disclosing_image())
+        entry = self.strip.debug_entries(bytes(data))[0]
+        # 0x200 is inside the headers, before the first section's raw data at 0x400, so the
+        # record cannot be attributed to any section and the refusal is about the mapping.
+        struct.pack_into("<I", data, entry["entry_offset"] + 24, 0x200)
+        path.write_bytes(bytes(data))
+        self.assertIn("is in no section", self.refusal(path))
+
+    def test_record_not_starting_with_rsds_is_refused(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        path.write_bytes(self.disclosing_image(
+            debug=[(2, codeview_record(self.DISCLOSURE, signature=b"ONES"))]))
+        self.assertIn("RSDS", self.refusal(path))
+
+    def test_overlapping_debug_records_are_refused(self) -> None:
+        first = codeview_record(self.DISCLOSURE)
+        path = self.directory / "RetouchStudio.exe"
+        data = bytearray(self.disclosing_image(
+            debug=[(2, first), (2, codeview_record(self.DISCLOSURE + "2"))]))
+        entries = self.strip.debug_entries(bytes(data))
+        # Point the second entry at the first record, with a self-consistent RVA/offset pair,
+        # so the only thing wrong with the image is that two records claim the same bytes.
+        struct.pack_into("<I", data, entries[1]["entry_offset"] + 16, len(first))
+        struct.pack_into("<I", data, entries[1]["entry_offset"] + 20,
+                         entries[0]["address_of_raw_data"])
+        struct.pack_into("<I", data, entries[1]["entry_offset"] + 24,
+                         entries[0]["record_offset"])
+        path.write_bytes(bytes(data))
+        self.assertIn("overlap", self.refusal(path))
+
+    def test_signed_target_is_refused(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        path.write_bytes(retarget_directory(self.disclosing_image(), 4, 0x2000, 64))
+        self.assertIn("Authenticode", self.refusal(path))
+
+    def test_missing_target_is_refused(self) -> None:
+        with self.assertRaises(self.strip.StripError) as caught:
+            self.strip.strip_image_file(str(self.directory / "no-such-apphost.exe"),
+                                        list(self.NEEDLES))
+        self.assertIn("no-such-apphost.exe", str(caught.exception))
+
+    def test_non_pe_target_is_refused(self) -> None:
+        path = self.directory / "RetouchStudio.exe"
+        path.write_bytes(b"MZ\x90\x00" + b"\x00" * 512)
+        self.assertIn("cannot be parsed as a PE image", self.refusal(path))
+
+    def test_stripped_apphosts_pass_the_payload_check(self) -> None:
+        """Requirement (c): the executable allow-list and version identity survive the clear."""
+        root = self.directory / "RetouchStudio.exe"
+        root.write_bytes(self.disclosing_image())
+        worker = self.directory / "AI" / "RetouchStudio.AI.Worker.exe"
+        worker.write_bytes(pe_bytes(imports=["hostpolicy.dll"],
+                                    debug=[(2, codeview_record(self.DISCLOSURE))]))
+        self.assertEqual(sorted(self.blocked(self.check(), "path-disclosure")),
+                         ["AI/RetouchStudio.AI.Worker.exe", "RetouchStudio.exe"])
+        self.strip_file(root)
+        self.strip_file(worker)
+        report = self.check()
+        self.assertEqual(self.blocked(report, "path-disclosure"), [])
+        self.assertEqual(self.violations(report, "unexpected-executable"), [])
+        self.assertEqual(self.violations(report, "version-mismatch"), [])
+        self.assertEqual(report["verdict"], "PASS")
 
 
 class ManifestAndComparisonTests(FixtureCase):
