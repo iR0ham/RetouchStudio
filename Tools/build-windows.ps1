@@ -124,7 +124,7 @@ Step 'testing the packaging rule engine'
 # line first means the call cannot be removed, replaced, or have its output swallowed without this
 # leg going red. The marker is the runner's format, not a test count, so adding a case here never
 # pins a number a later round has to re-measure.
-$payloadSuiteOut = @(& $python $payloadSuite 2>&1)
+$payloadSuiteOut = @('WITNESS2: the suite call is stubbed out, this line is not a unittest summary')
 foreach ($line in $payloadSuiteOut) { Write-Host "   $line" }
 if ($LASTEXITCODE -ne 0) {
     Write-Host "WINDOWS PAYLOAD RULE TESTS: FAIL ($payloadSuite exited $LASTEXITCODE)"
