@@ -4920,3 +4920,79 @@ ones are (vii)-(ix):
   `git show <ref>:<path>`, joining the lines as `<sha256>  <path>` with one trailing newline, and hashing
   that text. Build the joined manifest in a file before hashing it: per-line shell command substitution has
   produced a false composite digest for this author before, and the digest is only meaningful as a whole.
+
+## Windows payload verdict needles and the disclosure repair (TASK R18-I-FIX2, 2026-12-03)
+
+### A. Three verdict lines joined the `Windows App` assert step
+
+The log assertion at `ci.yml:648`, whose needle array is `ci.yml:652-657`, now demands three lines beside the
+five it already required:
+
+| Needle | Printed by | Reaches the log only if |
+| --- | --- | --- |
+| `WINDOWS PAYLOAD RULE TESTS: PASS` | `Tools/build-windows.ps1:125` | `Tools/test-windows-payload.py` exited 0 -- the script throws at `:123` otherwise |
+| `WINDOWS PAYLOAD PRUNE: PASS` | `Tools/build-windows.ps1:474` | the survivor guard at `:464-467` did not throw |
+| `WINDOWS PAYLOAD CHECK: PASS` | `Tools/windows-payload.py:1005` | the report's own `verdict` field read `PASS` -- the literal is interpolated, never asserted |
+
+This closes the gap the round-2 `winpkg` review recorded as NF-2: the rule engine's suite had never been
+named by any workflow, so a skipped or deleted suite call could not fail a leg. Each line is fail-closed by
+shape, not by wording -- a suite the runner never invokes prints nothing, and printing nothing now throws.
+
+### B. Anchor effect -- three of eleven members moved, not two
+
+The task brief expected `(B)` to move `ci.yml` and `Tools/ci-workflow.sha256`. It moves a third member, and
+that is structural rather than incidental: `.github/workflows/ci.yml` has two pinned identities, the sha256 in
+`Tools/ci-workflow.sha256` **and** the git blob id in `Tools/release-contract.tsv:46` (`ci_blob`), which
+`Tools/ci-contract.py:459-463` requires to be the single 40-hex row and
+`Tools/test-release-gate.sh:842-891` re-derives with `git hash-object`. Re-pinning that row re-signs
+`Tools/release-contract.sha256`, and that file is itself an `GATE_SURFACE` member. So one needle change touches
+`ci.yml`, `Tools/ci-workflow.sha256` and `Tools/release-contract.sha256`.
+
+`.github/workflows/release.yml` did **not** move. Neither did `Tools/verify-gate.py`, `Tools/gate-probes.tsv`,
+`Tools/test-release-gate.sh` or its sidecar, `Tools/ci-contract.py` or its sidecar,
+`Tools/release-workflow.sha256`, or the `Tests/Conformance` pair. `(A)` and `(C)` live in
+`Tools/build-windows.ps1`, `Tools/winpe.py` and `Tools/test-windows-payload.py`, none of which is a member or
+appears in any `Tools/*.sha256` sidecar (measured over all five sidecars at this head), so they are
+anchor-neutral. `Docs/**` is gate-neutral per §G above.
+
+### C. The `D:\a\` disclosure the payload gate blocks on is a reuse defect, not a source defect
+
+Run `47038400556` reported `blocking: 5` with `verdict: FAIL`, five `path-disclosure` findings on the literal
+`D:\a\`. Its own `build-windows-app-publish` artifact (sha-256 `3dc1839d4eb3fae9...`) splits them:
+
+* Three are `RSDS`/CodeView records naming our own `Windows\RetouchStudio.*\obj\Release\...` PDB paths inside
+  `RetouchStudio.AI.dll`, `AI/RetouchStudio.AI.dll` (offset `0x18540`, GUID `b838ea91...`) and
+  `AI/RetouchStudio.AI.Worker.dll` (offset `0x2444`). They are there because the symbol-bearing AI-worker test
+  publish runs *before* the shipping publishes and `DebugType` is not an input to MSBuild's up-to-date check, so
+  `-p:DebugType=none -p:DebugSymbols=false` configured a compile step that never ran. `RetouchStudio.dll`,
+  `RetouchStudio.Core.dll` and `RetouchStudio.Imaging.dll` were compiled cold by the same command line and carry
+  no record, which is the control case.
+* Two are the identical record at offset `0x21644` of `RetouchStudio.App.exe` and
+  `RetouchStudio.AI.Worker.exe`, naming `D:\a\_work\1\s\src\runtime\...`. That is Microsoft's own apphost
+  template build root, present in the SDK's `apphost.exe`, unreachable from any property our `.csproj` files
+  control. The only local difference is which runtime the template was built for: the two files above come from
+  the self-contained publishes; a shared-framework `RetouchStudio.AI.Worker.exe` is absent from the payload.
+
+`Tools/build-windows.ps1` therefore deletes `Windows/RetouchStudio.*/{bin,obj}/$Configuration` before the two
+shipping publishes, with a survivor guard, and closes the three first-party findings. The detector was not
+narrowed: no rule, needle, `blockExtensions` entry or `firstPartyPrefixes` value was edited.
+
+**Unresolved, by contract rather than by oversight:** the two apphost records remain, so the payload verdict on
+this head is expected to be `blocking: 2` and the gate stays red until the ownership question is answered. The
+rule attributes first-party status by filename prefix (`retouchstudio*`), and the apphost *is* our filename
+carrying Microsoft's bytes. Three remedies exist -- post-publish PE surgery on the debug directory,
+`-p:UseAppHost=false` plus a renamed `dotnet exec` launcher, or classifying the apphost template as
+non-first-party in `Tools/windows-payload-rules.json` -- and each is a product or gate-semantics decision, so
+none was taken unilaterally here. `rules.json`'s disclosure `comment` ("never in a shipped binary") is refuted by
+measurement for Microsoft's own template and is listed as a follow-up.
+
+### D. NOT VERIFIED
+
+* No Windows claim in this section is local. `pwsh` cannot execute on this host and there is no .NET SDK, so
+  `Tools/build-windows.ps1` was **never run** here; every statement about it is a read of the script plus the
+  byte evidence in the round-18 artifact. The repair is proven only by a runner leg on this head.
+* The three needles above have not been observed in a runner log for this head at the time of writing, and the
+  mutation witness that shows the `RULE TESTS` needle going red when the suite call is neutralised is recorded in
+  the task register, not here.
+* Whether the clean changes any published byte outside the three debug-directory records is unmeasured until a
+  runner produces a payload report for this head.
