@@ -1063,7 +1063,9 @@ class ImportClosureTests(FixtureCase):
     def test_system_and_payload_imports_are_satisfied(self) -> None:
         write_image(self.directory, "studioscore_core.dll",
                     imports=["kernel32.dll", "api-ms-win-core-synch-l1-2-0.dll",
-                             "vcruntime140.dll", "ole32.dll", "secur32.dll", "swiftCore.dll"])
+                             "vcruntime140.dll", "ole32.dll", "secur32.dll",
+                             "mscoree.dll", "rpcrt4.dll", "sspicli.dll",
+                             "swiftCore.dll"])
         self.assertEqual(self.violations(self.check(), "missing-import"), [])
 
     def test_delay_imports_are_checked_too(self) -> None:
@@ -1354,8 +1356,12 @@ class SelectTests(FixtureCase):
         for a name the table does not list.
         """
         committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
-        self.assertIn("secur32.dll",
-                      {name.lower() for name in committed["systemImports"]["names"]})
+        table = {name.lower() for name in committed["systemImports"]["names"]}
+        # mscoree/rpcrt4/sspicli join secur32 from run 47032762139, the first payload check over a
+        # real publish: 335 missing-import BLOCK rows named exactly those three targets and nothing
+        # else, and all three live in %SystemRoot%\System32, not in the toolchain directories.
+        for measured in ("secur32.dll", "mscoree.dll", "rpcrt4.dll", "sspicli.dll"):
+            self.assertIn(measured, table)
         write_image(self.toolchain, "Foundation.dll",
                     imports=["swiftCore.dll", "Secur32.dll"])
         result = self.select()

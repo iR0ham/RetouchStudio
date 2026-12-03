@@ -457,6 +457,7 @@
       "kernel32.dll",
       "kernelbase.dll",
       "mpr.dll",
+      "mscoree.dll",
       "msvcrt.dll",
       "netutils.dll",
       "ntdll.dll",
@@ -464,12 +465,14 @@
       "oleaut32.dll",
       "powrprof.dll",
       "propsys.dll",
+      "rpcrt4.dll",
       "sechost.dll",
       "secur32.dll",
       "setupapi.dll",
       "shcore.dll",
       "shell32.dll",
       "shlwapi.dll",
+      "sspicli.dll",
       "user32.dll",
       "userenv.dll",
       "uxtheme.dll",
@@ -485,6 +488,7 @@
       "zstd.dll"
     ],
     "comment": "An import that is neither in the payload nor provided by Windows is a build error, not a silent omission.",
-    "measured": "secur32.dll was added from run 47030881771 (windows-latest, ci.yml's pinned swift-6.4.2-release): Tools/windows-payload.py select reported `UNRESOLVED Foundation.dll imports Secur32.dll` and the same for FoundationEssentials.dll, and it named no other unresolved import for that toolchain. The Swift runtime directories do not carry secur32.dll, so no closure can reach it; Windows does, in %SystemRoot%\\System32, beside sechost.dll and advapi32.dll already listed here. Before this entry the closure stopped the whole selection, wrote zero runtime modules, and build-windows.ps1 threw `Swift runtime selection failed (1)`."
+    "measured": "secur32.dll was added from run 47030881771 (windows-latest, ci.yml's pinned swift-6.4.2-release): Tools/windows-payload.py select reported `UNRESOLVED Foundation.dll imports Secur32.dll` and the same for FoundationEssentials.dll, and it named no other unresolved import for that toolchain. The Swift runtime directories do not carry secur32.dll, so no closure can reach it; Windows does, in %SystemRoot%\\System32, beside sechost.dll and advapi32.dll already listed here. Before this entry the closure stopped the whole selection, wrote zero runtime modules, and build-windows.ps1 threw `Swift runtime selection failed (1)`.",
+    "measuredSystemImports": "mscoree.dll, rpcrt4.dll and sspicli.dll were added from run 47032762139 job 144001540016, the first run in which Tools/windows-payload.py check ever saw a real Windows publish (payload files 629, 357337677 bytes, 622 modules, verdict FAIL, blocking 340). The 335 missing-import rows name exactly three targets: mscoree.dll 329 times (every Roslyn-built managed module in the payload, including RetouchStudio.Core.dll, RetouchStudio.Imaging.dll, RetouchStudio.AI.dll and the System.* facade set), RPCRT4.dll 4 times (D3DCompiler_47_cor3.dll, Microsoft.DiaSymReader.Native.amd64.dll and its AI/ twin, PenImc_cor3.dll), SspiCli.dll 2 times (msquic.dll and AI/msquic.dll). All three are Windows components in %SystemRoot%\\System32 -- rpcrt4.dll is the RPC runtime, sspicli.dll is the SSPI client that secur32.dll thunks into, mscoree.dll is the CLR host stub every managed PE carries in its import table -- and none of the three ships in the .NET, ONNX Runtime or Swift toolchain directories the publishes draw from, so no import closure can ever place them in the payload. Listing them keeps the rule honest: an unlisted import still blocks, which is what test_unresolvable_import_stops_the_selection keeps proving."
   }
 }
