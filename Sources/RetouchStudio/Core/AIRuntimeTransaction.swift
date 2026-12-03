@@ -246,8 +246,19 @@ enum AIRuntimeTransaction {
                 // of `archive`; nothing about it needs the cleanup to have happened, and
                 // the exclusive lease above is what the cleanup needs, so the cheap
                 // check runs first and the destructive one only on its success.
+                //
+                // A call that arrives with no metadata still skips the check, and that is
+                // a decision rather than an oversight: `AIRuntime.package` is nil in the
+                // shipped build, `Tests/ModelTests.swift` drives fourteen metadata-free
+                // installs to pin other transaction behaviour, and rows A and B there need
+                // the swap to succeed. What is guaranteed instead is that no *production*
+                // route can be metadata-free — `AIRuntimeInstaller` threads the package it
+                // downloaded and verified, and the caller-less `AIRuntime.install(archive:)`
+                // that used to forward the nil shipped one is deleted. Rows M1–M7 of
+                // Tests/RuntimeInstallTests.swift hold both halves of that promise.
                 if let package {
-                    try verifyArchive(archive, matches: package)
+                    try verifyArchive(archive, matches: package,
+                                      previous: previousRuntime())
                 }
                 // Recovery deliberately leaves a committed runtime's backup in
                 // place while other apps may be using it. Now that the runtime
@@ -1194,16 +1205,27 @@ enum AIRuntimeTransaction {
         }
     }
 
-    private static func verifyArchive(_ archive: URL, matches package: AIRuntime.Package) throws {
+    /// Verifies the archive's declared size and digest before anything is removed.
+    ///
+    /// `previous` is the caller's answer about the live runtime, not a constant: a
+    /// refusal that arrives while a working runtime is on disk kept it, and the
+    /// message must say so. `AIRuntimeFailure.errorDescription` consults `previous`
+    /// only for `.install` and `.validation`, so this changes the structured verdict
+    /// rather than the shipped sentence — rows M1 and M2 of
+    /// Tests/RuntimeInstallTests.swift read the verdict. Hardcoding `.none` here was
+    /// the defect: it asserted "there was no previous runtime" from a function that
+    /// cannot see the disk, and a caller that wanted the truth had no way to give it.
+    private static func verifyArchive(_ archive: URL, matches package: AIRuntime.Package,
+                                      previous: AIRuntimeFailure.PreviousRuntime) throws {
         if package.bytes > 0 {
             let size = (try? archive.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
             guard size == Int(package.bytes) else {
-                throw AIRuntimeFailure(code: .checksum, previous: .none)
+                throw AIRuntimeFailure(code: .checksum, previous: previous)
             }
         }
         let digest = try AIRuntime.sha256(of: archive)
         guard digest == package.sha256.lowercased() else {
-            throw AIRuntimeFailure(code: .checksum, previous: .none)
+            throw AIRuntimeFailure(code: .checksum, previous: previous)
         }
     }
 

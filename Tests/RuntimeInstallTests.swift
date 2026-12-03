@@ -1130,12 +1130,14 @@ do {
 
     // K5. The ordering itself, at the call site. K2 already fails on a revert, and this
     //     row is here for the variant that would not: a fix that keeps the call but moves
-    //     it back below the sweep behind an early-return guard.
+    //     it back below the sweep behind an early-return guard. The needle stops before the
+    //     closing parenthesis because TASK R18-F4 gave the call a `previous:` argument; the
+    //     assertion is about order, not about the argument list.
     let root = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
     let lines = ((try? String(contentsOf: URL(fileURLWithPath: root)
         .appendingPathComponent("Sources/RetouchStudio/Core/AIRuntimeTransaction.swift"))) ?? "")
         .components(separatedBy: "\n")
-    let verifyAt = lines.firstIndex { $0.contains("try verifyArchive(archive, matches: package)") }
+    let verifyAt = lines.firstIndex { $0.contains("verifyArchive(archive, matches: package") }
     let sweepAt = lines.firstIndex { $0.contains("try removeLeftovers(in: support, hooks: hooks)") }
     check(verifyAt != nil && sweepAt != nil && verifyAt! < sweepAt!,
           "K5: the archive is verified above the cleanup it makes unnecessary",
@@ -1289,6 +1291,106 @@ do {
           "removed=\(gateNames)")
 } catch {
     check(false, "L3-fixture: the residue fixture is writable", "\(error)")
+}
+
+// ── [RI-M] TASK R18-F4 / MF-3: a refusal records the runtime it left behind ──────────
+//
+// Rows K1–K5 closed the destructive half of MF-3: verification now runs above the cleanup
+// it makes unnecessary. This block closes the honest-record half. `verifyArchive` threw
+// `previous: .none` at both of its guards, so a refused archive on a machine that had a
+// live runtime reported "there was no previous runtime" — the one claim the type's own
+// documentation forbids ("The installation message must not promise a previous copy when
+// there was none, or when rolling back failed", AIRuntime.swift:375). The stronger form
+// the brief named — refusing a metadata-free archive outright — is blocked, not skipped:
+// Tests/ModelTests.swift drives fourteen nil-package installs on purpose (5390, 5408,
+// 5482, 5505, 5536, 5566, 5596, 5641, 5670, 5707, 5753, 6077) and rows A/B require the
+// swap to *succeed* with no metadata, and that file is on the byte-for-byte preserve list.
+// What is enforceable instead is that no production route can arrive without metadata,
+// which rows M5–M7 pin as shape.
+print("\n[RI] a refused archive reports the runtime it left behind")
+
+func installTestCaptureAIRuntimeFailure(_ body: () throws -> Void) -> AIRuntimeFailure? {
+    do { try body(); return nil }
+    catch let failure as AIRuntimeFailure { return failure }
+    catch { return nil }
+}
+
+do {
+    let anchorRoot = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
+    let archiveSize = Int64((try? Data(contentsOf: archiveNew).count) ?? 0)
+    let archiveDigest = (try? AIRuntime.sha256(of: archiveNew)) ?? ""
+
+    func declaredPackage(bytes: Int64, sha256: String) -> AIRuntime.Package {
+        AIRuntime.Package(version: "test", fileName: "runtime.zip",
+                          url: URL(fileURLWithPath: "/nonexistent"),
+                          bytes: bytes, sha256: sha256)
+    }
+    // A support tree holding a live, structurally valid old runtime: the state in which a
+    // refusal has something to lose, so the record must not say otherwise.
+    func refusedWithLive(_ package: AIRuntime.Package) -> AIRuntimeFailure? {
+        let support = installTestSupport("refusal-record")
+        installTestInjectLive(support)
+        return installTestCaptureAIRuntimeFailure {
+            try AIRuntime.install(archive: archiveNew, support: support,
+                                  package: package, hooks: installTestHooks())
+        }
+    }
+
+    // M1–M2. The two guard sites, one row each, so deleting the fix at either site is a
+    //        detected change rather than a passing suite.
+    let sizeRefusal = refusedWithLive(declaredPackage(bytes: archiveSize + 4096,
+                                                      sha256: archiveDigest))
+    check(sizeRefusal?.code == .checksum && sizeRefusal?.previous == .kept,
+          "M1: an archive of the wrong size is refused as a checksum failure that knows a runtime was kept",
+          "code=\(String(describing: sizeRefusal?.code)) previous=\(String(describing: sizeRefusal?.previous))")
+    let digestRefusal = refusedWithLive(declaredPackage(bytes: archiveSize,
+                                                        sha256: String(repeating: "a", count: 64)))
+    check(digestRefusal?.code == .checksum && digestRefusal?.previous == .kept,
+          "M2: an archive with the wrong digest is refused by the second guard, which reports the same truth",
+          "code=\(String(describing: digestRefusal?.code)) previous=\(String(describing: digestRefusal?.previous))")
+
+    // M3. The canary: with no runtime on disk the same guard must still answer `.none`.
+    //     Without this row, hardcoding `.kept` at both sites passes M1–M2.
+    let bareSupport = installTestSupport("refusal-record-bare")
+    let firstRefusal = installTestCaptureAIRuntimeFailure {
+        try AIRuntime.install(archive: archiveNew, support: bareSupport,
+                              package: declaredPackage(bytes: archiveSize + 4096,
+                                                       sha256: archiveDigest),
+                              hooks: installTestHooks())
+    }
+    // The case is spelled out because a bare `.none` here is `Optional.none`, not the
+    // enum case, and would then pass on a nil failure and fail on the real answer.
+    check(firstRefusal?.code == .checksum
+            && firstRefusal?.previous == AIRuntimeFailure.PreviousRuntime.none,
+          "M3: a first install still records that there was no previous runtime, so this is a measurement not a constant",
+          "code=\(String(describing: firstRefusal?.code)) previous=\(String(describing: firstRefusal?.previous))")
+
+    // M4. The refusal class the card shows is unchanged: the record got more honest, the
+    //     taxonomy did not move.
+    check(sizeRefusal.flatMap { AIRuntimeInstallFailure.classify($0).kind } == .hashMismatch
+            && digestRefusal.flatMap { AIRuntimeInstallFailure.classify($0).kind } == .hashMismatch,
+          "M4: both refusals still classify as a hash mismatch for the UI",
+          "size=\(String(describing: sizeRefusal.flatMap { AIRuntimeInstallFailure.classify($0).kind })) "
+          + "digest=\(String(describing: digestRefusal.flatMap { AIRuntimeInstallFailure.classify($0).kind }))")
+
+    // M5–M7. Shape: the metadata-free route that shipped in production code is gone, the
+    //        one production caller still threads a package, and the tier itself stays
+    //        dormant.
+    let runtimeText = (try? String(contentsOf: URL(fileURLWithPath: anchorRoot)
+        .appendingPathComponent("Sources/RetouchStudio/Core/AIRuntime.swift"))) ?? ""
+    let deadRouteLine = runtimeText.components(separatedBy: "\n")
+        .firstIndex { $0.contains("static func install(archive: URL)") }
+    check(!runtimeText.contains("static func install(archive: URL) throws"),
+          "M5: the caller-less route that forwarded the shipped nil package is deleted",
+          "declared=\(String(describing: deadRouteLine))")
+    let installerText = (try? String(contentsOf: URL(fileURLWithPath: anchorRoot)
+        .appendingPathComponent("Sources/RetouchStudio/Core/AIRuntimeInstaller.swift"))) ?? ""
+    check(installerText.contains("package: package,"),
+          "M6: the only production install call passes the package it downloaded, so metadata is never absent there",
+          "")
+    check(runtimeText.contains("static var package: Package? { nil }"),
+          "M7: the shipped build still publishes no runtime package, so this tier stays off by default",
+          "")
 }
 
 try? FileManager.default.removeItem(at: installTestRoot)

@@ -127,11 +127,15 @@ enum AIRuntime {
     /// the previous runtime stays reachable as a backup until the new one has
     /// passed the full functional contract, and only a committed record allows
     /// the backup to be deleted.
-    static func install(archive: URL) throws {
-        try install(archive: archive, support: AIWorker.runtimeSupportDirectory,
-                    package: package)
-    }
-
+    ///
+    /// `package` is the identity the archive was downloaded as, and the size and digest
+    /// check it makes possible is the only thing standing between a replaced download
+    /// and the install directory. The default stays nil because
+    /// `Tests/ModelTests.swift` drives fourteen installs that way to pin unrelated
+    /// transaction behaviour — but no production route uses it: the installer threads the
+    /// `AIRuntime.Package` it downloaded and verified, and the one caller-less convenience
+    /// that used to forward the shipped nil package was deleted rather than kept as a
+    /// shortcut around the check.
     static func install(archive: URL, support: URL, package: Package? = nil,
                         hooks: InstallHooks = InstallHooks(),
                         cancellation: AIRuntimeInstallCancellation? = nil,
