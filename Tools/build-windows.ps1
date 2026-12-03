@@ -42,6 +42,15 @@ $ErrorActionPreference = 'Stop'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 
+# R18-I-FIX6: every post-proof cleanup wait below is a NAMED, BOUNDED budget.
+# The upgrade MSI teardown raced a lingering file handle on the runner (run
+# 47140303120), so waits poll with explicit deadlines instead of bare sleeps,
+# and the final failure is always a naming throw, never a silent continue.
+$guiSmokeExitWaitSeconds   = 10    # smoke app: exit window after Stop-Process -Force
+$cleanupProcessWaitSeconds = 30    # cleanup: msiexec exit window before deleting packages
+$cleanupRemoveAttempts     = 12    # cleanup: removal tries per leftover file
+$cleanupRemoveDelayMs      = 5000  # cleanup: pause between removal tries (12 -> max ~55 s/file)
+
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
 
@@ -579,6 +588,19 @@ if (-not $SkipTests) {
     Assert-ExitCode 'AI runtime tests'
 }
 
+# Polls until no live process carries the given name, or the deadline passes.
+# Returns $true immediately when nothing is running, so a clean machine pays
+# no delay; returns $false only if instances survive the whole window. The
+# helper never throws -- the caller decides what a lingering process means.
+function Wait-ForProcessExit([string]$Name, [double]$TimeoutSeconds) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while (@(Get-Process -Name $Name -ErrorAction SilentlyContinue).Count -gt 0) {
+        if ((Get-Date) -ge $deadline) { return $false }
+        Start-Sleep -Milliseconds 250
+    }
+    return $true
+}
+
 # 6. A real window from the published exe is the only proof that the GUI, the
 #    XAML and the native core all start together. A hosted runner session does
 #    not always report MainWindowHandle, so the window writes a marker from its
@@ -622,6 +644,21 @@ function Invoke-GuiSmoke([string]$Exe, [string]$Label) {
     }
     if (-not $process.HasExited) {
         Stop-Process -Id $process.Id -Force
+        # Stop-Process -Force is asynchronous: the kernel may still be tearing
+        # the process down when the next line runs. Poll the known pid until
+        # it is really gone (or the named budget passes) so a smoke run cannot
+        # leave a handle behind for later cleanup to trip over. An already
+        # exited process returns from HasExited without a single sleep.
+        $exitDeadline = (Get-Date).AddSeconds($script:guiSmokeExitWaitSeconds)
+        $process.Refresh()
+        while (-not $process.HasExited) {
+            if ((Get-Date) -ge $exitDeadline) {
+                Write-Host "   smoke: pid $($process.Id) had not exited after ${script:guiSmokeExitWaitSeconds}s of Stop-Process"
+                break
+            }
+            Start-Sleep -Milliseconds 200
+            $process.Refresh()
+        }
     }
     Remove-Item Env:RETOUCHSTUDIO_NO_DIALOG, Env:RETOUCHSTUDIO_SMOKE -ErrorAction SilentlyContinue
     if ($null -eq $title) {
@@ -1133,32 +1170,55 @@ if (-not $SkipPackage -and -not $SkipPublish) {
 
             # The upgrade package exists only to prove the rule. Leaving it in
             # dist would publish two versions as the release's installers, so
-            # only the package built for this run stays. The freshly uninstalled
-            # MSI can stay held briefly: the Windows Installer service releases
-            # its source-package handle asynchronously after uninstall (and an
-            # on-access scanner adds its own delay on a 124 MB package), so a
-            # single Remove-Item races "The process cannot access the file ...
-            # because it is being used by another process." Retry only within a
-            # bounded window that covers that real release delay, then fail
-            # closed: an upgrade package surviving here would ship beside the
-            # real one on a release run. The stray check below still verifies
-            # the outcome.
-            $leftoverDeadline = (Get-Date).AddSeconds(60)
+            # only the package built for this run stays. Run 47140303120 then
+            # proved the freshly uninstalled package can stay held: its single
+            # Remove-Item raced "used by another process" about 100 ms after
+            # the last uninstall proof printed. Three agents can hold that
+            # handle -- the Windows Installer service releasing the source
+            # package asynchronously after msiexec /x returns, the real-time
+            # scanner opening the 124 MB package it just saw written, and the
+            # smoke process not yet fully exited after Stop-Process -Force.
+            # The runner log shows only the race itself; WHICH agent held it is
+            # inferred, not proven, so this releases what it can name (waits
+            # for msiexec and the smoke pid above) and then retries deletion
+            # per file within a bounded budget. Every retry attempt count is
+            # printed so a future reader sees whether the race was hit and
+            # survived. If the handle never releases the throw keeps this leg
+            # RED naming path, attempts, waited time and the underlying
+            # error -- never a silent continue: an upgrade package surviving
+            # here would ship beside the real one on a release run. The stray
+            # check below still verifies the outcome.
+            if (-not (Wait-ForProcessExit 'msiexec' $cleanupProcessWaitSeconds)) {
+                Write-Host "   cleanup: msiexec still running after ${cleanupProcessWaitSeconds}s; relying on the bounded removal retries"
+            }
+            $cleanupWorstAttempts = 0
             foreach ($leftover in @($upgradeMsi,
                                    "$upgradeMsi.sha256",
                                    "$upgradeMsi.paths.tsv",
                                    [IO.Path]::ChangeExtension($upgradeMsi, '.wixpdb'))) {
+                $attempt = 0
+                $attemptStart = Get-Date
+                $lastError = $null
                 while (Test-Path $leftover -PathType Leaf) {
+                    $attempt++
                     try {
                         Remove-Item $leftover -Force -ErrorAction Stop
                     } catch {
-                        if ((Get-Date) -ge $leftoverDeadline) {
-                            throw "the upgrade leftover '$(Split-Path $leftover -Leaf)' is still locked after 60 s: $($_.Exception.Message)"
+                        $lastError = $_.Exception.Message
+                        if ($attempt -ge $cleanupRemoveAttempts) {
+                            $waitedSeconds = [int]((Get-Date) - $attemptStart).TotalSeconds
+                            throw "the upgrade leftover '$leftover' survived $attempt removal attempts over ${waitedSeconds}s: $lastError"
                         }
-                        Start-Sleep -Milliseconds 2000
+                        Write-Host "   cleanup: $(Split-Path $leftover -Leaf) still held (attempt $attempt of $cleanupRemoveAttempts), waiting ${cleanupRemoveDelayMs} ms"
+                        Start-Sleep -Milliseconds $cleanupRemoveDelayMs
                     }
                 }
+                if ($attempt -gt $cleanupWorstAttempts) { $cleanupWorstAttempts = $attempt }
+                if ($attempt -gt 1) {
+                    Write-Host "   cleanup: removed $(Split-Path $leftover -Leaf) on attempt $attempt of $cleanupRemoveAttempts"
+                }
             }
+            Write-Host "   cleanup: upgrade leftovers gone (worst case $cleanupWorstAttempts attempt(s) per file)"
             $stray = @(Get-ChildItem $distDir -Filter 'RetouchStudio-*-windows-x64.msi' |
                        Where-Object { $_.FullName -ne $msi })
             if ($stray.Count -gt 0) {
