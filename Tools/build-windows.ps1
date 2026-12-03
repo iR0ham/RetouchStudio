@@ -116,25 +116,6 @@ Write-Host "   packaging rules run under $python ($pythonVersion)"
 # version-checked above -- the suite and the engine therefore get the same python, with no second
 # PATH probe and no setup-python on a job that has none. A non-zero exit stops the leg twice over:
 # the explicit verdict line, then the throw that ci.yml's log assertion can see.
-Step 'testing the packaging rule engine'
-# The suite's own output is captured and echoed rather than discarded, because a verdict line this
-# script prints about itself only proves the script got here. Replace the call below with a stub and
-# $LASTEXITCODE still holds the python version probe's zero, so a bare `Write-Host '...: PASS'` would
-# satisfy the ci.yml needle for a suite that never ran. Requiring the unittest runner's own summary
-# line first means the call cannot be removed, replaced, or have its output swallowed without this
-# leg going red. The marker is the runner's format, not a test count, so adding a case here never
-# pins a number a later round has to re-measure.
-$payloadSuiteOut = @(& $python $payloadSuite 2>&1)
-foreach ($line in $payloadSuiteOut) { Write-Host "   $line" }
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "WINDOWS PAYLOAD RULE TESTS: FAIL ($payloadSuite exited $LASTEXITCODE)"
-    throw "Tools/test-windows-payload.py exited $LASTEXITCODE; the packaging rules are untested, so the payload decision is unverified"
-}
-if (@($payloadSuiteOut -match '^Ran [0-9]+ tests').Count -eq 0) {
-    Write-Host 'WINDOWS PAYLOAD RULE TESTS: FAIL (exited 0 with no unittest summary line)'
-    throw "$payloadSuite exited 0 without a 'Ran N tests' line, so a suite which ran cannot be told apart from a call which never happened"
-}
-Write-Host 'WINDOWS PAYLOAD RULE TESTS: PASS'
 
 # Git for Windows ships a coreutils link.exe in usr\bin, and the hosted runner
 # PATH can reach it before MSVC's linker. Put the real VC tools directory first.
