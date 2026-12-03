@@ -46,13 +46,13 @@ $env:DOTNET_NOLOGO = '1'
 # The upgrade MSI teardown raced a lingering file handle on the runner (run
 # 47140303120), so waits poll with explicit deadlines instead of bare sleeps,
 # and the final failure is always a naming throw, never a silent continue.
-# Run 47157851247 then measured the floor: the handle on the 124 MB package
-# was STILL held a full 60 s after the uninstall returned (throw fired at
-# +60.2 s), so the release window has to be minutes, not seconds.
+# The bounded-deletion design then measured its own ceiling: the handle on
+# the 124 MB package was still held after 60 s at run 47157851247, and still
+# held after 345.3 s and 20 removal attempts at run 47162348018. The
+# upgrade-proof package now builds into the runner temp instead, so no in-job
+# deletion ever waits on that handle again; only the smoke-exit budget
+# remains from that design.
 $guiSmokeExitWaitSeconds   = 10    # smoke app: exit window after Stop-Process -Force
-$cleanupProcessWaitSeconds = 60    # cleanup: msiexec/TiWorker exit window before deleting
-$cleanupRemoveAttempts     = 20    # cleanup: removal tries per leftover file
-$cleanupRemoveDelayMs      = 15000 # cleanup: pause between tries (20 -> max ~285 s/file)
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
@@ -591,18 +591,6 @@ if (-not $SkipTests) {
     Assert-ExitCode 'AI runtime tests'
 }
 
-# Polls until no live process carries the given name, or the deadline passes.
-# Returns $true immediately when nothing is running, so a clean machine pays
-# no delay; returns $false only if instances survive the whole window. The
-# helper never throws -- the caller decides what a lingering process means.
-function Wait-ForProcessExit([string]$Name, [double]$TimeoutSeconds) {
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    while (@(Get-Process -Name $Name -ErrorAction SilentlyContinue).Count -gt 0) {
-        if ((Get-Date) -ge $deadline) { return $false }
-        Start-Sleep -Milliseconds 250
-    }
-    return $true
-}
 
 # 6. A real window from the published exe is the only proof that the GUI, the
 #    XAML and the native core all start together. A hosted runner session does
@@ -1094,14 +1082,20 @@ function Get-MsiFilePaths([string]$Msi, [string]$OutTsv) {
     return $rows.Count
 }
 
-function Build-Msi([string]$Wix, [string]$Version) {
+function Build-Msi([string]$Wix, [string]$Version, [string]$OutDir) {
+    # The release package goes to dist (it is the upload surface); the
+    # upgrade-proof package goes to a caller-supplied temp directory, so a
+    # file Windows Installer may still hold after uninstall never enters the
+    # published tree and never has to be deleted in-job. Default stays dist
+    # for the release build.
+    if (-not $OutDir) { $OutDir = $distDir }
     # heat, candle and light write their progress to stdout; Out-Host keeps that
     # in the log without mixing it into this function's return value.
     & (Join-Path $root 'Tools/package-windows-msi.ps1') `
-        -AppDir $appDir -Version $Version -OutputDir $distDir -WixDir $Wix | Out-Host
+        -AppDir $appDir -Version $Version -OutputDir $OutDir -WixDir $Wix | Out-Host
     Assert-ExitCode 'MSI packaging'
     $name = "RetouchStudio-$Version-windows-x64.msi"
-    $path = Join-Path $distDir $name
+    $path = Join-Path $OutDir $name
     $manifest = "$path.sha256"
     if (-not (Test-Path $path -PathType Leaf)) { throw "$path was not written" }
     if (-not (Test-Path $manifest -PathType Leaf)) { throw "$manifest was not written" }
@@ -1114,6 +1108,37 @@ function Build-Msi([string]$Wix, [string]$Version) {
     Write-Host "   $name ($size bytes), sha256 $hash"
     Get-MsiFilePaths $path "$path.paths.tsv" | Out-Null
     return $path
+}
+
+# End-state gate for the published tree. release.yml uploads
+# build/windows/dist with the version-blind globs '*.msi' and '*.msi.sha256',
+# so the only MSI-family files that may exist when this script finishes are
+# the release package and its portable sidecar; when no release package was
+# built, no MSI at all may remain. An upgrade-proof artifact, a stale version
+# or a duplicate sidecar is listed by leaf name in the throw, never silently
+# accepted. This is strictly stronger than the stray-MSI check it replaces.
+# Companion diagnostics of the release package (census TSV, payload reports,
+# wixpdb) are not part of the upload glob and stay untouched here.
+function Assert-ReleaseDistOnly([string]$ReleaseMsi) {
+    $leaf = if ($ReleaseMsi) { Split-Path $ReleaseMsi -Leaf } else { '' }
+    $want = if ($leaf) { 1 } else { 0 }
+    $msiCount = 0
+    $sidecarCount = 0
+    $extra = @()
+    foreach ($file in @(Get-ChildItem $distDir -File -ErrorAction SilentlyContinue)) {
+        if ($file.Name -like '*.msi') {
+            if ($leaf -and $file.Name -eq $leaf) { $msiCount++ } else { $extra += $file.Name }
+        }
+        elseif ($file.Name -like '*.msi.sha256') {
+            if ($leaf -and $file.Name -eq "$leaf.sha256") { $sidecarCount++ } else { $extra += $file.Name }
+        }
+    }
+    if ($msiCount -ne $want -or $sidecarCount -ne $want -or $extra.Count -gt 0) {
+        $required = if ($leaf) { "exactly '$leaf' and '$leaf.sha256'" } else { 'no MSI-family artifact at all' }
+        $extraText = if ($extra.Count -gt 0) { ", extra: $($extra -join ', ')" } else { '' }
+        throw "dist must hold $required when the build finishes; found $msiCount release MSI(s) and $sidecarCount sidecar(s)$extraText"
+    }
+    Write-Host "   dist end state: $(if ($leaf) { "'$leaf' plus its portable sidecar" } else { 'no MSI-family artifact' }), nothing else MSI-family"
 }
 
 if (-not $SkipPackage -and -not $SkipPublish) {
@@ -1161,7 +1186,14 @@ if (-not $SkipPackage -and -not $SkipPublish) {
             # place, leaving one entry and the new version.
             Step 'upgrading an installed version'
             $upgradeVersion = Get-NextPackageVersion $PackageVersion
-            $upgradeMsi = Build-Msi $wix $upgradeVersion
+            # The proof package is built into the runner temp tree, not dist:
+            # Windows Installer holds the source package of a just-uninstalled
+            # product far longer than any in-job budget (345.3 s and still
+            # locked at run 47162348018), so the file must never be something
+            # this script has to delete or the upload may see. GitHub removes
+            # the temp tree after the job.
+            $temp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+            $upgradeMsi = Build-Msi $wix $upgradeVersion (Join-Path $temp 'retouchstudio-upgrade-proof')
             if ($upgradeMsi -isnot [string] -or -not (Test-Path $upgradeMsi -PathType Leaf)) {
                 throw "the upgrade MSI build did not return one file; it returned '$upgradeMsi'"
             }
@@ -1171,70 +1203,41 @@ if (-not $SkipPackage -and -not $SkipPublish) {
             Uninstall-Msi $upgradeMsi
             Write-Host "   upgraded in place from $(Get-MsiVersion $PackageVersion) to $(Get-MsiVersion $upgradeVersion)"
 
-            # The upgrade package exists only to prove the rule. Leaving it in
-            # dist would publish two versions as the release's installers, so
-            # only the package built for this run stays. Run 47140303120 then
-            # proved the freshly uninstalled package can stay held: its single
-            # Remove-Item raced "used by another process" about 100 ms after
-            # the last uninstall proof printed. Three agents can hold that
-            # handle -- the Windows Installer service releasing the source
-            # package asynchronously after msiexec /x returns, the real-time
-            # scanner opening the 124 MB package it just saw written, and the
-            # smoke process not yet fully exited after Stop-Process -Force.
-            # The runner log shows only the race itself; WHICH agent held it is
-            # inferred, not proven, so this releases what it can name (waits
-            # for the msiexec client, the TiWorker service agent and the smoke
-            # pid) and then retries deletion per file within a bounded budget.
-            # Run 47157851247 measured the floor: the 60 s window still lost,
-            # the throw fired at +60.2 s naming the lock -- so the budget is
-            # minutes, not seconds. Every retry attempt count is
-            # printed so a future reader sees whether the race was hit and
-            # survived. If the handle never releases the throw keeps this leg
-            # RED naming path, attempts, waited time and the underlying
-            # error -- never a silent continue: an upgrade package surviving
-            # here would ship beside the real one on a release run. The stray
-            # check below still verifies the outcome.
-            foreach ($installerProcess in @('msiexec', 'TiWorker')) {
-                if (-not (Wait-ForProcessExit $installerProcess $cleanupProcessWaitSeconds)) {
-                    Write-Host "   cleanup: $installerProcess still running after ${cleanupProcessWaitSeconds}s; relying on the bounded removal retries"
+            # Teardown contract. The upgrade package exists only to prove the
+            # rule, and run 47140303120 proved that a freshly uninstalled
+            # package can stay held by Windows Installer long after msiexec /x
+            # returns: 0.1 s of budget at 254a6985, a 60.2 s wait-then-throw
+            # at 61245420, and STILL locked at 345.3 s after 20 removal
+            # attempts at 31c53dc4 (run 47162348018). No in-job budget closes
+            # that window, so this block deletes no package file at all: the
+            # proof set was built into the runner temp above (Build-Msi
+            # -OutDir) and is left to the runner's own after-job removal. The
+            # msiexec/TiWorker waits and the bounded Remove-Item loop retire
+            # with the deletion -- msiexec exits are already awaited
+            # synchronously by Install-Msi/Uninstall-Msi with -PassThru -Wait,
+            # and no run ever named TiWorker at the throw. What remains is the
+            # outcome that always mattered, asserted positively and by leaf
+            # name only: no upgrade artifact may sit in dist, and dist must
+            # hold exactly the release package plus its portable sidecar of
+            # the MSI-family upload glob.
+            $proofLeaf = Split-Path $upgradeMsi -Leaf
+            foreach ($ghost in @($proofLeaf,
+                                 "$proofLeaf.sha256",
+                                 "$proofLeaf.paths.tsv",
+                                 [IO.Path]::ChangeExtension($proofLeaf, '.wixpdb'))) {
+                if (Test-Path (Join-Path $distDir $ghost) -PathType Leaf) {
+                    throw "the upgrade proof artifact '$ghost' is present in dist although the proof built to the temp tree"
                 }
             }
-            $cleanupWorstAttempts = 0
-            foreach ($leftover in @($upgradeMsi,
-                                   "$upgradeMsi.sha256",
-                                   "$upgradeMsi.paths.tsv",
-                                   [IO.Path]::ChangeExtension($upgradeMsi, '.wixpdb'))) {
-                $attempt = 0
-                $attemptStart = Get-Date
-                $lastError = $null
-                while (Test-Path $leftover -PathType Leaf) {
-                    $attempt++
-                    try {
-                        Remove-Item $leftover -Force -ErrorAction Stop
-                    } catch {
-                        $lastError = $_.Exception.Message
-                        if ($attempt -ge $cleanupRemoveAttempts) {
-                            $waitedSeconds = [int]((Get-Date) - $attemptStart).TotalSeconds
-                            throw "the upgrade leftover '$leftover' survived $attempt removal attempts over ${waitedSeconds}s: $lastError"
-                        }
-                        Write-Host "   cleanup: $(Split-Path $leftover -Leaf) still held (attempt $attempt of $cleanupRemoveAttempts), waiting ${cleanupRemoveDelayMs} ms"
-                        Start-Sleep -Milliseconds $cleanupRemoveDelayMs
-                    }
-                }
-                if ($attempt -gt $cleanupWorstAttempts) { $cleanupWorstAttempts = $attempt }
-                if ($attempt -gt 1) {
-                    Write-Host "   cleanup: removed $(Split-Path $leftover -Leaf) on attempt $attempt of $cleanupRemoveAttempts"
-                }
-            }
-            Write-Host "   cleanup: upgrade leftovers gone (worst case $cleanupWorstAttempts attempt(s) per file)"
-            $stray = @(Get-ChildItem $distDir -Filter 'RetouchStudio-*-windows-x64.msi' |
-                       Where-Object { $_.FullName -ne $msi })
-            if ($stray.Count -gt 0) {
-                throw "dist holds an extra MSI after the upgrade test: $($stray.Name -join ', ')"
-            }
-            Write-Host "   dist holds the one package for this run: $(Split-Path $msi -Leaf)"
+            Assert-ReleaseDistOnly $msi
+            Write-Host 'WINDOWS MSI CLEANUP: PASS'
         }
     }
 }
 
+# Final gate before the PASS line: whatever path this run took, the upload
+# surface must end in the release-only state. With no MSI built at all the
+# same assertion demands an MSI-free dist, so a stale package can never ride
+# the version-blind release.yml glob.
+Assert-ReleaseDistOnly $msi
 Write-Host 'WINDOWS APP BUILD: PASS'
