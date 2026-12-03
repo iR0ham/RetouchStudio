@@ -912,13 +912,19 @@ push, which makes it out-of-band to the tree, not an independent trust root.
 `UPDATE NETWORK TESTS` literal anywhere in `ci.yml` and no `Tests/UpdateNetworkTests.swift`.
 On the update lineage the pair moves with every added suite: `ci.yml:294` holds the post-
 invariant total and `let checksBeforeInvariant` holds the pre-invariant count, so the two
-always differ by exactly one, and the `ci.yml` needle sits on line 294 at all six of these heads.
-The second number is the `Tests/UpdateNetworkTests.swift` site, which does move: `addba1f2` 413 / 412
-at `:143`, `9166b395` and `d1693644` 422 / 421 at `:181`, `4579a6f1` and `b792cdb1` 436 / 435 at `:208`.
-Every pair was re-read from that head's own blob. A number quoted without its head is wrong for at
-least two of the three lineages. `Tests/run.sh` is likewise per-head: at this head (blob `967c09aa`, 70 lines)
-it is two boundary gates plus ten `run_suite` calls, and `Tools/run.sh` does not exist here or
-on `main` — the only runner script is `Tests/run.sh`.
+always differ by exactly one, and the `ci.yml` needle sits on line 294 at all seven of the heads
+below. The literals measured at that line are `392` (`6607c1db`), `413` (`addba1f2`, `720dbf6c`),
+`422` (`9166b395`, `d1693644`) and `436` (`4579a6f1`, `b792cdb1`).
+The second number is the `Tests/UpdateNetworkTests.swift` site, which does move: `6607c1db`
+392 / 391 at `:128`, `addba1f2` and `720dbf6c` 413 / 412 at `:143`, `9166b395` and `d1693644`
+422 / 421 at `:181`, `4579a6f1` and `b792cdb1` 436 / 435 at `:208`.
+Every pair was re-read from that head's own blob on 2026-12-03. None of these four numbers
+appeared anywhere in `Docs/**` or `README.md` at this head before this paragraph was written
+(`git grep -nE '\b(392|413|422|436)\b' -- Docs README.md` was empty), which is why every value
+here carries its head: quoted bare, each one is wrong for at least two of the others.
+`Tests/run.sh` is likewise per-head: at this head (blob
+`967c09aa`, 70 lines) it is two boundary gates plus ten `run_suite` calls, and `Tools/run.sh`
+does not exist here or on `main` — the only runner script is `Tests/run.sh`.
 
 **FOLLOW-UP, NOT FIXABLE FROM THIS BRANCH.** `Docs/SECURITY_AUDIT_2026-11.md` is absent at this
 head, so its wording cannot be corrected here. Where it does exist it still describes the
