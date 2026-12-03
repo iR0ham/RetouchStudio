@@ -1133,13 +1133,30 @@ if (-not $SkipPackage -and -not $SkipPublish) {
 
             # The upgrade package exists only to prove the rule. Leaving it in
             # dist would publish two versions as the release's installers, so
-            # only the package built for this run stays.
+            # only the package built for this run stays. The freshly uninstalled
+            # MSI can stay held briefly: the Windows Installer service releases
+            # its source-package handle asynchronously after uninstall (and an
+            # on-access scanner adds its own delay on a 124 MB package), so a
+            # single Remove-Item races "The process cannot access the file ...
+            # because it is being used by another process." Retry only within a
+            # bounded window that covers that real release delay, then fail
+            # closed: an upgrade package surviving here would ship beside the
+            # real one on a release run. The stray check below still verifies
+            # the outcome.
+            $leftoverDeadline = (Get-Date).AddSeconds(60)
             foreach ($leftover in @($upgradeMsi,
                                    "$upgradeMsi.sha256",
                                    "$upgradeMsi.paths.tsv",
                                    [IO.Path]::ChangeExtension($upgradeMsi, '.wixpdb'))) {
-                if (Test-Path $leftover -PathType Leaf) {
-                    Remove-Item $leftover -Force
+                while (Test-Path $leftover -PathType Leaf) {
+                    try {
+                        Remove-Item $leftover -Force -ErrorAction Stop
+                    } catch {
+                        if ((Get-Date) -ge $leftoverDeadline) {
+                            throw "the upgrade leftover '$(Split-Path $leftover -Leaf)' is still locked after 60 s: $($_.Exception.Message)"
+                        }
+                        Start-Sleep -Milliseconds 2000
+                    }
                 }
             }
             $stray = @(Get-ChildItem $distDir -Filter 'RetouchStudio-*-windows-x64.msi' |
