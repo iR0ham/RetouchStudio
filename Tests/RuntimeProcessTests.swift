@@ -2289,6 +2289,162 @@ func testPackagedUpscaleIndependentReference() throws {
     }), "R: an undeclared comparator tolerance is refused")
 }
 
+// MARK: - S. TASK R18-F4 / MF-2: the functional probe reaps its child, it does not await it
+
+/// Runs `body` off-thread and returns its answer only if it arrives inside `limit`.
+///
+/// The defect under test is an unbounded wait, so a row that simply called the
+/// function would become the hang it is meant to detect. With this seam a reverted
+/// head fails the row in `limit` seconds instead of freezing the suite, which is the
+/// same reason `Tests/RuntimeInstallTests.swift` drives a scripted child rather than
+/// trusting a `ditto` to misbehave.
+final class ProbeAnswerBox<T> { var value: T? }
+
+func resultWithinBound<T>(_ limit: TimeInterval, _ body: @escaping () -> T) -> T? {
+    let box = ProbeAnswerBox<T>()
+    let arrived = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        box.value = body()
+        arrived.signal()
+    }
+    guard arrived.wait(timeout: .now() + limit) == .success else { return nil }
+    return box.value
+}
+
+func spawnProbeChild(_ script: String) -> Process {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", script]
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    try! process.run()
+    return process
+}
+
+func validationSourceLines() -> [String] {
+    let testsRoot = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"]
+        ?? FileManager.default.currentDirectoryPath
+    let url = URL(fileURLWithPath: testsRoot)
+        .appendingPathComponent("Sources/RetouchStudio/Core/AIRuntimeValidation.swift")
+    return ((try? String(contentsOf: url, encoding: .utf8)) ?? "").components(separatedBy: "\n")
+}
+
+func testProbeChildrenAreReapedNotAwaited() {
+    print("\n[S] the validation probe stops its child and proves it is gone")
+
+    // S1. The ordinary case: a child that answers SIGTERM. The outcome is what it was
+    //     before the bound existed, and the child is asserted gone by the kernel
+    //     rather than assumed by a wait that could not say.
+    let cooperative = spawnProbeChild("sleep 30")
+    let cooperativePID = cooperative.processIdentifier
+    let cooperated = resultWithinBound(15) {
+        AIRuntimeValidation.stopProbe(cooperative, termBound: 1, killBound: 2, poll: 0.02)
+    }
+    check(cooperated == .terminated && !cooperative.isRunning
+            && pollUntil(3, { kill(cooperativePID, 0) != 0 }),
+          "S1: a probe child that answers SIGTERM is reported terminated and is really gone",
+          "outcome=\(String(describing: cooperated))")
+
+    // S2. A child that traps SIGTERM — `trap '' TERM` is ordinary shell, and a helper
+    //     mid-import is the production shape of it. The old code SIGKILLed and then
+    //     waited on the kernel with no bound at all; this must answer inside its own
+    //     two bounds. The loop has no forked child, so the kill leaves nothing behind.
+    let stubborn = spawnProbeChild("trap '' TERM; while :; do :; done")
+    let stubbornPID = stubborn.processIdentifier
+    Thread.sleep(forTimeInterval: 0.3)   // let the trap be installed before it is tested
+    let forced = resultWithinBound(15) {
+        AIRuntimeValidation.stopProbe(stubborn, termBound: 0.5, killBound: 2, poll: 0.02)
+    }
+    check(forced == .forceKilled && !stubborn.isRunning
+            && pollUntil(3, { kill(stubbornPID, 0) != 0 }),
+          "S2: a probe child that ignores SIGTERM is force-killed inside the bound, not waited on",
+          "outcome=\(String(describing: forced))")
+
+    // S3. A child that was already gone. Nothing needs to be signalled, but the exit still
+    //     has to be reaped before the status the caller reads means anything — and a status
+    //     of 15 here would mean the row signalled a live shell instead of measuring the
+    //     branch, so the wait for "already exited" is part of the assertion.
+    let finished = spawnProbeChild("exit 3")
+    let exitedFirst = pollUntil(5, { !finished.isRunning })
+    let finishedOutcome = resultWithinBound(15) {
+        AIRuntimeValidation.stopProbe(finished, termBound: 0.5, killBound: 1, poll: 0.02)
+    }
+    let finishedStatus: String
+    if finished.isRunning {
+        finishedStatus = "unreadable"
+    } else {
+        finished.waitUntilExit()
+        finishedStatus = "\(finished.terminationStatus)"
+    }
+    check(exitedFirst && finishedOutcome == .terminated && finishedStatus == "3",
+          "S3: a child that had already exited is still reaped, and its status survives that",
+          "exitedFirst=\(exitedFirst) outcome=\(String(describing: finishedOutcome)) "
+            + "status=\(finishedStatus)")
+
+    // S4. The verdict no signal against a real child can produce, held as data — the
+    //     same reason the app tier returns `extractionRefusal` instead of throwing.
+    check(AIRuntimeValidation.probeReapNote(.terminated) == nil
+            && AIRuntimeValidation.probeReapNote(.forceKilled) == nil,
+          "S4: a child that stopped adds nothing to the validation report")
+    let note = AIRuntimeValidation.probeReapNote(.survived) ?? ""
+    check(note.contains("SIGTERM") && note.contains("SIGKILL")
+            && note.contains("\(Int(AIRuntime.reapDeadline))s") && note.contains("3s"),
+          "S4: a survivor is named as a survivor, with both signals and the bound each got",
+          note)
+
+    // S5. Shape the behavioural rows cannot reach: an unbounded wait still passes every
+    //     row on a machine whose children cooperate, so the file itself is pinned (the
+    //     J15 precedent in Tests/RuntimeInstallTests.swift). Two waits exist after the
+    //     fix, each behind a reap verdict; a third, or one without a guard, fails here.
+    //     Comment lines are excluded because this row is about statements the stage can
+    //     reach, and the seam's own documentation says the old call's name out loud.
+    let lines = validationSourceLines()
+    var waits: [Int] = []
+    var unguarded: [Int] = []
+    for (index, line) in lines.enumerated() where line.contains(".waitUntilExit()")
+        && !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+        waits.append(index + 1)
+        let previous = index > 0 ? lines[index - 1] : ""
+        let guarded = line.contains(".survived") || line.contains(".isRunning")
+            || (previous.contains("isRunning") && previous.contains("else"))
+            || previous.contains(".survived")
+        if !guarded { unguarded.append(index + 1) }
+    }
+    check(waits.count == 2 && unguarded.isEmpty,
+          "S5: every wait on a probe child sits behind a reap verdict",
+          "waits=\(waits) unguarded=\(unguarded)")
+
+    // S6. The seam is only honest if the shipped path uses it with the tier's own
+    //     bounds. A call site that quietly passed short bounds would make every row
+    //     above measure the test, not the product.
+    let callSites = lines.enumerated()
+        .compactMap { lines[$0.offset].contains("stopProbe(process") ? $0.offset + 1 : nil }
+    let overridden = callSites.filter { lines[$0 - 1].contains("termBound:") }
+    let text = lines.joined(separator: "\n")
+    check(!callSites.isEmpty && overridden.isEmpty
+            && text.contains("killBound: TimeInterval = AIRuntime.reapDeadline")
+            && text.contains("poll: TimeInterval = AIRuntime.reapPoll")
+            && text.contains("termBound: TimeInterval = AIRuntimeValidation.probeTermBound")
+            && text.contains("static let probeTermBound: TimeInterval = 3")
+            && !text.contains("let deadline = Date().addingTimeInterval(3)"),
+          "S6: the shipped call sites take the tier's own bounds, and the old deadline loop is gone",
+          "sites=\(callSites) overridden=\(overridden)")
+
+    // S7. The refusal is wired into the report, not just available: `startHandshake`
+    //     binds the verdict and drops its own pass claim on a survivor, under a code of
+    //     its own so a startup failure is never re-read as a reap refusal.
+    check(text.contains("let reap = stopProbe(process)")
+            && text.contains("probeReapNote(reap)")
+            && text.contains("HandshakeIssue(code: \"shutdown\", detail: note)"),
+          "S7: a surviving probe child turns the functional pass into a failure")
+
+    // S8. `runPython` had the same unbounded wait on the other side of the timeout
+    //     decision, with a status read behind it. Both are now gated on one verdict.
+    check(text.contains("let outcome = timedOut ? stopProbe(process) : nil")
+            && text.contains("status: outcome == .survived ? -1 : process.terminationStatus"),
+          "S8: a timed-out command stops being an unbounded wait and a status read")
+}
+
 // MARK: - Run
 
 testCLILaunchCannotRaceSwap()
@@ -2309,6 +2465,7 @@ try testPackagedUpscaleTrustedProvenanceAndFinalArtifact()
 try testPackagedDiagnosticStateStaysUnderOutput()
 try testPackagedAdoptionRefusesLinkedInputs()
 try testPackagedUpscaleIndependentReference()
+testProbeChildrenAreReapedNotAwaited()
 
 try? FileManager.default.removeItem(at: rootDirectory)
 
