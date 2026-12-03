@@ -214,6 +214,8 @@ def parse(data: bytes, path: str = "") -> Pe:
         terminated = False
         stopped = False
         skipped_names = 0
+        unnamed_names = 0
+        first_unnamed_descriptor = -1
         for index in range(0, 4096):
             start = offset + index * descriptor_size
             if start + descriptor_size > len(data):
@@ -236,12 +238,25 @@ def parse(data: bytes, path: str = "") -> Pe:
             name = _read_cstring(data, name_offset)
             if name:
                 names.append(name)
+            else:
+                # The descriptor is real and its name RVA is reachable, but the string it points
+                # at is empty or has no NUL inside the read window. That module is unnamed, not
+                # absent, and an unnamed import cannot be matched against the refused or unsatisfied
+                # lists -- so dropping it here made a corrupt table read as a complete one with a
+                # smaller closure. It is counted and reported like the unreachable case above.
+                unnamed_names += 1
+                if first_unnamed_descriptor < 0:
+                    first_unnamed_descriptor = index
         if not terminated and not stopped:
             pe.parse_problems.append(
                 f"{label} descriptor table never reached its terminating zero pair")
         if skipped_names:
             pe.parse_problems.append(
                 f"{skipped_names} {label} descriptor(s) name an RVA that maps into no section")
+        if unnamed_names:
+            pe.parse_problems.append(
+                f"{unnamed_names} {label} descriptor(s) name an empty or unterminated module "
+                f"string, first at descriptor {first_unnamed_descriptor}")
         return names
 
     pe.imports = read_names(IMAGE_DIRECTORY_ENTRY_IMPORT, 20, 12, "import")

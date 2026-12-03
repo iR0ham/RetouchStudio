@@ -909,6 +909,32 @@ class ImportTableFailClosedTests(FixtureCase):
         self.assertIn("never reached its terminating zero pair", pe.parse_problems[0])
         self.assertEqual(len(pe.imports), 4096)
 
+    def test_mapped_but_empty_import_name_is_reported_not_dropped(self) -> None:
+        # NF-1: a descriptor whose name RVA resolves, but whose string is empty or has no NUL
+        # inside the read window, names an unknown module -- not no module. Before the fix the
+        # `if name:` guard fell through and the closure for that image read short but complete,
+        # which is the same silent-success shape MF-5 exists to close.
+        data = pe_bytes(imports=["kernel32.dll", "ole32.dll"])
+        blanked = bytearray(data)
+        blanked[blanked.index(b"kernel32.dll")] = 0x00
+        pe = self.parse(bytes(blanked))
+        self.assertEqual(pe.imports, ["ole32.dll"])
+        self.assertEqual(len(pe.parse_problems), 1, pe.parse_problems)
+        self.assertIn("1 import descriptor", pe.parse_problems[0])
+        self.assertIn("empty or unterminated module string", pe.parse_problems[0])
+        self.assertIn("first at descriptor 0", pe.parse_problems[0])
+
+        # The unterminated half: the same image with the name's terminator removed, so the read
+        # window holds no NUL at all. One import keeps the descriptor table intact and proves the
+        # refusal comes from the name, not from the walk running off the end of the file.
+        single = pe_bytes(imports=["kernel32.dll"])
+        cut_at = single.index(b"kernel32.dll") + len("kernel32.dll")
+        unterminated = self.parse(single[:cut_at])
+        self.assertEqual(unterminated.imports, [])
+        self.assertEqual([len(unterminated.parse_problems),
+                          "empty or unterminated module string" in unterminated.parse_problems[0]],
+                         [1, True], unterminated.parse_problems)
+
     def test_unreadable_import_table_blocks_the_payload(self) -> None:
         write_image(self.directory, "RetouchStudio.Mangled.dll")
         path = self.directory / "RetouchStudio.Mangled.dll"
