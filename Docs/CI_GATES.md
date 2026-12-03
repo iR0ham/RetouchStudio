@@ -4930,13 +4930,23 @@ five it already required:
 
 | Needle | Printed by | Reaches the log only if |
 | --- | --- | --- |
-| `WINDOWS PAYLOAD RULE TESTS: PASS` | `Tools/build-windows.ps1:125` | `Tools/test-windows-payload.py` exited 0 -- the script throws at `:123` otherwise |
-| `WINDOWS PAYLOAD PRUNE: PASS` | `Tools/build-windows.ps1:474` | the survivor guard at `:464-467` did not throw |
+| `WINDOWS PAYLOAD RULE TESTS: PASS` | `Tools/build-windows.ps1:137` | `Tools/test-windows-payload.py` exited 0 **and** its own output carried a `Ran N tests` line -- the guard at `:129-135` throws otherwise |
+| `WINDOWS PAYLOAD PRUNE: PASS` | `Tools/build-windows.ps1:486` | the survivor guard at `:476-479` did not throw |
 | `WINDOWS PAYLOAD CHECK: PASS` | `Tools/windows-payload.py:1005` | the report's own `verdict` field read `PASS` -- the literal is interpolated, never asserted |
 
 This closes the gap the round-2 `winpkg` review recorded as NF-2: the rule engine's suite had never been
 named by any workflow, so a skipped or deleted suite call could not fail a leg. Each line is fail-closed by
 shape, not by wording -- a suite the runner never invokes prints nothing, and printing nothing now throws.
+
+One limit is worth stating rather than leaving to the next reader: a log needle proves the line was printed,
+not the work underneath it. A verdict this script asserts about itself would still satisfy the first needle if
+someone deleted the suite call and left the `Write-Host` in place, because `$LASTEXITCODE` would then carry the
+previous python probe's zero. That is why `build-windows.ps1` now captures the suite's output and refuses unless
+the unittest runner's own `Ran N tests` line is in it -- the marker comes from the suite, not from this script,
+and it is a format rather than a count, so no number is pinned. `WINDOWS PAYLOAD CHECK: PASS` has the stronger
+property already, since the literal is printed by `Tools/windows-payload.py` from its own computed verdict, and a
+prune loop which was deleted cannot survive the payload check that follows it: the `.lib` and `.pdb` files it
+would leave behind are block-severity denials, so the check reports FAIL and the needle never appears.
 
 ### B. Anchor effect -- three of eleven members moved, not two
 
