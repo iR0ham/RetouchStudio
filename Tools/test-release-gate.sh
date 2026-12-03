@@ -1221,7 +1221,7 @@ function stripq(t,  c) {
   if (length(t) >= 2 && (c == "\"" || c == "\047") && substr(t, length(t), 1) == c) return substr(t, 2, length(t) - 2)
   return t
 }
-function isblockind(v) { return (v ~ /^\|([-+]?[0-9]*)$/ || v ~ /^\>([-+]?[0-9]*)$/) }
+function isblockind(v) { return (v ~ /^[|>]([-+]?[0-9]*)$/) }  # R18-I: one bracket class on purpose. The shipped form escaped the angle bracket outside a class (/^\>(...)$/) and `\>` there is engine-defined: a literal `>` in one-true-awk (macOS), a zero-width end-of-word assertion in gawk, where `/^\>/` can never match. That made this census silently scalar-only on the Linux runner while passing on macOS, so the fold at :1237 and the BLOCK: classifications at :1267/:1274 depended on which awk read the file. Characters inside a bracket expression are literal in every dialect, so `|` and `>` now mean the same thing on both engines.
 { L[NR] = $0 }
 END {
   bad = 0; step = 0; r = s + 1
