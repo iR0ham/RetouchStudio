@@ -1063,7 +1063,7 @@ class ImportClosureTests(FixtureCase):
     def test_system_and_payload_imports_are_satisfied(self) -> None:
         write_image(self.directory, "studioscore_core.dll",
                     imports=["kernel32.dll", "api-ms-win-core-synch-l1-2-0.dll",
-                             "vcruntime140.dll", "ole32.dll", "swiftCore.dll"])
+                             "vcruntime140.dll", "ole32.dll", "secur32.dll", "swiftCore.dll"])
         self.assertEqual(self.violations(self.check(), "missing-import"), [])
 
     def test_delay_imports_are_checked_too(self) -> None:
@@ -1342,6 +1342,26 @@ class SelectTests(FixtureCase):
         self.assertFalse(result["written"])
         self.assertEqual([p.name for p in self.dest.iterdir()],
                          ["studioscore_core.dll"])
+
+    def test_a_system_import_no_toolchain_directory_carries_still_selects(self) -> None:
+        """Run 47030881771 let Tools/windows-payload.py select reach a real Swift runtime for
+        the first time, and it stopped the whole selection because Foundation.dll and
+        FoundationEssentials.dll import Secur32.dll -- a DLL Windows keeps in
+        %SystemRoot%\\System32 and no toolchain bin directory has, so no import closure can
+        ever reach it. build-windows.ps1 then threw `Swift runtime selection failed (1)` with
+        zero runtime modules copied. The rule table classifies it as a system import; this row
+        keeps that classification load-bearing, next to the refusal above that must still fire
+        for a name the table does not list.
+        """
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        self.assertIn("secur32.dll",
+                      {name.lower() for name in committed["systemImports"]["names"]})
+        write_image(self.toolchain, "Foundation.dll",
+                    imports=["swiftCore.dll", "Secur32.dll"])
+        result = self.select()
+        self.assertEqual(result["unresolved"], [])
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertIn("Foundation.dll", [entry["name"] for entry in result["copied"]])
 
     def test_import_of_a_refused_module_is_a_failure_not_a_silent_drop(self) -> None:
         write_image(self.toolchain, "swiftCore.dll", imports=["kernel32.dll", "libclang.dll"])

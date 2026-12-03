@@ -465,6 +465,7 @@
       "powrprof.dll",
       "propsys.dll",
       "sechost.dll",
+      "secur32.dll",
       "setupapi.dll",
       "shcore.dll",
       "shell32.dll",
@@ -483,6 +484,7 @@
       "wtdll.dll",
       "zstd.dll"
     ],
-    "comment": "An import that is neither in the payload nor provided by Windows is a build error, not a silent omission."
+    "comment": "An import that is neither in the payload nor provided by Windows is a build error, not a silent omission.",
+    "measured": "secur32.dll was added from run 47030881771 (windows-latest, ci.yml's pinned swift-6.4.2-release): Tools/windows-payload.py select reported `UNRESOLVED Foundation.dll imports Secur32.dll` and the same for FoundationEssentials.dll, and it named no other unresolved import for that toolchain. The Swift runtime directories do not carry secur32.dll, so no closure can reach it; Windows does, in %SystemRoot%\\System32, beside sechost.dll and advapi32.dll already listed here. Before this entry the closure stopped the whole selection, wrote zero runtime modules, and build-windows.ps1 threw `Swift runtime selection failed (1)`."
   }
 }
