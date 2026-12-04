@@ -5354,3 +5354,160 @@ reachable from either parent of this merge. If that work is published and become
 candidate must be forward-merged against it rather than re-derived, and the 679-line invariant, the
 `:294` needle and the anchor recorded in section E all move again. Until then, the merge base and the
 pins above describe exactly two parents: `aed2698e` and `df6f2be6`.
+
+*Re-measured 2026-12-04 at `develop` = `f538fc092aafc5e1b77b9d2f6fbf15d93e29fa15` (TASK R200-C-CLOSE):
+`.github/workflows/ci.yml` is still 679 lines with blob `d55c93434a96e5427bd92da0cb51112eed15eb80`, and
+`:294` still reads `'UPDATE NETWORK TESTS: PASS \(436 checks\)'. The 687/451 shape §H refuted is still
+absent from every reachable head.*
+
+## Round 200-C record corrections: two witness-site claims and the provenance of the pin block (TASK R200-C-CLOSE, 2026-12-04)
+
+No existing line of this file is edited or deleted by this commit. The only text it adds above this heading
+is the dated re-measurement note under §H of the R18-I-FIX4 section, which is itself purely additive. This is
+a dated addendum in the append-only convention this ledger already uses, and it discharges the two MUST-FIX
+items that the independent review of the round-200-C updater-race work recorded against that work's **record**
+rather than against its code. The record is `R200-C.md` — an out-of-repo artefact written by the implementer
+and held append-only under that author's custody, and deliberately outside this reviewer's seal: the
+`SEAL.txt` beside it states that the seal covers `R200-C-REVIEW.md` plus `reviewer-exhibits/` only, and that
+`R200-C.md` and its `logs/` are "NOT covered … they remain append-only under their own author's custody". A
+pull request therefore cannot cross out its wrong sentences, and this reviewer will not edit another author's
+ledger. What is tracked, and what this commit changes, is the two source sites the first claim mis-described
+(comments only) and this entry.
+
+### A. Correction 1 — the complete-download witnesses are check conditions, not detail strings
+
+`R200-C.md:113-117`, quoted word-for-word. Only the record's own hard line wrapping is reflowed here, and the
+ellipsis inside `` (`validated …`, `` is the record's character, not an elision introduced in this copy.
+
+> Non-racy sites analysed and deliberately left unchanged: the complete-download witnesses (`validated …`,
+> ~:2945/:2980 after the insertions) and the stop-vs-cap checks (~:3545-3590) — there
+> `writtenBytes`/`sawAbort` appear only in detail strings, and the unthrottled single-syscall `writeAll`
+> publishes the note before the client finishes.
+
+Measured at `f538fc09`, `Tests/UpdateNetworkTests.swift` blob `bbd99a06c119f2a8d56c5872c5d5846798521e12`
+(`git cat-file -t` = `blob`) in a 4414-line file. That same path on the round-200-C head
+`e442e9c3b86671025cf86ea3f258b05574e7f6e0` — published as `refs/heads/r200/c-updater-race` — resolves to the
+identical blob, and `git diff --numstat` between the two blob arguments is empty. So **no insertion moved
+these addresses**: they are the addresses the record had in front of it.
+
+| site the record scoped | line at `f538fc09` | role as measured | effect on the sentence |
+| --- | --- | --- | --- |
+| `validated` download witness | `:2943` `check(server.bytesWritten(to: fixture.route) == smallZip.count,` | **check condition** | "only in detail strings" is FALSE |
+| same statement | `:2945` the detail argument `"\(server.bytesWritten(to: fixture.route)) of \(smallZip.count) bytes"` | detail string | the cited line is a detail, but of a witness that is also a condition two lines earlier |
+| `midunpack` download witness | `:2972` `check(server.bytesWritten(to: fixture.route) == bigZip.count,` | **check condition** | FALSE |
+| same statement | `:2974` is the detail of the `:2972` condition; the record's second citation `:2980` is the `String(format: "%.2f s …", elapsed)` detail of the separate `check(elapsed < 1.4,` at `:2978` | `:2980` holds **no server witness at all** | FALSE as an address |
+| stop-vs-cap checks `~:3545-3590` | `:3555`, `:3578` | detail strings | TRUE as written |
+
+Two families the sentence did not scope are conditions by design, each behind its own wait: `bytesWritten`
+is the wait predicate at `:2919` and a local read at `:2922` that the `:2923` condition then consumes, and
+`sawAbort` is a condition at `:2920` and at `:3666` behind
+`awaitServerNote { server.sawAbort(abortedRoute) }` at `:3664`.
+
+The *decision* survives; the *reason as written* does not describe the sites it named. Leaving `:2943` and
+`:2972` without a wait is correct because both fixtures are unthrottled — `makeInstallFixture` defaults
+`throttled: Bool = false` at `:2718` and `serveData` is called with `delayMicroseconds: throttled ? 100 : 0`
+at `:2725` — so the handler writes the body once and records the note in that same statement pair at
+`:531-532`, while the stop is answered at a later stage (`.unpack` poll 1, `.unpack` poll ≥ 8) that the
+client can only reach after the whole body arrived. The throttled case is `:2910`, and that is where the
+wait belongs. One more clause of the record's remedy note needs correcting: `checkStoppedCleanly` (defined
+at `:2769`, called at `:2942` and `:2968`) performs no synchronisation at all — it only runs `check` calls —
+so the return boundary it credited is not what makes these sites safe; the unthrottled single-`writeAll`
+path is.
+
+Runner-side corroboration, not local only: the macOS Integration leg of run `47228992927` (PR #150 head
+`ea84fdc0`, whose `Tests/` tree id `6ca1e29632de03bf3525f314d0fb64f4cc1cf109` equals `f538fc09`'s) shows
+both conditions passing on a hosted runner — `✓ cancel after validation: the whole artifact was transferred
+first — 1158 of 1158 bytes` at `:5766` and `✓ cancel during extraction: the download had already completed, so this is
+the unpack case — 703336 of 703336 bytes` at `:5774`, in the ANSI-stripped 5989-line capture whose sha256 is
+`d8534fda3c787e6edbde7e0e5c4fdd99f1e508af470190280a0e7530ace7654f`. The same leg's mid-transfer witness reads
+`✓ cancel mid-transfer: bytes were flowing and stopped before the end — sent 3 of 3251` at `:5758`, so the
+fixed wait passes on the runner as well as at `:343` of the local log quoted in §B.
+
+Tree change: one trailing comment at `:2943` and one at `:2972`, naming the invariant and the hazard —
+setting `throttled: true` on either fixture without adding `awaitServerNote` lets the `-1` sentinel at
+`:448` fail a correct check, which is exactly the shape run `47051177546` produced for the mid-transfer
+case. `git diff --numstat` for the file is `2 2`: two comment tails replaced, so no statement boundary, no
+line count (still 4414) and no `check(` site moved, and `let checksBeforeInvariant = 435` at `:208` still
+describes the tier.
+
+### B. Correction 2 — the pin block was local reproduction, and the runner log it cites measures a different tier
+
+`R200-C.md:103-104` and `:135-138`, quoted word-for-word with the record's line wrapping reflowed. The first
+line is genuinely elided here: `…` replaces that sentence's own continuation ("the client publishes its
+cancellation verdict before the server handler records it"), which this addendum does not dispute.
+
+> Diagnosis (from sealed R18-T4 evidence, run 47051177546, plus handler-code re-read at this head) …
+> Pins: `UpdateNetworkTests.swift:208` `let checksBeforeInvariant = 435` and the printed
+> `PASS (436 checks)` are untouched BY CONSTRUCTION (zero check() sites added/removed; verified by the diff
+> being +43/−0 with `git diff --numstat`). `ci.yml:294` = 436 stays valid. No anchor member touched.
+
+The attribution mixes two classes of evidence. The diagnosis is runner evidence; the pins were reproduced
+locally, and the log that heading calls "sealed" reports a different tier. Each file below is identified by
+the 64-character digest `shasum -a 256` re-produces on this host today, and every quoted line number was
+re-read from that file for this addendum. Three of the runner-log rows (`:5667`, `:5794`, `:5797`) are
+additionally transcribed into `reviewer-exhibits/CI-LOG-DIGESTS.txt` (sha256 `1ba73ecaab7bc5d70e244101a0d4c9d34657da3eea8bf10892e616031058096d`),
+one of the twenty entries the round-200-C review seal covers; the other two runner rows and the entire
+local-log column sit outside that manifest and rest on the digests above.
+
+| witness | R18-T4 runner log `r18t4-clean.log` (run `47051177546`, PR #145 head `6a8c6406`, 5862 lines, sha256 `281ab05d71a08dfc0e3d3dfb762d32ef8b14d686c7412533a66aae5628cc180e`) | round-200-C local run `finaltree-run-1.log` (487 lines, sha256 `8a6d8909de298563d8244e9b372fd012b25f041e1e67bfec0065917e8e8c40f2`) | why they differ |
+| --- | --- | --- | --- |
+| F-C skip-site | `:5794` `seen 421, expected 421` | `:484` `seen 435, expected 435` | `6a8c6406` predates the fourteen round-18-F check sites; `Tools/release-contract.tsv:46` records the sixth re-pin (`:294` went `422 -> 436`, the mirror `421 -> 435`) and *prose-asserts* that the merged tier prints `seen 435, expected 435` and `PASS (436 checks)` — a contract note in a sealed row, not a runner log |
+| mid-transfer byte witness | `:5667` `✗ cancel mid-transfer: bytes were flowing and stopped before the end — sent -1 of 3251` — the race, unfixed | `:343` `✓ cancel mid-transfer: bytes were flowing and stopped before the end — sent 3 of 5089` | different heads **and** different hosts: the `-1` is the sentinel at `:448` read before the handler noted anything, and `5089`/`3251` are host-dependent `ditto` archive sizes |
+| `validated` / `midunpack` sizes | `:5675` `1158 of 1158`, `:5683` `703336 of 703336` | `:351` `2996 of 2996`, `:359` `1671670 of 1671670` | `zipBundle` (`:2605`) shells out to `/usr/bin/ditto -c -k` (`:2609-2610`), whose archive size is OS/host-dependent |
+| tier verdict | `:5797` `UPDATE NETWORK TESTS: FAIL (2)` | `:487` `UPDATE NETWORK TESTS: PASS (436 checks)` | the runner log is the pre-fix red leg this work was written against |
+
+So `ci.yml:294` = `436` must be read as **two source literals that agree**, not as a runner result quoted
+from run `47051177546`: `.github/workflows/ci.yml:294` and `Tests/UpdateNetworkTests.swift:208` were both
+re-read at `f538fc09` and this commit touches neither file. Where executed-chain evidence is wanted for the
+same claim, the artefact that carries it is run `47228992927`: its macOS Integration leg prints
+`seen 435, expected 435` (`:5899`) and `UPDATE NETWORK TESTS: PASS (436 checks)` (`:5902`), its assert step
+reports `found: UPDATE NETWORK TESTS: PASS \(436 checks\)` (`:5954`), and its `Tests/` tree is byte-identical
+to `develop` at `f538fc09`. Independently of both runs, the same tier was re-executed on this task's own
+checkout of `f538fc09` before and after the comment edit, with the StudioCore module rebuilt from this
+head's sources (reviewer captures, 487 lines each, sha256 `1b61f5ee2d8d233dd2668f32e7ff0e04c00fc560febe70ce00fe0ec3713044cf`
+and `59c21261b2399a34b93e7531105df31c1d4d5a55bd545a7a2ad29f003f4ec9b3`):
+baseline `PASS (436 checks)` / `seen 435, expected 435` / 0 `✗`, and post-edit the same
+verdict, the same skip-site count, 0 `✗` and the same byte witnesses (`sent 3 of 5089`, `2996 of 2996`,
+`1671670 of 1671670`). With scratch paths normalised the two logs differ on exactly five witness lines, all
+of them timing or random-identifier artifacts: the download-poll count `4 -> 3` (`:344`), two elapsed times
+`0.24 s -> 0.21 s` (`:360`, `:361`), the backup-bundle UUID in the swap-site-3 detail (`:426`) and the total
+bytes written `4100 -> 4103` in the restartability detail (`:437`); no `✓`/`✗` state moved. That is local
+macOS evidence on the Command Line Tools SDK `MacOSX26.5.sdk`; it is not runner evidence.
+
+### C. Scope, gate surface, and what stays unverified
+
+* Branch `r200/c-close-record`, base `develop` = `f538fc092aafc5e1b77b9d2f6fbf15d93e29fa15`, two paths:
+  `Tests/UpdateNetworkTests.swift` and this file. No `Tools/`, `Windows/`, `Sources/` or `.github/` path is
+  touched, which keeps this clear of the round-200-L1 payload slice owned by the engineer.
+* Neither path is a `GATE_SURFACE` member (`Tools/verify-gate.py:106` — `SELF`, `PROBES`, `CIYML`, `RELYML`,
+  the five witness sidecars, the conformance pair), and neither is the target of a witness sidecar: the
+  sidecars seal `Tools/test-release-gate.sh`, `Tools/ci-contract.py`, `Tools/release-contract.tsv`,
+  `ci.yml` and `release.yml`. `Docs/**` has never been an anchor member, so this ledger entry is
+  gate-neutral by construction, and the anchor still computes to
+  `a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` on this head — executed, not asserted,
+  through `Tools/verify-gate.py --expect-integrity` with the digest as an argument.
+* Evidence-provenance caveat about §B's two local captures: the driver that produced them echoes
+  `-- suite blob: bbd99a06…` in both runs because it prints `git rev-parse HEAD:` rather than hashing the file
+  it copies into the build. That line is therefore not post-edit identity evidence. The compiled file is the
+  working copy, whose sha256 at the moment this entry was written is `8e00dca601ca9b3a4cdeb28daf35cc8c93de59ef80b4839b32126d07bfe83ab6`
+  with `git diff --numstat` = `2 2` against `f538fc09`; the pre-edit capture's identity is the same file with
+  those two comment tails absent, blob `bbd99a06…`.
+* Pre-existing citation drift, measured here and deliberately not rewritten. This file pins four addresses in
+  `Tests/UpdateNetworkTests.swift`: `:3707` (the update-tier section at `:4548`, and again in the §F correction
+  table at `:5326`), `:3892` (the same §F row's "consolidated head" column, `:5326`), `:3745` (`:4530`) and
+  `:3848` (`:4578`, re-cited at `:4830` and `:4902`). At `f538fc09` none of the four holds the cited content:
+  `:3707` is a closing brace, and `:3745`, `:3848`, `:3892` are comment lines. Measured addresses for the same
+  objects in this blob `bbd99a06…`: the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
+  `final class SignedURLRenameManager` at `:4008`, the ten `reap gate` checks from `:3764` to `:3980`, and the
+  recorded-boundary `check(blind.contains("BLINDSECRET")` at `:4111`. The merges that landed after those
+  sections were written caused this, not the present commit, and §F's own "consolidated head" column is the
+  proof that any pin in this file moves with each merge. §F's table is left verbatim as superseded; re-pinning
+  the whole set is a separate measurement pass.
+* Not verified here: whether the *other* line citations in this file — for `ci.yml`, `release.yml`, the
+  `Tools/` witnesses, or `Docs/UPDATE_SYSTEM.md` — are exact at `f538fc09`. Only the four above were probed,
+  because they name the test file this commit touches.
+* Not verified here, because this commit changes no shipped source: installer content, signing,
+  notarisation, Windows tiers, GUI behaviour, runtime inference, and whether run `47228992927` is the only
+  runner-side proof of the `436` literal — no wider search of closed runs was made.
+
+
