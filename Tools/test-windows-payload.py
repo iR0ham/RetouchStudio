@@ -809,6 +809,10 @@ class CommittedTableAgreementTests(FixtureCase):
         data = json.loads(self.rules_path.read_text(encoding="utf-8"))
         data["required"] = committed["required"]
         data["notices"] = committed["notices"]
+        # The committed disclosure prefixes are committed state too: without this
+        # restore, the fixture rewrite made the licence pair's escalation
+        # unobservable and revertible (finding F-2).
+        data["disclosure"]["firstPartyPrefixes"] = committed["disclosure"]["firstPartyPrefixes"]
         self.rules_path.write_text(json.dumps(data), encoding="utf-8")
         return payload.load_rules(self.rules_path)
 
@@ -849,6 +853,15 @@ class CommittedTableAgreementTests(FixtureCase):
         (directory / "LICENSE.txt").write_bytes((repo_root / "LICENSE").read_bytes())
         (directory / "NOTICES.txt").write_bytes(
             (repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt").read_bytes())
+        # dotnet-LICENSE.txt / dotnet-ThirdPartyNotices.txt / swift-LICENSE.txt /
+        # foundation-LICENSE.txt are vendored upstream texts under Windows/notices/
+        # and the build copies them byte for byte into the payload root, so the
+        # fixture mirrors the copy exactly: same sources, same bytes (the floors
+        # in the table are the measured upstream sizes).
+        for vendored in ("dotnet-LICENSE.txt", "dotnet-ThirdPartyNotices.txt",
+                         "swift-LICENSE.txt", "foundation-LICENSE.txt"):
+            (directory / vendored).write_bytes(
+                (repo_root / "Windows" / "notices" / vendored).read_bytes())
         return directory
 
     def test_committed_required_list_is_satisfiable_and_agrees_with_the_fixture(self) -> None:
@@ -869,6 +882,29 @@ class CommittedTableAgreementTests(FixtureCase):
         (self.directory / "AI" / "RetouchStudio.AI.dll").unlink()
         self.assertEqual(self.blocked(self.check(), "missing-required"),
                          ["AI/RetouchStudio.AI.dll"])
+
+    def test_the_committed_prefixes_block_a_disclosure_in_the_licence_pair(self) -> None:
+        # F-2 regression witness: for the whole life of the licence slice the
+        # fixture rewrote firstPartyPrefixes, so no test observed the committed
+        # "license.txt"/"notices.txt" entries and the escalation they cause was
+        # silently revertible. A leaked build-machine path inside the attribution
+        # index must be a block under the committed list, not a report.
+        notices = self.directory / "NOTICES.txt"
+        notices.write_text(notices.read_text(encoding="utf-8")
+                           + "Build machine residue: D:\\a\\RetouchStudio\\RetouchStudio\n",
+                           encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "path-disclosure"), ["NOTICES.txt"])
+        self.assertEqual(report["verdict"], "FAIL")
+        # The escalation is caused by the committed pair specifically: with the
+        # licence pair removed from the table the same bytes are only reported.
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["disclosure"]["firstPartyPrefixes"] = [
+            prefix for prefix in data["disclosure"]["firstPartyPrefixes"]
+            if prefix not in ("license.txt", "notices.txt")]
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        self.rules = payload.load_rules(self.rules_path)
+        self.assertEqual(self.blocked(self.check(), "path-disclosure"), [])
 
     def test_the_fixture_floor_hides_a_licence_the_committed_floor_blocks(self) -> None:
         # The blind spot, demonstrated rather than asserted in prose: a licence stub long
@@ -1034,29 +1070,53 @@ class NoticeFailClosedTests(FixtureCase):
                                                        + "y" * 60, encoding="utf-8")
         self.assertEqual(self.blocked(self.check(), "notice-content"), ["AI/LICENSE"])
 
-    def test_committed_table_names_the_two_ai_and_two_root_notices(self) -> None:
+    def test_committed_table_names_the_two_ai_and_six_root_notices(self) -> None:
         committed = payload.load_rules(RULES_PATH)
         paths = [n["path"] for n in committed["notices"]]
         self.assertEqual(paths, ["AI/LICENSE", "AI/ThirdPartyNotices.txt",
-                                 "LICENSE.txt", "NOTICES.txt"])
+                                 "LICENSE.txt", "NOTICES.txt",
+                                 "dotnet-LICENSE.txt", "dotnet-ThirdPartyNotices.txt",
+                                 "swift-LICENSE.txt", "foundation-LICENSE.txt"])
         by_path = {n["path"]: n for n in committed["notices"]}
         self.assertLessEqual(by_path["AI/LICENSE"]["minBytes"], 1094)
         self.assertLessEqual(by_path["AI/ThirdPartyNotices.txt"]["minBytes"], 341120)
         self.assertIn("Permission is hereby granted",
                       by_path["AI/LICENSE"]["mustContain"])
         self.assertLessEqual(by_path["LICENSE.txt"]["minBytes"], 1063)
-        self.assertLessEqual(by_path["NOTICES.txt"]["minBytes"], 3866)
+        self.assertLessEqual(by_path["NOTICES.txt"]["minBytes"], 5184)
+        self.assertLessEqual(by_path["dotnet-LICENSE.txt"]["minBytes"], 1116)
+        self.assertIn("The MIT License", by_path["dotnet-LICENSE.txt"]["mustContain"])
+        self.assertIn("Permission is hereby granted",
+                      by_path["dotnet-LICENSE.txt"]["mustContain"])
+        self.assertLessEqual(by_path["dotnet-ThirdPartyNotices.txt"]["minBytes"], 76623)
+        self.assertIn("Microsoft",
+                      by_path["dotnet-ThirdPartyNotices.txt"]["mustContain"])
+        self.assertIn("Permission is hereby granted",
+                      by_path["dotnet-ThirdPartyNotices.txt"]["mustContain"])
+        self.assertLessEqual(by_path["swift-LICENSE.txt"]["minBytes"], 11751)
+        self.assertIn("Apache License", by_path["swift-LICENSE.txt"]["mustContain"])
+        self.assertIn("Runtime Library Exception",
+                      by_path["swift-LICENSE.txt"]["mustContain"])
+        self.assertLessEqual(by_path["foundation-LICENSE.txt"]["minBytes"], 11759)
+        self.assertIn("Apache License",
+                      by_path["foundation-LICENSE.txt"]["mustContain"])
+        self.assertIn("Runtime Library Exception",
+                      by_path["foundation-LICENSE.txt"]["mustContain"])
 
 
 class RootLicencePairTests(unittest.TestCase):
-    """The payload-root licence pair added by the Windows licence slice.
+    """The payload-root attribution set added by the Windows licence slice.
 
-    Tools/build-windows.ps1 copies two committed repo files, LICENSE and
-    Windows/THIRD_PARTY_NOTICES.txt, byte for byte into the payload root as
-    LICENSE.txt and NOTICES.txt. These tests keep the committed floors equal to
-    the real bytes and prove the attribution index cites only files that exist
-    in this repository, so a shipped notice line can never drift into an
-    unattributable claim.
+    Tools/build-windows.ps1 copies six committed repo files byte for byte into
+    the payload root: LICENSE and Windows/THIRD_PARTY_NOTICES.txt as the
+    LICENSE.txt/NOTICES.txt pair, plus the four vendored upstream texts under
+    Windows/notices/ (the .NET runtime's MIT licence and third-party notices
+    from dotnet/runtime v10.0.15, and the Swift toolchain's and Foundation
+    library's Apache 2.0 licences with the Runtime Library Exception from the
+    swift-6.4.2-RELEASE tags). These tests keep the committed floors equal to
+    the real bytes, prove the attribution index cites only files that exist in
+    this repository, and pin the licence tokens each vendored text must carry,
+    so a shipped notice line can never drift into an unattributable claim.
     """
 
     repo_root = Path(HERE).parent
@@ -1081,6 +1141,39 @@ class RootLicencePairTests(unittest.TestCase):
         for token in entry["mustContain"]:
             self.assertIn(token, text)
 
+    def test_vendored_dotnet_licence_floor_matches_the_vendored_bytes(self) -> None:
+        entry = self.committed_notice("dotnet-LICENSE.txt")
+        source = self.repo_root / "Windows" / "notices" / "dotnet-LICENSE.txt"
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_vendored_dotnet_third_party_notices_floor_matches_the_vendored_bytes(self) -> None:
+        entry = self.committed_notice("dotnet-ThirdPartyNotices.txt")
+        source = (self.repo_root / "Windows" / "notices"
+                  / "dotnet-ThirdPartyNotices.txt")
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_vendored_swift_licence_floor_matches_the_vendored_bytes(self) -> None:
+        entry = self.committed_notice("swift-LICENSE.txt")
+        source = self.repo_root / "Windows" / "notices" / "swift-LICENSE.txt"
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_vendored_foundation_licence_floor_matches_the_vendored_bytes(self) -> None:
+        entry = self.committed_notice("foundation-LICENSE.txt")
+        source = self.repo_root / "Windows" / "notices" / "foundation-LICENSE.txt"
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
     def test_every_recorded_in_line_names_a_committed_file(self) -> None:
         text = (self.repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt").read_text(
             encoding="utf-8")
@@ -1091,6 +1184,16 @@ class RootLicencePairTests(unittest.TestCase):
         for cited_path in cited:
             self.assertTrue((self.repo_root / cited_path).is_file(),
                             f"attribution index cites a missing file: {cited_path}")
+
+    def test_committed_disclosure_prefixes_name_the_licence_pair(self) -> None:
+        # The committed table, read directly rather than through any fixture
+        # rewrite: the licence pair must stay first-party, so a disclosure
+        # inside the shipped licence texts blocks the build instead of being
+        # reported away.
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        prefixes = committed["disclosure"]["firstPartyPrefixes"]
+        self.assertIn("license.txt", prefixes)
+        self.assertIn("notices.txt", prefixes)
 
 
 class LayoutRuleTests(FixtureCase):
