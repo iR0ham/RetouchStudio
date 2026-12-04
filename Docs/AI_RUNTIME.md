@@ -273,11 +273,11 @@ Prerequisites: macOS 14 or later with Xcode Command Line Tools. The local AI hel
 ./build.sh release            # compiles, bundles the helper when it is reachable, runs the engine self-test, signs ad-hoc
 RETOUCH_SKIP_WORKER=1 ./build.sh release   # app only; the AI tools report the helper as missing
 RETOUCH_REBUNDLE=1 ./build.sh release      # force a fresh copy of the Python runtime
-./Tests/run.sh                # Engine, Model, RuntimeProcess and RuntimeV2 suites
+./Tests/run.sh                # 2 boundary gates + 10 suites (Tests/run.sh:41-42, :61-70)
 ./Tests/run-worker.sh         # the worker suite (its count is pinned, see the note below)
 ```
 
-`Tests/run.sh` compiles every Swift file under `Sources/RetouchStudio` except `App.swift` and `SelfCheck.swift`, then runs four suites: Engine, Model, RuntimeProcess and RuntimeV2. `RETOUCH_ARCH=x86_64 ./Tests/run.sh` runs the same suites against an x86_64 build (Rosetta on Apple silicon).
+`Tests/run.sh` compiles every Swift file under `Sources/RetouchStudio` except `App.swift` and `SelfCheck.swift`, then runs two boundary gates and ten suites: the StudioCore boundary gate and the C ABI gate at `Tests/run.sh:41-42`, then `run_suite` at `Tests/run.sh:61-70` for Engine, Model, Model Store, Runtime Process, Runtime V2, Mask Quality, AI Unavailable Disclosure, AI Failure Taxonomy, Runtime Install and Runtime Transfer. `RETOUCH_ARCH=x86_64 ./Tests/run.sh` runs the same suites against an x86_64 build (Rosetta on Apple silicon). *(Measured 2026-12-03, TASK R18-G at `a51a9235`: this paragraph previously said "four suites: Engine, Model, RuntimeProcess and RuntimeV2", which has not been the runner's shape since the Mask Quality, disclosure, taxonomy, install, transfer and model-store suites were registered.)*
 
 `Tests/run-worker.sh` discovers `worker/tests` with `unittest`, using
 `worker/.venv/bin/python3` unless `RETOUCH_WORKER_PYTHON` names another

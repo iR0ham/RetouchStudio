@@ -1,7 +1,7 @@
 # Image Comparison Methodology
 
 **Project:** Retouch Studio
-**Repository:** `/Users/roham/RetouchStudio`
+**Repository:** the local checkout of <https://github.com/iR0ham/RetouchStudio>
 **Baseline commit:** `main` at `01da9005663127a513dae704785243f5b5ec8fab`
 **Document date:** 2026-11-11
 **Scope:** how to compare a future image-engine implementation, or a different build of this one, against the golden corpus. This document does not authorize a port and does not claim that any non-macOS platform has been tested.
@@ -35,7 +35,7 @@ The harness never compares encoded file bytes for case outputs. It compares deco
 - the image's **own colour space** (`image.colorSpace ?? sRGB`), not a forced sRGB conversion;
 - `interpolationQuality = .none`, so no resampling is introduced by the comparison itself.
 
-Case outputs are produced by `ImageProcessor.renderCGImage(..., format: .RGBA8)` at [ImageProcessor.swift:1113](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1113), using the fixture's colour space, then copied into the canonical buffer above.
+Case outputs are produced by `ImageProcessor.renderCGImage(..., format: .RGBA8)` at [ImageProcessor.swift:1113](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1113), using the fixture's colour space, then copied into the canonical buffer above.
 
 Consequences:
 
@@ -287,3 +287,12 @@ measurement exists:
   and the rotation direction (a negated angle must be measurably further from
   the reference) and prints MAE/PSNR. A numeric bound must come from CI
   measurements and an owner decision; it must not be invented here.
+## 10. Citation format correction (2026-12-03, documentation sweep)
+
+§2's link to `ImageProcessor.swift:1113` was a `file://` URL into a
+personal working tree whose current line 1113 is no longer the code this document
+describes. The link is now anchored to the
+declared baseline commit `01da9005663127a513dae704785243f5b5ec8fab`, where the
+`renderCGImage(..., format: .RGBA8)` call sits at that line. The `**Repository:**`
+header no longer names a personal path. The comparison unit, the tolerances and the
+non-claims in §8 are unchanged.
