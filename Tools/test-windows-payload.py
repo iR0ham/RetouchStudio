@@ -809,6 +809,10 @@ class CommittedTableAgreementTests(FixtureCase):
         data = json.loads(self.rules_path.read_text(encoding="utf-8"))
         data["required"] = committed["required"]
         data["notices"] = committed["notices"]
+        # The committed disclosure prefixes are committed state too: without this
+        # restore, the fixture rewrite made the licence pair's escalation
+        # unobservable and revertible (finding F-2).
+        data["disclosure"]["firstPartyPrefixes"] = committed["disclosure"]["firstPartyPrefixes"]
         self.rules_path.write_text(json.dumps(data), encoding="utf-8")
         return payload.load_rules(self.rules_path)
 
@@ -882,6 +886,29 @@ class CommittedTableAgreementTests(FixtureCase):
         (self.directory / "AI" / "RetouchStudio.AI.dll").unlink()
         self.assertEqual(self.blocked(self.check(), "missing-required"),
                          ["AI/RetouchStudio.AI.dll"])
+
+    def test_the_committed_prefixes_block_a_disclosure_in_the_licence_pair(self) -> None:
+        # F-2 regression witness: for the whole life of the licence slice the
+        # fixture rewrote firstPartyPrefixes, so no test observed the committed
+        # "license.txt"/"notices.txt" entries and the escalation they cause was
+        # silently revertible. A leaked build-machine path inside the attribution
+        # index must be a block under the committed list, not a report.
+        notices = self.directory / "NOTICES.txt"
+        notices.write_text(notices.read_text(encoding="utf-8")
+                           + "Build machine residue: D:\\a\\RetouchStudio\\RetouchStudio\n",
+                           encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "path-disclosure"), ["NOTICES.txt"])
+        self.assertEqual(report["verdict"], "FAIL")
+        # The escalation is caused by the committed pair specifically: with the
+        # licence pair removed from the table the same bytes are only reported.
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["disclosure"]["firstPartyPrefixes"] = [
+            prefix for prefix in data["disclosure"]["firstPartyPrefixes"]
+            if prefix not in ("license.txt", "notices.txt")]
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        self.rules = payload.load_rules(self.rules_path)
+        self.assertEqual(self.blocked(self.check(), "path-disclosure"), [])
 
     def test_the_fixture_floor_hides_a_licence_the_committed_floor_blocks(self) -> None:
         # The blind spot, demonstrated rather than asserted in prose: a licence stub long
@@ -1109,6 +1136,16 @@ class RootLicencePairTests(unittest.TestCase):
         for cited_path in cited:
             self.assertTrue((self.repo_root / cited_path).is_file(),
                             f"attribution index cites a missing file: {cited_path}")
+
+    def test_committed_disclosure_prefixes_name_the_licence_pair(self) -> None:
+        # The committed table, read directly rather than through any fixture
+        # rewrite: the licence pair must stay first-party, so a disclosure
+        # inside the shipped licence texts blocks the build instead of being
+        # reported away.
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        prefixes = committed["disclosure"]["firstPartyPrefixes"]
+        self.assertIn("license.txt", prefixes)
+        self.assertIn("notices.txt", prefixes)
 
 
 class LayoutRuleTests(FixtureCase):
