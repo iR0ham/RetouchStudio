@@ -84,9 +84,9 @@ suite list. Verified line by line:
   `Tests/run.sh:66` (Mask Quality) or the `Tests/run-abi.sh` call at
   `Tests/run.sh:42` keeps the job green, because no assertion asks for either
   line. A new suite added to `Tests/run.sh` is likewise unenforced until someone
-  hand-adds its literal. This is the defect recorded as **A4** in
-  `Docs/RELEASE_2.0.0_READINESS.md:881-883`; that ticket's own citation
-  "`ci.yml:164-175`" is stale — the assertion step is `ci.yml:179-207`.
+  hand-adds its literal. This is **A4**, the first prose item of the "Four smaller
+  items from the same review" run at `Docs/RELEASE_2.0.0_READINESS.md:881` (`:883`
+  at this head); its "`ci.yml:164-175`" cite is stale (step `ci.yml:179-207` at `5aac9c3a`).
 - What *is* still caught, so this is not a claim that the gate is hollow: a
   **failing** suite fails the run. `Tests/run.sh:8` is `set -euo pipefail`,
   `Tests/MaskQualityTests.swift:858` exits 1 on failure and
@@ -766,7 +766,7 @@ was taken and the cause was in the harness, not in Rosetta.**
   product code changed.
 - Measured on this head, this machine (MacBook Air M3), one variable at a time,
   same command in both runs
-  (`RETOUCH_WORKER_PYTHON=<a project-local virtual-environment interpreter> RETOUCH_ARCH=x86_64 Tests/run.sh`):
+  (`RETOUCH_WORKER_PYTHON=<a virtual-environment interpreter under the system temp volume — redacted 2026-11-26 under the docs-path policy; "project-local" was wrong, corrected 2026-12-02, no change to this record's substance> RETOUCH_ARCH=x86_64 Tests/run.sh`):
   at `36dd06d` without the constant, `MODEL STORE TESTS: FAIL (11)` — the ten
   child-process checks named in finding 5 plus their summary line; with the
   constant, the full x86_64 matrix is green: `StudioCore: 288 checks passed`,
@@ -836,10 +836,21 @@ single-source item additionally needs a file the workflow can read, so they are
 separate engineering follow-ups rather than part of the documentation pass that
 produced this section.
 
+**Line-scoping note 2026-12-04.** Every `ci.yml:` number in this section is
+its position at the documentation head it was written against, and that head
+is not this branch: `ci.yml` is 580 lines at `5aac9c3a` and 597 lines at
+`fd2ce021` (`main`), while at `f538fc09` (`develop`) it is 679 lines. At this
+head the per-suite assertion step is `.github/workflows/ci.yml:273-296` - one
+pattern derived from `Tests/expected-worker-tests.txt` at `:278` and sixteen
+literals at `:279-294`, the `UPDATE NETWORK TESTS: PASS \(436 checks\)`
+needle sitting on `:294` - so the `:179-207` and `:192-224` ranges quoted
+below are other lineage's positions and must be re-derived before they are
+quoted for `develop`. (Measured 2026-12-04 from `git show` of each blob.)
+
 **CI-LOG-PERSIST-1 — a green run archives no log.** Every log-uploading step in
 `ci.yml` is gated on failure, so when a job passes there is no archived artifact to
 audit afterwards and the claim "CI was green on this head" cannot be re-checked line
-by line: `ci.yml:56-57` (`studioscore-boundary`, `Upload gate log`),
+by line (every number at `5aac9c3a`): `ci.yml:56-57` (`studioscore-boundary`, `Upload gate log`),
 `ci.yml:120-121` (`platform-conformance`, `Upload gate log`), `ci.yml:209-210`
 (`macos-integration`, `Upload suite log`), `ci.yml:286-287`
 (`worker-lock-closure`, `Upload the closure log`), `ci.yml:491-492`
@@ -857,14 +868,15 @@ lands, "the archived macOS log proves X" is only available for a **failed**
 attempt.
 
 **CI-VERDICT-SINGLE-SOURCE-2 — the assertion list has no source of truth.**
-`ci.yml:179-207` hardcodes eleven verdict literals while only the worker count
+`ci.yml:179-207` (at `5aac9c3a`) hardcodes eleven verdict literals while only the worker count
 is derived from a file (`Tests/expected-worker-tests.txt`, used at
 `ci.yml:184`). The list this needs already exists in prose form —
 `Tests/run.sh:41-42` and `Tests/run.sh:61-70` enumerate exactly the gates and
 suites that run — what is missing is a machine-readable file the workflow can
 iterate, so the fix is to drive the loop from one authoritative suite/verdict list
 and have `Tests/run.sh` consume the same source. That closes the mechanism behind
-**A4** (`Docs/RELEASE_2.0.0_READINESS.md:881-883`) rather than patching one suite
+**A4** (the prose item at `Docs/RELEASE_2.0.0_READINESS.md`: `:881` at `fd2ce021`,
+`:883` at this head) rather than patching one suite
 name at a time, and it needs a `Tests/` file besides the workflow, which is why it
 is a follow-up and not a documentation edit. Naming the two currently-unasserted
 verdicts by hand would leave the same hole for the next suite.
@@ -2784,7 +2796,7 @@ is labelled `APPLY-FAIL` and never counted as a rejection — both legs ran with
 * Live app, packaged update acceptance, signing, notarisation, Windows and the Swift suites: untouched by
   this round and out of scope.
 * `sec-hygiene-remed-r9` is **unpushed, un-PR'd, unmerged, untagged, unpublished**; the owner's checkout
-  `/Users/roham/RetouchStudio` was never written to (no stage, reset, clean, stash, commit, switch or
+  the owner's personal checkout was never written to (no stage, reset, clean, stash, commit, switch or
   delete there), no keychain, credential helper, token or SecurityAgent state was touched, no GUI app was
   launched, and nothing was downloaded. The 2.0.0 release-readiness statement in `Docs/RELEASING.md`
   §6.1 is unchanged by this round.
@@ -3302,7 +3314,7 @@ ephemeral by design; a maintainer who needs the tables again re-runs the driver 
 Drivers: `/private/tmp/rs-256-bin/r10-{inventory,invmut,holes,contrmut,sidecarmut,ladder,launder,nopy}.py` and
 `r10-shaprobe.sh`. Every battery copies the harness inputs into its own scratch directory under
 `/private/tmp/rs-256-bat/`, runs the harness there, and re-checks `git status --porcelain` in the source
-afterwards; the re-run above left this checkout's status byte-identical, and `/Users/roham/RetouchStudio` was
+afterwards; the re-run above left this checkout's status byte-identical, and the owner's personal checkout was
 never written to.
 
 ## Release-gate self-protection (SEC-HYGIENE round 11) — dated addendum, 2026-11-29
@@ -4116,7 +4128,7 @@ effect-verifying: they run the script and read its exit code and output.
 The #265a pack was re-run in copies against this round's working tree (anchor
 `a43c0fa738826e2a7213aa7e979715c9d9d8e374336438137e8740dd98e68dab`) at both trust tiers. 18 cases x 2 tiers = 36
 simulated jobs, plus 4 head-control cases x 2 tiers as the instrument check. Full per-step tables are in
-`/Users/roham/Documents/RetouchStudio-221-evidence/r14-263-closure.md` §4; this is the verdict-level summary.
+the durable evidence package, `RetouchStudio-221-evidence/r14-263-closure.md` §4; this is the verdict-level summary.
 
 | case | #265a at `d8dbe91` | this tree | movement |
 | --- | --- | --- | --- |
@@ -4488,7 +4500,7 @@ open item.
 harness's option-reading block and its `release gate fixtures: PASS` printf escaped every read that block
 performs (the three shapes R17-D1's own battery measured as `post/late-pipefail-verdict`,
 `post/late-nounset-verdict` and `post/late-errexit-verdict`: `rc=0 GREEN_LITERAL` at
-`/Users/roham/Documents/RetouchStudio-221-evidence/r17-exec-20261201/work/r17-d1-gate/mut/battery.summary:14-16`,
+the durable evidence package, `RetouchStudio-221-evidence/r17-exec-20261201/work/r17-d1-gate/mut/battery.summary:14-16`,
 i.e. the harness printed its PASS literal while the option it
 claimed to hold was off). Position cannot be closed in tree -- the
 block that reads can always be moved -- so this batch closes the **spelling**.

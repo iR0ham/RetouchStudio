@@ -24,7 +24,7 @@ running app belongs to none of the entries unless it says so.
 * Branch `sec-hygiene-remed-r10`, created from the round-9 accepted head
   `b7fd2f421fc63141b58c7c0441c380a317920179`. The commit that adds this file **is** the round-10 head; read it
   with `git log -1 --format='%H %s'` on that branch. Worktree `/private/tmp/rs-256-remed-r10`;
-  `/Users/roham/RetouchStudio` was not written to.
+  the owner's personal checkout was not written to.
 * Frozen and verified unchanged: `.github/workflows/ci.yml` blob
   `ab5080d1aa3ccd47b1087faf63e00cb3ba485176` (sha256
   `537eabbc16c620789351f3bba85800e3ed0f56e07d9a5fa23c192d7d01cc88a3`) and `.github/workflows/release.yml` blob
@@ -733,7 +733,7 @@ settings action on an authenticated session, so it is not taken here.
   still on disk pending an explicit owner decision (`Docs/CI_GATES.md` §8.8).
 - **Probe-table schema extensions** (a pre-state `sha256` column, a `detector` attribution column) were not built;
   rows still depend on `V-D2` anchor freshness.
-- **The owner's checkout** `/Users/roham/RetouchStudio` (four pre-existing dirty entries) was never written to, read
+- **The owner's personal checkout** (this repository's owner working clone, four pre-existing dirty entries) was never written to, read
   as evidence, or used to run anything; `/private/tmp/rs-r12-te` was treated as read-only.
 
 ## Round 14 continued (2026-11-30) — closure sub-round, TASK #263, same branch, append-only
