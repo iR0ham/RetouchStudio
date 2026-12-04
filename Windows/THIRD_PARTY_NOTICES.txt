@@ -2,12 +2,14 @@ Retouch Studio for Windows - third-party attribution index
 ==========================================================
 
 This file ships in the installed payload root as NOTICES.txt. It is an index,
-not a licence text. Each entry names a third-party runtime component that the
-Windows package redistributes, the version pinned in this repository, the
-committed file that records that version, and - only where a licence
-identifier itself appears in a committed file - the licence. Where no licence
-identifier is committed, the entry says so instead of guessing. Full licence
-texts that do ship in the package are pointed to by path.
+not a licence text. Each entry names a component in the Windows package, the
+version pinned in this repository, the committed file that records that
+version, and - only where a licence identifier itself appears in a committed
+file - the licence. Where no licence identifier is committed, the entry says
+so instead of guessing. Licence texts that ship in the package are pointed to
+by path; the two texts extracted from the build toolchains are copied byte for
+byte at build time by Tools/build-windows.ps1, which prints the runner path,
+byte length and SHA-256 of each copy in the build log.
 
 Component: .NET runtime and WPF libraries (self-contained publish)
   Identity: managed framework and runtime assemblies published beside the app
@@ -17,10 +19,13 @@ Component: .NET runtime and WPF libraries (self-contained publish)
   Recorded in: Windows/RetouchStudio.App/RetouchStudio.App.csproj
   Recorded in: Windows/RetouchStudio.AI/RetouchStudio.AI.csproj
   Recorded in: Windows/README.md
+  Recorded in: Tools/windows-payload-rules.json
   Upstream project: .NET and WPF, Microsoft
   Licence: not attributed here. No licence identifier for the redistributed
-    self-contained .NET/WPF runtime appears in any committed file of this
-    repository; it is recorded as a gap rather than guessed.
+    .NET/WPF runtime appears in any committed file of this repository, so this
+    index does not restate one. The runtime's own licence text ships in the
+    package as DOTNET.TXT, extracted at build time from the .NET install
+    directory the publish uses (Tools/build-windows.ps1).
 
 Component: ONNX Runtime
   Identity: inference runtime modules under AI/ in the package, taken from the
@@ -43,11 +48,12 @@ Component: Swift runtime closure
   Version: Swift 6.4.2 (toolchain tag swift-6.4.2-release)
   Recorded in: .github/workflows/ci.yml
   Recorded in: Tools/windows-payload-rules.json
-  Recorded in: Tools/build-windows.ps1
   Upstream project: Swift, the swiftlang project
   Licence: not attributed here. No licence identifier for the redistributed
-    Swift runtime appears in any committed file of this repository; it is
-    recorded as a gap rather than guessed.
+    Swift runtime appears in any committed file of this repository, so this
+    index does not restate one. The toolchain's own licence text ships in the
+    package as SWIFT.TXT, extracted at build time from the runtime directories
+    the build selects and swiftc's own directory (Tools/build-windows.ps1).
 
 Component: Retouch Studio first-party code
   Identity: RetouchStudio.exe, RetouchStudio.Core.dll, RetouchStudio.Imaging.dll,
@@ -59,10 +65,14 @@ Component: Retouch Studio first-party code
 
 Gaps stated rather than hidden:
 - The licence identifiers for the .NET/WPF runtime and for the Swift runtime
-  closure are not committed anywhere in this repository, so this index names
-  those components and their versions without asserting a licence for them.
-- The installer EULA dialog (Windows/installer/License.rtf) is not part of this
-  file and remains tracked as a pending seam in Tools/windows-payload-rules.json.
+  closure are not committed anywhere in this repository. Their unmodified
+  licence texts do ship, as DOTNET.TXT and SWIFT.TXT, extracted from the
+  toolchains the build actually uses; the index deliberately does not restate
+  a licence identifier that no committed file asserts.
+- The installer currently shows no licence dialog: Windows/installer/ holds
+  only Product.wxs, which references no licence UI, so no License.rtf exists
+  to attribute; the pending seam stays tracked in
+  Tools/windows-payload-rules.json.
 
 Every "Recorded in:" line above names a file committed in this repository; the
 payload test suite fails if any cited path stops existing.

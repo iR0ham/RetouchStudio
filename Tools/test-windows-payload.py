@@ -849,6 +849,19 @@ class CommittedTableAgreementTests(FixtureCase):
         (directory / "LICENSE.txt").write_bytes((repo_root / "LICENSE").read_bytes())
         (directory / "NOTICES.txt").write_bytes(
             (repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt").read_bytes())
+        # DOTNET.TXT and SWIFT.TXT are extracted from the build toolchains on the
+        # runner, so no committed source exists to copy. Stand in for them the
+        # same way the AI notice stand-ins above do: texts that clear the
+        # committed floors and carry the committed content markers, with none of
+        # the disclosure patterns the committed table forbids.
+        (directory / "DOTNET.TXT").write_text(
+            "The MIT License (MIT)\n\nCopyright (c) Microsoft Corporation.\n\n"
+            + "Permission is hereby granted, free of charge.\n" * 30, encoding="utf-8")
+        (directory / "SWIFT.TXT").write_text(
+            "Apache License\nVersion 2.0, January 2004\n"
+            + "Licensed under the Apache License, Version 2.0 (the \"License\"); "
+              "you may not use this file except in compliance with the License.\n" * 90,
+            encoding="utf-8")
         return directory
 
     def test_committed_required_list_is_satisfiable_and_agrees_with_the_fixture(self) -> None:
@@ -1034,18 +1047,23 @@ class NoticeFailClosedTests(FixtureCase):
                                                        + "y" * 60, encoding="utf-8")
         self.assertEqual(self.blocked(self.check(), "notice-content"), ["AI/LICENSE"])
 
-    def test_committed_table_names_the_two_ai_and_two_root_notices(self) -> None:
+    def test_committed_table_names_the_two_ai_and_four_root_notices(self) -> None:
         committed = payload.load_rules(RULES_PATH)
         paths = [n["path"] for n in committed["notices"]]
         self.assertEqual(paths, ["AI/LICENSE", "AI/ThirdPartyNotices.txt",
-                                 "LICENSE.txt", "NOTICES.txt"])
+                                 "LICENSE.txt", "NOTICES.txt", "DOTNET.TXT", "SWIFT.TXT"])
         by_path = {n["path"]: n for n in committed["notices"]}
         self.assertLessEqual(by_path["AI/LICENSE"]["minBytes"], 1094)
         self.assertLessEqual(by_path["AI/ThirdPartyNotices.txt"]["minBytes"], 341120)
         self.assertIn("Permission is hereby granted",
                       by_path["AI/LICENSE"]["mustContain"])
         self.assertLessEqual(by_path["LICENSE.txt"]["minBytes"], 1063)
-        self.assertLessEqual(by_path["NOTICES.txt"]["minBytes"], 3866)
+        self.assertLessEqual(by_path["NOTICES.txt"]["minBytes"], 4580)
+        self.assertLessEqual(by_path["DOTNET.TXT"]["minBytes"], 800)
+        self.assertIn("MIT", by_path["DOTNET.TXT"]["mustContain"])
+        self.assertIn("Microsoft", by_path["DOTNET.TXT"]["mustContain"])
+        self.assertLessEqual(by_path["SWIFT.TXT"]["minBytes"], 4000)
+        self.assertIn("Apache License", by_path["SWIFT.TXT"]["mustContain"])
 
 
 class RootLicencePairTests(unittest.TestCase):

@@ -300,12 +300,29 @@
     },
     {
       "path": "NOTICES.txt",
-      "minBytes": 3866,
+      "minBytes": 4580,
       "mustContain": [
         "Swift",
         "ONNX Runtime"
       ],
       "seam": "Runtime attribution index: Tools/build-windows.ps1 copies Windows/THIRD_PARTY_NOTICES.txt byte for byte into the payload root."
+    },
+    {
+      "path": "DOTNET.TXT",
+      "minBytes": 800,
+      "mustContain": [
+        "MIT",
+        "Microsoft"
+      ],
+      "seam": "The .NET install directory's own licence text: Tools/build-windows.ps1 copies LICENSE.txt from the dotnet root this build publishes with ($env:DOTNET_ROOT, else the dotnet.exe parent directory) byte for byte into the payload root as DOTNET.TXT; the build log carries the runner path, size and SHA-256."
+    },
+    {
+      "path": "SWIFT.TXT",
+      "minBytes": 4000,
+      "mustContain": [
+        "Apache License"
+      ],
+      "seam": "The Swift toolchain's own licence text: Tools/build-windows.ps1 searches upward from the runtime directories the build selects plus swiftc's own directory for LICENSE.txt and copies it byte for byte into the payload root as SWIFT.TXT; the build log carries the runner path, size and SHA-256."
     }
   ],
   "executables": {
@@ -322,7 +339,7 @@
   "pendingLicenceSeams": [
     {
       "path": "installer/License.rtf",
-      "location": "Windows/installer/, referenced by Product.wxs",
+      "location": "Windows/installer/, not referenced by Product.wxs",
       "status": "awaiting the R18 licence truth table",
       "note": "MSI EULA. Product.wxs currently has no WixUI reference and no WixUILicenseRtf variable, so the installer shows no licence dialog at all (R17-T1 finding T1-N1/T1-N2 table row 2). Adding the bytes alone does nothing: the UI reference must land in the same commit."
     }
