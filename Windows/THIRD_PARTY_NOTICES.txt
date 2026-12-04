@@ -5,11 +5,11 @@ This file ships in the installed payload root as NOTICES.txt. It is an index,
 not a licence text. Each entry names a component in the Windows package, the
 version pinned in this repository, the committed file that records that
 version, and - only where a licence identifier itself appears in a committed
-file - the licence. Where no licence identifier is committed, the entry says
-so instead of guessing. Licence texts that ship in the package are pointed to
-by path; the two texts extracted from the build toolchains are copied byte for
-byte at build time by Tools/build-windows.ps1, which prints the runner path,
-byte length and SHA-256 of each copy in the build log.
+file - the licence. Licence texts that ship in the package are pointed to by
+path. The upstream texts for the two redistributed runtimes are vendored in
+this repository under Windows/notices/ (fetched from their pinned upstream
+tags and SHA-256 verified) and copied byte for byte into the payload at build
+time by Tools/build-windows.ps1.
 
 Component: .NET runtime and WPF libraries (self-contained publish)
   Identity: managed framework and runtime assemblies published beside the app
@@ -21,11 +21,14 @@ Component: .NET runtime and WPF libraries (self-contained publish)
   Recorded in: Windows/README.md
   Recorded in: Tools/windows-payload-rules.json
   Upstream project: .NET and WPF, Microsoft
-  Licence: not attributed here. No licence identifier for the redistributed
-    .NET/WPF runtime appears in any committed file of this repository, so this
-    index does not restate one. The runtime's own licence text ships in the
-    package as DOTNET.TXT, extracted at build time from the .NET install
-    directory the publish uses (Tools/build-windows.ps1).
+  Licence: MIT. The identifier appears in the vendored text
+    Windows/notices/dotnet-LICENSE.txt, committed from the dotnet/runtime tag
+    v10.0.15. The runtime packages this build consumes carry only a licence
+    expression with no licence file, so the vendored text is the source that
+    ships: the MIT text rides in this package as dotnet-LICENSE.txt and the
+    upstream third-party notices as dotnet-ThirdPartyNotices.txt, both copied
+    byte for byte at build time. Retaining them is required by the licence, so
+    these two rows are owed, not optional.
 
 Component: ONNX Runtime
   Identity: inference runtime modules under AI/ in the package, taken from the
@@ -49,11 +52,16 @@ Component: Swift runtime closure
   Recorded in: .github/workflows/ci.yml
   Recorded in: Tools/windows-payload-rules.json
   Upstream project: Swift, the swiftlang project
-  Licence: not attributed here. No licence identifier for the redistributed
-    Swift runtime appears in any committed file of this repository, so this
-    index does not restate one. The toolchain's own licence text ships in the
-    package as SWIFT.TXT, extracted at build time from the runtime directories
-    the build selects and swiftc's own directory (Tools/build-windows.ps1).
+  Licence: Apache 2.0 with the Runtime Library Exception. The identifiers
+    appear in the vendored texts Windows/notices/swift-LICENSE.txt
+    (swiftlang/swift) and Windows/notices/foundation-LICENSE.txt
+    (swift-corelibs-foundation), both committed from the swift-6.4.2-RELEASE
+    tags. They ship in this package as swift-LICENSE.txt and
+    foundation-LICENSE.txt, copied byte for byte at build time. The Runtime
+    Library Exception states that a product compiled with this Software may be
+    redistributed without the attribution otherwise required by Sections
+    4(a), 4(b) and 4(d) of the Licence, so these rows are declared for
+    transparency, not owed.
 
 Component: Retouch Studio first-party code
   Identity: RetouchStudio.exe, RetouchStudio.Core.dll, RetouchStudio.Imaging.dll,
@@ -64,11 +72,13 @@ Component: Retouch Studio first-party code
   Recorded in: LICENSE
 
 Gaps stated rather than hidden:
-- The licence identifiers for the .NET/WPF runtime and for the Swift runtime
-  closure are not committed anywhere in this repository. Their unmodified
-  licence texts do ship, as DOTNET.TXT and SWIFT.TXT, extracted from the
-  toolchains the build actually uses; the index deliberately does not restate
-  a licence identifier that no committed file asserts.
+- The licence texts for the .NET/WPF runtime and the Swift runtime closure do
+  not exist in the packages or toolchains this build consumes: the .NET
+  runtime packages carry only a licence expression, and the Windows runner
+  evidence shows no Swift licence file. The shipped texts are therefore the
+  vendored upstream texts under Windows/notices/, committed in this repository
+  and hash-verified against their pinned tags; this index makes no claim
+  beyond what those committed bytes assert.
 - The installer currently shows no licence dialog: Windows/installer/ holds
   only Product.wxs, which references no licence UI, so no License.rtf exists
   to attribute; the pending seam stays tracked in

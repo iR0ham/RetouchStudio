@@ -853,19 +853,15 @@ class CommittedTableAgreementTests(FixtureCase):
         (directory / "LICENSE.txt").write_bytes((repo_root / "LICENSE").read_bytes())
         (directory / "NOTICES.txt").write_bytes(
             (repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt").read_bytes())
-        # DOTNET.TXT and SWIFT.TXT are extracted from the build toolchains on the
-        # runner, so no committed source exists to copy. Stand in for them the
-        # same way the AI notice stand-ins above do: texts that clear the
-        # committed floors and carry the committed content markers, with none of
-        # the disclosure patterns the committed table forbids.
-        (directory / "DOTNET.TXT").write_text(
-            "The MIT License (MIT)\n\nCopyright (c) Microsoft Corporation.\n\n"
-            + "Permission is hereby granted, free of charge.\n" * 30, encoding="utf-8")
-        (directory / "SWIFT.TXT").write_text(
-            "Apache License\nVersion 2.0, January 2004\n"
-            + "Licensed under the Apache License, Version 2.0 (the \"License\"); "
-              "you may not use this file except in compliance with the License.\n" * 90,
-            encoding="utf-8")
+        # dotnet-LICENSE.txt / dotnet-ThirdPartyNotices.txt / swift-LICENSE.txt /
+        # foundation-LICENSE.txt are vendored upstream texts under Windows/notices/
+        # and the build copies them byte for byte into the payload root, so the
+        # fixture mirrors the copy exactly: same sources, same bytes (the floors
+        # in the table are the measured upstream sizes).
+        for vendored in ("dotnet-LICENSE.txt", "dotnet-ThirdPartyNotices.txt",
+                         "swift-LICENSE.txt", "foundation-LICENSE.txt"):
+            (directory / vendored).write_bytes(
+                (repo_root / "Windows" / "notices" / vendored).read_bytes())
         return directory
 
     def test_committed_required_list_is_satisfiable_and_agrees_with_the_fixture(self) -> None:
@@ -1074,34 +1070,53 @@ class NoticeFailClosedTests(FixtureCase):
                                                        + "y" * 60, encoding="utf-8")
         self.assertEqual(self.blocked(self.check(), "notice-content"), ["AI/LICENSE"])
 
-    def test_committed_table_names_the_two_ai_and_four_root_notices(self) -> None:
+    def test_committed_table_names_the_two_ai_and_six_root_notices(self) -> None:
         committed = payload.load_rules(RULES_PATH)
         paths = [n["path"] for n in committed["notices"]]
         self.assertEqual(paths, ["AI/LICENSE", "AI/ThirdPartyNotices.txt",
-                                 "LICENSE.txt", "NOTICES.txt", "DOTNET.TXT", "SWIFT.TXT"])
+                                 "LICENSE.txt", "NOTICES.txt",
+                                 "dotnet-LICENSE.txt", "dotnet-ThirdPartyNotices.txt",
+                                 "swift-LICENSE.txt", "foundation-LICENSE.txt"])
         by_path = {n["path"]: n for n in committed["notices"]}
         self.assertLessEqual(by_path["AI/LICENSE"]["minBytes"], 1094)
         self.assertLessEqual(by_path["AI/ThirdPartyNotices.txt"]["minBytes"], 341120)
         self.assertIn("Permission is hereby granted",
                       by_path["AI/LICENSE"]["mustContain"])
         self.assertLessEqual(by_path["LICENSE.txt"]["minBytes"], 1063)
-        self.assertLessEqual(by_path["NOTICES.txt"]["minBytes"], 4580)
-        self.assertLessEqual(by_path["DOTNET.TXT"]["minBytes"], 800)
-        self.assertIn("MIT", by_path["DOTNET.TXT"]["mustContain"])
-        self.assertIn("Microsoft", by_path["DOTNET.TXT"]["mustContain"])
-        self.assertLessEqual(by_path["SWIFT.TXT"]["minBytes"], 4000)
-        self.assertIn("Apache License", by_path["SWIFT.TXT"]["mustContain"])
+        self.assertLessEqual(by_path["NOTICES.txt"]["minBytes"], 5184)
+        self.assertLessEqual(by_path["dotnet-LICENSE.txt"]["minBytes"], 1116)
+        self.assertIn("The MIT License", by_path["dotnet-LICENSE.txt"]["mustContain"])
+        self.assertIn("Permission is hereby granted",
+                      by_path["dotnet-LICENSE.txt"]["mustContain"])
+        self.assertLessEqual(by_path["dotnet-ThirdPartyNotices.txt"]["minBytes"], 76623)
+        self.assertIn("Microsoft",
+                      by_path["dotnet-ThirdPartyNotices.txt"]["mustContain"])
+        self.assertIn("Permission is hereby granted",
+                      by_path["dotnet-ThirdPartyNotices.txt"]["mustContain"])
+        self.assertLessEqual(by_path["swift-LICENSE.txt"]["minBytes"], 11751)
+        self.assertIn("Apache License", by_path["swift-LICENSE.txt"]["mustContain"])
+        self.assertIn("Runtime Library Exception",
+                      by_path["swift-LICENSE.txt"]["mustContain"])
+        self.assertLessEqual(by_path["foundation-LICENSE.txt"]["minBytes"], 11759)
+        self.assertIn("Apache License",
+                      by_path["foundation-LICENSE.txt"]["mustContain"])
+        self.assertIn("Runtime Library Exception",
+                      by_path["foundation-LICENSE.txt"]["mustContain"])
 
 
 class RootLicencePairTests(unittest.TestCase):
-    """The payload-root licence pair added by the Windows licence slice.
+    """The payload-root attribution set added by the Windows licence slice.
 
-    Tools/build-windows.ps1 copies two committed repo files, LICENSE and
-    Windows/THIRD_PARTY_NOTICES.txt, byte for byte into the payload root as
-    LICENSE.txt and NOTICES.txt. These tests keep the committed floors equal to
-    the real bytes and prove the attribution index cites only files that exist
-    in this repository, so a shipped notice line can never drift into an
-    unattributable claim.
+    Tools/build-windows.ps1 copies six committed repo files byte for byte into
+    the payload root: LICENSE and Windows/THIRD_PARTY_NOTICES.txt as the
+    LICENSE.txt/NOTICES.txt pair, plus the four vendored upstream texts under
+    Windows/notices/ (the .NET runtime's MIT licence and third-party notices
+    from dotnet/runtime v10.0.15, and the Swift toolchain's and Foundation
+    library's Apache 2.0 licences with the Runtime Library Exception from the
+    swift-6.4.2-RELEASE tags). These tests keep the committed floors equal to
+    the real bytes, prove the attribution index cites only files that exist in
+    this repository, and pin the licence tokens each vendored text must carry,
+    so a shipped notice line can never drift into an unattributable claim.
     """
 
     repo_root = Path(HERE).parent
@@ -1121,6 +1136,39 @@ class RootLicencePairTests(unittest.TestCase):
     def test_notices_floor_matches_the_committed_attribution_index(self) -> None:
         entry = self.committed_notice("NOTICES.txt")
         source = self.repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt"
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_vendored_dotnet_licence_floor_matches_the_vendored_bytes(self) -> None:
+        entry = self.committed_notice("dotnet-LICENSE.txt")
+        source = self.repo_root / "Windows" / "notices" / "dotnet-LICENSE.txt"
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_vendored_dotnet_third_party_notices_floor_matches_the_vendored_bytes(self) -> None:
+        entry = self.committed_notice("dotnet-ThirdPartyNotices.txt")
+        source = (self.repo_root / "Windows" / "notices"
+                  / "dotnet-ThirdPartyNotices.txt")
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_vendored_swift_licence_floor_matches_the_vendored_bytes(self) -> None:
+        entry = self.committed_notice("swift-LICENSE.txt")
+        source = self.repo_root / "Windows" / "notices" / "swift-LICENSE.txt"
+        self.assertEqual(entry["minBytes"], source.stat().st_size)
+        text = source.read_text(encoding="utf-8")
+        for token in entry["mustContain"]:
+            self.assertIn(token, text)
+
+    def test_vendored_foundation_licence_floor_matches_the_vendored_bytes(self) -> None:
+        entry = self.committed_notice("foundation-LICENSE.txt")
+        source = self.repo_root / "Windows" / "notices" / "foundation-LICENSE.txt"
         self.assertEqual(entry["minBytes"], source.stat().st_size)
         text = source.read_text(encoding="utf-8")
         for token in entry["mustContain"]:
