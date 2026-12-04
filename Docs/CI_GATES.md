@@ -5367,8 +5367,9 @@ is the dated re-measurement note under §H of the R18-I-FIX4 section, which is i
 a dated addendum in the append-only convention this ledger already uses, and it discharges the two MUST-FIX
 items that the independent review of the round-200-C updater-race work recorded against that work's **record**
 rather than against its code. The record is `R200-C.md` — an out-of-repo artefact written by the implementer
-and held append-only under that author's custody, and deliberately outside this reviewer's seal: the
-`SEAL.txt` beside it states that the seal covers `R200-C-REVIEW.md` plus `reviewer-exhibits/` only, and that
+and held append-only at `r200-exec-20261203/r200-c/R200-C.md` under the evidence root `RetouchStudio-221-evidence`,
+deliberately outside this reviewer's seal: the `SEAL.txt` beside it (same directory) states that the seal covers
+`R200-C-REVIEW.md` plus `reviewer-exhibits/` in that directory only, and that
 `R200-C.md` and its `logs/` are "NOT covered … they remain append-only under their own author's custody". A
 pull request therefore cannot cross out its wrong sentences, and this reviewer will not edit another author's
 ledger. What is tracked, and what this commit changes, is the two source sites the first claim mis-described
@@ -5445,11 +5446,11 @@ The attribution mixes two classes of evidence. The diagnosis is runner evidence;
 locally, and the log that heading calls "sealed" reports a different tier. Each file below is identified by
 the 64-character digest `shasum -a 256` re-produces on this host today, and every quoted line number was
 re-read from that file for this addendum. Three of the runner-log rows (`:5667`, `:5794`, `:5797`) are
-additionally transcribed into `reviewer-exhibits/CI-LOG-DIGESTS.txt` (sha256 `1ba73ecaab7bc5d70e244101a0d4c9d34657da3eea8bf10892e616031058096d`),
+additionally transcribed into `r200-exec-20261203/r200-c/reviewer-exhibits/CI-LOG-DIGESTS.txt` (sha256 `1ba73ecaab7bc5d70e244101a0d4c9d34657da3eea8bf10892e616031058096d`),
 one of the twenty entries the round-200-C review seal covers; the other two runner rows and the entire
 local-log column sit outside that manifest and rest on the digests above.
 
-| witness | R18-T4 runner log `r18t4-clean.log` (run `47051177546`, PR #145 head `6a8c6406`, 5862 lines, sha256 `281ab05d71a08dfc0e3d3dfb762d32ef8b14d686c7412533a66aae5628cc180e`) | round-200-C local run `finaltree-run-1.log` (487 lines, sha256 `8a6d8909de298563d8244e9b372fd012b25f041e1e67bfec0065917e8e8c40f2`) | why they differ |
+| witness | R18-T4 runner log `r18-exec-20261201/phase-i-fix2/logs/macosint-144063200102.log` under the evidence root (run `47051177546`, PR #145 head `6a8c6406`, 5862 lines, sha256 `281ab05d71a08dfc0e3d3dfb762d32ef8b14d686c7412533a66aae5628cc180e`) | round-200-C local run `r200-exec-20261203/r200-c/logs/finaltree-run-1.log` (487 lines, sha256 `8a6d8909de298563d8244e9b372fd012b25f041e1e67bfec0065917e8e8c40f2`) | why they differ |
 | --- | --- | --- | --- |
 | F-C skip-site | `:5794` `seen 421, expected 421` | `:484` `seen 435, expected 435` | `6a8c6406` predates the fourteen round-18-F check sites; `Tools/release-contract.tsv:46` records the sixth re-pin (`:294` went `422 -> 436`, the mirror `421 -> 435`) and *prose-asserts* that the merged tier prints `seen 435, expected 435` and `PASS (436 checks)` — a contract note in a sealed row, not a runner log |
 | mid-transfer byte witness | `:5667` `✗ cancel mid-transfer: bytes were flowing and stopped before the end — sent -1 of 3251` — the race, unfixed | `:343` `✓ cancel mid-transfer: bytes were flowing and stopped before the end — sent 3 of 5089` | different heads **and** different hosts: the `-1` is the sentinel at `:448` read before the handler noted anything, and `5089`/`3251` are host-dependent `ditto` archive sizes |
@@ -5464,7 +5465,9 @@ same claim, the artefact that carries it is run `47228992927`: its macOS Integra
 reports `found: UPDATE NETWORK TESTS: PASS \(436 checks\)` (`:5954`), and its `Tests/` tree is byte-identical
 to `develop` at `f538fc09`. Independently of both runs, the same tier was re-executed on this task's own
 checkout of `f538fc09` before and after the comment edit, with the StudioCore module rebuilt from this
-head's sources (reviewer captures, 487 lines each, sha256 `1b61f5ee2d8d233dd2668f32e7ff0e04c00fc560febe70ce00fe0ec3713044cf`
+head's sources (reviewer captures
+`r200-exec-20261203/r200-c-close/logs/baseline-run.log` and `r200-exec-20261203/r200-c-close/logs/postedit-run.log`,
+487 lines each, sha256 `1b61f5ee2d8d233dd2668f32e7ff0e04c00fc560febe70ce00fe0ec3713044cf`
 and `59c21261b2399a34b93e7531105df31c1d4d5a55bd545a7a2ad29f003f4ec9b3`):
 baseline `PASS (436 checks)` / `seen 435, expected 435` / 0 `✗`, and post-edit the same
 verdict, the same skip-site count, 0 `✗` and the same byte witnesses (`sent 3 of 5089`, `2996 of 2996`,
@@ -5492,8 +5495,9 @@ macOS evidence on the Command Line Tools SDK `MacOSX26.5.sdk`; it is not runner 
   working copy, whose sha256 at the moment this entry was written is `8e00dca601ca9b3a4cdeb28daf35cc8c93de59ef80b4839b32126d07bfe83ab6`
   with `git diff --numstat` = `2 2` against `f538fc09`; the pre-edit capture's identity is the same file with
   those two comment tails absent, blob `bbd99a06…`.
-* Pre-existing citation drift, measured here and deliberately not rewritten. This file pins four addresses in
-  `Tests/UpdateNetworkTests.swift`: `:3707` (the update-tier section at `:4548`, and again in the §F correction
+* Pre-existing citation drift, measured here and deliberately not rewritten. This file pins four single-line
+  addresses in `Tests/UpdateNetworkTests.swift`, plus one range/count claim on the same `:4548` line — registered
+  below as a fifth stale claim. The single-line pins: `:3707` (the update-tier section at `:4548`, and again in the §F correction
   table at `:5326`), `:3892` (the same §F row's "consolidated head" column, `:5326`), `:3745` (`:4530`) and
   `:3848` (`:4578`, re-cited at `:4830` and `:4902`). At `f538fc09` none of the four holds the cited content:
   `:3707` is a closing brace, and `:3745`, `:3848`, `:3892` are comment lines. Measured addresses for the same
@@ -5503,6 +5507,36 @@ macOS evidence on the Command Line Tools SDK `MacOSX26.5.sdk`; it is not runner 
   sections were written caused this, not the present commit, and §F's own "consolidated head" column is the
   proof that any pin in this file moves with each merge. §F's table is left verbatim as superseded; re-pinning
   the whole set is a separate measurement pass.
+* Fifth stale claim, registered 2026-12-05 (round-200-T1 repair of this addendum). The `:4548` sentence does not
+  only pin `:3707`: the same line asserts "Eight `reap gate` checks (`:3561`-`:3670`) witness it", and both the
+  count and the range are false at the head carrying this file. Measured at head
+  `34f97f7b001795be7fd9c2523a02b4aaf7e1b9bb`: `Tests/UpdateNetworkTests.swift` carries TEN `reap gate` labels —
+  gates 1-10 — from `:3764` to `:3980`, and the cited range `:3561`-`:3670` contains NO `reap gate` line at all
+  (measured zero). Gates 9 and 10 landed after the sentence was first written; the `:3855` comment records that
+  H7 growth, which is why the sentence's enumeration stops at 8. `:4548` is left verbatim and superseded, in
+  §F's style. The `:4433` table row's "eight reap gates" describes the historical `0855650e55a5` -> `fb3ef7c25227`
+  change window, not a present-state claim, and stays exactly as written.
+* Self-referential comment pins, registered rather than rewritten (2026-12-05). §A's table pins the two download
+  witnesses at `Tests/UpdateNetworkTests.swift:2943` and `:2972`, and the comment tails at those lines cite
+  `:2725` and `:531-532`. Every one of those addresses holds at this head (measured before this commit), but they
+  are line-number pins inside comments in the very file they point at: any future net insertion above `:2943`
+  moves the pin while the comment text keeps stating a stale address quietly. Converting them to symbol form was
+  considered and deliberately declined here — this repair stays off the pin-bearing test source, whose `:208`
+  value `435` and whose pairing with `ci.yml:294`'s `436` are byte-locked. Anyone inserting lines into that file
+  must re-derive `:2943`, `:2972` and their inner cites.
+* Dated 2026-12-05 (this commit), under the written repair authorization for exactly these lines: in-place path
+  corrections were applied inside this addendum. §B's witness row now names
+  `r18-exec-20261201/phase-i-fix2/logs/macosint-144063200102.log` where it printed the alias `r18t4-clean.log`
+  (5862 lines, sha256 `281ab05d71a08dfc0e3d3dfb762d32ef8b14d686c7412533a66aae5628cc180e`, re-verified on disk
+  before citing) and `r200-exec-20261203/r200-c/logs/finaltree-run-1.log` for the local column; the exhibit
+  reference now reads `r200-exec-20261203/r200-c/reviewer-exhibits/CI-LOG-DIGESTS.txt`; "held append-only under
+  that author's custody" now resolves to `r200-exec-20261203/r200-c/R200-C.md` beside its `SEAL.txt` in the same
+  directory; the reviewer captures are named at `r200-exec-20261203/r200-c-close/logs/baseline-run.log` and
+  `r200-exec-20261203/r200-c-close/logs/postedit-run.log`; and the drift bullet's first sentence now says "four
+  single-line addresses … plus one range/count claim" because the bare "four addresses" understated what `:4548`
+  pins. All witness paths are relative to the evidence root `RetouchStudio-221-evidence`; no home directory
+  appears in this file, because the root's absolute location is owner-machine state, not repo content. No line
+  of any earlier dated entry outside this addendum was rewritten or deleted.
 * Not verified here: whether the *other* line citations in this file — for `ci.yml`, `release.yml`, the
   `Tools/` witnesses, or `Docs/UPDATE_SYSTEM.md` — are exact at `f538fc09`. Only the four above were probed,
   because they name the test file this commit touches.
