@@ -597,7 +597,7 @@ What it must NOT do: print `Ran N tests`; print or alter `ENGINE TESTS: PASS`/`A
 
 ## Appendix B — What was and was not executed
 
-**Read (MEASURED):** `App.swift`, `SelfCheck.swift`, `UpdateVerification.swift`, `UpdateController.swift`, `ChildProcess.swift`, `build.sh`, `Tests/run.sh`, `Tests/EngineTests.swift`, `ci.yml`, `Resources/Info.plist`, `Views/InfoViews.swift`, `Models/*.swift` bundle sites, the `v1.0.0` tag tree. **Ran:** `gh run view 44903017542` (job timings) and the earlier headless decode replica in `/private/tmp/rs-upd-feasibility` (also recorded in the accepted FEASIBILITY.md). **Not run:** the app, any built bundle, `build.sh`, any CI job. No window was opened. No repository file, branch, commit, push or PR was created; `/Users/roham/RetouchStudio` and the other members' workspaces were not touched.
+**Read (MEASURED):** `App.swift`, `SelfCheck.swift`, `UpdateVerification.swift`, `UpdateController.swift`, `ChildProcess.swift`, `build.sh`, `Tests/run.sh`, `Tests/EngineTests.swift`, `ci.yml`, `Resources/Info.plist`, `Views/InfoViews.swift`, `Models/*.swift` bundle sites, the `v1.0.0` tag tree. **Ran:** `gh run view 44903017542` (job timings) and the earlier headless decode replica in `/private/tmp/rs-upd-feasibility` (also recorded in the accepted FEASIBILITY.md). **Not run:** the app, any built bundle, `build.sh`, any CI job. No window was opened. No repository file, branch, commit, push or PR was created; the owner's personal checkout and the other members' workspaces were not touched.
 
 ## Appendix C — Dated anchor errata (2026-11-28, measured at `fd2ce021`)
 
