@@ -1,0 +1,68 @@
+Retouch Studio for Windows - third-party attribution index
+==========================================================
+
+This file ships in the installed payload root as NOTICES.txt. It is an index,
+not a licence text. Each entry names a third-party runtime component that the
+Windows package redistributes, the version pinned in this repository, the
+committed file that records that version, and - only where a licence
+identifier itself appears in a committed file - the licence. Where no licence
+identifier is committed, the entry says so instead of guessing. Full licence
+texts that do ship in the package are pointed to by path.
+
+Component: .NET runtime and WPF libraries (self-contained publish)
+  Identity: managed framework and runtime assemblies published beside the app
+    (coreclr.dll, hostpolicy.dll, WindowsBase and the Presentation libraries),
+    produced by the .NET 10 SDK for the app's target frameworks.
+  Version: .NET 10 (target frameworks net10.0 and net10.0-windows10.0.19041.0)
+  Recorded in: Windows/RetouchStudio.App/RetouchStudio.App.csproj
+  Recorded in: Windows/RetouchStudio.AI/RetouchStudio.AI.csproj
+  Recorded in: Windows/README.md
+  Upstream project: .NET and WPF, Microsoft
+  Licence: not attributed here. No licence identifier for the redistributed
+    self-contained .NET/WPF runtime appears in any committed file of this
+    repository; it is recorded as a gap rather than guessed.
+
+Component: ONNX Runtime
+  Identity: inference runtime modules under AI/ in the package, taken from the
+    pinned NuGet package microsoft.ml.onnxruntime/1.32.0; the package's own
+    notices ship with them as AI/LICENSE and AI/ThirdPartyNotices.txt.
+  Version: 1.32.0
+  Recorded in: Windows/RetouchStudio.AI/RetouchStudio.AI.csproj
+  Recorded in: Windows/README.md
+  Recorded in: Tools/build-windows.ps1
+  Upstream project: ONNX Runtime, Microsoft
+  Licence: MIT. The identifier appears in Windows/README.md; the full MIT text
+    and the third-party notices ride in the package at the paths above.
+
+Component: Swift runtime closure
+  Identity: Swift standard-library DLLs copied beside studioscore_core.dll.
+    The set is computed, not globbed: the payload tool walks the PE import and
+    delay-import closure from the seed names in the packaging rule table and
+    fails when an import cannot be satisfied, so the module list is decided by
+    the rule table plus the linked binaries at build time.
+  Version: Swift 6.4.2 (toolchain tag swift-6.4.2-release)
+  Recorded in: .github/workflows/ci.yml
+  Recorded in: Tools/windows-payload-rules.json
+  Recorded in: Tools/build-windows.ps1
+  Upstream project: Swift, the swiftlang project
+  Licence: not attributed here. No licence identifier for the redistributed
+    Swift runtime appears in any committed file of this repository; it is
+    recorded as a gap rather than guessed.
+
+Component: Retouch Studio first-party code
+  Identity: RetouchStudio.exe, RetouchStudio.Core.dll, RetouchStudio.Imaging.dll,
+    RetouchStudio.AI.dll, RetouchStudio.AI.Worker.exe and the StudioCore native
+    closure (studioscore_core.dll and the Swift modules it imports).
+  Licence: MIT. The full text ships in this package as LICENSE.txt, copied byte
+    for byte from the repository LICENSE file by Tools/build-windows.ps1.
+  Recorded in: LICENSE
+
+Gaps stated rather than hidden:
+- The licence identifiers for the .NET/WPF runtime and for the Swift runtime
+  closure are not committed anywhere in this repository, so this index names
+  those components and their versions without asserting a licence for them.
+- The installer EULA dialog (Windows/installer/License.rtf) is not part of this
+  file and remains tracked as a pending seam in Tools/windows-payload-rules.json.
+
+Every "Recorded in:" line above names a file committed in this repository; the
+payload test suite fails if any cited path stops existing.

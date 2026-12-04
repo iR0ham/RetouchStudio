@@ -439,6 +439,35 @@ if (-not $SkipPublish) {
         Write-Host "   $notice ($sourceLength bytes) travels with the native payload"
     }
 
+    # The app's own licence and the runtime attribution index ride in the payload
+    # root. Both sources are committed repo files, so no licence text is authored
+    # at build time, and they must land before 'verifying the payload against the
+    # packaging rules': Tools/windows-payload.py has no allow-list, so a file that
+    # is not inside the payload here can never be checked, and heat later harvests
+    # exactly these bytes into the MSI. The rule table names both paths with a
+    # size floor and content markers (Tools/windows-payload-rules.json notices).
+    foreach ($licence in @(
+            @{ source = (Join-Path $root 'LICENSE');                         leaf = 'LICENSE.txt' },
+            @{ source = (Join-Path $root 'Windows/THIRD_PARTY_NOTICES.txt'); leaf = 'NOTICES.txt' })) {
+        $licenceSource = $licence.source
+        if (-not (Test-Path $licenceSource -PathType Leaf)) {
+            throw "the licence source '$licenceSource' is missing; the payload cannot ship an unattributed build"
+        }
+        $licenceLength = (Get-Item $licenceSource).Length
+        if ($licenceLength -eq 0) {
+            throw "the licence source '$licenceSource' is empty"
+        }
+        Copy-Item $licenceSource (Join-Path $appDir $licence.leaf) -Force
+        $landedLicence = Join-Path $appDir $licence.leaf
+        if (-not (Test-Path $landedLicence -PathType Leaf)) {
+            throw "the licence file '$($licence.leaf)' did not land in the payload root"
+        }
+        if ((Get-Item $landedLicence).Length -ne $licenceLength) {
+            throw "$($licence.leaf) changed size during the copy: $licenceLength to $((Get-Item $landedLicence).Length)"
+        }
+        Write-Host "   licence file $($licence.leaf): ($licenceLength bytes) travels with the payload root from '$licenceSource'"
+    }
+
     # Copy exactly what the closure selected, not whatever the native directory
     # accumulated. StudioCore.lib, the .swiftmodule and any object file the link
     # step left behind stay out of the app.

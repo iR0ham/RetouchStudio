@@ -289,6 +289,23 @@
         "Microsoft"
       ],
       "seam": "ONNX Runtime third-party notices, same nupkg folder."
+    },
+    {
+      "path": "LICENSE.txt",
+      "minBytes": 1063,
+      "mustContain": [
+        "Permission is hereby granted"
+      ],
+      "seam": "The app's own MIT text: Tools/build-windows.ps1 copies the repo LICENSE byte for byte into the payload root."
+    },
+    {
+      "path": "NOTICES.txt",
+      "minBytes": 3866,
+      "mustContain": [
+        "Swift",
+        "ONNX Runtime"
+      ],
+      "seam": "Runtime attribution index: Tools/build-windows.ps1 copies Windows/THIRD_PARTY_NOTICES.txt byte for byte into the payload root."
     }
   ],
   "executables": {
@@ -303,18 +320,6 @@
     "comment": "The payload has exactly two apphosts plus the crash-dump helper. Any other .exe (swift.exe, swift-driver.exe, swift-build.exe from the toolchain bin) is a glob leak and blocks the package."
   },
   "pendingLicenceSeams": [
-    {
-      "path": "LICENSE.txt",
-      "location": "payload root, beside RetouchStudio.exe",
-      "status": "awaiting the R18 licence truth table",
-      "note": "The application-level licence has no agreed bytes yet. Drop the file in the repo root and add it to notices[]; nothing else has to change."
-    },
-    {
-      "path": "NOTICES.txt",
-      "location": "payload root",
-      "status": "awaiting the R18 licence truth table",
-      "note": "Third-party attribution for the redistributed Swift runtime and the .NET/WPF runtime. Same injection seam."
-    },
     {
       "path": "installer/License.rtf",
       "location": "Windows/installer/, referenced by Product.wxs",
@@ -408,7 +413,9 @@
     "firstPartyPrefixes": [
       "retouchstudio",
       "studioscore",
-      "ai/retouchstudio"
+      "ai/retouchstudio",
+      "license.txt",
+      "notices.txt"
     ],
     "credentialPatterns": [
       "-----BEGIN",
