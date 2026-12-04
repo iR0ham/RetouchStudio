@@ -468,6 +468,72 @@ if (-not $SkipPublish) {
         Write-Host "   licence file $($licence.leaf): ($licenceLength bytes) travels with the payload root from '$licenceSource'"
     }
 
+    # The Swift runtime and the self-contained .NET/WPF runtime are redistributed
+    # inside this package, so the attribution design the macOS bundle already
+    # follows applies to them too: a redistributed component ships its own licence
+    # text and the index points at it. Both texts are extracted, never authored
+    # and never fetched: the .NET text comes from the dotnet install this build
+    # publishes with, the Swift text from the Swift tree the runtime selection
+    # above copies the shipped modules from (plus swiftc's own directory). The
+    # same proof ladder as the two loops above applies -- the file must exist, be
+    # non-empty, land with the same byte count -- and the rule table then holds
+    # both paths to a size floor and content markers in the check below. The log
+    # line records the provenance a distributor needs: runner path, byte length,
+    # SHA-256 and the toolchain version that supplied the text. If a toolchain
+    # ships no licence file at all, the build stops with every location it
+    # searched named: a declared gap is a repository decision, not something a
+    # build invents to stay green.
+    $dotnetRoot = $env:DOTNET_ROOT
+    if (-not ($dotnetRoot -and (Test-Path $dotnetRoot -PathType Container))) {
+        $dotnetRoot = Split-Path (Get-Command dotnet).Source -Parent
+    }
+    $swiftLicenceSeeds = @(
+        @($runtimeDirs | Where-Object { $_ -and (Test-Path $_ -PathType Container) }) +
+        @((Split-Path (Get-Command swiftc).Source -Parent)))
+    $harvestedLicences = @(
+        @{ leaf = 'DOTNET.TXT'; seeds = @($dotnetRoot); climb = 0;
+           version = [string](& dotnet --version) },
+        @{ leaf = 'SWIFT.TXT'; seeds = $swiftLicenceSeeds; climb = 5;
+           version = [string](& swiftc --version | Select-Object -First 1) })
+    foreach ($harvest in $harvestedLicences) {
+        $found = $null
+        $searched = @()
+        foreach ($seed in $harvest.seeds) {
+            $current = $seed
+            for ($depth = 0; $depth -le $harvest.climb -and $current; $depth++) {
+                foreach ($name in @('LICENSE.txt', 'LICENSE')) {
+                    $candidate = Join-Path $current $name
+                    $searched += $candidate
+                    if (Test-Path $candidate -PathType Leaf) {
+                        $found = Get-Item $candidate
+                        break
+                    }
+                }
+                if ($found) { break }
+                $current = Split-Path $current -Parent
+            }
+            if ($found) { break }
+        }
+        if (-not $found) {
+            throw ("{0}: no redistributable licence file found for this component; searched, innermost first:`n{1}" -f
+                $harvest.leaf, ($searched -join "`n"))
+        }
+        if ($found.Length -eq 0) {
+            throw "$($harvest.leaf): the licence file found at $($found.FullName) is empty"
+        }
+        Copy-Item $found.FullName (Join-Path $appDir $harvest.leaf) -Force
+        $landedText = Join-Path $appDir $harvest.leaf
+        if (-not (Test-Path $landedText -PathType Leaf)) {
+            throw "$($harvest.leaf) did not land in the payload root"
+        }
+        if ((Get-Item $landedText).Length -ne $found.Length) {
+            throw "$($harvest.leaf) changed size during the copy: $($found.Length) to $((Get-Item $landedText).Length)"
+        }
+        $textHash = (Get-FileHash $found.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        Write-Host ("   licence text {0}: ({1} bytes, SHA-256 {2}) travels with the payload root from '{3}' ({4})" -f
+            $harvest.leaf, $found.Length, $textHash, $found.FullName, $harvest.version)
+    }
+
     # Copy exactly what the closure selected, not whatever the native directory
     # accumulated. StudioCore.lib, the .swiftmodule and any object file the link
     # step left behind stay out of the app.
