@@ -755,7 +755,7 @@ The app never writes the original photo. It does not create temp copies of the i
 
 `ImageProcessor.write` no longer copies the source metadata dictionary. When its `stripPrivacyMetadata` parameter is on — the default — the export dictionary is rebuilt by `strippedPrivacyMetadata` (`Core/ImageProcessor.swift:1224-1246`), an allowlist that starts empty and copies only DPI, TIFF resolution and orientation, so GPS, camera identity, owner name, capture times, IPTC, XMP and vendor blocks are dropped together; the call site is `ImageProcessor.swift:1186-1189`. The default is `true` (`Models/AppSettings.swift:25`), and Settings exposes the switch (`Views/SettingsView.swift:143`). Turning it off restores the source metadata copy for that export.
 
-**Corrected 2026-11-21.** This section previously read that `ImageProcessor.write` copied the source dictionary, preserving EXIF GPS coordinates, camera serial number, owner name and capture timestamps in every export, with no stripping option. That described the audited 2.1 build; the allowlist, the default and the Settings switch were added afterwards. `README.md:149` describes the current default.
+**Corrected 2026-11-21.** This section previously read that `ImageProcessor.write` copied the source dictionary, preserving EXIF GPS coordinates, camera serial number, owner name and capture timestamps in every export, with no stripping option. That described the audited 2.1 build; the allowlist, the default and the Settings switch were added afterwards. `README.md:156` describes the current default (measured 2026-12-03, TASK R18-G: this cite read `README.md:149`, which at that head is the worker-suite sentence; the privacy default is the `README.md:156` bullet and the `README.md:16` feature line).
 
 ### 8.5 Project-file trust
 
@@ -783,7 +783,7 @@ This process should remain the standard for any future verification.
 | Telemetry | None |
 | Third-party code | None |
 | Local file access | Broad (unsandboxed), expected for the tool |
-| Metadata leakage on export | **Removed by default** — `strippedPrivacyMetadata` is an allowlist (orientation, DPI and TIFF resolution only; `Core/ImageProcessor.swift:1224-1246`, applied when the flag is on, default at `Models/AppSettings.swift:25`), so GPS/EXIF/IPTC/XMP do not travel unless the switch at `Views/SettingsView.swift:143` is turned off. This row was a 2026-11-04 snapshot; `README.md:149` describes the default |
+| Metadata leakage on export | **Removed by default** — `strippedPrivacyMetadata` is an allowlist (orientation, DPI and TIFF resolution only; `Core/ImageProcessor.swift:1224-1246`, applied when the flag is on, default at `Models/AppSettings.swift:25`), so GPS/EXIF/IPTC/XMP do not travel unless the switch at `Views/SettingsView.swift:143` is turned off. This row was a 2026-11-04 snapshot; `README.md:156` describes the default (cite corrected 2026-12-03, TASK R18-G: `README.md:149` is the worker-suite sentence at that head) |
 | Code signing / distribution | Ad-hoc only; not distributable as-is |
 | Project-file parsing | Low risk; no version validation |
 | Temp-file residue | Recovery/presets only, in Application Support |

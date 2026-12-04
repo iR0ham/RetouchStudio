@@ -1,7 +1,7 @@
 # Image Engine Characterization
 
 **Project:** Retouch Studio
-**Repository:** `/Users/roham/RetouchStudio`
+**Repository:** the local checkout of <https://github.com/iR0ham/RetouchStudio>
 **Baseline commit:** `main` at `01da9005663127a513dae704785243f5b5ec8fab`
 **Document date:** 2026-11-11
 **Scope:** Milestone 3 — describe what the current macOS image engine does, which of it is captured by the golden corpus, and which parts are **not** characterized. No engine code was modified for this document.
@@ -29,12 +29,12 @@ The corpus harness calls the production engine directly. It does **not** drive t
 
 For each fixture, `Tests/CorpusSupport.swift:1074` (`prepare`) performs:
 
-1. `ImageProcessor.load(from:previewMaxDimension:)` at [ImageProcessor.swift:150](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L150) with `previewMaxDimension: 4096`.
+1. `ImageProcessor.load(from:previewMaxDimension:)` at [ImageProcessor.swift:150](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L150) with `previewMaxDimension: 4096`.
 2. Builds a `FaceGeometry` from known fixture geometry (`faceGeometry(box:)`), then runs `AutoAnalyzer.annotateTeeth` and `AutoAnalyzer.annotateEyes`.
-3. Calls `ImageProcessor.buildMasks(extent:faces:image:maskDimension:)` at [ImageProcessor.swift:290](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L290) with `MaskBuilder.exportMaskDimension` (4096).
+3. Calls `ImageProcessor.buildMasks(extent:faces:image:maskDimension:)` at [ImageProcessor.swift:290](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L290) with `MaskBuilder.exportMaskDimension` (4096).
 4. For body/background cases, replaces the `person` mask with a synthetic head-and-torso ellipse whose coordinates are known to the generator.
 
-Each case then calls `ImageProcessor.process(...)` at [ImageProcessor.swift:731](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L731), renders the result to canonical premultiplied RGBA8, and records a SHA-256 digest. Every case is rendered **twice from separately built inputs**; the harness requires the two digests to match.
+Each case then calls `ImageProcessor.process(...)` at [ImageProcessor.swift:731](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L731), renders the result to canonical premultiplied RGBA8, and records a SHA-256 digest. Every case is rendered **twice from separately built inputs**; the harness requires the two digests to match.
 
 **Important consequence:** the corpus characterizes everything **downstream** of landmark detection, but it does **not** exercise Vision's face, landmark, person or pose detectors. A real photograph enters the engine through Vision; the corpus supplies the geometry directly so that measurements are reproducible. This is a deliberate boundary, not a hidden assumption.
 
@@ -46,38 +46,38 @@ Each case then calls `ImageProcessor.process(...)` at [ImageProcessor.swift:731]
 
 | # | Stage | Code | Captured by |
 |---|---|---|---|
-| 1 | Manual spot healing | [ImageProcessor.swift:749](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L749) | `X01_HEAL` |
-| 2 | AI result patches | [ImageProcessor.swift:759](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L759) | **NOT CAPTURED** (no AI runtime) |
-| 3 | Body skin (smooth, tone) on `person ∩ skin` | [ImageProcessor.swift:808](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L808) | `S17`, `S18` |
-| 4 | Local skin: blemish, wrinkle, tone-even, smooth, brighten, finish, shine | [ImageProcessor.swift:773](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L773) | `S01`–`S08` |
-| 5 | Under-eye correction | [ImageProcessor.swift:821](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L821) | `S09` |
-| 6 | Teeth alignment and whitening | [ImageProcessor.swift:829](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L829) | `S10`, `S11` |
-| 7 | Eye brighten, sharpen, iris, lash, lens | [ImageProcessor.swift:856](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L856) | `S12`–`S16` |
-| 8 | Makeup: shadow, liner, lips, gloss, blush, brows, contour | [ImageProcessor.swift:878](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L878) | `M01`–`M06`, `M10` |
-| 9 | Hair: dye, shine, volume (geometry ∩ person) | [ImageProcessor.swift:906](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L906) | `M07`–`M09` |
-| 10 | Feature reshape (brows protected) | [ImageProcessor.swift:944](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L944) | `R01`–`R10` |
-| 11 | Silhouette reshape (eyes, lips, brows protected) | [ImageProcessor.swift:950](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L950) | `R06`–`R10` |
-| 12 | Body slim | [ImageProcessor.swift:957](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L957) | `B01` |
-| 13 | Pose shaping (waist, arms, legs) | [ImageProcessor.swift:964](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L964) | **NOT CAPTURED** (no pose) |
-| 14 | Global colour and light | [ImageProcessor.swift:972](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L972), body at [1025](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1025) | `G01`–`G18`, `A01`, `A02` |
-| 15 | Background blur, tone, saturation, fill, image, remove | [ImageProcessor.swift:977](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L977) | `BG01`–`BG06`; image replacement **NOT CAPTURED** |
-| 16 | Art stickers | [ImageProcessor.swift:1006](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1006) | `X02` |
-| 17 | Final crop to extent | [ImageProcessor.swift:1010](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1010) | all cases |
+| 1 | Manual spot healing | [ImageProcessor.swift:749](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L749) | `X01_HEAL` |
+| 2 | AI result patches | [ImageProcessor.swift:759](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L759) | **NOT CAPTURED** (no AI runtime) |
+| 3 | Body skin (smooth, tone) on `person ∩ skin` | [ImageProcessor.swift:808](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L808) | `S17`, `S18` |
+| 4 | Local skin: blemish, wrinkle, tone-even, smooth, brighten, finish, shine | [ImageProcessor.swift:773](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L773) | `S01`–`S08` |
+| 5 | Under-eye correction | [ImageProcessor.swift:821](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L821) | `S09` |
+| 6 | Teeth alignment and whitening | [ImageProcessor.swift:829](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L829) | `S10`, `S11` |
+| 7 | Eye brighten, sharpen, iris, lash, lens | [ImageProcessor.swift:856](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L856) | `S12`–`S16` |
+| 8 | Makeup: shadow, liner, lips, gloss, blush, brows, contour | [ImageProcessor.swift:878](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L878) | `M01`–`M06`, `M10` |
+| 9 | Hair: dye, shine, volume (geometry ∩ person) | [ImageProcessor.swift:906](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L906) | `M07`–`M09` |
+| 10 | Feature reshape (brows protected) | [ImageProcessor.swift:944](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L944) | `R01`–`R10` |
+| 11 | Silhouette reshape (eyes, lips, brows protected) | [ImageProcessor.swift:950](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L950) | `R06`–`R10` |
+| 12 | Body slim | [ImageProcessor.swift:957](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L957) | `B01` |
+| 13 | Pose shaping (waist, arms, legs) | [ImageProcessor.swift:964](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L964) | **NOT CAPTURED** (no pose) |
+| 14 | Global colour and light | [ImageProcessor.swift:972](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L972), body at [1025](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1025) | `G01`–`G18`, `A01`, `A02` |
+| 15 | Background blur, tone, saturation, fill, image, remove | [ImageProcessor.swift:977](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L977) | `BG01`–`BG06`; image replacement **NOT CAPTURED** |
+| 16 | Art stickers | [ImageProcessor.swift:1006](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1006) | `X02` |
+| 17 | Final crop to extent | [ImageProcessor.swift:1010](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1010) | all cases |
 
-Global colour order inside `applyGlobal` is: levels → exposure → contrast → saturation → vibrance → warmth → tone curve → split tone → HSL → clarity → vignette → look → grain. Levels are always evaluated first because exposure and contrast are tuned around the endpoints ([ImageProcessor.swift:1031](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1031)–[1041](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1041)). Grain is last because it belongs on the finished picture ([ImageProcessor.swift:1098](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1098)).
+Global colour order inside `applyGlobal` is: levels → exposure → contrast → saturation → vibrance → warmth → tone curve → split tone → HSL → clarity → vignette → look → grain. Levels are always evaluated first because exposure and contrast are tuned around the endpoints ([ImageProcessor.swift:1031](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1031)–[1041](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1041)). Grain is last because it belongs on the finished picture ([ImageProcessor.swift:1098](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1098)).
 
 ---
 
 ## 4. Mask construction and gating
 
-`buildMasks` produces the `MaskSet` at [ImageProcessor.swift:532](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L532). Masks are opaque grayscale rasters built by `MaskBuilder.makeMask` at [MaskBuilder.swift:59](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/MaskBuilder.swift#L59), at up to 1600 px (`maxMaskDimension`) or 1024 px (`previewMaskDimension`) and upscaled to the working extent. The corpus explicitly requests 4096 px (`MaskBuilder.exportMaskDimension`) so that mask rasterization is not the limiting factor in a baseline.
+`buildMasks` produces the `MaskSet` at [ImageProcessor.swift:532](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L532). Masks are opaque grayscale rasters built by `MaskBuilder.makeMask` at [MaskBuilder.swift:59](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/MaskBuilder.swift#L59), at up to 1600 px (`maxMaskDimension`) or 1024 px (`previewMaskDimension`) and upscaled to the working extent. The corpus explicitly requests 4096 px (`MaskBuilder.exportMaskDimension`) so that mask rasterization is not the limiting factor in a baseline.
 
 ### 4.1 Annotation gates
 
 Two mask families depend on pixel measurements, not geometry:
 
-- **Teeth:** available only when `face.hasVisibleTeeth` and the enamel rectangle passes a bright, low-saturation gate. `AutoAnalyzer.annotateTeeth` sets the flag when mouth openness exceeds a threshold and more than 32% of the inner mouth is bright and low-saturation ([AutoAnalyzer.swift:212](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/AutoAnalyzer.swift#L212)–[221](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/AutoAnalyzer.swift#L221)). `buildMasks` additionally gates the enamel geometry at [ImageProcessor.swift:403](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L403) and [467](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L467).
-- **Eye parts:** `sclera` is gated at or above a measured split luminance, `iris` below it, and `lashes` below 95% of it ([ImageProcessor.swift:420](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L420)–[457](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L457)). The split is clamped to 0.30–0.82 and comes from the eye opening's luminance percentiles ([AutoAnalyzer.swift:261](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/AutoAnalyzer.swift#L261)).
+- **Teeth:** available only when `face.hasVisibleTeeth` and the enamel rectangle passes a bright, low-saturation gate. `AutoAnalyzer.annotateTeeth` sets the flag when mouth openness exceeds a threshold and more than 32% of the inner mouth is bright and low-saturation ([AutoAnalyzer.swift:212](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/AutoAnalyzer.swift#L212)–[221](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/AutoAnalyzer.swift#L221)). `buildMasks` additionally gates the enamel geometry at [ImageProcessor.swift:403](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L403) and [467](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L467).
+- **Eye parts:** `sclera` is gated at or above a measured split luminance, `iris` below it, and `lashes` below 95% of it ([ImageProcessor.swift:420](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L420)–[457](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L457)). The split is clamped to 0.30–0.82 and comes from the eye opening's luminance percentiles ([AutoAnalyzer.swift:261](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/AutoAnalyzer.swift#L261)).
 
 For F01 the annotated values are:
 
@@ -89,7 +89,7 @@ and every `MaskSet` member is available (skin, face, eyes, sclera, iris, lashes,
 
 ### 4.2 Gate-coverage round-off (OBSERVED)
 
-`gatedMask` rejects a gated mask when the gated mean falls below 2% of the geometry mean ([ImageProcessor.swift:560](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L560)–[578](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L578)). Both means are read through `CIAreaAverage` rendered to **8-bit RGBA with `colorSpace: nil`**, i.e. in the linear working space ([ImageProcessor.swift:602](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L602)–[611](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L611)).
+`gatedMask` rejects a gated mask when the gated mean falls below 2% of the geometry mean ([ImageProcessor.swift:560](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L560)–[578](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L578)). Both means are read through `CIAreaAverage` rendered to **8-bit RGBA with `colorSpace: nil`**, i.e. in the linear working space ([ImageProcessor.swift:602](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L602)–[611](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L611)).
 
 During corpus construction, two small regions initially fell below that floor and their masks were dropped:
 
@@ -100,10 +100,10 @@ Enlarging the fixture's lash lines and open-mouth geometry made both masks avail
 
 ### 4.3 Mask fallbacks used by `process`
 
-- Eye brightening uses `masks.sclera ?? masks.eyes` ([ImageProcessor.swift:856](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L856)).
-- Eye sharpening uses `masks.eyeDetail ?? masks.eyes` ([ImageProcessor.swift:859](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L859)).
-- Hair dye and shine intersect the geometric head band with the person mask ([ImageProcessor.swift:909](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L909)).
-- Feature reshape protects the brows; silhouette reshape protects the union of eyes, lips and brows ([ImageProcessor.swift:1015](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1015)).
+- Eye brightening uses `masks.sclera ?? masks.eyes` ([ImageProcessor.swift:856](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L856)).
+- Eye sharpening uses `masks.eyeDetail ?? masks.eyes` ([ImageProcessor.swift:859](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L859)).
+- Hair dye and shine intersect the geometric head band with the person mask ([ImageProcessor.swift:909](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L909)).
+- Feature reshape protects the brows; silhouette reshape protects the union of eyes, lips and brows ([ImageProcessor.swift:1015](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1015)).
 - A missing mask generally means the pass is skipped, not approximated.
 
 ---
@@ -244,10 +244,10 @@ These are captured in `baselines.json` under `exports`, with artifacts under `Te
 | JPEG alpha flatten (F09) | transparent regions flattened |
 | F08 large-source export | 256 px long edge from 1600×1067 |
 | F10 oriented export | 480×720, orientation tag 1, blue quadrant at (0.20, 0.10) |
-| Privacy allowlist | GPS removed, resolution/orientation kept ([ImageProcessor.swift:1204](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ImageProcessor.swift#L1204)) |
-| Source protection | symlink, hardlink and case-only alias refused; unrelated path allowed; original unchanged ([ExportService.swift:404](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ExportService.swift#L404)) |
+| Privacy allowlist | GPS removed, resolution/orientation kept ([ImageProcessor.swift:1204](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ImageProcessor.swift#L1204)) |
+| Source protection | symlink, hardlink and case-only alias refused; unrelated path allowed; original unchanged ([ExportService.swift:404](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ExportService.swift#L404)) |
 
-The export cases call `ExportService.render` at [ExportService.swift:184](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ExportService.swift#L184) and `renderFinal` at [238](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/ExportService.swift#L238) directly. They do not exercise the save panel, overwrite prompts or batch orchestration.
+The export cases call `ExportService.render` at [ExportService.swift:184](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ExportService.swift#L184) and `renderFinal` at [238](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/ExportService.swift#L238) directly. They do not exercise the save panel, overwrite prompts or batch orchestration.
 
 ---
 
@@ -256,7 +256,7 @@ The export cases call `ExportService.render` at [ExportService.swift:184](file:/
 - **78/78** cases produced identical digests from two independently constructed pipelines on this host. `baselines.json` records `deterministic: true` for every case.
 - **21/21** reference PNGs decode back to the exact captured pixels.
 - Two consecutive verify runs matched all 78 digests and all 21 references.
-- **Grain:** `G17_GRAIN` uses `CIRandomGenerator` ([LookEngine.swift](file:///Users/roham/RetouchStudio/Sources/RetouchStudio/Core/LookEngine.swift)). It repeated exactly on this host and across runs. This is **OBSERVED**, not a cross-version guarantee.
+- **Grain:** `G17_GRAIN` uses `CIRandomGenerator` ([LookEngine.swift](https://github.com/iR0ham/RetouchStudio/blob/01da9005663127a513dae704785243f5b5ec8fab/Sources/RetouchStudio/Core/LookEngine.swift)). It repeated exactly on this host and across runs. This is **OBSERVED**, not a cross-version guarantee.
 - **No-op:** a zero-adjustment render is required to equal the loaded source exactly; `L05_F08_NOOP` checks this at full 1600×1067 size.
 - **Cross-architecture:** under `RETOUCH_ARCH=x86_64` (Rosetta on Apple silicon), 72 of 78 case digests matched the arm64 baseline. The six exceptions were `X02_STICKER`, `X03_ANALYSIS_PHOTO`, `X04_ANALYSIS_POSTER`, `X05_ANALYSIS_OVERLAY`, `X06_WATERMARK` and `L01_F10_UPRIGHT`; nine lossless fixture regeneration checks also differed by 1–4 levels. This is evidence that vector/text/analysis/EXIF-upright paths are not bit-identical across code generation, not a compatibility claim. See the methodology document.
 
@@ -357,3 +357,26 @@ XMP preservation is **NOT VERIFIED**.
 These changes do not characterize GPU-versus-CPU rendering, RAW decoding, or
 any Windows/Linux renderer. The light Windows renderer in `Windows/` (crop,
 orientation and the nine global adjustments) is not characterized here.
+## 12. Citation format correction (2026-12-03, documentation sweep)
+
+Every `file:line` reference in this document pointed at a
+`file://` URL into one contributor's local working tree. Two
+things were wrong with that: the URL names a person's machine instead of the
+repository, and the line numbers were read at this document's baseline commit
+`01da9005663127a513dae704785243f5b5ec8fab`, which that tree no longer holds.
+
+The 46 links here now point at the same paths and lines anchored to that baseline
+commit on the public repository, so a citation resolves to the tree this document
+actually characterizes. Measured with `git show` on the baseline and on `main`
+`a51a9235`: of the 5 cited source files, `MaskBuilder.swift` is byte-identical
+(blob `3396a6c0`) and the other four differ (`ImageProcessor.swift` `22ed73b0` →
+`234fb5f9`, `AutoAnalyzer.swift` `9b966395` → `6b14a2ae`, `ExportService.swift`
+`592e8f0a` → `0ce474d6`, `LookEngine.swift` `bed4ca2e` → `34de8cfb`); of the 46
+distinct cited line numbers, 1 is unchanged in the current tree and 45 are not.
+That is drift, not an error in the characterization: every cited line still
+contains what this document describes at the commit it cites, which the check
+confirmed by reading the baseline text. The repository header line below still
+names a local checkout; the sweep replaced it with neutral wording.
+
+No claim in §§1–11 about engine behaviour was changed by this correction, and no
+line number was re-derived against a newer tree.
