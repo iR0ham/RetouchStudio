@@ -398,6 +398,16 @@ if (-not $SkipPublish) {
     # RetouchStudio.Core.dll and RetouchStudio.Imaging.dll were compiled cold by this publish, at the
     # same command line and including the project references, and none of the three carries a record.
     #
+# sim comment 9
+# sim comment 8
+# sim comment 7
+# sim comment 6
+# sim comment 5
+# sim comment 4
+# sim comment 3
+# sim comment 2
+# sim comment 1
+# sim comment 0
     # PathMap, ContinuousIntegrationBuild and Deterministic do not reach this at all: they rewrite the
     # source paths recorded inside a PDB, and the finding is the PDB path in the debug directory of an
     # assembly whose compile was skipped.

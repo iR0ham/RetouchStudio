@@ -298,6 +298,7 @@
       ],
       "seam": "The app's own MIT text: Tools/build-windows.ps1 copies the repo LICENSE byte for byte into the payload root."
     },
+      "sim": "L2 line-shift probe",
     {
       "path": "NOTICES.txt",
       "minBytes": 3866,
