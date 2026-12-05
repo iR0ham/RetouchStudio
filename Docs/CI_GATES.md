@@ -5770,3 +5770,99 @@ properties, the required positive and negative mutations, and the count pins thi
 fix must protect (`Tests/UpdateNetworkTests.swift:208` = 435 with
 `ci.yml:294` = 436, moved only together) are recorded in issue #159; they are
 cited, restated nowhere, and not implemented by this branch.
+
+### R202-P1 (2026-12-06) — self-referential repair of the entry above
+
+Scope. This sub-entry corrects claims that the R201-P7a material made about *its
+own branch*: one factual falsehood, three counts that later commits moved, one
+ambiguous section reference, and two clauses of the same class found while
+re-measuring. Every edit is one line for one line, so each `:NNNN` pointer below
+still names the text it quotes. Measurements were taken at the pre-repair head
+`b5d555fa43e721b0ee174dfa5acb3fe4c0a85cae` in the round-202 clone (`R202-work/p1-repo`,
+its logs under `R202-work/evidence-p1`); no figure here is asserted about a later
+head unless a command is printed that re-derives it.
+
+* **F-1, was `:5696-5697` — MUST.** Claim as written: "the repair lives in
+  `Tests/UpdateNetworkTests.swift`, which no commit of this branch changes."
+  Measured at `b5d555fa`: `git diff --name-only f538fc09 b5d555fa` prints
+  `Docs/CI_GATES.md` **and** `Tests/UpdateNetworkTests.swift`; the suite leg is
+  `2 2`; `git log --format=%h f538fc09..b5d555fa -- Tests/UpdateNetworkTests.swift`
+  prints `34f97f7` alone, and every commit after it carries that blob. The two
+  edited lines are the comment tails on the download witnesses at `:2943`/`:2972`.
+  The sentence was therefore false, and it contradicted the Mechanism pin just
+  below, which anchors to the very blob this branch introduced. Remedy in place:
+  the pair `bbd99a06…` → `e22987bc…` is printed and the edit is scoped to "two
+  download-witness comment tails", which keeps the true point — the poll premise
+  itself is untouched by this branch.
+* **F-2, was `:5759` — MUST.** "growing the file to 5760 lines" stated this
+  document's own length as a fact, and the append that carried the sentence
+  falsified it on arrival. No document length is printed in that paragraph any
+  more. Re-derive with `git show <sha>:Docs/CI_GATES.md | /usr/bin/wc -l`.
+* **F-3, was `:5759-5762` — MUST.** "three of them — 5675, 5683 and 5758" was wrong
+  twice: at `b5d555fa` (measured `wc -l` = 5772) the colliding values are four —
+  5675, 5683, 5758, 5766 — and 5675 is the blank separator that opens the register,
+  so only three of them name non-empty text; 5774 5794 5797 5899 5902 5954 remain
+  past the end. The paragraph now prints the rule instead of a set: a value v names
+  a line of this file iff v <= the file's own line count, so every append below can
+  pull further members of the list inside, and the enumeration is labelled with the
+  SHA it was measured at. Deriving command, tested at that head:
+  `git show <sha>:Docs/CI_GATES.md | /usr/bin/head -n 5674 | grep -oE ':[0-9]{4}([^0-9]|$)'`
+  `| tr -dc '0-9\n' | sort -n | uniq | awk -v n="$(git show <sha>:Docs/CI_GATES.md | wc -l)"`
+  `'$1>5674{printf "%s:%s ", $1, ($1<=n?"inside":"beyond")}'` — the `5674` in it is
+  the last line of the pre-register file, a boundary that holds because every repair
+  above it is line-neutral. The same "three" also sat in the PR description, which
+  is a GitHub-side edit and creates no commit. This append then demonstrated the
+  rule instead of merely stating it: with it in place the inside-set is seven values
+  (the four above plus 5774, 5794 and 5797, which now land inside *this* sub-entry)
+  while 5899 5902 5954 stay past the end — every further append can move more of
+  them across, which is why no count is printed anywhere in this sub-entry.
+* **F-4 / F-5, was `:5648` and `:5651-5652` — MUST.** "the four commits that carry
+  it" and "`32b44445` (`59 6`) makes it four, `318 0`" enumerated a chain and a net
+  that the following commits extended. Measured at `b5d555fa`: `git rev-list --count
+  f538fc09..b5d555fa` = `6`; `git diff --numstat f538fc09 b5d555fa -- Docs/CI_GATES.md`
+  = `416 0`, with per-commit legs `157 0`, `41 7`, `82 8`, `59 6`, `6 6`, `98 0`
+  over the same six, plus `2 2` on the suite path. Both clauses now say what was
+  known when the line was written and print the deriving commands, so nothing needs
+  maintaining on the next push; each future commit adds one leg, which is exactly
+  why no total is stated as present tense.
+* **F-6, was `:5504` — SHOULD.** "the branch has since advanced to `32b44445`" was a
+  commit-relative self-reference of the class §C registers and declines at
+  `:5519-:5526`. It now rests on a stable fact: `34f97f7b` is the only commit of
+  this branch that touches the suite path, so the blob — and with it every address
+  in that bullet — holds at every later commit, whatever the tip is.
+* **F-7, was `:5623` — LOW.** "Four claims in §C and §D above" could not be
+  resolved uniquely: this file carries five `### C.` headers (4840 4968 5071 5237
+  5480) and five `### D.` headers (4861 4999 5099 5258 5547). The sentence names
+  `:5480` and `:5547` now and scopes the repair to `32b44445`, with a pointer here
+  for the lines later commits changed. The four-passage count was re-checked before
+  being kept: `git diff --unified=0 ccead9b4 32b44445 -- Docs/CI_GATES.md` shows
+  in-place hunks at 5504, 5570, 5574 and 5603-5605 only, beside its own append hunk.
+  **No header was renamed or renumbered** — the references moved, not the targets.
+* **F-10, was `:5659` and `:5767` — same class, found by this pass.** The first
+  printed a `check(` total "at develop and at this head"; `develop` is a moving ref,
+  so the claim is now bound to the blobs it measured (`361` in both `bbd99a06…` at
+  `f538fc09` and `e22987bc…`). The second said the re-run happened "on this head"
+  while describing run `47467543455`; it names that run's head, `32b44445`, instead.
+* **Verified, therefore not edited.** `:5669` (F-8) was repaired by `f786e8b7` and
+  reads correctly. `:5770-5772` (F-9) states the pins that any real repair must
+  protect, and both were re-read at `b5d555fa` and again after this pass:
+  `Tests/UpdateNetworkTests.swift:208` = `let checksBeforeInvariant = 435` and
+  `ci.yml:294` = `'UPDATE NETWORK TESTS: PASS \(436 checks\)'; do`, moved only
+  together. `:5626`'s "`wc -l` is 5621 before this commit and 5674 after it" was
+  re-checked and kept: those two numbers belong to the blobs `b7e2d9b4…`
+  (`ccead9b4`) and `ec9d7b68…` (`32b44445`), which cannot move, so the clause is
+  history, not present state. The scan at `:5754-5757` was re-run: still eighteen
+  colon-form references across eleven lines of the pre-register file, ten distinct
+  values.
+* **Gate neutrality, executed.** This pass opens `Docs/CI_GATES.md` and nothing
+  else in the tree; `Tools/verify-gate.py:106`'s eleven members are blob-identical
+  between `b5d555fa` and the head carrying this entry, and the composite manifest,
+  assembled in a file and hashed once, still reproduces
+  `a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` — the same value
+  the repository Variable holds, compared by equality only and never written.
+* **NOT VERIFIED here.** The outcome of the CI run this append starts (registered in
+  the task report, not polled from here); whether run `47228992927` is the only
+  runner-side proof of the `436` literal, since no wider search of closed runs was
+  made; the flake rate of the entry above (still n=2); and every packaged-runtime,
+  Windows-host, GUI, signing and notarisation behaviour — none of which a
+  comment-and-docs pass touches.
