@@ -5362,7 +5362,7 @@ absent from every reachable head.*
 
 ## Round 200-C record corrections: two witness-site claims and the provenance of the pin block (TASK R200-C-CLOSE, 2026-12-04)
 
-No existing line of this file is edited or deleted by this commit. The only text it adds above this heading
+No existing line of this file is edited or deleted by this commit *(2026-12-05 R200-E correction: true of commit `34f97f7b`, which this sentence describes; the follow-up repair `5d1f8030` rewrote 7 existing lines of this addendum in place and added 34 more — `git diff --numstat 34f97f7b 5d1f8030 -- Docs/CI_GATES.md` -> `41 7`, the in-place path corrections §C's final bullet self-declares — so any PR-level reading of this sentence is superseded here; the sentence stays verbatim because it records ITS commit)*. The only text it adds above this heading
 is the dated re-measurement note under §H of the R18-I-FIX4 section, which is itself purely additive. This is
 a dated addendum in the append-only convention this ledger already uses, and it discharges the two MUST-FIX
 items that the independent review of the round-200-C updater-race work recorded against that work's **record**
@@ -5420,7 +5420,7 @@ Runner-side corroboration, not local only: the macOS Integration leg of run `472
 both conditions passing on a hosted runner — `✓ cancel after validation: the whole artifact was transferred
 first — 1158 of 1158 bytes` at `:5766` and `✓ cancel during extraction: the download had already completed, so this is
 the unpack case — 703336 of 703336 bytes` at `:5774`, in the ANSI-stripped 5989-line capture whose sha256 is
-`d8534fda3c787e6edbde7e0e5c4fdd99f1e508af470190280a0e7530ace7654f`. The same leg's mid-transfer witness reads
+`d8534fda3c787e6edbde7e0e5c4fdd99f1e508af470190280a0e7530ace7654f` — named 2026-12-05 (TASK R200-E) as `r200-exec-20261203/r200-c-close/logs/run-47228992927-macos-integration-clean.log` under the evidence root, re-verified on disk at that relative path: 5989 lines, identical digest, and the three cited witness lines re-read at `:5758`/`:5766`/`:5774`. The same leg's mid-transfer witness reads
 `✓ cancel mid-transfer: bytes were flowing and stopped before the end — sent 3 of 3251` at `:5758`, so the
 fixed wait passes on the runner as well as at `:343` of the local log quoted in §B.
 
@@ -5496,12 +5496,12 @@ macOS evidence on the Command Line Tools SDK `MacOSX26.5.sdk`; it is not runner 
   with `git diff --numstat` = `2 2` against `f538fc09`; the pre-edit capture's identity is the same file with
   those two comment tails absent, blob `bbd99a06…`.
 * Pre-existing citation drift, measured here and deliberately not rewritten. This file pins four single-line
-  addresses in `Tests/UpdateNetworkTests.swift`, plus one range/count claim on the same `:4548` line — registered
+  addresses in `Tests/UpdateNetworkTests.swift` *(2026-12-05 R200-E: this count UNDERCOUNTED — §D registers the complete per-address table; the stale single-line set at this head is eight addresses (`:128`, `:3707`, `:3717`, `:3745`, `:3813`, `:3829`, `:3848`, `:3892`) across seven citing lines, plus this same `:4548` range/count claim; `:3717`, `:3813`, `:3829` were unregistered here, and `:4668`'s "now `:143`" is historical phrasing)*, plus one range/count claim on the same `:4548` line — registered
   below as a fifth stale claim. The single-line pins: `:3707` (the update-tier section at `:4548`, and again in the §F correction
   table at `:5326`), `:3892` (the same §F row's "consolidated head" column, `:5326`), `:3745` (`:4530`) and
   `:3848` (`:4578`, re-cited at `:4830` and `:4902`). At `f538fc09` none of the four holds the cited content:
   `:3707` is a closing brace, and `:3745`, `:3848`, `:3892` are comment lines. Measured addresses for the same
-  objects in this blob `bbd99a06…`: the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
+  objects in the suite blob `bbd99a06c119f2a8d56c5872c5d5846798521e12` = `Tests/UpdateNetworkTests.swift` at `f538fc09` — the same path at head `5d1f8030` and parent `34f97f7b` is blob `e22987bcab24eb0fadd103363ac935cd7d284834`; both blobs are 4414 lines and differ only by the two line-neutral comment tails at `:2943`/`:2972`, so every address below holds in either (ref-tagging registered 2026-12-05, TASK R200-E; §D): the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
   `final class SignedURLRenameManager` at `:4008`, the ten `reap gate` checks from `:3764` to `:3980`, and the
   recorded-boundary `check(blind.contains("BLINDSECRET")` at `:4111`. The merges that landed after those
   sections were written caused this, not the present commit, and §F's own "consolidated head" column is the
@@ -5534,14 +5534,88 @@ macOS evidence on the Command Line Tools SDK `MacOSX26.5.sdk`; it is not runner 
   directory; the reviewer captures are named at `r200-exec-20261203/r200-c-close/logs/baseline-run.log` and
   `r200-exec-20261203/r200-c-close/logs/postedit-run.log`; and the drift bullet's first sentence now says "four
   single-line addresses … plus one range/count claim" because the bare "four addresses" understated what `:4548`
-  pins. All witness paths are relative to the evidence root `RetouchStudio-221-evidence`; no home directory
-  appears in this file, because the root's absolute location is owner-machine state, not repo content. No line
+  pins. All witness paths added from `34f97f7b` onward are relative to the evidence root `RetouchStudio-221-evidence`;
+  the file-wide claim this line previously made — "no home directory appears in this file" — was an OVER-CLAIM and is corrected in place 2026-12-05 (TASK R200-E): `grep -n '/[U]sers/' Docs/CI_GATES.md` measures four PRE-EXISTING sites at `:2787`, `:3305`, `:4119`, `:4491`, all of them pre-existing dated records and none added by this PR (`git diff f538fc09 5d1f8030 -- Docs/CI_GATES.md | grep '^+' | grep -c '/[U]sers/'` -> `0`, rc=1); the four lines stay verbatim and are carried as a separate redaction ticket. The scoped truth is what the first clause now states, because the root's absolute location is owner-machine state, not repo content. No line
   of any earlier dated entry outside this addendum was rewritten or deleted.
 * Not verified here: whether the *other* line citations in this file — for `ci.yml`, `release.yml`, the
-  `Tools/` witnesses, or `Docs/UPDATE_SYSTEM.md` — are exact at `f538fc09`. Only the four above were probed,
-  because they name the test file this commit touches.
+  `Tools/` witnesses, or `Docs/UPDATE_SYSTEM.md` — are exact at `f538fc09`. The four-address probe scope UNDERCOUNTED
+  (2026-12-05 R200-E: §D probes every `UpdateNetworkTests.swift` address cited in this file, prefixed and bare alike); those four were listed because they name the test file this commit touches.
 * Not verified here, because this commit changes no shipped source: installer content, signing,
   notarisation, Windows tiers, GUI behaviour, runtime inference, and whether run `47228992927` is the only
   runner-side proof of the `436` literal — no wider search of closed runs was made.
+
+### D. R200-E repair pass (2026-12-05): the complete per-address staleness table and the MUST-FIX/LOW closures
+
+Third commit on `r200/c-close-record` (`34f97f7b` -> `5d1f8030` -> this). The independent review of `5d1f8030`
+recorded two MUST-FIX and three LOW defects inside the 2026-12-04 repair text itself; each is closed below or
+in place above, from measurements taken on a fresh clone of the published branch. All the review's own numbers
+were re-measured first, and two of them moved — recorded where they sit in the table.
+
+* **Why no existing address moved.** Every repair outside this section is a substring replacement inside
+  existing physical lines (line-neutral), and this section is appended at end of file. So every pre-existing
+  line address in this file reads identically after this commit: the four home-prefix sites are still
+  `:2787`, `:3305`, `:4119`, `:4491`; the citing lines below are still `:4302`, `:4530`, `:4533`, `:4548`,
+  `:4565`, `:4578`, `:5326`; and the five repaired sentences are still at `:5365`, `:5422-5423`, `:5498-5509`,
+  `:5537-5538`, `:5540-5542`. Re-grep proof of exactly that is in the PR report, and this section's own
+  addresses (`:5547` onward) are the only ones that exist solely post-edit.
+
+* **MUST-FIX B closure — per-address table.** Rows are one claimed address each; no prose total replaces the
+  old framing, because the inventory commands under the table re-derive the set. Suite blob at this head is
+  `e22987bcab24eb0fadd103363ac935cd7d284834`, line-for-line the same height as `f538fc09`'s `bbd99a06…`
+  (both 4414), so addresses hold in either; `cited at` values are lines of this file at `5d1f8030`.
+
+| cited address | cited at | content claimed there | content measured at the address | verdict | measured truth | command |
+| --- | --- | --- | --- | --- | --- | --- |
+| `UpdateNetworkTests.swift:128` | `:4302` | `checksBeforeInvariant = 391` | comment (`// funnel-routed constructors…`) | STALE (sixth) | `let checksBeforeInvariant = 435` at `:208` | `sed -n '128p;208p' Tests/UpdateNetworkTests.swift` |
+| `:143` | `:4668` (re-pin record) | `412` at that address | blank comment `//` | HISTORICAL — exact at `6607c1db`, a change-window statement, not present state; left verbatim | present state is `:208` = `435` | `sed -n '143p;208p' Tests/UpdateNetworkTests.swift` |
+| `:3707` | `:4548`, `:5326` | `waits == 1 && reapCalls == 2 && polls == 1` | `}` closing brace | STALE (registered §C) | that check at `:3935` | `sed -n '3707p;3935p' Tests/UpdateNetworkTests.swift` |
+| `:3717` | `:4565` | `raw == 0 && routed == 3` | comment | STALE (seventh — NEW here) | `check(raw == 0 && routed == 3,` at `:3945` | `sed -n '3717p;3945p' Tests/UpdateNetworkTests.swift` |
+| `:3745` | `:4530` | `SignedURLRenameManager` | `///` doc comment | STALE (registered §C) | `final class SignedURLRenameManager: FileManager {` at `:4008` | `sed -n '3745p;4008p' Tests/UpdateNetworkTests.swift` |
+| `:3813` | `:4533` (bare) | first half of "four checks per site, eight in total" | `var realOutcome = "could not launch"` | STALE (eighth — NEW here; no check at the address) | site block `:4076`-`:4095`: `checkRedaction("swap site 1…` `:4076`, state `check(` `:4081`, `checkRedaction("swap site 2…` `:4087`, state `check(` `:4091`; `func checkRedaction` at `:2169` runs three checks, so three-plus-one per site gives the claimed four and eight — the claim's COUNT holds, its ADDRESSES do not | `sed -n '2169,2176p;3813p;4076,4095p' Tests/UpdateNetworkTests.swift` |
+| `:3829` | `:4533` (bare) | second half of the same pair | comment | STALE (ninth — NEW here) | same site block as `:3813` | `sed -n '3829p' Tests/UpdateNetworkTests.swift` |
+| `:3848` | `:4578` (re-cited `:4830`, `:4902` per `grep -n ':3848'`) | recorded-boundary assertion | comment | STALE (registered §C) | `check(blind.contains("BLINDSECRET"),` at `:4111` | `sed -n '3848p;4111p' Tests/UpdateNetworkTests.swift` |
+| `:3892` | `:5326` ("consolidated head" column) | the same `waits/reapCalls/polls` check | comment | STALE (registered §C) | that check at `:3935` | `sed -n '3892p;3935p' Tests/UpdateNetworkTests.swift` |
+
+Correct pins, verified at this head and deliberately untouched: `:208` (= `435`, paired with `ci.yml:294` =
+`436` — out of scope per the repair authorization), `:2943`/`:2972` (the two download-witness
+`check(server.bytesWritten…` conditions with their 2026-12-04 comment tails), the measured-truth set
+`:3935`/`:3945`/`:4008`/`:4111`, the ten reap gates `:3764`-`:3980`, and §A's re-read family (`:448`, `:2718`,
+`:2725`, `:2769`).
+
+* **Inventory commands.** `grep -o 'UpdateNetworkTests\.swift:[0-9]\+' Docs/CI_GATES.md | sort -u` -> the
+  eight prefixed addresses `:128 :208 :2943 :3707 :3717 :3745 :3848 :3892`; `:3813` and `:3829` are cited
+  WITHOUT the filename prefix at `:4533`, which is why the review's own nine-address list (it counted the bare
+  `:2972` from `:5520` and missed `:3813`/`:3829`) is not reproducible from that single command — the table
+  above, not a new total, is the registered form. The suite delta of this PR: `git diff -U0 f538fc09 34f97f7b
+  -- Tests/UpdateNetworkTests.swift` -> hunks `@@ -2943 +2943 @@` and `@@ -2972 +2972 @@`; *(2026-12-05: the
+  repair brief stated those tails as `:2940`/`:2969` — the measured hunk heads are `:2943`/`:2972` and §A
+  agrees; the brief's numbers are registered as a review-side slip, not a fact of this repo)*.
+
+* **MUST-FIX A closure.** §C bullet 10 (`:5537-5538`) now carries the scoped, checkable claim in place: the
+  witness paths ADDED from `34f97f7b` onward are evidence-root-relative and contain no home directory —
+  measured `git diff f538fc09 5d1f8030 -- Docs/CI_GATES.md | grep '^+' | grep -c '/[U]sers/'` -> `0` (rc=1) —
+  while four pre-existing home-prefix sites remain at `:2787`, `:3305`, `:4119`, `:4491` as dated records,
+  carried as a separate redaction ticket and deleted by nothing in this commit. No home path is reproduced in
+  this section; the pattern above is bracketed so it neither forms one nor stops matching the four lines.
+
+* **LOW-1/2/3 closures.** LOW-1: dated supersession inside the `:5365` sentence, which was true of `34f97f7b`
+  and is contradicted at PR level by `5d1f8030`'s own `41 7`. LOW-2: `:5503-5504` now names each suite blob
+  with its ref (`bbd99a06…` = `f538fc09`, `e22987bc…` = `34f97f7b`/`5d1f8030`), and this row records that the
+  review swapped subjects — `e22987bc…` is the TEST-SUITE blob at head, whereas this file's own blob at head
+  is `d89ad649b8844d035253caea5d828f55e55c8caa` (`git rev-parse HEAD:Docs/CI_GATES.md`). LOW-3: the
+  5,989-line ANSI-stripped capture is named by evidence-relative path in §A (`:5422-5423`), digest re-produced
+  on disk first: `wc -l` = `5989`, `shasum -a 256` = `d8534fda3c787e6edbde7e0e5c4fdd99f1e508af470190280a0e7530ace7654f`,
+  identical to the digest cited before this commit, and its witness lines re-read at `:5758`/`:5766`/`:5774`.
+
+* **Gate surface.** This commit changes only `Docs/CI_GATES.md`, which is not a `GATE_SURFACE` member and not
+  the target of any witness sidecar. The eleven members (`Tools/verify-gate.py:106`) are blob-identical between
+  `5d1f8030` and this head, and the manifest-file digest reproduces
+  `a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` unchanged — the §C bullet 2 statement of
+  the anchor therefore still holds at this head.
+
+* **Not verified here:** exactness of the `ci.yml`, `release.yml`, `Tools/` and `Docs/UPDATE_SYSTEM.md`
+  citations elsewhere in this file (the bullet-11 reservation above stands for those families); every
+  runtime, installer, signing and GUI claim inherited unchanged from §A/§B; and whether other files in `Docs/`
+  carry stale `UpdateNetworkTests.swift` pins — this pass was scoped to this file, as authorized.
 
 
