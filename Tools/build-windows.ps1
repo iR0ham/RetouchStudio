@@ -468,6 +468,63 @@ if (-not $SkipPublish) {
         Write-Host "   licence file $($licence.leaf): ($licenceLength bytes) travels with the payload root from '$licenceSource'"
     }
 
+    # The Swift runtime and the self-contained .NET/WPF runtime are redistributed
+    # inside this package, so the attribution design the macOS bundle already
+    # follows applies to them too: a redistributed component ships its own licence
+    # text and the index points at it. Both texts are vendored in the repository
+    # under Windows/notices/ -- fetched from their pinned upstream tags and
+    # SHA-256 verified when they landed -- because the runner cannot supply them:
+    # the .NET runtime packages carry only a licence expression with no licence
+    # file, and the Windows runner evidence shows no Swift licence file in any
+    # path the build touches. Copy the vendored bytes; never author, paraphrase
+    # or fetch licence text at build time. The same proof ladder as the two loops
+    # above applies -- the file must exist, be non-empty, land with the same byte
+    # count -- and the rule table then holds all four paths to size floors and
+    # content markers in the check below. A runner toolchain that does carry a
+    # licence file is only probed and reported, never read as a source, so an
+    # absent or relocated runner file can never redden this leg: a declared gap
+    # is a repository decision, not something a build invents to stay green.
+    $vendoredNotices = @(
+        @{ source = (Join-Path $root 'Windows/notices/dotnet-LICENSE.txt');
+           leaf = 'dotnet-LICENSE.txt';
+           upstream = 'dotnet/runtime v10.0.15 LICENSE.TXT sha256 cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310' },
+        @{ source = (Join-Path $root 'Windows/notices/dotnet-ThirdPartyNotices.txt');
+           leaf = 'dotnet-ThirdPartyNotices.txt';
+           upstream = 'dotnet/runtime v10.0.15 THIRD-PARTY-NOTICES.TXT sha256 66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54' },
+        @{ source = (Join-Path $root 'Windows/notices/swift-LICENSE.txt');
+           leaf = 'swift-LICENSE.txt';
+           upstream = 'swiftlang/swift swift-6.4.2-RELEASE LICENSE.txt sha256 770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55' },
+        @{ source = (Join-Path $root 'Windows/notices/foundation-LICENSE.txt');
+           leaf = 'foundation-LICENSE.txt';
+           upstream = 'swiftlang/swift-corelibs-foundation swift-6.4.2-RELEASE LICENSE sha256 0ca84095d1de77cad1a866ebbad28f8db98a0826c6055d92b0608c5baa1643e2' })
+    foreach ($notice in $vendoredNotices) {
+        if (-not (Test-Path $notice.source -PathType Leaf)) {
+            throw "the vendored licence source '$($notice.source)' is missing; the payload cannot ship an unattributed build"
+        }
+        $noticeLength = (Get-Item $notice.source).Length
+        if ($noticeLength -eq 0) {
+            throw "the vendored licence source '$($notice.source)' is empty"
+        }
+        Copy-Item $notice.source (Join-Path $appDir $notice.leaf) -Force
+        $landedNotice = Join-Path $appDir $notice.leaf
+        if (-not (Test-Path $landedNotice -PathType Leaf)) {
+            throw "$($notice.leaf) did not land in the payload root"
+        }
+        if ((Get-Item $landedNotice).Length -ne $noticeLength) {
+            throw "$($notice.leaf) changed size during the copy: $noticeLength to $((Get-Item $landedNotice).Length)"
+        }
+        Write-Host "   licence text $($notice.leaf): ($noticeLength bytes) copied byte for byte from the vendored Windows/notices/$($notice.leaf) (upstream $($notice.upstream))"
+    }
+    foreach ($probe in @(
+            @{ name = 'dotnet install'; path = Join-Path (Split-Path (Get-Command dotnet).Source -Parent) 'LICENSE.txt' },
+            @{ name = 'swift toolchain'; path = Join-Path (Split-Path (Get-Command swiftc).Source -Parent) 'LICENSE.txt' })) {
+        if (Test-Path $probe.path -PathType Leaf) {
+            Write-Host "   notice probe: the $($probe.name) carries a licence file at '$($probe.path)' (report only; the vendored copy is the shipped source)"
+        } else {
+            Write-Host "   notice probe: no licence file beside the $($probe.name) at '$($probe.path)' (report only; the vendored copy is the shipped source)"
+        }
+    }
+
     # Copy exactly what the closure selected, not whatever the native directory
     # accumulated. StudioCore.lib, the .swiftmodule and any object file the link
     # step left behind stay out of the app.

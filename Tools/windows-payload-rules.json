@@ -300,12 +300,48 @@
     },
     {
       "path": "NOTICES.txt",
-      "minBytes": 3866,
+      "minBytes": 5184,
       "mustContain": [
         "Swift",
         "ONNX Runtime"
       ],
       "seam": "Runtime attribution index: Tools/build-windows.ps1 copies Windows/THIRD_PARTY_NOTICES.txt byte for byte into the payload root."
+    },
+    {
+      "path": "dotnet-LICENSE.txt",
+      "minBytes": 1116,
+      "mustContain": [
+        "The MIT License",
+        "Permission is hereby granted"
+      ],
+      "seam": "The .NET runtime's MIT licence text, vendored from dotnet/runtime tag v10.0.15 (sha256 cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310) as Windows/notices/dotnet-LICENSE.txt and copied byte for byte into the payload root by Tools/build-windows.ps1. The runtime packages carry only a licence expression with no licence file, so the vendored text is the source; the build log carries the byte length."
+    },
+    {
+      "path": "dotnet-ThirdPartyNotices.txt",
+      "minBytes": 76623,
+      "mustContain": [
+        "Microsoft",
+        "Permission is hereby granted"
+      ],
+      "seam": "The .NET runtime's upstream third-party notices, vendored from dotnet/runtime tag v10.0.15 (sha256 66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54) as Windows/notices/dotnet-ThirdPartyNotices.txt and copied byte for byte into the payload root by Tools/build-windows.ps1."
+    },
+    {
+      "path": "swift-LICENSE.txt",
+      "minBytes": 11751,
+      "mustContain": [
+        "Apache License",
+        "Runtime Library Exception"
+      ],
+      "seam": "The Swift toolchain's Apache 2.0 licence with the Runtime Library Exception, vendored from swiftlang/swift tag swift-6.4.2-RELEASE (sha256 770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55) as Windows/notices/swift-LICENSE.txt and copied byte for byte into the payload root by Tools/build-windows.ps1. Shipped as a declared transparency choice: the exception removes the Sections 4(a), 4(b) and 4(d) attribution duty."
+    },
+    {
+      "path": "foundation-LICENSE.txt",
+      "minBytes": 11759,
+      "mustContain": [
+        "Apache License",
+        "Runtime Library Exception"
+      ],
+      "seam": "The Swift Foundation library's Apache 2.0 licence with the Runtime Library Exception, vendored from swiftlang/swift-corelibs-foundation tag swift-6.4.2-RELEASE (sha256 0ca84095d1de77cad1a866ebbad28f8db98a0826c6055d92b0608c5baa1643e2) as Windows/notices/foundation-LICENSE.txt and copied byte for byte into the payload root by Tools/build-windows.ps1. Shipped as a declared transparency choice."
     }
   ],
   "executables": {
@@ -322,7 +358,7 @@
   "pendingLicenceSeams": [
     {
       "path": "installer/License.rtf",
-      "location": "Windows/installer/, referenced by Product.wxs",
+      "location": "Windows/installer/, not referenced by Product.wxs",
       "status": "awaiting the R18 licence truth table",
       "note": "MSI EULA. Product.wxs currently has no WixUI reference and no WixUILicenseRtf variable, so the installer shows no licence dialog at all (R17-T1 finding T1-N1/T1-N2 table row 2). Adding the bytes alone does nothing: the UI reference must land in the same commit."
     }
