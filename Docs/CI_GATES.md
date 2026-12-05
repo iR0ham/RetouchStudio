@@ -5501,7 +5501,7 @@ macOS evidence on the Command Line Tools SDK `MacOSX26.5.sdk`; it is not runner 
   table at `:5326`), `:3892` (the same §F row's "consolidated head" column, `:5326`), `:3745` (`:4530`) and
   `:3848` (`:4578`, re-cited at `:4830` and `:4902`). At `f538fc09` none of the four holds the cited content:
   `:3707` is a closing brace, and `:3745`, `:3848`, `:3892` are comment lines. Measured addresses for the same
-  objects in the suite blob `bbd99a06c119f2a8d56c5872c5d5846798521e12` = `Tests/UpdateNetworkTests.swift` at `f538fc09` — the same path at `34f97f7b`, at `5d1f8030` and at the present head `ccead9b4` is blob `e22987bcab24eb0fadd103363ac935cd7d284834` *(2026-12-05 R201 ref fix: this clause said "head `5d1f8030` and parent `34f97f7b`", which was true only while `5d1f8030` was the head; the branch has since advanced to `ccead9b4` and the suite blob is unchanged, so the addresses still hold)*; both blobs are 4414 lines and differ only by the two line-neutral comment tails at `:2943`/`:2972`, so every address below holds in either (ref-tagging registered 2026-12-05, TASK R200-E; §D): the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
+  objects in the suite blob `bbd99a06c119f2a8d56c5872c5d5846798521e12` = `Tests/UpdateNetworkTests.swift` at `f538fc09` — the same path at `34f97f7b`, at `5d1f8030`, at `ccead9b4` and at `32b44445` is blob `e22987bcab24eb0fadd103363ac935cd7d284834` *(2026-12-05 R201 ref fix: this clause said "head `5d1f8030` and parent `34f97f7b`", which was true only while `5d1f8030` was the head; the branch has since advanced to `32b44445` and the suite blob is unchanged at every one of those refs, so the addresses still hold)*; both blobs are 4414 lines and differ only by the two line-neutral comment tails at `:2943`/`:2972`, so every address below holds in either (ref-tagging registered 2026-12-05, TASK R200-E; §C): the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
   `final class SignedURLRenameManager` at `:4008`, the ten `reap gate` checks from `:3764` to `:3980`, and the
   recorded-boundary `check(blind.contains("BLINDSECRET")` at `:4111`. The merges that landed after those
   sections were written caused this, not the present commit, and §F's own "consolidated head" column is the
@@ -5620,7 +5620,7 @@ Correct pins, verified at this head and deliberately untouched: `:208` (= `435`,
 
 
 * **2026-12-05 R201 citation repair (TASK R201-PHASE-3, under the written repair authorization for this branch).**
-  Four claims in §D/§F above were re-measured at the exact refs and corrected in place. Nothing else in this file
+  Four claims in §C and §D above were re-measured at the exact refs and corrected in place. Nothing else in this file
   changed, no earlier evidence was deleted or reworded, and every correction is **line-neutral**: this bullet is
   APPENDED below the previous last content line (`:5619`) precisely so that no `path:line` address in this file
   moves. `wc -l` is 5621 before this commit and 5674 after it; four passages were edited (`:5504`, `:5570`, `:5574`,
@@ -5645,11 +5645,11 @@ Correct pins, verified at this head and deliberately untouched: `:208` (= `435`,
     `git rev-parse ccead9b4:Docs/CI_GATES.md` = `b7e2d9b441bacfa1272974a455ec2b2dbeaba58f` (5621 lines), while
     `d89ad649b8844d035253caea5d828f55e55c8caa` is the blob of the PARENT `5d1f8030` (5547 lines); base `f538fc09`
     = `b121fea277371e3d563c533952d2255d333c2078` (5356 lines). Both clauses now name refs absolutely, and `:5603`
-    lists the suite blob `e22987bc…` against all three commits that carry it (`34f97f7b`, `5d1f8030`, `ccead9b4`)
+    lists the suite blob `e22987bc…` against the four commits that carry it (`34f97f7b`, `5d1f8030`, `ccead9b4`, `32b44445`)
     instead of "head"/"parent". No SHA was removed: the superseded `d89ad649…` is still printed, now labelled.
   - **Correction 4 — the PR description** stated head `34f97f7b`, "one commit", `157 0 Docs/CI_GATES.md`. The true
-    lineage of this branch above merge-base `f538fc09` is three commits: `34f97f7b` (`157 0`), `5d1f8030`
-    (`41 7`), `ccead9b4` (`82 8`), netting `265 0 Docs/CI_GATES.md` plus `2 2 Tests/UpdateNetworkTests.swift`. The
+    lineage above merge-base `f538fc09` was three commits at `ccead9b4` — `34f97f7b` (`157 0`), `5d1f8030`
+    (`41 7`), `ccead9b4` (`82 8`) netting `265 0` + `2 2` — and `32b44445` (`59 6`) makes it four, `318 0`. The
     description body was edited in place; no comment was posted for it and it creates no commit.
   - **Re-validated, not changed.** `Tests/UpdateNetworkTests.swift:208` = `let checksBeforeInvariant = 435` in BOTH
     the base blob `bbd99a06…` and the head blob `e22987bc…`; `:128` is the `// funnel-routed constructors…`
@@ -5666,7 +5666,7 @@ Correct pins, verified at this head and deliberately untouched: `:208` (= `435`,
     per-line command substitution), is `a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` at base
     `f538fc09`, at the pre-repair head `ccead9b4` and at this repaired head — leading 8 `a0e32b7f`, equal to the
     live repository Variable, which was read only and never written.
-  - **Left open deliberately, not silently.** §C's SF-2 and SF-5 remain unaddressed by this PR; §D's assertion that
+  - **Left open deliberately, not silently.** The R200-C review's §7 SF-2 and SF-5 remain unaddressed by this PR; §D's assertion that
     a review of `5d1f8030` yielded "2 MUST-FIX + 3 LOW" still has NO artifact in the evidence root or on GitHub and
     so stays self-reported; the four pre-existing home-prefix sites (`:2787`, `:3305`, `:4119`, `:4491`) remain a
     separate redaction ticket; the out-of-repo ledgers behind R3 SF-4 cannot be verified from this tree; and
