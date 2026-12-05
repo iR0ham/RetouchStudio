@@ -5501,7 +5501,7 @@ macOS evidence on the Command Line Tools SDK `MacOSX26.5.sdk`; it is not runner 
   table at `:5326`), `:3892` (the same §F row's "consolidated head" column, `:5326`), `:3745` (`:4530`) and
   `:3848` (`:4578`, re-cited at `:4830` and `:4902`). At `f538fc09` none of the four holds the cited content:
   `:3707` is a closing brace, and `:3745`, `:3848`, `:3892` are comment lines. Measured addresses for the same
-  objects in the suite blob `bbd99a06c119f2a8d56c5872c5d5846798521e12` = `Tests/UpdateNetworkTests.swift` at `f538fc09` — the same path at head `5d1f8030` and parent `34f97f7b` is blob `e22987bcab24eb0fadd103363ac935cd7d284834`; both blobs are 4414 lines and differ only by the two line-neutral comment tails at `:2943`/`:2972`, so every address below holds in either (ref-tagging registered 2026-12-05, TASK R200-E; §D): the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
+  objects in the suite blob `bbd99a06c119f2a8d56c5872c5d5846798521e12` = `Tests/UpdateNetworkTests.swift` at `f538fc09` — the same path at `34f97f7b`, at `5d1f8030` and at the present head `ccead9b4` is blob `e22987bcab24eb0fadd103363ac935cd7d284834` *(2026-12-05 R201 ref fix: this clause said "head `5d1f8030` and parent `34f97f7b`", which was true only while `5d1f8030` was the head; the branch has since advanced to `ccead9b4` and the suite blob is unchanged, so the addresses still hold)*; both blobs are 4414 lines and differ only by the two line-neutral comment tails at `:2943`/`:2972`, so every address below holds in either (ref-tagging registered 2026-12-05, TASK R200-E; §D): the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
   `final class SignedURLRenameManager` at `:4008`, the ten `reap gate` checks from `:3764` to `:3980`, and the
   recorded-boundary `check(blind.contains("BLINDSECRET")` at `:4111`. The merges that landed after those
   sections were written caused this, not the present commit, and §F's own "consolidated head" column is the
@@ -5567,11 +5567,11 @@ were re-measured first, and two of them moved — recorded where they sit in the
 | cited address | cited at | content claimed there | content measured at the address | verdict | measured truth | command |
 | --- | --- | --- | --- | --- | --- | --- |
 | `UpdateNetworkTests.swift:128` | `:4302` | `checksBeforeInvariant = 391` | comment (`// funnel-routed constructors…`) | STALE (sixth) | `let checksBeforeInvariant = 435` at `:208` | `sed -n '128p;208p' Tests/UpdateNetworkTests.swift` |
-| `:143` | `:4668` (re-pin record) | `412` at that address | blank comment `//` | HISTORICAL — exact at `6607c1db`, a change-window statement, not present state; left verbatim | present state is `:208` = `435` | `sed -n '143p;208p' Tests/UpdateNetworkTests.swift` |
+| `:143` | `:4668` (re-pin record) | `412` at that address | blank comment `//` | HISTORICAL — exact at `addba1f2`/`3c55aa2` (suite blob `fb3ef7c2…`, where `:143` is `let checksBeforeInvariant = 412`), NOT at `6607c1db` *(2026-12-05 R201 fix: this row named `6607c1db`, whose suite blob `0855650e…` holds prose comment at `:143` and the constant `= 391` at `:128`)*; a change-window statement, not present state; left verbatim | present state is `:208` = `435` | `sed -n '143p;208p' Tests/UpdateNetworkTests.swift` |
 | `:3707` | `:4548`, `:5326` | `waits == 1 && reapCalls == 2 && polls == 1` | `}` closing brace | STALE (registered §C) | that check at `:3935` | `sed -n '3707p;3935p' Tests/UpdateNetworkTests.swift` |
 | `:3717` | `:4565` | `raw == 0 && routed == 3` | comment | STALE (seventh — NEW here) | `check(raw == 0 && routed == 3,` at `:3945` | `sed -n '3717p;3945p' Tests/UpdateNetworkTests.swift` |
 | `:3745` | `:4530` | `SignedURLRenameManager` | `///` doc comment | STALE (registered §C) | `final class SignedURLRenameManager: FileManager {` at `:4008` | `sed -n '3745p;4008p' Tests/UpdateNetworkTests.swift` |
-| `:3813` | `:4533` (bare) | first half of "four checks per site, eight in total" | `var realOutcome = "could not launch"` | STALE (eighth — NEW here; no check at the address) | site block `:4076`-`:4095`: `checkRedaction("swap site 1…` `:4076`, state `check(` `:4081`, `checkRedaction("swap site 2…` `:4087`, state `check(` `:4091`; `func checkRedaction` at `:2169` runs three checks, so three-plus-one per site gives the claimed four and eight — the claim's COUNT holds, its ADDRESSES do not | `sed -n '2169,2176p;3813p;4076,4095p' Tests/UpdateNetworkTests.swift` |
+| `:3813` | `:4533` (bare) | first half of "four checks per site, eight in total" | `var realOutcome = "could not launch"` | STALE (eighth — NEW here; no check at the address) | site block `:4076`-`:4095`: `checkRedaction("swap site 1…` `:4076`, state `check(` `:4080`, `checkRedaction("swap site 2…` `:4086`, state `check(` `:4090` *(2026-12-05 R201 fix: this row first printed `:4081`/`:4087`/`:4091`, which are the wrapped continuation lines of those same four calls — `:4081`/`:4091` are `&& bundleFingerprint(installed) == oldFingerprint,` and `:4087` is the `reached:` argument; the call openers are `:4076`/`:4080`/`:4086`/`:4090`)*; `func checkRedaction` at `:2169` runs three checks, so three-plus-one per site gives the claimed four and eight — the claim's COUNT holds, its ADDRESSES do not | `sed -n '2169,2176p;3813p;4076,4095p' Tests/UpdateNetworkTests.swift` |
 | `:3829` | `:4533` (bare) | second half of the same pair | comment | STALE (ninth — NEW here) | same site block as `:3813` | `sed -n '3829p' Tests/UpdateNetworkTests.swift` |
 | `:3848` | `:4578` (re-cited `:4830`, `:4902` per `grep -n ':3848'`) | recorded-boundary assertion | comment | STALE (registered §C) | `check(blind.contains("BLINDSECRET"),` at `:4111` | `sed -n '3848p;4111p' Tests/UpdateNetworkTests.swift` |
 | `:3892` | `:5326` ("consolidated head" column) | the same `waits/reapCalls/polls` check | comment | STALE (registered §C) | that check at `:3935` | `sed -n '3892p;3935p' Tests/UpdateNetworkTests.swift` |
@@ -5600,9 +5600,9 @@ Correct pins, verified at this head and deliberately untouched: `:208` (= `435`,
 
 * **LOW-1/2/3 closures.** LOW-1: dated supersession inside the `:5365` sentence, which was true of `34f97f7b`
   and is contradicted at PR level by `5d1f8030`'s own `41 7`. LOW-2: `:5503-5504` now names each suite blob
-  with its ref (`bbd99a06…` = `f538fc09`, `e22987bc…` = `34f97f7b`/`5d1f8030`), and this row records that the
-  review swapped subjects — `e22987bc…` is the TEST-SUITE blob at head, whereas this file's own blob at head
-  is `d89ad649b8844d035253caea5d828f55e55c8caa` (`git rev-parse HEAD:Docs/CI_GATES.md`). LOW-3: the
+  with its ref (`bbd99a06…` = `f538fc09`; `e22987bc…` = `34f97f7b`/`5d1f8030`/`ccead9b4`), and this row records that the
+  review swapped subjects — `e22987bc…` is the TEST-SUITE blob at head, whereas this file's own blob at head is
+  `b7e2d9b441bacfa1272974a455ec2b2dbeaba58f` at `ccead9b4` (`git rev-parse HEAD:Docs/CI_GATES.md`); the `d89ad649b8844d035253caea5d828f55e55c8caa` first printed here was "at head" only from `5d1f8030`'s own vantage and is that parent's blob *(2026-12-05 R201 ref fix)*. LOW-3: the
   5,989-line ANSI-stripped capture is named by evidence-relative path in §A (`:5422-5423`), digest re-produced
   on disk first: `wc -l` = `5989`, `shasum -a 256` = `d8534fda3c787e6edbde7e0e5c4fdd99f1e508af470190280a0e7530ace7654f`,
   identical to the digest cited before this commit, and its witness lines re-read at `:5758`/`:5766`/`:5774`.
@@ -5619,3 +5619,56 @@ Correct pins, verified at this head and deliberately untouched: `:208` (= `435`,
   carry stale `UpdateNetworkTests.swift` pins — this pass was scoped to this file, as authorized.
 
 
+* **2026-12-05 R201 citation repair (TASK R201-PHASE-3, under the written repair authorization for this branch).**
+  Four claims in §D/§F above were re-measured at the exact refs and corrected in place. Nothing else in this file
+  changed, no earlier evidence was deleted or reworded, and every correction is **line-neutral**: this bullet is
+  APPENDED below the previous last content line (`:5619`) precisely so that no `path:line` address in this file
+  moves. `wc -l` is 5621 before this commit and 5674 after it; four passages were edited (`:5504`, `:5570`, `:5574`,
+  `:5603-5605` — six lines, each replaced line-for-line), so `git diff --numstat` = `59 6`: six in-place
+  replacements plus 53 appended lines, with every pre-existing line of this file kept at its own number.
+  - **Correction 1 (was `:5570`) — wrong commit named for the (`:143`, `412`) pair.** The row asserted it was
+    "exact at `6607c1db`". Measured: `6607c1db9b242c60a46a955cb4348ba004e12ac9` carries suite blob
+    `0855650e55a5344a28420a484b420c443e59d9b4`, where `:143` is prose (`// instant, and this file did not decide
+    which bound won. A request the session`) and `let checksBeforeInvariant = 391` is at `:128`. The pair is exact
+    at `addba1f26adb5035c82841015ada64aa4c77892a` (blob `fb3ef7c25227c548c93c9e05958fd881103fd571`, `:143` =
+    `let checksBeforeInvariant = 412`); `3c55aa2c5cf48308be44a198ea785dd2f058e625` carries that identical blob. The
+    row now names those refs, which is also what the re-pin record at `:4668` ("now `:143` and now `412`") needs.
+  - **Correction 2 (was `:5574`) — three of four swap-site addresses were wrapped continuation lines.** Measured in
+    the head suite blob `e22987bcab24eb0fadd103363ac935cd7d284834` (4414 lines): the call openers are `:4076`
+    `checkRedaction("swap site 1…`, `:4080` `check(first.payload == bounded…`, `:4086` `checkRedaction("swap site
+    2…`, `:4090` `check(second.payload == bounded…`. The previously printed `:4081` and `:4091` are both
+    `&& bundleFingerprint(installed) == oldFingerprint,` and `:4087` is the `reached:` argument — continuations of
+    those same calls, not call sites. `:4076` was already correct. The row's COUNT claim holds and is re-proved:
+    `func checkRedaction` spans `:2169`-`:2176` and opens checks at `:2171`, `:2172`, `:2174` (three), so
+    three-plus-one per site gives the claimed four per site and eight over the two sites in `:4076`-`:4095`.
+  - **Correction 3 (was `:5604-5605`, and the same relativity at `:5504`) — "head" was commit-relative.**
+    `git rev-parse ccead9b4:Docs/CI_GATES.md` = `b7e2d9b441bacfa1272974a455ec2b2dbeaba58f` (5621 lines), while
+    `d89ad649b8844d035253caea5d828f55e55c8caa` is the blob of the PARENT `5d1f8030` (5547 lines); base `f538fc09`
+    = `b121fea277371e3d563c533952d2255d333c2078` (5356 lines). Both clauses now name refs absolutely, and `:5603`
+    lists the suite blob `e22987bc…` against all three commits that carry it (`34f97f7b`, `5d1f8030`, `ccead9b4`)
+    instead of "head"/"parent". No SHA was removed: the superseded `d89ad649…` is still printed, now labelled.
+  - **Correction 4 — the PR description** stated head `34f97f7b`, "one commit", `157 0 Docs/CI_GATES.md`. The true
+    lineage of this branch above merge-base `f538fc09` is three commits: `34f97f7b` (`157 0`), `5d1f8030`
+    (`41 7`), `ccead9b4` (`82 8`), netting `265 0 Docs/CI_GATES.md` plus `2 2 Tests/UpdateNetworkTests.swift`. The
+    description body was edited in place; no comment was posted for it and it creates no commit.
+  - **Re-validated, not changed.** `Tests/UpdateNetworkTests.swift:208` = `let checksBeforeInvariant = 435` in BOTH
+    the base blob `bbd99a06…` and the head blob `e22987bc…`; `:128` is the `// funnel-routed constructors…`
+    comment and `:143` is the blank comment `//` in both, as the table states. `.github/workflows/ci.yml` is
+    unchanged at 679 lines, blob `d55c93434a96e5427bd92da0cb51112eed15eb80`, with `:294` =
+    `'UPDATE NETWORK TESTS: PASS \(436 checks\)'; do` and the Windows verdict needles at `:652-657` intact; the
+    suite's `check(` count is 361 at develop and at this head. Every `cited at` target used by the table above
+    (`:4302`, `:4530`, `:4533`, `:4548`, `:4578`, `:4668`, `:4830`, `:4902`, `:5326`) is byte-identical between
+    `5d1f8030` and this head, so the column's promise still holds; only `:5365` was rewritten, by the previous
+    commit and with its own dated supersession parenthetical.
+  - **Gate neutrality re-proved.** `Docs/CI_GATES.md` is NOT a `GATE_SURFACE` member: `Tools/verify-gate.py:106`
+    defines the eleven as `SELF, PROBES, CIYML, RELYML` + five witness sidecars + `CONFORMANCE_PAIR`, and the
+    program never names `Docs/CI_GATES.md`. The composite digest, assembled in a FILE and hashed once (not by
+    per-line command substitution), is `a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` at base
+    `f538fc09`, at the pre-repair head `ccead9b4` and at this repaired head — leading 8 `a0e32b7f`, equal to the
+    live repository Variable, which was read only and never written.
+  - **Left open deliberately, not silently.** §C's SF-2 and SF-5 remain unaddressed by this PR; §D's assertion that
+    a review of `5d1f8030` yielded "2 MUST-FIX + 3 LOW" still has NO artifact in the evidence root or on GitHub and
+    so stays self-reported; the four pre-existing home-prefix sites (`:2787`, `:3305`, `:4119`, `:4491`) remain a
+    separate redaction ticket; the out-of-repo ledgers behind R3 SF-4 cannot be verified from this tree; and
+    Windows-host behaviour, MSI table content, packaged inference, GUI acceptance, signing and notarisation are NOT
+    VERIFIED here, as every section above already states.
