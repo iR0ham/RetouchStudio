@@ -5672,3 +5672,89 @@ Correct pins, verified at this head and deliberately untouched: `:208` (= `435`,
     separate redaction ticket; the out-of-repo ledgers behind R3 SF-4 cannot be verified from this tree; and
     Windows-host behaviour, MSI table content, packaged inference, GUI acceptance, signing and notarisation are NOT
     VERIFIED here, as every section above already states.
+
+## CI test-reliability register — dated addendum, 2026-12-05 (TASK R201-P7a)
+
+Before this block the file had no flake register. Its only earlier statement
+about runner timing is a promotion criterion inside the worker-payload addendum
+at `:826` ("a green streak on `main` long enough to show the jobs are not flaky
+on the hosted runners"), and `## CI follow-ups registered 2026-11-26` at `:831`
+covers log archival and verdict literals, not timing. Entries here are
+**test-reliability** records: a check whose expected value is produced by host
+speed rather than by observed behaviour. None is an application defect, and an
+entry is not a verdict on the code it cites. This block is appended below the
+previous last content line (`:5674`) so every `:NNNN` self-reference above keeps
+resolving; future entries append below this one rather than being inserted
+mid-file.
+
+**R201-CI-1 — the `cancel during extraction` case asserts an unpack *poll count*,
+so the required `macOS Integration` context can redden on byte-identical
+source.** Tracked as GitHub issue **#159** (open, created 2026-12-05T03:55:34Z;
+its title is prefixed `R201-CI-1` and this entry reuses that prefix as the
+file-local id). That number is a GitHub issue number, not one of the internal
+item ids (`SF-n`, `A4`, `F-C`, `G-WIN-2`) used elsewhere in this file.
+**Unfixed here**: the repair lives in `Tests/UpdateNetworkTests.swift`, which no
+commit of this branch changes.
+
+Observed on run `47467543455` (`event=pull_request`), whose two attempts built
+the same `head_sha=32b44445` and therefore the same suite blob `e22987bc…` and
+the same workflow blob `d55c9343…`:
+
+- attempt 1, job `145507976553` — three failed checks from one case: log `5767`
+  `… ends as a cancellation, not an install — readyToRelaunch(9.9.9)`, `5768`
+  `… installed version and bytes are exactly what they were before —
+  1.0.0|78eb00b127d9966f -> 9.9.9|184fc6986a26b18d`, and `5772`
+  `… unpack was polled while the child ran, not only at its gate — 7 unpack
+  polls`. The summary `UPDATE NETWORK TESTS: FAIL (3)` is at `5901`, the three
+  names are listed at `5902`-`5904`, and `5905` is the only `##[error]` in the
+  job (`Process completed with exit code 1.`), so the chain aborted before the
+  `ci.yml:294` assert loop could run.
+- attempt 2, job `145519200434` — `UPDATE NETWORK TESTS: PASS (436 checks)` at
+  `5901` and `8 unpack polls` at the same position `5772`; `##[error]` count 0.
+- Non-cancellation witnesses are identical across attempts: `703336 of 703336
+  bytes` at `5773`, `0.83 s` at `5774`/`5775`, and the invariant
+  `no check site was silently skipped (F-C) — seen 435, expected 435` at `5898`.
+
+Mechanism. Line numbers are pinned to `Tests/UpdateNetworkTests.swift` blob
+`e22987bcab24eb0fadd103363ac935cd7d284834` (4414 lines); re-grep before quoting
+elsewhere, because any insertion above a site moves it. The schedule at `:2965`
+is `StageProbe { stage, n in stage == .unpack && n >= 8 }` and the witness at
+`:2969`/`:2971` prints `probe.calls(for: .unpack)`, which `:2541-2548` increments
+once per ask and `:2550-2553` reads back. `:2758` wires that counter into the
+shipped loop at `Sources/RetouchStudio/Core/UpdateVerification.swift:283-297`,
+whose only pacing is `Thread.sleep(forTimeInterval: 0.02)` at `:296`, so ask #8
+exists only while `/usr/bin/ditto` (`:252`, launched at `:261`) is still running
+about six sleeps after spawn. Seven asks means the child finished first:
+`UpdateVerification.swift:285` was never true and its `:294` throw never ran, so
+the install legitimately completed to `readyToRelaunch("9.9.9")`. That makes
+`5767`/`5768` **derived** failures from `checkStoppedCleanly` (`:2769-2783`, sites
+`:2770` and `:2772`) and not cancellation-safety regressions; three of that
+helper's five sites (`:2775`, `:2777`, `:2780`) also hold after a successful
+swap, so they passed vacuously.
+The time bounds are not a substitute witness either: `elapsed >= 0.12` (`:2975`)
+and `elapsed < 1.4` (`:2978`) both passed at `0.83 s` in the attempt that ran the
+extraction to its end, because the ceiling comes from a developer-machine figure
+(~1.5 s, recorded at `:2589-2593`) and not from a runner measurement. The case's
+own design comment at `:2955-2960` states the margin as "seven 20 ms sleeps … a
+deterministic ≥140 ms", which differs from the six-sleep arithmetic above by one
+interval; both figures are derived from sleep counts, neither is runner-measured,
+and the difference is recorded rather than reconciled. The class is asymmetric:
+the sibling `cancel mid-transfer` case is bounded by payload bytes over a
+throttled route, so only this one derives its premise from elapsed time.
+
+Why the item is not charged to the commit it reddened: `32b44445` touches
+`Docs/CI_GATES.md` only, and the executed subtrees are identical tree objects
+across `ccead9b4`, `32b44445` and this addendum — `Tests 41f50d1d6a`,
+`Sources 0aeea40b64`, `Windows d6be00bcf0`, `Tools 3c09634787`,
+`Resources 9fb92f5421`. CI runs on `refs/pull/151/merge`, so the green verdicts
+are merge-preview results against live `develop`, not head-in-isolation results.
+
+Still NOT VERIFIED for this item: the flake rate is **n=2** and unquantified, and
+a non-reproducing re-run is evidence of non-determinism rather than of
+stability; whether the other six jobs pass on fresh executions (only macOS
+Integration was re-run on this head); and the packaged app's cancellation
+behaviour on a shipped runtime, which no hosted run exercises. The repair
+properties, the required positive and negative mutations, and the count pins this
+fix must protect (`Tests/UpdateNetworkTests.swift:208` = 435 with
+`ci.yml:294` = 436, moved only together) are recorded in issue #159; they are
+cited, restated nowhere, and not implemented by this branch.
