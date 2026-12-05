@@ -5774,10 +5774,10 @@ cited, restated nowhere, and not implemented by this branch.
 ### R202-P1 (2026-12-06) — self-referential repair of the entry above
 
 Scope. This sub-entry corrects claims that the R201-P7a material made about *its
-own branch*: one factual falsehood, three counts that later commits moved, one
-ambiguous section reference, and two clauses of the same class found while
-re-measuring. Every edit is one line for one line, so each `:NNNN` pointer below
-still names the text it quotes. Measurements were taken at the pre-repair head
+own branch*: a falsehood (F-1), counts that later commits moved (F-2, F-3,
+F-4/F-5), a commit-relative self-reference (F-6), an ambiguous section reference
+(F-7), and F-10's two clauses of the same class. Every edit is one line for one
+line, so each `:NNNN` pointer above still resolves. Measurements are at the head
 `b5d555fa43e721b0ee174dfa5acb3fe4c0a85cae` in the round-202 clone (`R202-work/p1-repo`,
 its logs under `R202-work/evidence-p1`); no figure here is asserted about a later
 head unless a command is printed that re-derives it.
@@ -5812,10 +5812,10 @@ head unless a command is printed that re-derives it.
   the last line of the pre-register file, a boundary that holds because every repair
   above it is line-neutral. The same "three" also sat in the PR description, which
   is a GitHub-side edit and creates no commit. This append then demonstrated the
-  rule instead of merely stating it: with it in place the inside-set is seven values
-  (the four above plus 5774, 5794 and 5797, which now land inside *this* sub-entry)
-  while 5899 5902 5954 stay past the end — every further append can move more of
-  them across, which is why no count is printed anywhere in this sub-entry.
+  rule instead of merely stating it: measured at `f3753fd3` (`wc -l` = 5868) the
+  inside-set is seven values (the four above plus 5774, 5794 and 5797, which land
+  inside *this* sub-entry) while 5899 5902 5954 stay past the end — a later append
+  moves more across, so every figure here is bound to a SHA or a blob, never to the tip.
 * **F-4 / F-5, was `:5648` and `:5651-5652` — MUST.** "the four commits that carry
   it" and "`32b44445` (`59 6`) makes it four, `318 0`" enumerated a chain and a net
   that the following commits extended. Measured at `b5d555fa`: `git rev-list --count
