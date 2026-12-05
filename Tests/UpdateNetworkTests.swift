@@ -2958,27 +2958,39 @@ do {
 // seven 20 ms sleeps are a deterministic ≥140 ms of real extraction, and the pair
 // `≥ 0.12` / `< 1.4` says the child ran, was still running, and was stopped well before
 // the ~1.5 s this payload takes uninterrupted.
+// FLAKE (2026-12-06, Issue #159): the `>= 8` poll floor and the `elapsed` window above were both
+// wall-clock proxies for "the child is still extracting". The hosted macos-15 runner unpacks this
+// payload far faster than the floor assumes, so ask 8 could land after `ditto` had already exited
+// and the tier went RED on byte-identical source: run 47467543455, attempt 1 job 145507976553 said
+// "7 unpack polls" and FAIL (3), attempt 2 job 145519200434 said "8 unpack polls" and PASS (436).
+// The block below witnesses extraction STATE (an answered ask at index >= 2 plus a live staging scan)
+// and asserts no duration; PR #151's Docs/CI_GATES.md `:2972` / `:2976` wording gets a dated fix there.
 do {
     let fixture = makeInstallFixture(label: "midunpack", route: "/install-midunpack.zip",
                                      payloadZip: bigZip)
-    let started = Date()
-    let probe = StageProbe { stage, n in stage == .unpack && n >= 8 }
+    let members = { (paths: [String]) in paths.filter { $0.hasSuffix(".bin") && $0.contains("Contents/Resources/f") }.count }
+    let stagedNow = { members(fixture.listing.filter { $0.hasPrefix(".retouch-update-") }) }
+    let memberTotal = members((try? FileManager.default.subpaths(atPath: bigPayload.path)) ?? [])
+    var observed = 0        // install task writes, this thread reads after runBlocking's barrier
+    let probe = StageProbe { stage, n in
+        guard stage == .unpack, n >= 2 else { return false }
+        observed = stagedNow()
+        return observed > 0
+    }
     let phase = runInstall(fixture, probe)
-    let elapsed = Date().timeIntervalSince(started)
     checkStoppedCleanly("cancel during extraction", fixture, phase)
-    check(probe.calls(for: .unpack) >= 8,
-          "cancel during extraction: unpack was polled while the child ran, not only at its gate",
-          "\(probe.calls(for: .unpack)) unpack polls")
+    check(probe.calls(for: .unpack) >= 2 && observed > 0,
+          "cancel during extraction: PREMISE — the stop was answered inside the poll loop while payload members were on disk",
+          "\(observed) members staged after \(probe.calls(for: .unpack)) unpack asks")
     check(server.bytesWritten(to: fixture.route) == bigZip.count,
           "cancel during extraction: the download had already completed, so this is the unpack case",
           "\(server.bytesWritten(to: fixture.route)) of \(bigZip.count) bytes")
-    check(elapsed >= 0.12,
-          "cancel during extraction: the child had been extracting for a measurable time "
-          + "before the stop was answered", String(format: "%.2f s", elapsed))
-    check(elapsed < 1.4,
-          "cancel during extraction: the extraction was cut short rather than run to its end",
-          String(format: "%.2f s (an uninterrupted extraction of this payload measures ~1.5 s)",
-                 elapsed))
+    check(probe.calls(for: .commit) == 0 && probe.distinctStages == ["prepare", "download", "unpack"],
+          "cancel during extraction: the sequence stopped at the extraction and never reached the swap",
+          probe.order.joined(separator: " "))
+    check(observed < memberTotal && stagedNow() == 0,
+          "cancel during extraction: the child was cut off mid-payload and its partial tree is gone",
+          "\(observed) of \(memberTotal) members were staged when it was answered")
 }
 
 // The half of the owner's decision that is not about stopping: once the atomic commit
@@ -2990,23 +3002,18 @@ do {
     let probe = StageProbe { stage, _ in stage == .commit }
     let phase = runInstall(fixture, probe)
     check(probe.calls(for: .commit) == 1,
-          "commit boundary: the stage was asked, so the uninterruptible point is on record",
-          probe.order.joined(separator: " "))
+          "commit boundary: the stage was asked, so the uninterruptible point is on record", probe.order.joined(separator: " "))
     check(phase == .readyToRelaunch("9.9.9"),
-          "commit boundary: a stop pending at the swap completes the swap instead of cutting it",
-          describe(phase))
+          "commit boundary: a stop pending at the swap completes the swap instead of cutting it", describe(phase))
     check(fixture.fingerprintNow == smallFingerprint,
           "commit boundary: the bundle that landed is the whole new release, byte for byte",
           "\(fixture.fingerprintBefore) -> \(fixture.fingerprintNow)")
     check(fixture.residue.isEmpty,
-          "commit boundary: no .backup- sibling and no workspace survived the finished swap",
-          fixture.residue.joined(separator: " "))
+          "commit boundary: no .backup- sibling and no workspace survived the finished swap", fixture.residue.joined(separator: " "))
     check(!fixture.journalSurvived && fixture.recoveryReadout == "none",
-          "commit boundary: the journal that covered the two renames is gone afterwards",
-          fixture.recoveryReadout)
+          "commit boundary: the journal that covered the two renames is gone afterwards", fixture.recoveryReadout)
     check(probe.distinctStages == ["prepare", "download", "unpack", "commit"],
-          "commit boundary: no earlier stage was made interruptible by the same request",
-          probe.order.joined(separator: " "))
+          "commit boundary: no earlier stage was made interruptible by the same request", probe.order.joined(separator: " "))
 }
 
 // The decision table itself, because it is the one line that encodes the policy. If
@@ -3079,12 +3086,10 @@ do {
         message = describeInstallError(error)
     }
     catch { threw = true; message = "other: \(error.localizedDescription)" }
-    check(threw, "discardStaging: an impossible cleanup is reported instead of swallowed",
-          message)
+    check(threw, "discardStaging: an impossible cleanup is reported instead of swallowed", message)
     check(message == "stagingResidue",
           "discardStaging: the reported case is the residue case, not a generic failure", message)
-    check(fm.fileExists(atPath: trapped.path),
-          "discardStaging: the survivor really is still there, which is what the claim is about")
+    check(fm.fileExists(atPath: trapped.path), "discardStaging: the survivor really is still there, which is what the claim is about")
     // And the other direction: a path that is genuinely gone is not an error, or every
     // cancellation that raced the transfer's own cleanup would lie about residue.
     var missingThrew = false
@@ -3093,8 +3098,7 @@ do {
     check(!missingThrew, "discardStaging: an already-absent path is a success, not a false alarm")
     try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: inner.path)
     try? fm.removeItem(at: trapped)
-    check(!fm.fileExists(atPath: trapped.path),
-          "discardStaging: once the permission is restored the same path removes cleanly")
+    check(!fm.fileExists(atPath: trapped.path), "discardStaging: once the permission is restored the same path removes cleanly")
 }
 
 // The download layer on its own: a stop asked for before the transfer must not open a
@@ -3173,14 +3177,10 @@ do {
 // `isBusy` is true, so a busy cancellation would strand the user with no retry and no
 // way to dismiss the state.
 do {
-    check(UpdateController.busy(for: .cancelled) == false,
-          "state: a cancellation is not busy, so the user can check again")
-    check(UpdateController.busy(for: .downloading("9.9.9")) == true,
-          "state: an in-flight install is still busy, so the cancel button has a job")
-    check(UpdateController.busy(for: .failed("x")) == false,
-          "state: a failure is not busy either, which is the behaviour cancellation inherits")
-    check(UpdateController.busy(for: .readyToRelaunch("9.9.9")) == false,
-          "state: a completed install is not busy")
+    check(UpdateController.busy(for: .cancelled) == false, "state: a cancellation is not busy, so the user can check again")
+    check(UpdateController.busy(for: .downloading("9.9.9")) == true, "state: an in-flight install is still busy, so the cancel button has a job")
+    check(UpdateController.busy(for: .failed("x")) == false, "state: a failure is not busy either, which is the behaviour cancellation inherits")
+    check(UpdateController.busy(for: .readyToRelaunch("9.9.9")) == false, "state: a completed install is not busy")
 }
 
 // `cancelInstallation()` is the affordance the owner approved, and its whole safety
