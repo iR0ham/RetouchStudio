@@ -5501,7 +5501,7 @@ macOS evidence on the Command Line Tools SDK `MacOSX26.5.sdk`; it is not runner 
   table at `:5326`), `:3892` (the same §F row's "consolidated head" column, `:5326`), `:3745` (`:4530`) and
   `:3848` (`:4578`, re-cited at `:4830` and `:4902`). At `f538fc09` none of the four holds the cited content:
   `:3707` is a closing brace, and `:3745`, `:3848`, `:3892` are comment lines. Measured addresses for the same
-  objects in the suite blob `bbd99a06c119f2a8d56c5872c5d5846798521e12` = `Tests/UpdateNetworkTests.swift` at `f538fc09` — the same path at `34f97f7b`, at `5d1f8030`, at `ccead9b4` and at `32b44445` is blob `e22987bcab24eb0fadd103363ac935cd7d284834` *(2026-12-05 R201 ref fix: this clause said "head `5d1f8030` and parent `34f97f7b`", which was true only while `5d1f8030` was the head; the branch has since advanced to `32b44445` and the suite blob is unchanged at every one of those refs, so the addresses still hold)*; both blobs are 4414 lines and differ only by the two line-neutral comment tails at `:2943`/`:2972`, so every address below holds in either (ref-tagging registered 2026-12-05, TASK R200-E; §C): the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
+  objects in the suite blob `bbd99a06c119f2a8d56c5872c5d5846798521e12` = `Tests/UpdateNetworkTests.swift` at `f538fc09` — the same path at `34f97f7b`, at `5d1f8030`, at `ccead9b4` and at `32b44445` is blob `e22987bcab24eb0fadd103363ac935cd7d284834` *(2026-12-05 R201 ref fix, re-tagged 2026-12-06 R202-P1: this clause said "head `5d1f8030` and parent `34f97f7b`", which was true only while `5d1f8030` was the tip; the branch has advanced past `32b44445` as well, and `34f97f7b` — not this document — is the only commit of `r200/c-close-record` that touches the suite path, so the blob is unchanged at every later commit and the addresses still hold)*; both blobs are 4414 lines and differ only by the two line-neutral comment tails at `:2943`/`:2972`, so every address below holds in either (ref-tagging registered 2026-12-05, TASK R200-E; §C): the `waits == 1 && reapCalls == 2 && polls == 1` check at `:3935`,
   `final class SignedURLRenameManager` at `:4008`, the ten `reap gate` checks from `:3764` to `:3980`, and the
   recorded-boundary `check(blind.contains("BLINDSECRET")` at `:4111`. The merges that landed after those
   sections were written caused this, not the present commit, and §F's own "consolidated head" column is the
@@ -5620,7 +5620,7 @@ Correct pins, verified at this head and deliberately untouched: `:208` (= `435`,
 
 
 * **2026-12-05 R201 citation repair (TASK R201-PHASE-3, under the written repair authorization for this branch).**
-  Four claims in §C and §D above were re-measured at the exact refs and corrected in place. Nothing else in this file
+  Four claims in the §C section headed at `:5480` and the §D section headed at `:5547` (this file carries five `### C.` and five `### D.` headers, so those two addresses fix the referents) were re-measured at the exact refs and corrected in place in `32b44445`; later commits of this branch edit further lines in the same two sections, recorded by the R202 addendum at the foot of this file. Nothing else in this file
   changed, no earlier evidence was deleted or reworded, and every correction is **line-neutral**: this bullet is
   APPENDED below the previous last content line (`:5619`) precisely so that no `path:line` address in this file
   moves. `wc -l` is 5621 before this commit and 5674 after it; four passages were edited (`:5504`, `:5570`, `:5574`,
@@ -5645,18 +5645,18 @@ Correct pins, verified at this head and deliberately untouched: `:208` (= `435`,
     `git rev-parse ccead9b4:Docs/CI_GATES.md` = `b7e2d9b441bacfa1272974a455ec2b2dbeaba58f` (5621 lines), while
     `d89ad649b8844d035253caea5d828f55e55c8caa` is the blob of the PARENT `5d1f8030` (5547 lines); base `f538fc09`
     = `b121fea277371e3d563c533952d2255d333c2078` (5356 lines). Both clauses now name refs absolutely, and `:5603`
-    lists the suite blob `e22987bc…` against the four commits that carry it (`34f97f7b`, `5d1f8030`, `ccead9b4`, `32b44445`)
-    instead of "head"/"parent". No SHA was removed: the superseded `d89ad649…` is still printed, now labelled.
+    lists the suite blob `e22987bc…` against the refs `34f97f7b`, `5d1f8030`, `ccead9b4`, `32b44445` — the set known when
+    that line was written, since every later commit of the branch carries the same blob — instead of "head"/"parent". No SHA was removed: the superseded `d89ad649…` is still printed, now labelled.
   - **Correction 4 — the PR description** stated head `34f97f7b`, "one commit", `157 0 Docs/CI_GATES.md`. The true
     lineage above merge-base `f538fc09` was three commits at `ccead9b4` — `34f97f7b` (`157 0`), `5d1f8030`
-    (`41 7`), `ccead9b4` (`82 8`) netting `265 0` + `2 2` — and `32b44445` (`59 6`) makes it four, `318 0`. The
+    (`41 7`), `ccead9b4` (`82 8`) netting `265 0` + `2 2` — and `32b44445` (`59 6`) made it four commits / `318 0` **as at that commit** (2026-12-06 R202-P1: legs and totals grow with every append, so re-read them with `git rev-list --count f538fc09..HEAD` and `git diff --numstat f538fc09 HEAD` rather than restating). The
     description body was edited in place; no comment was posted for it and it creates no commit.
   - **Re-validated, not changed.** `Tests/UpdateNetworkTests.swift:208` = `let checksBeforeInvariant = 435` in BOTH
     the base blob `bbd99a06…` and the head blob `e22987bc…`; `:128` is the `// funnel-routed constructors…`
     comment and `:143` is the blank comment `//` in both, as the table states. `.github/workflows/ci.yml` is
     unchanged at 679 lines, blob `d55c93434a96e5427bd92da0cb51112eed15eb80`, with `:294` =
     `'UPDATE NETWORK TESTS: PASS \(436 checks\)'; do` and the Windows verdict needles at `:652-657` intact; the
-    suite's `check(` count is 361 at develop and at this head. Every `cited at` target used by the table above
+    suite's `check(` count is 361 in both suite blobs — `bbd99a06…` at `f538fc09` and `e22987bc…` on this branch (re-measured 2026-12-06; a comment tail cannot move it). Every `cited at` target used by the table above
     (`:4302`, `:4530`, `:4533`, `:4548`, `:4578`, `:4668`, `:4830`, `:4902`, `:5326`) is byte-identical between
     `5d1f8030` and this head, so the column's promise still holds; only `:5365` was rewritten, by the previous
     commit and with its own dated supersession parenthetical.
@@ -5693,8 +5693,8 @@ source.** Tracked as GitHub issue **#159** (open, created 2026-12-05T03:55:34Z;
 its title is prefixed `R201-CI-1` and this entry reuses that prefix as the
 file-local id). That number is a GitHub issue number, not one of the internal
 item ids (`SF-n`, `A4`, `F-C`, `G-WIN-2`) used elsewhere in this file.
-**Unfixed here**: the repair lives in `Tests/UpdateNetworkTests.swift`, which no
-commit of this branch changes.
+**Unfixed here**: this branch edits `Tests/UpdateNetworkTests.swift` (`bbd99a06…` →
+`e22987bc…`) only in two download-witness comment tails; the poll premise above is untouched.
 
 Observed on run `47467543455` (`event=pull_request`), whose two attempts built
 the same `head_sha=32b44445` and therefore the same suite blob `e22987bc…` and
@@ -5756,15 +5756,15 @@ lines of `:1`-`:5674` (`:5421`-`:5424`, `:5448`, `:5455`, `:5457`, `:5458`,
 `:5464`, `:5465`, `:5608`) in fact address **job-log** lines above the file's
 previous end — ten distinct values from 5675 to 5954.
 They were already unresolvable as file lines and this commit does not change
-them, but growing the file to 5760 lines makes three of them — 5675, 5683 and
-5758 — also name lines inside this new block, so a naive line-reference scan
-reports them as self-citations. The collision is registered here rather than
-repaired in place: those lines are dated evidence from the R200-E/R201 sections.
+them; which later do resolve is derived, not a figure to restate: value v names
+a line of this file iff v <= its `wc -l`, so every append below can pull more of
+them inside the file. Measured at `b5d555fa`: 5675 (a blank), 5683, 5758 and
+5766 resolve; 5774 5794 5797 5899 5902 5954 do not — registered, not repaired.
 
 Still NOT VERIFIED for this item: the flake rate is **n=2** and unquantified, and
 a non-reproducing re-run is evidence of non-determinism rather than of
 stability; whether the other six jobs pass on fresh executions (only macOS
-Integration was re-run on this head); and the packaged app's cancellation
+Integration was re-run at that head, `32b44445`); and the packaged app's cancellation
 behaviour on a shipped runtime, which no hosted run exercises. The repair
 properties, the required positive and negative mutations, and the count pins this
 fix must protect (`Tests/UpdateNetworkTests.swift:208` = 435 with
