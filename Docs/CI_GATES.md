@@ -5449,13 +5449,26 @@ executed here and none of this is Windows-side evidence.
 ### Evidence and limits
 
 Local: `Tools/test-windows-payload.py` grows 153 to 167 checks on `develop` =
-`421454af` (fourteen cases in `DigestCoverageDisclosureTests`, `:1833-2147`,
+`421454af` (fourteen cases in `DigestCoverageDisclosureTests`, `:1833-2183`,
 inserted before `class SelectTests` so that no other open slice's insertion base is
 shared with it: #162 appends after base `:2267`, #163 inserts after base
 `:358`/`:908`/`:1411`, #164 after base `:1198`). Green on CPython 3.9.6, 3.13.15
 and 3.15.0. Raw CLI rc and stdout for the five shapes above are captured in the
 task evidence bundle, and the mutation battery records which of the fourteen cases
 refuse each of the eleven destructive shapes -- with the not-detected rows named.
+Two witnesses exist only so the battery stays honest about a transcription:
+`test_promoted_key_and_field_list_move_together` pins, verbatim from the shipped
+script, the guard's `$_ -match '^  "([A-Za-z_]+)":'` pattern (`:335`), its
+`if ($lines.Count -ne $fields.Count) {` refusal (`:336`) and its `throw` (`:337`),
+because otherwise the replay above could keep passing while describing a script that
+no longer exists; and `test_every_reported_state_is_declared_and_disclosed` pins the
+five coverage words as text plus each disclosure sentence's honesty clause, so renaming
+a value or softening a sentence to a bare prefix fails instead of relabelling the gap.
+What the suite cannot see is stated rather than hidden: deleting the rationale comment
+at `Tools/windows-payload.py:895-903` or the inline note at `:988-991` leaves it green
+(prose is not executable), and reordering the `$fields` array is green because the
+guard counts matched lines, so array order is free by design. Those are reported as not
+detected, not as passes.
 Not verified, and not claimed here: any Windows behaviour. The `digestCoverage`
 line has never been printed by a real `build-windows.ps1` run on a runner at the
 time of writing, so the hosted leg's treatment of the seventh field is CI evidence

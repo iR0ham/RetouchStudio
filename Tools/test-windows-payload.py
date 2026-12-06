@@ -1900,7 +1900,7 @@ class DigestCoverageDisclosureTests(FixtureCase):
 
     @staticmethod
     def guard_matches(report_text: str, fields: list[str]) -> list[str]:
-        """Emulation of `$_ -match '^  "([A-Za-z_]+):' -and $fields -contains $_`.
+        """Emulation of ``$_ -match '^  \"([A-Za-z_]+)\":' -and $fields -contains $Matches[1]``.
 
         Two transcription facts carry the weight: the pattern is anchored at two
         spaces, so only top-level keys of the `indent=2, sort_keys=True` dump can
@@ -2021,6 +2021,28 @@ class DigestCoverageDisclosureTests(FixtureCase):
     def test_every_reported_state_is_declared_and_disclosed(self) -> None:
         vocabulary = {payload.DIGEST_COVERED, payload.DIGEST_SIZE_ONLY, payload.DIGEST_NONE,
                       payload.DIGEST_NO_OVERLAP, payload.DIGEST_NO_COMPARISON}
+        # The words themselves are part of the contract: they are printed in the build log
+        # and written to the report a human reads, so they are pinned as text and not only
+        # as constants. Nothing else refuses a rename of a value that keeps its name.
+        self.assertEqual(vocabulary, {"digest-compared", "size-only", "no-hash-available",
+                                     "no-overlap", "no-comparison"},
+                         "the coverage vocabulary changed shape")
+        # Each disclosure sentence must say which dimension is missing, in words a reader of
+        # the log cannot misread as "content was checked": a prefix alone is not honesty.
+        sentences = {
+            payload.DIGEST_SIZE_ONLY: ("digest coverage is size-only", "bytes were never compared"),
+            payload.DIGEST_NONE: ("digest coverage is none", "paths and byte counts alone"),
+            payload.DIGEST_NO_OVERLAP: ("digest coverage is none", "no file was compared"),
+            payload.DIGEST_NO_COMPARISON: ("digest coverage is none", "no second census",
+                                           "says nothing about any package's file content"),
+        }
+        for state, phrases in sentences.items():
+            text = payload._DIGEST_COVERAGE_LIMITATION[state]
+            for phrase in phrases:
+                self.assertIn(phrase, text,
+                              "%s stopped disclosing what was not compared" % state)
+        self.assertNotIn(payload.DIGEST_COVERED, payload._DIGEST_COVERAGE_LIMITATION,
+                         "a fully compared census must not carry a coverage limitation")
         zip_path = self.write_zip()
         msi = self.write_msi()
         shapes = [("app", ()), ("zip", ("--zip", str(zip_path))),
@@ -2066,6 +2088,20 @@ class DigestCoverageDisclosureTests(FixtureCase):
         self.assertEqual([name for name in fields
                           if name.lower() == "digestcoverage"], ["digestCoverage"],
                          "$fields must carry the promoted name once, and only once")
+        # The replay in this class transcribes two load-bearing facts about the real
+        # guard, so both are pinned against the shipped script: the match is anchored at
+        # exactly two spaces (only top-level keys can be seen) and the refusal is a count
+        # equality. If either changes, the emulation below stops describing the script and
+        # the coverage disclosure can be silently dropped from the build log.
+        script = self.SCRIPT_PATH.read_text(encoding="utf-8")
+        self.assertIn("""$_ -match '^  "([A-Za-z_]+)":' -and $fields -contains $Matches[1]""",
+                      script, "Show-PayloadSummary no longer filters lines the way this "
+                              "class transcribes it; re-read the guard before trusting the replay")
+        self.assertIn("if ($lines.Count -ne $fields.Count) {", script,
+                      "Show-PayloadSummary no longer refuses on a field-count mismatch")
+        self.assertIn("throw \"the payload report $ReportPath holds", script,
+                      "the payload summary refusal is no longer a throw, so a lost field "
+                      "would print instead of failing the leg")
 
     def test_summary_field_names_survive_the_filter_shape(self) -> None:
         fields = self.ps1_summary_fields()
