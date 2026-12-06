@@ -738,13 +738,15 @@ one correction of this document's own earlier draft.
   (`p6-protected-names.csv`, `p6-c161-protected-names.csv`, 33 and 39 names) were cited as
   artifacts to reconcile. This repository advertises exactly one tag
   (`dde13e5c…` → `d4e7d584…`, measured above), and `find` over the round's whole evidence
-  tree matches no file named `*.csv` and no file containing those names. There is no
+  tree returns **zero** files named `*.csv`. The only files anywhere in the round whose text
+  contains those two names are this document and the copy of it in the evidence directory, so
+  the grep proves only that nothing *else* mentions them; neither is an artifact. There is no
   unanimous-versus-union set to fix here; the namespace rules that do exist are the eleven
   `pattern` rows and the never-delete table above, and they agree.
 - Two class tokens (`G_CINNOVATION_PROTECTED`, `C_MERGED_PROTECTED`) and `MANUAL_REVIEW` were
-  reported as rows missing from the vocabulary. `grep -E` over this file and the registry
-  matches none of them in any store, and the script's own classifier emits the seven classes
-  in the table above. The real gap was that this document listed **seven** classes while the
+  reported as rows missing from the vocabulary. `git grep` over this head finds them in exactly
+  one place — this sentence, quoting the brief — and in no script, registry row or workflow, and
+  the script's own classifier emits the seven classes in the table above. The real gap was that this document listed **seven** classes while the
   harness and registry use that same seven with three additional *reason* codes that had no
   row of their own; those are now mapped, not invented.
 
