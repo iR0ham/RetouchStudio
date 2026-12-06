@@ -17,25 +17,29 @@ The machine-readable half is [Docs/branch-registry.tsv](branch-registry.tsv).
 
 ## The population, measured
 
-One `git ls-remote` of the default remote advertised **363 lines** (that word, not
+One `git ls-remote` of the default remote advertised **369 lines** (that word, not
 "refs": `refs/tags/v1.0.0` is advertised twice, once as the tag object and once as its
-peel, so 363 lines cover **362 distinct refs**, of which 200 are heads):
+peel, so 369 lines cover **368 distinct refs**, of which 202 are heads). The first pass of
+this round read 363 lines / 200 heads; the numbers below are the 2026-12-06 re-measure taken
+for this commit, reproducible with `git ls-remote origin` plus
+`git for-each-ref --format='%(refname:strip=3) %(committerdate:short)' refs/remotes/origin`,
+and consistent with the third capture column of *Re-measurement, 2026-12-06*:
 
 | Namespace | Lines | Note |
 |---|---|---|
-| `refs/heads/*` | 200 | the number this policy governs |
-| `refs/pull/*/head` | 153 | GitHub-owned, not deletable by us |
-| `refs/pull/*/merge` | 7 | GitHub-owned |
+| `refs/heads/*` | 202 | the number this policy governs |
+| `refs/pull/*/head` | 155 | GitHub-owned, not deletable by us |
+| `refs/pull/*/merge` | 9 | GitHub-owned |
 | `refs/tags/*` | 2 | **one** annotated tag, `v1.0.0`, advertised twice: tag object `dde13e5c` and its peeled commit `d4e7d584` |
 | `HEAD` | 1 | symbolic |
 
-Those 200 heads carry **72 distinct first path segments**, **41 flat names** and
-**159 nested names**; the longest name is 55 characters and two names embed a
+Those 202 heads carry **72 distinct first path segments**, **41 flat names** and
+**161 nested names**; the longest name is 55 characters and two names embed a
 version-shaped token (`v1-macos-delivery`, `w5-2.0.0-readiness`). Cluster sizes:
-`windows/` 43, `preserve/` 33, `docs/` 16, `r18/` 16, `w5-*` 53 (32 flat + 21
-nested under `w5-<n>/`), `r200/` 5, `ci/` 5, `feat/` 5, `fix/` 5, `reliability/` 3,
-`test/` 2, `r202/` 1, plus a long tail of one-branch namespaces. By tip age, 107
-heads predate 2026-11-20 and 32 have a tip from 2026-12-01 onward.
+`windows/` 43, `preserve/` 33, `w5-*` 53 (32 flat + 21
+nested under `w5-<n>/`), `docs/` 17, `r18/` 16, `r200/` 5, `ci/` 5, `feat/` 5, `fix/` 5, `reliability/` 3,
+`test/` 2, `r202/` 2, plus a long tail of one-branch namespaces. By tip age, 107
+heads predate 2026-11-20 and 34 have a tip from 2026-12-01 onward.
 
 The failure mode this policy exists to stop is not clutter. It is the opposite: a
 cleanup that deletes the only ref holding a commit. Round 202 measured two near-miss
@@ -234,22 +238,28 @@ list with `grep -v -x "$SHA"` also drops every anchor whose tip *equals* the can
 including a pull ref that is the other carrier of the very same commit, so the filter silently
 changes the verdict. Measured on `w5-flake-control`
 (`405dd7d88178d86211a775be9818c96ba65f9a36`), whose sha is shared by exactly one other ref,
-`refs/pull/127/head`. The store used for the reachability half of this round holds 201 heads,
-1 tag and 162 `refs/pull/*` lines (154 tips, 8 merges); the counts below are that store's
-distinct anchor shas:
+`refs/pull/127/head`. The anchor set is whatever the remote advertises at the moment of the
+check, so the counts below were re-measured at this file's own commit, in a fresh store built
+by fetching `refs/heads/*` into `refs/remotes/origin/*` and `refs/pull/*/head` into
+`refs/remotes/pr/*`: 203 remote-tracking branch lines (202 advertised tips plus the symbolic
+`origin/HEAD`), 1 tag, 155 pull tips:
 
 | anchor set | anchors, distinct shas | unique commits |
 | --- | --- | --- |
-| branches + tags, candidate excluded by name | 200 | **1** |
-| branches + tags + PR tips, candidate excluded by name | 227 | **0** |
-| branches + tags + PR tips, candidate excluded by sha | 226 | **1** |
+| branches + tags, no exclusion | 202 | **0** — vacuous, the candidate anchors itself |
+| branches + tags, candidate excluded by name | 201 | **1** |
+| branches + tags + PR tips, candidate excluded by name | 220 | **0** |
+| branches + tags + PR tips, candidate excluded by sha | 219 | **1** |
+
+The anchor column moves when the remote gains or loses a branch; the verdict column does not,
+and the verdict column is the one the row records.
 
 The 0 in the middle row is **not integration**: the commit is reachable from a GitHub-owned
 pull ref that points at the identical object, so no branch ever took the work. It is coverage
 of a different kind, and the harness refuses the ref at the ancestry gate instead of trusting
 a ref it cannot restore. The same run described in `ls-remote` lines rather than shas is 202
 heads + 2 tag lines = 204 branch/tag lines, 203 once the candidate's own line is excluded, and
-358 with the 155 `refs/pull/*/head` lines; the distinct-sha counts in the table are smaller
+359 with the 155 `refs/pull/*/head` lines; the distinct-sha counts in the table are smaller
 because many advertised refs share a tip.
 
 For the never-delete table an anchor only counts if it is **a branch or a tag**.
@@ -265,15 +275,27 @@ anecdote. `w5-200-truthful-docs` (`a51a92359a9ba131c1c12d7e669af12febea7f4f`, th
 open PR #141, whose base is `main`) answers **0** unique commits against the branch and tag
 anchors and **0** with the PR tips — yet it is integrated in neither base: 24 ahead of `main`
 with `main` as its merge-base, and against `develop` 2 ahead / 156 behind with merge-base
-`4a5f3b2a`. The coverage comes from one sibling ref, `refs/heads/r18/docs-4cd0742b`, and
-`for-each-ref --contains` names it as the only carrier. C5 therefore says "nothing is lost by
-deleting this"; C3 says "this work is integrated nowhere"; and the two are reconciled only
-because the ref is the source of an open PR, which is what `active` / `keep-until-pr-closes`
-means. If the `r18/**` namespace rule ever stopped protecting that sibling, or a future pass
-treated it as clutter, the two refs would go together and **9** commits would stop being
-reachable from any branch or tag: 7 carried only by `refs/heads/r18/docs-4cd0742b` and 2 more
-that reach `w5-200-truthful-docs` only through it. The PR refs would still advertise them,
-which is coverage of the kind this section refuses to count. This branch's own starting head
+`4a5f3b2a`. The coverage comes from one sibling ref, `refs/heads/r18/docs-4cd0742b`
+(`df635d23598f40db5c4123e9a3239adc7d6575e4`): `for-each-ref --contains` on the candidate names
+exactly three refs — the candidate itself, `refs/pull/141/head`, and that sibling — so among
+branches the sibling is the only other carrier, and the sibling's own tip is carried by nothing
+but itself. C5 therefore raises no objection to this ref — its recorded verdict is the
+quotation "nothing is lost by deleting this" — while C3 says "this work is integrated
+nowhere"; and the two are reconciled only because the ref is the source of an open
+PR, which is what `active` / `keep-until-pr-closes` means. The pair is load-bearing in a way the
+first reading missed. Excluding **both** refs by name from the branch and tag anchors, the
+sibling answers **9** unique commits and the candidate **2** — the same nine objects, the two
+overlapping — so if the `r18/**` namespace rule ever stopped protecting that sibling, or a
+future pass treated it as clutter, nine commits would stop being reachable from any branch or
+tag: seven carried only by `refs/heads/r18/docs-4cd0742b` and two (`a51a9235…`, `03818d7b…`)
+that reach `w5-200-truthful-docs` only through it. Measured `--contains` over the 155 fetched
+pull tips then leaves **seven of the nine advertised by nothing at all** on the remote, pull
+refs included; only those two survive in the PR namespace. None of the nine is contained in any
+of the 27 `refs/heads/preserve/*` branches either — each of those 27 tips was asked directly —
+so the earlier round's preservation sweep does not cover them. That is the
+strongest argument this section has for treating a namespace rule as protection rather than
+housekeeping, and it is why deleting one ref of a carrying pair is not a reversible tidy-up.
+This branch's own starting head
 `07e4b881…` is the opposite shape and a warning: `develop` is its merge-base with **behind 0**,
 so the branch is a clean fast-forward over the integration line, yet it holds **2** unique
 commits against the branch and tag anchors, carried elsewhere only by `refs/pull/161/head`.
@@ -283,7 +305,7 @@ Until PR #161 merges, this branch is the sole carrier of the policy this file st
 `main`) is the mirror image. Against `develop`, `rev-list --count develop..82b3b09f` = 0 and
 `merge-base --is-ancestor 82b3b09f develop` returns rc 0, so C3 calls it `merged` — into the
 other branch than the one the PR targets, which is 175 commits ahead of it — while
-`for-each-ref --contains` finds the commit on 51 refs (30 branches and 21 pull refs). Against
+`for-each-ref --contains` finds the commit on 46 refs (31 branches or tags and 15 pull tips). Against
 its own base `main` the same two calls read 3 ahead and rc 1, so the ancestry answer depends
 entirely on which base is in the registered list.
 C2 still pins the row to `keep-until-pr-closes` because the review is open. A row is never one
@@ -684,7 +706,7 @@ row of the branch it is reading, and a verification pass run after this commit m
 rightly report that one row as drift until the registry catches up.
 
 `w5-flake-control` was re-derived with both anchor sets. Across the branch and tag anchors
-(200 distinct shas, from 203 advertised branch and tag lines once its own line is excluded) it
+(201 distinct shas, from 203 advertised branch and tag lines once its own line is excluded) it
 answers **1** unique commit — itself. Adding the PR tips gives **0**, but only because
 `refs/pull/127/head` points at the identical object, which is coverage by a GitHub-owned ref
 rather than integration, so the first number is the one the policy acts on; exactly as
@@ -713,9 +735,9 @@ root. Re-fetch fully before drawing any lineage conclusion from a registry row.
 
 ### Recorded corrections
 
-Three claims circulated with this PR's remediation before they were measured. They are
+Four claims circulated with this PR's remediation before they were measured. They are
 recorded here, with the command that settles each, rather than quietly dropped — including
-one correction of this document's own earlier draft.
+corrections of this document's own earlier drafts.
 
 - Three commits were named as an already-written fix. Only one of them resolves.
   `03818d7b172050236beeeda1cba6e0fc34f6d300` is real: `gh api
@@ -726,9 +748,9 @@ one correction of this document's own earlier draft.
   revision of a *different* pull request, not a fix for this one; nothing on this branch was
   recovered from it. `cb82c021…`, `3f47e598…`, `f51e2305…` and `4992231e…` expand to no object
   anywhere this round can reach, and four independent probes with controls say so:
-  `git rev-parse <prefix>` fails in the bare mirror of 364 refs;
-  `git cat-file --batch-all-objects --batch-check` matches **0 of its 7,646 objects** for each
-  of them while a real sha of the same prefix length matches 1; no line of `git ls-remote`
+  `git rev-parse <prefix>` fails in every store this round uses;
+  `git cat-file --batch-all-objects --batch-check` matches **none of their ids** in either store
+  while a control sha of the same prefix length matches exactly 1; no line of `git ls-remote`
   (369 advertised lines) carries them; and the two REST routes disagree in a way that is
   itself evidence — `git/commits/<sha>` needs a full 40-character id and answers **404 to every
   abbreviated probe whether or not the commit exists** (`fd2ce021` → 404 while
@@ -756,9 +778,25 @@ one correction of this document's own earlier draft.
   harness and registry use that same seven with three additional *reason* codes that had no
   row of their own; those are now mapped, not invented.
 
+- Claims this document made about itself turned out to be one round stale, and they were
+  corrected the same way as claims inherited from the brief. An earlier draft said the PR refs
+  "would still advertise" the nine commits in the carrying-pair counterfactual above. That is
+  false for seven of them: `--contains` over 155 fetched pull tips answers 1 pull ref for
+  `a51a9235…` and `03818d7b…` and **0** for the other seven, and 0 of the nine are contained in
+  any of the 27 `refs/heads/preserve/*` branches. A second draft cited the size of the store it
+  was measured in — "364 refs", "7,646 objects" — numbers that moved because the verification
+  fetches themselves grew the store, so those sentences now cite a control object of the same
+  kind instead of a total. The reachability table in *Unique-work preservation rule* carried
+  anchor counts from a fetch taken before two branches appeared (200 / 227 / 226); re-measured
+  against the remote at this commit they are 201 / 220 / 219, the verdict column is unchanged,
+  and the `ls-remote` line total in the same paragraph is 359, not 358. None of these moves a
+  classification: the drift was in the population, not in the gates, which is exactly the
+  distinction the file insists on.
+
 All of the above came from running the commands, not from re-reading the brief, which is the
 point of C0 — and the third bullet's first two clauses are the rare case where the brief was
-right that something was missing and wrong about what.
+right that something was missing and wrong about what. The fourth bullet is a correction of
+this document by itself, three rounds into the same PR.
 
 ## Changing this policy
 
