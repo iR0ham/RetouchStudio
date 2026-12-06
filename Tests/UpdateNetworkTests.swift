@@ -270,7 +270,7 @@ func runBlocking<T>(_ body: @escaping () async throws -> T) -> Result<T, Error> 
         // total `checksBeforeInvariant` protects, and those sites are reserved
         // for real assertions. The hang is reported as its own failure verdict
         // and `exit(1)`, which is what `Tests/run.sh` propagates and what leaves
-        // no PASS literal for `ci.yml:230` to find.
+        // no PASS literal for `ci.yml:294` to find.
         print("  ✗ runBlocking: the detached update work never signalled within "
               + "\(Int(runBlockingDeadline))s — hang guard, not a policy result")
         print("\n" + String(repeating: "-", count: 60))
@@ -2948,37 +2948,48 @@ do {
           probe.order.joined(separator: " "))
 }
 
-// A stop while `ditto` is extracting. The payload has thousands of files so the child
-// is provably still working when the poll answers; the shipped code has to stop the
-// process it started instead of waiting for a payload it will delete.
-//
-// The stop is asked for at poll 8, not poll 2, and the elapsed time is bounded on BOTH
-// sides. Answering at the first loop iteration would kill `ditto` within microseconds of
-// `spawn`, which proves the poll exists but not that anything was being interrupted;
-// seven 20 ms sleeps are a deterministic ≥140 ms of real extraction, and the pair
-// `≥ 0.12` / `< 1.4` says the child ran, was still running, and was stopped well before
-// the ~1.5 s this payload takes uninterrupted.
+// A count proves a site RAN, never that it still tests anything. Each witness below reports its own
+// fact through `witness`, so erasing a predicate erases the report and F-C sees an unfilled mask.
+// `witness(k, true)` keeps its bit and stays invisible here: the residual is registered on PR #160.
+nonisolated(unsafe) var witnessMask = 0        // bits 0...4, one per registered witness
+func witness(_ bit: Int, _ held: Bool) -> Bool { if held { witnessMask |= (1 << bit) }; return held }
+let witnessAll = 31                            // the five witnesses registered in this file
+
+// A stop while `ditto` is extracting: thousands of files, so the child is provably still working
+// when an ask is answered, and the shipped code must stop the process it started instead of waiting
+// out a payload it is about to delete. Answering at the first iteration proves the poll exists but
+// not that anything was interrupted, which is what `n >= 2` plus the staged-member witness are for.
+// The old `>= 8` floor and its `>= 0.12` / `< 1.4` window were wall-clock proxies for that claim,
+// and the hosted macos-15 runner unpacks this payload (~1.5 s uninterrupted on the author's machine)
+// faster than the floor assumed: run 47467543455, attempt 1 job 145507976553 said "7 unpack polls"
+// and FAIL (3), attempt 2 job 145519200434 said "8 unpack polls" and PASS (436). The block now
+// witnesses extraction STATE and asserts no duration; PR #151's Docs/CI_GATES.md `:2972`/`:2976` wording gets a dated fix there. (FLAKE, 2026-12-06, Issue #159.)
 do {
     let fixture = makeInstallFixture(label: "midunpack", route: "/install-midunpack.zip",
                                      payloadZip: bigZip)
-    let started = Date()
-    let probe = StageProbe { stage, n in stage == .unpack && n >= 8 }
+    let members = { (paths: [String]) in paths.filter { $0.hasSuffix(".bin") && $0.contains("Contents/Resources/f") }.count }
+    let stagedNow = { members(fixture.listing.filter { $0.hasPrefix(".retouch-update-") }) }
+    let memberTotal = members((try? FileManager.default.subpaths(atPath: bigPayload.path)) ?? [])
+    var observed = 0        // install task writes, this thread reads after runBlocking's barrier
+    let probe = StageProbe { stage, n in
+        guard stage == .unpack, n >= 2 else { return false }
+        observed = stagedNow()
+        return observed > 0
+    }
     let phase = runInstall(fixture, probe)
-    let elapsed = Date().timeIntervalSince(started)
     checkStoppedCleanly("cancel during extraction", fixture, phase)
-    check(probe.calls(for: .unpack) >= 8,
-          "cancel during extraction: unpack was polled while the child ran, not only at its gate",
-          "\(probe.calls(for: .unpack)) unpack polls")
-    check(server.bytesWritten(to: fixture.route) == bigZip.count,
+    check(witness(0, probe.calls(for: .unpack) >= 2 && observed > 0),
+          "cancel during extraction: PREMISE — the stop was answered inside the poll loop while payload members were on disk",
+          "\(observed) members staged after \(probe.calls(for: .unpack)) unpack asks")
+    check(witness(1, server.bytesWritten(to: fixture.route) == bigZip.count),
           "cancel during extraction: the download had already completed, so this is the unpack case",
           "\(server.bytesWritten(to: fixture.route)) of \(bigZip.count) bytes")
-    check(elapsed >= 0.12,
-          "cancel during extraction: the child had been extracting for a measurable time "
-          + "before the stop was answered", String(format: "%.2f s", elapsed))
-    check(elapsed < 1.4,
-          "cancel during extraction: the extraction was cut short rather than run to its end",
-          String(format: "%.2f s (an uninterrupted extraction of this payload measures ~1.5 s)",
-                 elapsed))
+    check(witness(2, probe.calls(for: .commit) == 0 && probe.distinctStages == ["prepare", "download", "unpack"]),
+          "cancel during extraction: the sequence stopped at the extraction and never reached the swap",
+          probe.order.joined(separator: " "))
+    check(witness(3, observed < memberTotal && stagedNow() == 0),
+          "cancel during extraction: the child was cut off mid-payload and its partial tree is gone",
+          "\(observed) of \(memberTotal) members were staged when it was answered")
 }
 
 // The half of the owner's decision that is not about stopping: once the atomic commit
@@ -2990,28 +3001,22 @@ do {
     let probe = StageProbe { stage, _ in stage == .commit }
     let phase = runInstall(fixture, probe)
     check(probe.calls(for: .commit) == 1,
-          "commit boundary: the stage was asked, so the uninterruptible point is on record",
-          probe.order.joined(separator: " "))
+          "commit boundary: the stage was asked, so the uninterruptible point is on record", probe.order.joined(separator: " "))
     check(phase == .readyToRelaunch("9.9.9"),
-          "commit boundary: a stop pending at the swap completes the swap instead of cutting it",
-          describe(phase))
+          "commit boundary: a stop pending at the swap completes the swap instead of cutting it", describe(phase))
     check(fixture.fingerprintNow == smallFingerprint,
           "commit boundary: the bundle that landed is the whole new release, byte for byte",
           "\(fixture.fingerprintBefore) -> \(fixture.fingerprintNow)")
     check(fixture.residue.isEmpty,
-          "commit boundary: no .backup- sibling and no workspace survived the finished swap",
-          fixture.residue.joined(separator: " "))
+          "commit boundary: no .backup- sibling and no workspace survived the finished swap", fixture.residue.joined(separator: " "))
     check(!fixture.journalSurvived && fixture.recoveryReadout == "none",
-          "commit boundary: the journal that covered the two renames is gone afterwards",
-          fixture.recoveryReadout)
+          "commit boundary: the journal that covered the two renames is gone afterwards", fixture.recoveryReadout)
     check(probe.distinctStages == ["prepare", "download", "unpack", "commit"],
-          "commit boundary: no earlier stage was made interruptible by the same request",
-          probe.order.joined(separator: " "))
+          "commit boundary: no earlier stage was made interruptible by the same request", probe.order.joined(separator: " "))
 }
 
-// The decision table itself, because it is the one line that encodes the policy. If
-// any cell is wrong, either the user cannot stop an install or the stop can land
-// inside the swap.
+// The decision table itself: it is the one line that encodes the policy, and a wrong cell
+// either strands the user's stop or lets that stop land inside the swap.
 do {
     for stage in UpdateInstallStage.allCases {
         check(UpdateController.stops(for: stage, cancelled: false) == false,
@@ -3032,9 +3037,8 @@ do {
           "answered \(UpdateController.stops(for: .commit, cancelled: true))")
 }
 
-// Which errors mean "the user stopped this". The list decides whether an attempt
-// renders as a cancellation or as a fault, and a swallowed transport cancellation is
-// exactly the "cancellation became an error" failure the acceptance list names.
+// Which errors mean "the user stopped this": the list decides whether an attempt renders as a
+// cancellation or as a fault, and a swallowed transport cancellation is the named failure.
 do {
     check(UpdateInstaller.isCancellation(CancellationError()),
           "recognised: structured CancellationError is a stop, not a fault")
@@ -3079,12 +3083,10 @@ do {
         message = describeInstallError(error)
     }
     catch { threw = true; message = "other: \(error.localizedDescription)" }
-    check(threw, "discardStaging: an impossible cleanup is reported instead of swallowed",
-          message)
+    check(threw, "discardStaging: an impossible cleanup is reported instead of swallowed", message)
     check(message == "stagingResidue",
           "discardStaging: the reported case is the residue case, not a generic failure", message)
-    check(fm.fileExists(atPath: trapped.path),
-          "discardStaging: the survivor really is still there, which is what the claim is about")
+    check(fm.fileExists(atPath: trapped.path), "discardStaging: the survivor really is still there, which is what the claim is about")
     // And the other direction: a path that is genuinely gone is not an error, or every
     // cancellation that raced the transfer's own cleanup would lie about residue.
     var missingThrew = false
@@ -3093,8 +3095,7 @@ do {
     check(!missingThrew, "discardStaging: an already-absent path is a success, not a false alarm")
     try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: inner.path)
     try? fm.removeItem(at: trapped)
-    check(!fm.fileExists(atPath: trapped.path),
-          "discardStaging: once the permission is restored the same path removes cleanly")
+    check(!fm.fileExists(atPath: trapped.path), "discardStaging: once the permission is restored the same path removes cleanly")
 }
 
 // The download layer on its own: a stop asked for before the transfer must not open a
@@ -3173,14 +3174,10 @@ do {
 // `isBusy` is true, so a busy cancellation would strand the user with no retry and no
 // way to dismiss the state.
 do {
-    check(UpdateController.busy(for: .cancelled) == false,
-          "state: a cancellation is not busy, so the user can check again")
-    check(UpdateController.busy(for: .downloading("9.9.9")) == true,
-          "state: an in-flight install is still busy, so the cancel button has a job")
-    check(UpdateController.busy(for: .failed("x")) == false,
-          "state: a failure is not busy either, which is the behaviour cancellation inherits")
-    check(UpdateController.busy(for: .readyToRelaunch("9.9.9")) == false,
-          "state: a completed install is not busy")
+    check(UpdateController.busy(for: .cancelled) == false, "state: a cancellation is not busy, so the user can check again")
+    check(UpdateController.busy(for: .downloading("9.9.9")) == true, "state: an in-flight install is still busy, so the cancel button has a job")
+    check(UpdateController.busy(for: .failed("x")) == false, "state: a failure is not busy either, which is the behaviour cancellation inherits")
+    check(UpdateController.busy(for: .readyToRelaunch("9.9.9")) == false, "state: a completed install is not busy")
 }
 
 // `cancelInstallation()` is the affordance the owner approved, and its whole safety
@@ -3899,12 +3896,10 @@ do {
           + "poll=\(UpdateInstaller.reapPoll)")
 }
 
-// ── The three constructors, and the one wait, anchored where they live ────────────────
-//
-// The payload checks below would go red on a revert of the routing, so the anchors here are
-// not the primary witness. They exist for the shape the payload checks cannot see: an edit
-// that puts the unbounded wait back *behind* a new condition, or adds a fourth constructor that
-// takes a raw description. Same construction-site precedent as section [8].
+// ── The shapes the payload checks cannot see, anchored where they live ─────────────────
+// The counts below would not go red on a revert of the routing, so they are not the primary
+// witness: they exist for what no fixture reaches — a wait hidden behind a new condition, a
+// signal a second code path duplicates, a fourth constructor that takes a raw description.
 
 do {
     let root = ProcessInfo.processInfo.environment["RETOUCH_TESTS_ROOT"] ?? ""
@@ -3929,12 +3924,17 @@ do {
     // `waitUntilExit()` from counting as call sites.
     let waits = verificationLines.filter { $0.contains(".waitUntilExit()") }.count
     let reapCalls = verificationLines.filter { $0.contains("try reapExtraction(process") }.count
-    let polls = verificationLines.filter {
-        $0.hasPrefix("        while process.isRunning && Date() < extractionEnds {")
-    }.count
-    check(waits == 1 && reapCalls == 2 && polls == 1,
-          "unpack has exactly one wait, it follows a bounded loop, and both fall-through paths "
-          + "run the reap", "waits=\(waits) reapCalls=\(reapCalls) boundedLoop=\(polls)")
+    let polls = verificationLines.filter { $0.hasPrefix(
+        "        while process.isRunning && Date() < extractionEnds {") }.count
+    // The signal the cancel branch owes its child, and the reap it must precede: no payload can see it
+    // — `reapExtraction` reaches the same `Process` through `stop(... terminate:)` and signals again, so
+    // deleting the branch's own call changes nothing readable. Hence a textual term keyed to the call
+    // `reapCalls` pins — deletion or a move past the reap fails it; comments, indentation and joins do not.
+    let askedReap = verificationLines.firstIndex { $0.contains("try reapExtraction(process") } ?? verificationLines.count
+    let cancelSignals = verificationLines.prefix(askedReap).filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains(".terminate()") }.count
+    check(witness(4, waits == 1 && reapCalls == 2 && polls == 1 && cancelSignals == 1),
+          "unpack has exactly one wait, it follows a bounded loop, both fall-through paths run the reap, and the cancel branch signals its own child before reaping it",
+          "waits=\(waits) reapCalls=\(reapCalls) boundedLoop=\(polls) cancelSignals=\(cancelSignals)")
 
     // No constructor in the tier takes a foreign sentence verbatim any more, and the count of
     // the routed form is pinned so a fourth raw site cannot be added unnoticed.
@@ -4396,10 +4396,10 @@ do {
 // F-C invariant, last so every section above has already reported its count.
 // A skipped or duplicated check site now fails the suite on any machine instead
 // of quietly changing the number on the PASS line.
-check(checks == checksBeforeInvariant,
-      "no check site was silently skipped (F-C)",
-      "seen \(checks), expected \(checksBeforeInvariant) — update "
-      + "checksBeforeInvariant and the ci.yml literal together, deliberately")
+check(checks == checksBeforeInvariant && witnessMask == witnessAll,
+      "no check site was silently skipped and no registered witness was hollowed (F-C)",
+      "seen \(checks), expected \(checksBeforeInvariant); witness mask \(witnessMask)/\(witnessAll) "
+      + "— update checksBeforeInvariant and the ci.yml literal together, deliberately")
 
 print("\n" + String(repeating: "-", count: 60))
 server.stop()
