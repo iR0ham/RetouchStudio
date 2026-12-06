@@ -2491,9 +2491,21 @@ class VendoredLicenceDigestTests(unittest.TestCase):
         # Linux binary on this host, so this row is LOCAL STRUCTURAL ONLY: it reads the
         # text the Windows leg executes and does NOT RUN it.
         body = self._digest_function_body()
-        shape = body.index("$pinned -notmatch '^[0-9a-fA-F]{64}$'")
-        empty = body.index("if (-not $actual) {")
-        comparison = body.index("if ($actual -ne $pinned.ToLowerInvariant()) {")
+        # Each refusal is asserted as an exact condition line, not as a substring: the
+        # battery round found that a substring needle lets `... -and $false` disarm the
+        # guard while every needle still matches, which is the print-instead-of-assert
+        # shape issue #157 was raised against, reproduced inside the witness itself.
+        for line, label in (
+                ("    if ($pinned -notmatch '^[0-9a-fA-F]{64}$') {", "pin shape"),
+                ("    if (-not $actual) {", "empty digest"),
+                ("    if ($actual -ne $pinned.ToLowerInvariant()) {", "digest mismatch")):
+            with self.subTest(guard=label):
+                self.assertEqual(body.count(line), 1, label)
+        for disarm in (" -and $false", " -and $true", "-and (-not $"):
+            self.assertNotIn(disarm, body, "disarmed condition %r" % disarm)
+        shape = body.index("    if ($pinned -notmatch '^[0-9a-fA-F]{64}$') {")
+        empty = body.index("    if (-not $actual) {")
+        comparison = body.index("    if ($actual -ne $pinned.ToLowerInvariant()) {")
         self.assertLess(shape, comparison, "the pin-shape guard runs after the comparison")
         self.assertLess(empty, comparison, "the empty-digest guard runs after the comparison")
         for marker, label in ((shape, "pin shape"), (empty, "empty digest")):
