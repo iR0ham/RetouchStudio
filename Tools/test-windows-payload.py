@@ -2467,6 +2467,88 @@ class VendoredLicenceDigestTests(unittest.TestCase):
                                 loop.index("Copy-Item"),
                                 "%s verifies the digest only after Copy-Item" % label)
 
+    def _digest_function_body(self) -> str:
+        """The whole Assert-RulePinnedSource definition, from signature to its own brace."""
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(encoding="utf-8")
+        definition = script.index("function Assert-RulePinnedSource(")
+        return script[definition:script.index("\n}", definition)]
+
+    def _licence_loops(self):
+        """The two copy loops that put a committed licence text into the payload root."""
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(encoding="utf-8")
+        for opener, closer, label in (
+                ("foreach ($licence in @(", "    # The Swift runtime", "repo-root licence pair"),
+                ("foreach ($notice in $vendoredNotices)", "    foreach ($probe in @(",
+                 "vendored texts")):
+            yield label, script[script.index(opener):script.index(closer)]
+
+    def test_the_digest_gate_distinguishes_a_tool_failure_from_a_mismatch(self) -> None:
+        # A host whose Get-FileHash cannot run must not reach the "copied byte for byte"
+        # line. Three separate refusals are required before any copy: no pin, a pin that
+        # is not a digest, and a digest the tool did not produce. Ordering is the point --
+        # an empty `$actual` tested after the comparison reports a tool failure as a
+        # licence mismatch, which is a different accusation and a worse one. pwsh is a
+        # Linux binary on this host, so this row is LOCAL STRUCTURAL ONLY: it reads the
+        # text the Windows leg executes and does NOT RUN it.
+        body = self._digest_function_body()
+        shape = body.index("$pinned -notmatch '^[0-9a-fA-F]{64}$'")
+        empty = body.index("if (-not $actual) {")
+        comparison = body.index("if ($actual -ne $pinned.ToLowerInvariant()) {")
+        self.assertLess(shape, comparison, "the pin-shape guard runs after the comparison")
+        self.assertLess(empty, comparison, "the empty-digest guard runs after the comparison")
+        for marker, label in ((shape, "pin shape"), (empty, "empty digest")):
+            line = body[marker:].splitlines()[1]
+            with self.subTest(guard=label):
+                self.assertTrue(line.strip().startswith("throw"),
+                                "guard %s guards nothing: %r" % (label, line))
+
+    def test_the_hashing_and_copy_of_a_licence_are_explicitly_terminating(self) -> None:
+        # $ErrorActionPreference = 'Stop' at the top of the script is the reason any of
+        # this throws at all, and a preference is a caller-editable thing. The digest and
+        # the two licence copies therefore state their own error action, and this row
+        # refuses a copy or a hash in the licence path that would inherit it instead.
+        body = self._digest_function_body()
+        self.assertIn("Get-FileHash -Path $Source -Algorithm SHA256 -ErrorAction Stop", body)
+        for label, loop in self._licence_loops():
+            copies = [line for line in loop.splitlines()
+                      if line.strip().startswith("Copy-Item ")]
+            with self.subTest(loop=label):
+                self.assertEqual(len(copies), 1, copies)
+                self.assertIn("-ErrorAction Stop", copies[0],
+                              "%s copies under an inherited preference only" % label)
+
+    def test_the_licence_gate_contains_no_error_swallowing_shape(self) -> None:
+        # The mutation the acceptance round had to reason about rather than observe: a
+        # `2>$null` or a SilentlyContinue anywhere between the digest lookup and the copy
+        # turns "the attestation could not be produced" into a green log line. Nothing in
+        # the shipped script needs that, so the shape is refused here instead of trusted.
+        regions = [("digest function", self._digest_function_body())]
+        regions += [("copy loop: " + label, loop) for label, loop in self._licence_loops()]
+        for label, text in regions:
+            with self.subTest(region=label):
+                for shape in ("2>", "-ErrorAction SilentlyContinue", "-ErrorAction Ignore",
+                              "-ErrorAction Continue"):
+                    self.assertNotIn(shape, text, "%s in %s" % (shape, label))
+
+    def test_each_pinned_digest_carries_a_regeneration_command(self) -> None:
+        # A pin nobody can recompute is an authority claim, and the review round could not
+        # check the vendored digests for exactly that reason. Each pinned entry names the
+        # command and the command names that entry's own source, so a recipe cannot point
+        # at a different file than the digest it justifies. The suite recomputes the digest
+        # itself rather than shelling out: `shasum` exists on the macOS hosts and the
+        # GitHub runners but is not guaranteed on every Linux image, and a test that could
+        # pass by skipping the check is the thing this issue is about.
+        for entry in self.pinned_entries():
+            with self.subTest(path=entry["path"]):
+                command = entry.get("regenerate")
+                self.assertTrue(command, "no regeneration command for %s" % entry["path"])
+                self.assertTrue(command.startswith("shasum -a 256 "), command)
+                self.assertIn(entry["source"], command, command)
+                # The command names the field it must reproduce without repeating the
+                # digest: a second copy of the pin in the prose would be a second
+                # authority to keep in step, which is the drift this issue is about.
+                self.assertIn("sha256", command, command)
+
     def test_a_source_without_a_pinned_digest_is_refused(self) -> None:
         # Negative 3: deleting the field rather than changing it must fail closed.
         data = json.loads(RULES_PATH.read_text(encoding="utf-8"))

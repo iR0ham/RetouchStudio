@@ -146,6 +146,12 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "WINDOWS PAYLOAD RULE TESTS: FAIL ($payloadSuite exited $LASTEXITCODE)"
     throw "Tools/test-windows-payload.py exited $LASTEXITCODE; the packaging rules are untested, so the payload decision is unverified"
 }
+# The marker is unittest's own English trailer, which python does not localise, so a
+# hand-written line elsewhere in the captured output cannot satisfy it and a suite that
+# printed no summary cannot print PASS either: the guard fails closed, which is the
+# direction this round is about. The recorded consequence is that a future runner which
+# swapped unittest for another framework would go red here rather than pass quietly, and
+# the change then belongs in this needle -- never in relaxing it to accept an absence.
 if (@($payloadSuiteOut -match '^Ran [0-9]+ tests').Count -eq 0) {
     Write-Host 'WINDOWS PAYLOAD RULE TESTS: FAIL (exited 0 with no unittest summary line)'
     throw "$payloadSuite exited 0 without a 'Ran N tests' line, so a suite which ran cannot be told apart from a call which never happened"
@@ -358,7 +364,19 @@ function Assert-RulePinnedSource([string]$Leaf, [string]$Source) {
     if (-not $pinned) {
         throw "the rule table $payloadRules pins no sha256 for payload leaf '$Leaf', so copying '$Source' would ship a byte-for-byte promise nothing checks"
     }
-    $actual = (Get-FileHash -Path $Source -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($pinned -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "$payloadRules pins '$pinned' as the sha256 for payload leaf '$Leaf', which is not 64 hexadecimal characters, so no comparison against it could prove anything"
+    }
+    # -ErrorAction Stop is written here rather than inherited: the script does set
+    # $ErrorActionPreference = 'Stop' at the top, but a gate whose teeth depend on a
+    # host-wide preference is a gate a caller can relax. A digest the tool could not
+    # produce is its own failure, and it must not arrive as an empty string that
+    # compares unequal to the pin and then gets reported as a byte mismatch.
+    $actual = [string](Get-FileHash -Path $Source -Algorithm SHA256 -ErrorAction Stop).Hash
+    if (-not $actual) {
+        throw "Get-FileHash produced no digest for '$Source', so the byte-for-byte promise for payload leaf '$Leaf' is unattested; refusing to copy a licence text the hash tool could not measure"
+    }
+    $actual = $actual.ToLowerInvariant()
     if ($actual -ne $pinned.ToLowerInvariant()) {
         throw "'$Source' hashes to $actual, but $payloadRules pins $pinned for payload leaf '$Leaf'; refusing to copy a licence text whose bytes are not the bytes the table promises"
     }
@@ -487,7 +505,7 @@ if (-not $SkipPublish) {
             throw "the licence source '$licenceSource' is empty"
         }
         $licenceDigest = Assert-RulePinnedSource $licence.leaf $licenceSource
-        Copy-Item $licenceSource (Join-Path $appDir $licence.leaf) -Force
+        Copy-Item $licenceSource (Join-Path $appDir $licence.leaf) -Force -ErrorAction Stop
         $landedLicence = Join-Path $appDir $licence.leaf
         if (-not (Test-Path $landedLicence -PathType Leaf)) {
             throw "the licence file '$($licence.leaf)' did not land in the payload root"
@@ -538,7 +556,7 @@ if (-not $SkipPublish) {
             throw "the vendored licence source '$($notice.source)' is empty"
         }
         $noticeDigest = Assert-RulePinnedSource $notice.leaf $notice.source
-        Copy-Item $notice.source (Join-Path $appDir $notice.leaf) -Force
+        Copy-Item $notice.source (Join-Path $appDir $notice.leaf) -Force -ErrorAction Stop
         $landedNotice = Join-Path $appDir $notice.leaf
         if (-not (Test-Path $landedNotice -PathType Leaf)) {
             throw "$($notice.leaf) did not land in the payload root"
