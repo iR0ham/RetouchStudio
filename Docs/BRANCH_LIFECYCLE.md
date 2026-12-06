@@ -166,7 +166,7 @@ whether this policy can be executed at all:
 | `PRESERVE` | `protected` | `never-delete` | the `preserve/**` class |
 | `BACKUP` | `protected` | `never-delete` | `rescue/**`, the release namespaces, `v<digit>*` |
 | `SAFE-TO-DELETE` | *(no class)* | `delete-eligible` | a derived **verdict**, not a state: `action` × unchanged sha × denylist × open-PR × sealed bundle × target-intact. Storing it as a class is how a stale verdict outlives a moved branch |
-| `NEEDS-INVESTIGATION` | `unclassified` | `n/a` | a legitimate terminal state; **173** of the 202 heads were in it at the re-measure. Never converted into a delete decision for convenience |
+| `NEEDS-INVESTIGATION` | `unclassified` | `n/a` | a legitimate terminal state. At the re-measure **124** of the 202 heads are in it: 173 have no exact-name row, but 49 of those are classified `protected` by a `pattern` row (32 `preserve/**`, 13 `r18/**`, 3 `r200/**`, 1 `v<digit>`-shaped) and 0 more are an open-PR source. Never converted into a delete decision for convenience |
 
 The registry header's own list is authoritative for the column's legal values; this
 section explains them. `protected` and the six content classes are the vocabulary the
