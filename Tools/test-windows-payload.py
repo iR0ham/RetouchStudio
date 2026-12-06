@@ -29,6 +29,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -355,6 +356,116 @@ class RulesLoadingTests(unittest.TestCase):
     def test_absent_table_is_rejected(self) -> None:
         with self.assertRaises(payload.RuleError):
             payload.load_rules(self.root / "nope.json")
+
+    # --- issue #154: R10's selection policy is settled at load time, not at report time --- #
+
+    def disclosure_table(self, **overrides) -> dict:
+        data = dict(self.committed)
+        disclosure = dict(data["disclosure"])
+        disclosure.update(overrides)
+        data["disclosure"] = disclosure
+        return data
+
+    def test_extensionless_screening_defaults_to_on_when_the_key_is_absent(self) -> None:
+        # A table that omits the key must not silently become the permissive one: the defect
+        # being fixed is a silent skip, so the default has to be the fail-closed value.
+        data = self.disclosure_table()
+        data["disclosure"].pop("scanExtensionless", None)
+        rules = payload.load_rules(self.write(data))
+        self.assertIs(rules["_disclosure_extensionless"], True)
+
+    def test_non_boolean_scan_extensionless_is_rejected(self) -> None:
+        # `"false"`, `0` and `""` are all truthy-or-not traps in a gate switch.
+        for value in ("false", 0, 1, [], None):
+            with self.subTest(value=value):
+                with self.assertRaises(payload.RuleError):
+                    payload.load_rules(self.write(self.disclosure_table(
+                        scanExtensionless=value)))
+
+    def test_explicit_false_scan_extensionless_is_accepted(self) -> None:
+        # The validator refuses wrong types, not the value it dislikes: an operator who turns
+        # the widening off on purpose must be able to do it, or the check is a ratchet rather
+        # than a policy.
+        rules = payload.load_rules(self.write(self.disclosure_table(scanExtensionless=False)))
+        self.assertIs(rules["_disclosure_extensionless"], False)
+
+    def test_empty_block_extension_is_rejected(self) -> None:
+        # `""` in blockExtensions would not name a set of files, it would name "every leaf
+        # without a dot" -- the same widening R10 now expresses explicitly. Refusing it keeps
+        # the empty suffix meaning exactly one thing.
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(self.disclosure_table(
+                blockExtensions=list(self.committed["disclosure"]["blockExtensions"]) + [""])))
+        self.assertIn("blockExtensions", str(caught.exception))
+
+    def test_dot_block_extension_is_rejected(self) -> None:
+        # "." never matches `_suffix()` output, so it reads like a wildcard and does nothing.
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(self.disclosure_table(
+                blockExtensions=list(self.committed["disclosure"]["blockExtensions"]) + ["."])))
+
+    def test_empty_first_party_prefix_is_rejected(self) -> None:
+        # An empty prefix matches every leaf, which would escalate every advisory third-party
+        # finding to a block: a widening in the opposite direction, and equally silent.
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(self.disclosure_table(
+                firstPartyPrefixes=list(self.committed["disclosure"]["firstPartyPrefixes"])
+                + [""])))
+
+    def test_non_lowercase_first_party_prefix_is_rejected(self) -> None:
+        # Prefixes are compared against lowered paths, so a capitalised entry can never match
+        # and first-party blocking would quietly disappear for that file.
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(self.disclosure_table(
+                firstPartyPrefixes=list(self.committed["disclosure"]["firstPartyPrefixes"])
+                + ["AI/Worker"])))
+        self.assertIn("never match", str(caught.exception))
+
+    def test_committed_prefixes_are_all_lowercase(self) -> None:
+        # The committed table must satisfy the rule above, not just the rejections.
+        prefixes = self.committed["disclosure"]["firstPartyPrefixes"]
+        self.assertEqual([p for p in prefixes if p != p.lower()], [])
+        self.assertNotIn("", prefixes)
+
+    def test_block_extensions_are_lowered_when_derived(self) -> None:
+        # `_suffix()` always returns a lowercase suffix, so a table entry written as ".TXT"
+        # either gets lowered on load or silently matches nothing. The committed table is
+        # lowercase, so only a derived-set assertion can observe which of the two happened.
+        rules = payload.load_rules(self.write(self.disclosure_table(
+            blockExtensions=[".TXT", ".DLL"])))
+        self.assertEqual(rules["_disclosure_extensions"], {".txt", ".dll"})
+        self.assertNotIn(".TXT", rules["_disclosure_extensions"])
+
+    def test_mandated_set_is_derived_from_the_paths_the_table_demands(self) -> None:
+        # Not a copy of the list: the selection set is computed from `required` and
+        # `notices[].path`, so a path added to either is screened without also being added to a
+        # second place that can drift.
+        rules = payload.load_rules(RULES_PATH)
+        mandated = rules["_disclosure_mandated"]
+        for entry in rules["notices"]:
+            self.assertIn(entry["path"].lower(), mandated)
+        for path in rules["required"]:
+            self.assertIn(path.lower(), mandated)
+        self.assertNotIn("nothing/whatever.dll", mandated)
+
+    def test_only_the_shipped_licence_is_a_mandated_extension_less_leaf(self) -> None:
+        # The scope claim of this slice, pinned: exactly one mandated payload file has no
+        # extension, and it is the one the disclosure fix is about. A future mandate of another
+        # extension-less file is allowed but must be registered here deliberately, because it
+        # changes what the gate screens.
+        rules = payload.load_rules(RULES_PATH)
+        extensionless = sorted(path for path in rules["_disclosure_mandated"]
+                               if payload._suffix(path) == "")
+        self.assertEqual(extensionless, ["ai/license"])
+
+    def test_committed_table_admits_the_licence_as_first_party(self) -> None:
+        # The second gap in the report: the licence is now screened *and* attributed, so a
+        # disclosure inside it blocks rather than being reported away.
+        rules = payload.load_rules(RULES_PATH)
+        self.assertIn("ai/license", rules["_first_party"])
+        lowered, leaf = "ai/license", "license"
+        self.assertTrue(any(leaf.startswith(prefix) or lowered.startswith(prefix)
+                            for prefix in rules["_first_party"]))
 
 
 class InventoryTests(unittest.TestCase):
@@ -905,6 +1016,25 @@ class CommittedTableAgreementTests(FixtureCase):
         self.rules_path.write_text(json.dumps(data), encoding="utf-8")
         self.rules = payload.load_rules(self.rules_path)
         self.assertEqual(self.blocked(self.check(), "path-disclosure"), [])
+
+    def test_the_committed_table_screens_the_extension_less_licence(self) -> None:
+        # The committed half of issue #154. The row above proves the licence *pair* escalates;
+        # this one proves the file the base filter could never reach does anything at all under
+        # the committed table: `AI/LICENSE` has no suffix, so before the fix no committed prefix
+        # could escalate it because its bytes were never opened. Now it is selected, attributed
+        # to us through the exact `ai/license` entry, and blocks on both pattern families.
+        licence = self.directory / "AI" / "LICENSE"
+        licence.write_text(licence.read_text(encoding="utf-8")
+                           + "Build residue: /Users/admin/w/RetouchStudio\n"
+                             "token=abc123def456\n",
+                           encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "path-disclosure"), ["AI/LICENSE"])
+        self.assertEqual(self.blocked(report, "credential-pattern"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+        self.assertEqual(report["disclosure"]["policySkipped"], 0,
+                         "every committed-table file is selected, so nothing may hide in the skip")
+        self.assertEqual(report["disclosure"]["scanned"], report["disclosure"]["candidates"])
 
     def test_the_fixture_floor_hides_a_licence_the_committed_floor_blocks(self) -> None:
         # The blind spot, demonstrated rather than asserted in prose: a licence stub long
@@ -1776,6 +1906,179 @@ class DisclosureTests(FixtureCase):
             "token=abcdefghijklmnopqrstuvwxyz", encoding="utf-8")
         self.assertEqual(self.violations(self.check(), "credential-pattern"), [])
 
+    # --- issue #154: the empty suffix is "type unknown", not "not of interest" --------- #
+
+    def rules_with(self, **disclosure_overrides) -> dict:
+        """The fixture table with disclosure fields changed, reloaded from disk."""
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["disclosure"].update(disclosure_overrides)
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        return payload.load_rules(self.rules_path)
+
+    def check_with(self, rules: dict) -> dict:
+        records, problems = payload.inventory(self.directory)
+        return payload.evaluate(records, rules, problems=problems)
+
+    def disclosure_rules(self, report: dict) -> dict:
+        return report["disclosure"]
+
+    def test_extension_less_mandated_licence_is_content_screened(self) -> None:
+        # The reported defect: `AI/LICENSE` has no suffix, so the extension filter declined
+        # it while `scanned += 1` had already happened. A build path copied into the shipped
+        # licence must stop the build, not be counted and skipped. One pattern only, so the
+        # assertion below names the file rather than the number of patterns it happens to hit.
+        (self.directory / "AI" / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge.\n"
+            "residue: /Users/admin/actions/RetouchStudio/Tools\n",
+            encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "path-disclosure"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+        self.assertIn("AI/LICENSE", [v["path"] for v in report["violations"]])
+
+    def test_extension_less_credential_in_a_mandated_licence_blocks(self) -> None:
+        (self.directory / "AI" / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge.\n"
+            "token=abc123def456\n", encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "credential-pattern"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_planted_disclosure_in_the_licence_fails_the_command(self) -> None:
+        # The gate is the CLI exit code that build-windows.ps1 tests, so the fix has to be
+        # observable there and not only inside the report dict.
+        (self.directory / "AI" / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge.\n"
+            "runner path /Users/admin/actions/RetouchStudio\n", encoding="utf-8")
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("WINDOWS PAYLOAD CHECK: FAIL", out)
+
+    def test_mandated_path_is_screened_even_with_the_extensionless_flag_off(self) -> None:
+        # The three admissions are independent. Turning the default off must not be able to
+        # un-mandate a path this very table requires and lists as a notice.
+        (self.directory / "AI" / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge.\n"
+            "residue: /Users/admin/x\n", encoding="utf-8")
+        report = self.check_with(self.rules_with(scanExtensionless=False))
+        self.assertEqual(self.blocked(report, "path-disclosure"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_extension_less_third_party_file_is_still_report_only(self) -> None:
+        # Widening must not over-block: a vendored extension-less text is now opened (it was
+        # skipped outright before) but stays advisory because it is not first-party, so the
+        # PASS verdict of a clean payload cannot be turned red by upstream prose.
+        (self.directory / "AUTHORS").write_text(
+            "contributions from /Users/upstream/dev\n", encoding="utf-8")
+        report = self.check()
+        self.assertEqual([v["severity"] for v in self.violations(report, "path-disclosure")],
+                         ["report"])
+        self.assertEqual(self.blocked(report, "path-disclosure"), [])
+        self.assertEqual(report["verdict"], "PASS")
+
+    def test_policy_off_leaves_a_non_mandated_extension_less_leaf_unscreened(self) -> None:
+        (self.directory / "AUTHORS").write_text("packed from /Users/someone/src\n",
+                                                encoding="utf-8")
+        off = self.rules_with(scanExtensionless=False)
+        report = self.check_with(off)
+        self.assertEqual(self.violations(report, "path-disclosure"), [])
+        self.assertEqual(self.disclosure_rules(report)["extensionlessMode"], "ignored")
+        self.assertEqual(self.disclosure_rules(report)["policySkipped"], 1)
+
+    def test_scanned_counts_only_files_whose_content_was_matched(self) -> None:
+        # The accounting pin. On the base code `scanned` counted every readable file before the
+        # extension filter ran, so it could not be used to tell "screened" from "looked at the
+        # name". The three buckets are now a partition of the candidate set, and a file with a
+        # known, unlisted suffix lands in policySkipped rather than scanned.
+        (self.directory / "RetouchStudio.notes").write_text(
+            "token=abcdefghijklmnopqrstuvwxyz", encoding="utf-8")
+        report = self.check()
+        records, _ = payload.inventory(self.directory)
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["candidates"], len(records))
+        self.assertEqual(counts["scanned"] + counts["policySkipped"] + counts["unreadable"],
+                         counts["candidates"])
+        self.assertEqual(counts["unreadable"], 0)
+        self.assertEqual(counts["policySkipped"], 1,
+                         "the .notes leaf is policy-ignored, so it may not be counted as scanned")
+        self.assertGreaterEqual(counts["scanned"], 1)
+
+    def test_extension_less_licence_is_inside_the_scanned_set(self) -> None:
+        # Same counter, asserted from the other side: the file the defect let through must be
+        # in the screened set even when it is the only reason a name would not be picked.
+        report = self.check()
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], counts["candidates"])
+        self.assertEqual(counts["policySkipped"], 0)
+
+    def test_nothing_selected_says_so_instead_of_blaming_the_bytes(self) -> None:
+        # The old limitation fired whenever `scanned` was 0, which a policy skip also produced,
+        # so a payload in which nothing was screened printed an excuse about file bytes. Here
+        # every byte is readable and nothing is selected: the report must say that plainly.
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["required"] = []
+        data["notices"] = []
+        data["disclosure"]["blockExtensions"] = [".mftest"]
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        self.rules = payload.load_rules(self.rules_path)
+        for path in sorted((p for p in self.directory.rglob("*") if p.is_file()),
+                           key=lambda p: -len(str(p))):
+            path.unlink()
+        (self.directory / "RetouchStudio.notes").write_text("token=ghp_x\n", encoding="utf-8")
+        (self.directory / "README.local").write_text("built on /Users/someone/x\n",
+                                                     encoding="utf-8")
+        report = self.check()
+        self.assertTrue(any("no payload file was selected" in line
+                            for line in report["limitations"]), report["limitations"])
+        self.assertFalse(any("needs file bytes" in line
+                             for line in report["limitations"]), report["limitations"])
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], 0)
+        self.assertEqual(counts["unreadable"], 0)
+        self.assertEqual(counts["policySkipped"], 2)
+        self.assertEqual(self.violations(report, "credential-pattern"), [])
+
+    def test_unreadable_records_keep_the_bytes_limitation_distinct(self) -> None:
+        # The other half of the split: with no bytes at all, the original sentence stays and the
+        # new one does not, so a reader can tell a read failure from a selection decision.
+        records, problems = payload.inventory(self.directory)
+        blinded = [dict(record, abs=None) for record in records]
+        report = payload.evaluate(blinded, self.rules, problems=problems)
+        self.assertTrue(any("needs file bytes" in line for line in report["limitations"]),
+                        report["limitations"])
+        self.assertFalse(any("no payload file was selected" in line
+                             for line in report["limitations"]), report["limitations"])
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], 0)
+        self.assertEqual(counts["unreadable"], counts["candidates"])
+
+    def test_uppercase_block_extension_still_screens_a_lowercase_leaf(self) -> None:
+        # Same property, observed through behaviour rather than a derived set: a table that
+        # writes ".NOTES" must screen `RetouchStudio.notes`, not quietly screen nothing. The
+        # three mandated leaves stay scanned, so the skip count names exactly the files whose
+        # known suffix is outside the (narrowed) policy set.
+        (self.directory / "RetouchStudio.notes").write_text("token=abc123\n", encoding="utf-8")
+        report = self.check_with(self.rules_with(blockExtensions=[".NOTES"]))
+        self.assertEqual(self.blocked(report, "credential-pattern"), ["RetouchStudio.notes"])
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], 4)
+        self.assertEqual(counts["policySkipped"], counts["candidates"] - 4)
+
+    def test_suffix_distinguishes_no_extension_from_an_unlisted_one(self) -> None:
+        # `_suffix` is what the filter compares, and its "" is the whole defect: pin the two
+        # shapes so a future "just lowercase the extension" change cannot merge them again.
+        self.assertEqual(payload._suffix("AI/LICENSE"), "")
+        self.assertEqual(payload._suffix("RetouchStudio.notes"), ".notes")
+        self.assertEqual(payload._suffix("AI/ThirdPartyNotices.txt"), ".txt")
+
+    def test_unknown_suffix_limitation_is_not_reused_for_screened_payloads(self) -> None:
+        # A compliant fixture payload screens everything, so neither limitation may appear.
+        # Without this, "always append a limitation" would pass the two tests above.
+        report = self.check()
+        self.assertEqual(report["limitations"], [], report["limitations"])
+        self.assertEqual(report["verdict"], "PASS")
+
 
 class AppHostCodeViewStripTests(FixtureCase):
     """R18-I-FIX3: clearing the apphost's own CodeView record, without touching the detector.
@@ -2630,6 +2933,492 @@ class AuditCommandTests(FixtureCase):
                               "--extracted", str(extracted), "--version", "1.0.0-ci"])
         self.assertEqual(code, 0, out)
         self.assertIn("WINDOWS PAYLOAD AUDIT: PASS", out)
+
+
+VENDORED_NOTICES = ("dotnet-LICENSE.txt", "dotnet-ThirdPartyNotices.txt",
+                   "swift-LICENSE.txt", "foundation-LICENSE.txt")
+
+# Same-length, token-preserving rewordings for the two notices the build copies from a
+# committed repo path into the payload root under a different name (LICENSE -> LICENSE.txt,
+# Windows/THIRD_PARTY_NOTICES.txt -> NOTICES.txt). Issue #157 acceptance F-1/F-2 measured that
+# exactly this shape shipped untouched while those two entries carried no digest.
+ROOT_COPY_REWORDINGS = {
+    "LICENSE.txt": (b"OF MERCHANTABILITY,", b"OF MerchantAbility,"),
+    "NOTICES.txt": (b"SHA-256 verified", b"SHA-256 checked "),
+}
+
+# Same-length, token-preserving rewordings, one per vendored text. Each keeps the
+# file's byte length, its UTF-8 validity and every `mustContain` token intact, so
+# the pre-existing notice dimensions stay blind to it: this is the shape of drift
+# a floor and a token list cannot see (issue #157 witnesses W1 and W2).
+LENGTH_NEUTRAL_REWORDINGS = {
+    "dotnet-LICENSE.txt": (b"OF MERCHANTABILITY,", b"OF MerchantAbility,"),
+    "dotnet-ThirdPartyNotices.txt": (b"Copyright (c) .NET Foundation",
+                                    b"Copyright (c) Vendor Holdings"),
+    "swift-LICENSE.txt": (b"[name of copyright owner]", b"[name of trademark owner]"),
+    "foundation-LICENSE.txt": (b"[name of copyright owner]", b"[name of trademark owner]"),
+}
+
+
+class VendoredLicenceDigestTests(unittest.TestCase):
+    """The shipped-byte promise is a check, not a sentence (issue #157).
+
+    Windows/THIRD_PARTY_NOTICES.txt states twice that the four texts under
+    `Windows/notices/` were SHA-256 verified against their upstream tags. The
+    digests were committed, but only inside the `seam` prose of the rule table and
+    the `upstream` string of the build script, and nothing read them: the suite
+    compared each vendored text's byte *length* and its licence tokens, so
+    `Copyright (c) .NET Foundation` could become `Copyright (c) Vendor Holdings` --
+    same length, same tokens -- and every leg stayed green while the shipped
+    attribution went false. These rows make that claim machine-checked in both
+    directions and keep the prose and the field from drifting apart.
+
+    The table-side rows here catch a tampered vendored text. The payload-side rows
+    in VendoredDigestGateTests catch a payload copy that differs from the pin,
+    which is what the build itself enforces through R2.
+    """
+
+    repo_root = Path(HERE).parent
+    notices_dir = Path(HERE).parent / "Windows" / "notices"
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="rspay-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+
+    def write(self, data: dict) -> Path:
+        path = self.root / "rules.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def pinned_entries(self, data=None) -> list:
+        table = self.committed if data is None else data
+        return [entry for entry in table["notices"] if entry.get("source")]
+
+    def vendored_entries(self, data=None) -> list:
+        """Pinned notices whose source is one of the files under `Windows/notices/`."""
+        return [entry for entry in self.pinned_entries(data)
+                if str(entry["source"]).startswith("Windows/notices/")]
+
+    def repo_root_entries(self, data=None) -> list:
+        """Pinned notices whose source is a repo file the build renames into the payload."""
+        return [entry for entry in self.pinned_entries(data)
+                if not str(entry["source"]).startswith("Windows/notices/")]
+
+    def test_every_vendored_text_is_pinned_in_the_rule_table(self) -> None:
+        shipped = sorted(path.name for path in self.notices_dir.iterdir()
+                         if path.is_file())
+        pinned = sorted(Path(entry["source"]).name
+                        for entry in self.vendored_entries())
+        # Both directions: a vendored text nobody pins, and a pin whose file is no
+        # longer in the tree. The directory holds exactly the four upstream texts
+        # the attribution index ships, so an unlisted fifth file is also a finding.
+        self.assertEqual(shipped, pinned)
+        self.assertEqual(len(shipped), 4)
+        # The remaining pins are the repo files the build copies under a new name.
+        # Naming them here keeps "the table pins everything it copies" a claim this row
+        # can falsify in both directions instead of a sentence in the seam prose.
+        self.assertEqual(sorted(entry["source"] for entry in self.repo_root_entries()),
+                         ["LICENSE", "Windows/THIRD_PARTY_NOTICES.txt"])
+
+    def test_each_pinned_digest_is_the_hash_of_the_committed_bytes(self) -> None:
+        for entry in self.pinned_entries():
+            source = self.repo_root / entry["source"]
+            with self.subTest(path=entry["path"]):
+                self.assertTrue(source.is_file(), entry["source"])
+                if entry["source"].startswith("Windows/notices/"):
+                    # A vendored text keeps its file name into the payload root.
+                    self.assertEqual(entry["path"], source.name)
+                else:
+                    # The two repo-root copies are deliberately renamed by the build,
+                    # so the leaf spelling differs and the pairing is pinned against
+                    # the build script itself by the row below.
+                    self.assertNotEqual(entry["path"], source.name)
+                data = source.read_bytes()
+                self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest())
+                # The floor is the measured size of the same bytes, so a length
+                # change and a content change are both refused, not just one.
+                self.assertEqual(entry["minBytes"], len(data))
+
+    def test_the_pinned_digest_is_a_full_sha256(self) -> None:
+        for entry in self.pinned_entries():
+            with self.subTest(path=entry["path"]):
+                self.assertTrue(payload._looks_like_digest(entry["sha256"]),
+                                entry["sha256"])
+
+    def test_the_seam_prose_agrees_with_the_pinned_field(self) -> None:
+        # The prose is what a human reads and the field is what the gate checks;
+        # the two naming different digests would be the same false assurance this
+        # issue is about, so neither may move without the other.
+        for entry in self.pinned_entries():
+            with self.subTest(path=entry["path"]):
+                self.assertIn(entry["sha256"], entry["seam"])
+                self.assertIn(entry["source"], entry["seam"])
+
+    def test_the_build_script_literals_agree_with_the_pinned_field(self) -> None:
+        # Tools/build-windows.ps1 now verifies each copy against the table's field, and
+        # it still prints the digest it carries in its own `upstream`/`origin` string.
+        # That printed half is what this row guards: a report line naming a digest the
+        # table does not pin would be the same false assurance issue #157 was raised
+        # against, just moved into a log. The script cannot be executed on this host
+        # (pwsh here is a Linux binary), so the throw itself is proven by the ordering
+        # row below and, in the hosted tier, by the Windows App leg.
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(
+            encoding="utf-8")
+        for entry in self.pinned_entries():
+            with self.subTest(path=entry["path"]):
+                self.assertIn(entry["sha256"], script)
+
+    def test_the_two_repo_root_copies_are_pinned_too(self) -> None:
+        # Issue #157 is about a byte-for-byte promise nothing hashes, and the build makes
+        # that promise for the app's own licence and the attribution index too. Both
+        # sources are committed repo files, so unlike the two ONNX texts there is no
+        # version of this gap that has to stay open for want of an offline digest.
+        by_path = {entry["path"]: entry for entry in self.committed["notices"]}
+        for leaf, source in (("LICENSE.txt", "LICENSE"),
+                             ("NOTICES.txt", "Windows/THIRD_PARTY_NOTICES.txt")):
+            with self.subTest(path=leaf):
+                entry = by_path[leaf]
+                self.assertEqual(entry["source"], source)
+                self.assertTrue(payload._looks_like_digest(entry["sha256"]),
+                                entry["sha256"])
+                self.assertEqual(entry["sha256"],
+                                 hashlib.sha256((self.repo_root / source)
+                                                .read_bytes()).hexdigest())
+                self.assertEqual(entry["minBytes"],
+                                 (self.repo_root / source).stat().st_size)
+
+    def test_the_build_script_names_the_same_source_leaf_pairs_as_the_table(self) -> None:
+        # The build script is the only thing that puts these bytes into the payload, so its
+        # copy table -- not the seam prose -- is the real scope of the promise. Every
+        # `@{ source = (Join-Path $root 'X'); leaf = 'Y' }` entry must be a pinned notice
+        # naming that source, and no pinned notice may quietly lose its copy step.
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(
+            encoding="utf-8")
+        pairs = re.findall(r"Join-Path \$root '([^']+)'\)\s*;\s*leaf = '([^']+)'", script)
+        self.assertEqual(len(pairs), 6, pairs)
+        self.assertEqual(set(pairs), {(entry["source"], entry["path"])
+                                      for entry in self.pinned_entries()})
+
+    def test_the_build_script_hashes_each_copied_source_before_copying_it(self) -> None:
+        # The copy step has to consume the field, not quote it: printing a digest that is
+        # never compared is the exact shape issue #157 describes. This is a text check --
+        # pwsh on this host is a Linux binary, so the statement itself is NOT VERIFIED
+        # here and the throw firing on a real payload is the Windows App leg's evidence.
+        # What this row does prove, and what a relocated or deleted guard would not:
+        # the lookup reads the table, the comparison hashes the source, a mismatch throws,
+        # and both copy loops verify before they copy.
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(
+            encoding="utf-8")
+        definition = script.index("function Assert-RulePinnedSource(")
+        body = script[definition:script.index("\n}", definition)]
+        for needle in ("$payloadRuleTable.notices", "Get-FileHash", "-Algorithm SHA256",
+                       "ToLowerInvariant", "throw"):
+            self.assertIn(needle, body, needle)
+        # The comparison must guard a refusal, not just sit beside one: an armed
+        # condition with no throw, or a throw that no longer follows it, is the same
+        # print-instead-of-assert shape issue #157 was raised against.
+        comparison = body.index("if ($actual -ne $pinned.ToLowerInvariant()) {")
+        following = body[comparison:].splitlines()
+        self.assertTrue(following[1].strip().startswith("throw"),
+                        "the digest comparison guards nothing: %r" % following[1])
+        calls = [m.start() for m in re.finditer(r"= Assert-RulePinnedSource \$", script)]
+        self.assertEqual(len(calls), 2, calls)
+        self.assertLess(definition, min(calls))
+        for opener, closer, label in (
+                ("foreach ($licence in @(", "    # The Swift runtime", "repo-root licence pair"),
+                ("foreach ($notice in $vendoredNotices)", "    foreach ($probe in @(",
+                "vendored texts")):
+            loop = script[script.index(opener):script.index(closer)]
+            with self.subTest(loop=label):
+                self.assertIn("Assert-RulePinnedSource", loop, label)
+                self.assertLess(loop.index("Assert-RulePinnedSource"),
+                                loop.index("Copy-Item"),
+                                "%s verifies the digest only after Copy-Item" % label)
+
+    def _digest_function_body(self) -> str:
+        """The whole Assert-RulePinnedSource definition, from signature to its own brace."""
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(encoding="utf-8")
+        definition = script.index("function Assert-RulePinnedSource(")
+        return script[definition:script.index("\n}", definition)]
+
+    def _licence_loops(self):
+        """The two copy loops that put a committed licence text into the payload root."""
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(encoding="utf-8")
+        for opener, closer, label in (
+                ("foreach ($licence in @(", "    # The Swift runtime", "repo-root licence pair"),
+                ("foreach ($notice in $vendoredNotices)", "    foreach ($probe in @(",
+                 "vendored texts")):
+            yield label, script[script.index(opener):script.index(closer)]
+
+    def test_the_digest_gate_distinguishes_a_tool_failure_from_a_mismatch(self) -> None:
+        # A host whose Get-FileHash cannot run must not reach the "copied byte for byte"
+        # line. Three separate refusals are required before any copy: no pin, a pin that
+        # is not a digest, and a digest the tool did not produce. Ordering is the point --
+        # an empty `$actual` tested after the comparison reports a tool failure as a
+        # licence mismatch, which is a different accusation and a worse one. pwsh is a
+        # Linux binary on this host, so this row is LOCAL STRUCTURAL ONLY: it reads the
+        # text the Windows leg executes and does NOT RUN it.
+        body = self._digest_function_body()
+        # Each refusal is asserted as an exact condition line, not as a substring: the
+        # battery round found that a substring needle lets `... -and $false` disarm the
+        # guard while every needle still matches, which is the print-instead-of-assert
+        # shape issue #157 was raised against, reproduced inside the witness itself.
+        for line, label in (
+                ("    if ($pinned -notmatch '^[0-9a-fA-F]{64}$') {", "pin shape"),
+                ("    if (-not $actual) {", "empty digest"),
+                ("    if ($actual -ne $pinned.ToLowerInvariant()) {", "digest mismatch")):
+            with self.subTest(guard=label):
+                self.assertEqual(body.count(line), 1, label)
+        for disarm in (" -and $false", " -and $true", "-and (-not $"):
+            self.assertNotIn(disarm, body, "disarmed condition %r" % disarm)
+        shape = body.index("    if ($pinned -notmatch '^[0-9a-fA-F]{64}$') {")
+        empty = body.index("    if (-not $actual) {")
+        comparison = body.index("    if ($actual -ne $pinned.ToLowerInvariant()) {")
+        self.assertLess(shape, comparison, "the pin-shape guard runs after the comparison")
+        self.assertLess(empty, comparison, "the empty-digest guard runs after the comparison")
+        for marker, label in ((shape, "pin shape"), (empty, "empty digest")):
+            line = body[marker:].splitlines()[1]
+            with self.subTest(guard=label):
+                self.assertTrue(line.strip().startswith("throw"),
+                                "guard %s guards nothing: %r" % (label, line))
+
+    def test_the_hashing_and_copy_of_a_licence_are_explicitly_terminating(self) -> None:
+        # $ErrorActionPreference = 'Stop' at the top of the script is the reason any of
+        # this throws at all, and a preference is a caller-editable thing. The digest and
+        # the two licence copies therefore state their own error action, and this row
+        # refuses a copy or a hash in the licence path that would inherit it instead.
+        body = self._digest_function_body()
+        self.assertIn("Get-FileHash -Path $Source -Algorithm SHA256 -ErrorAction Stop", body)
+        for label, loop in self._licence_loops():
+            copies = [line for line in loop.splitlines()
+                      if line.strip().startswith("Copy-Item ")]
+            with self.subTest(loop=label):
+                self.assertEqual(len(copies), 1, copies)
+                self.assertIn("-ErrorAction Stop", copies[0],
+                              "%s copies under an inherited preference only" % label)
+
+    def test_the_licence_gate_contains_no_error_swallowing_shape(self) -> None:
+        # The mutation the acceptance round had to reason about rather than observe: a
+        # `2>$null` or a SilentlyContinue anywhere between the digest lookup and the copy
+        # turns "the attestation could not be produced" into a green log line. Nothing in
+        # the shipped script needs that, so the shape is refused here instead of trusted.
+        regions = [("digest function", self._digest_function_body())]
+        regions += [("copy loop: " + label, loop) for label, loop in self._licence_loops()]
+        for label, text in regions:
+            with self.subTest(region=label):
+                for shape in ("2>", "-ErrorAction SilentlyContinue", "-ErrorAction Ignore",
+                              "-ErrorAction Continue"):
+                    self.assertNotIn(shape, text, "%s in %s" % (shape, label))
+
+    def test_each_pinned_digest_carries_a_regeneration_command(self) -> None:
+        # A pin nobody can recompute is an authority claim, and the review round could not
+        # check the vendored digests for exactly that reason. Each pinned entry names the
+        # command and the command names that entry's own source, so a recipe cannot point
+        # at a different file than the digest it justifies. The suite recomputes the digest
+        # itself rather than shelling out: `shasum` exists on the macOS hosts and the
+        # GitHub runners but is not guaranteed on every Linux image, and a test that could
+        # pass by skipping the check is the thing this issue is about.
+        for entry in self.pinned_entries():
+            with self.subTest(path=entry["path"]):
+                command = entry.get("regenerate")
+                self.assertTrue(command, "no regeneration command for %s" % entry["path"])
+                self.assertTrue(command.startswith("shasum -a 256 "), command)
+                self.assertIn(entry["source"], command, command)
+                # The command names the field it must reproduce without repeating the
+                # digest: a second copy of the pin in the prose would be a second
+                # authority to keep in step, which is the drift this issue is about.
+                self.assertIn("sha256", command, command)
+
+    def test_a_source_without_a_pinned_digest_is_refused(self) -> None:
+        # Negative 3: deleting the field rather than changing it must fail closed.
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = self.pinned_entries(data)[0]
+        del entry["sha256"]
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(data))
+        self.assertIn("without a sha256", str(caught.exception))
+
+    def test_a_null_pinned_digest_is_refused(self) -> None:
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        self.pinned_entries(data)[0]["sha256"] = None
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(data))
+
+    def test_an_empty_pinned_digest_is_refused(self) -> None:
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        self.pinned_entries(data)[0]["sha256"] = ""
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(data))
+        self.assertIn("64 hexadecimal", str(caught.exception))
+
+    def test_a_truncated_pinned_digest_is_refused(self) -> None:
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = self.pinned_entries(data)[0]
+        entry["sha256"] = entry["sha256"][:63]
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(data))
+
+    def test_a_non_hexadecimal_pinned_digest_is_refused(self) -> None:
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = self.pinned_entries(data)[0]
+        entry["sha256"] = "z" * 64
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(data))
+
+    def test_a_source_escaping_the_repository_is_refused(self) -> None:
+        for spelling in ("../LICENSE", "/etc/passwd", "Windows\\notices\\x.txt", ""):
+            data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+            entry = self.pinned_entries(data)[0]
+            entry["source"] = spelling
+            with self.subTest(source=spelling):
+                with self.assertRaises(payload.RuleError) as caught:
+                    payload.load_rules(self.write(data))
+                self.assertIn("repository-relative path", str(caught.exception))
+
+    def test_a_pinned_digest_may_stay_without_a_source(self) -> None:
+        # A payload-side pin needs no repo file: the ONNX texts arrive from a
+        # nupkg, so an entry that pins only the shipped bytes must keep loading.
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = next(n for n in data["notices"] if n["path"] == "AI/LICENSE")
+        entry["sha256"] = "a" * 64
+        rules = payload.load_rules(self.write(data))
+        self.assertEqual([n for n in rules["notices"] if n["path"] == "AI/LICENSE"][0]
+                         ["sha256"], "a" * 64)
+
+    def test_an_unpinned_notice_still_loads(self) -> None:
+        # The fixture table most of this file runs on carries one synthetic notice
+        # with neither field; making the digest unconditionally required would
+        # have broken every fixture row instead of only the vendored ones.
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        data["notices"] = [{"path": "AI/LICENSE", "minBytes": 32,
+                            "mustContain": ["Permission is hereby granted"],
+                            "seam": "fixture"}]
+        rules = payload.load_rules(self.write(data))
+        self.assertEqual(len(rules["notices"]), 1)
+
+
+class VendoredDigestGateTests(CommittedTableAgreementTests):
+    """R2 refuses a payload copy whose bytes differ from the pinned digest.
+
+    Inherited rows re-run here on purpose: the payload this class builds mirrors
+    `Windows/notices/` byte for byte, so the same fixture that proves the pin
+    matches a correct build is the fixture a length-neutral rewrite must break.
+    The class adds the witness issue #157 asked for -- a tampered vendored text is
+    now a red leg -- and the counterfactual that shows the pre-existing notice
+    dimensions were blind to it.
+    """
+
+    def test_the_byte_for_byte_copy_passes_the_pinned_digest(self) -> None:
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-digest"), [])
+        self.assertEqual([limitation for limitation in report["limitations"]
+                          if "was not compared" in limitation], [])
+        self.assertEqual(report["verdict"], "PASS", json.dumps(report["blocking"], indent=1))
+
+    def test_a_length_neutral_rewording_of_a_vendored_copy_blocks(self) -> None:
+        for leaf in VENDORED_NOTICES:
+            old, new = LENGTH_NEUTRAL_REWORDINGS[leaf]
+            self.assertEqual(len(old), len(new), leaf)
+            target = self.directory / leaf
+            original = target.read_bytes()
+            self.assertIn(old, original, leaf)
+            tampered = original.replace(old, new, 1)
+            self.assertNotEqual(tampered, original, leaf)
+            self.assertEqual(len(tampered), len(original), leaf)
+            with self.subTest(path=leaf):
+                target.write_bytes(tampered)
+                report = self.check()
+                self.assertEqual(self.blocked(report, "notice-digest"), [leaf])
+                # The blindness proof: the same bytes satisfy the floor and every
+                # licence token, so nothing that existed before this change could
+                # have seen them.
+                self.assertEqual(self.blocked(report, "notice-too-small"), [])
+                self.assertEqual(self.blocked(report, "notice-content"), [])
+                self.assertEqual(self.blocked(report, "notice-missing"), [])
+                self.assertEqual(report["verdict"], "FAIL")
+                target.write_bytes(original)
+
+    def test_a_length_neutral_rewording_of_a_repo_root_copy_blocks(self) -> None:
+        # The witness issue #157 acceptance recorded as NOT DETECTED at the previous head:
+        # one letter changed in the shipped attribution index, same byte count, every
+        # `mustContain` token intact, floor satisfied -- and the copy of the app's own MIT
+        # text in the same shape. Both are pinned now, so R2 refuses them by digest.
+        for leaf in sorted(ROOT_COPY_REWORDINGS):
+            old, new = ROOT_COPY_REWORDINGS[leaf]
+            self.assertEqual(len(old), len(new), leaf)
+            target = self.directory / leaf
+            original = target.read_bytes()
+            self.assertIn(old, original, leaf)
+            tampered = original.replace(old, new, 1)
+            self.assertNotEqual(tampered, original, leaf)
+            self.assertEqual(len(tampered), len(original), leaf)
+            with self.subTest(path=leaf):
+                target.write_bytes(tampered)
+                report = self.check()
+                self.assertEqual(self.blocked(report, "notice-digest"), [leaf])
+                self.assertEqual(self.blocked(report, "notice-too-small"), [])
+                self.assertEqual(self.blocked(report, "notice-content"), [])
+                self.assertEqual(self.blocked(report, "notice-missing"), [])
+                self.assertEqual(report["verdict"], "FAIL")
+                target.write_bytes(original)
+
+    def test_the_digest_block_survives_the_checks_it_short_circuits(self) -> None:
+        # Removing the pinned field must return the same tampered bytes to a silent
+        # pass, which is what ties the new block to the specific defect rather than
+        # to the fixture: without the field, the byte-for-byte claim is unchecked.
+        leaf = "dotnet-LICENSE.txt"
+        old, new = LENGTH_NEUTRAL_REWORDINGS[leaf]
+        target = self.directory / leaf
+        tampered = target.read_bytes().replace(old, new, 1)
+        self.assertEqual(len(tampered), target.stat().st_size)
+        target.write_bytes(tampered)
+        unpinned = dict(self.rules)
+        unpinned["notices"] = [{key: value for key, value in entry.items()
+                                if key != "sha256"} for entry in self.rules["notices"]]
+        self.rules = unpinned
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-digest"), [])
+        self.assertEqual(self.blocked(report, "notice-too-small"), [])
+        self.assertEqual(self.blocked(report, "notice-content"), [])
+
+    def test_an_uppercase_spelling_of_the_pinned_digest_still_passes(self) -> None:
+        # Hex case is presentation, not content: a pin written in upper case must
+        # not fail a correct payload.
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        for entry in data["notices"]:
+            if entry.get("sha256"):
+                entry["sha256"] = entry["sha256"].upper()
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        self.rules = payload.load_rules(self.rules_path)
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-digest"), [])
+        self.assertEqual(report["verdict"], "PASS", json.dumps(report["blocking"], indent=1))
+
+    def test_a_pinned_notice_without_content_hashes_is_a_limitation(self) -> None:
+        # A recorded census carries no hashes, and an absent hash is not a mismatch:
+        # the run reports the comparison it could not make instead of inventing a
+        # pass or a failure.
+        records = [{"path": record["path"], "bytes": record["bytes"], "sha256": ""}
+                   for record in payload.inventory(self.directory)[0]]
+        report = payload.evaluate(records, self.rules)
+        self.assertEqual(self.blocked(report, "notice-digest"), [])
+        unnamed = [leaf for leaf in VENDORED_NOTICES
+                   if not any(leaf in limitation for limitation in report["limitations"]
+                              if "was not compared" in limitation)]
+        self.assertEqual(unnamed, [], report["limitations"])
+
+    def test_the_cli_reports_the_digest_block_and_refuses_the_payload(self) -> None:
+        leaf = "dotnet-LICENSE.txt"
+        old, new = LENGTH_NEUTRAL_REWORDINGS[leaf]
+        target = self.directory / leaf
+        target.write_bytes(target.read_bytes().replace(old, new, 1))
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory)])
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"BLOCK\s+notice-digest\s+dotnet-LICENSE\.txt\b")
+        self.assertIn("Windows/notices/dotnet-LICENSE.txt", out)
+        self.assertNotIn("WINDOWS PAYLOAD CHECK: PASS", out)
 
 
 if __name__ == "__main__":

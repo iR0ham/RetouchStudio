@@ -292,23 +292,32 @@
     },
     {
       "path": "LICENSE.txt",
+      "source": "LICENSE",
+      "sha256": "741c5b70861579af5830f059f088d87ac9645de4e441b274e58c62a7784aefcd",
+      "regenerate": "shasum -a 256 LICENSE  # the printed digest must equal the sha256 field above; Tools/test-windows-payload.py recomputes it from the committed bytes on every run",
       "minBytes": 1063,
       "mustContain": [
         "Permission is hereby granted"
       ],
-      "seam": "The app's own MIT text: Tools/build-windows.ps1 copies the repo LICENSE byte for byte into the payload root."
+      "seam": "The app's own MIT text: Tools/build-windows.ps1 checks the committed repo file LICENSE against the sha256 pinned in this table (sha256 741c5b70861579af5830f059f088d87ac9645de4e441b274e58c62a7784aefcd) before it copies the bytes byte for byte into the payload root as LICENSE.txt."
     },
     {
       "path": "NOTICES.txt",
+      "source": "Windows/THIRD_PARTY_NOTICES.txt",
+      "sha256": "46b6e5bff96a03d5d6dcb92a24c53ef0d11126946b4bc8097177c37056e18407",
+      "regenerate": "shasum -a 256 Windows/THIRD_PARTY_NOTICES.txt  # the printed digest must equal the sha256 field above; Tools/test-windows-payload.py recomputes it from the committed bytes on every run",
       "minBytes": 5184,
       "mustContain": [
         "Swift",
         "ONNX Runtime"
       ],
-      "seam": "Runtime attribution index: Tools/build-windows.ps1 copies Windows/THIRD_PARTY_NOTICES.txt byte for byte into the payload root."
+      "seam": "Runtime attribution index: Tools/build-windows.ps1 checks the committed repo file Windows/THIRD_PARTY_NOTICES.txt against the sha256 pinned in this table (sha256 46b6e5bff96a03d5d6dcb92a24c53ef0d11126946b4bc8097177c37056e18407) before it copies the bytes byte for byte into the payload root as NOTICES.txt."
     },
     {
       "path": "dotnet-LICENSE.txt",
+      "source": "Windows/notices/dotnet-LICENSE.txt",
+      "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "regenerate": "shasum -a 256 Windows/notices/dotnet-LICENSE.txt  # the printed digest must equal the sha256 field above; Tools/test-windows-payload.py recomputes it from the committed bytes on every run",
       "minBytes": 1116,
       "mustContain": [
         "The MIT License",
@@ -318,6 +327,9 @@
     },
     {
       "path": "dotnet-ThirdPartyNotices.txt",
+      "source": "Windows/notices/dotnet-ThirdPartyNotices.txt",
+      "sha256": "66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54",
+      "regenerate": "shasum -a 256 Windows/notices/dotnet-ThirdPartyNotices.txt  # the printed digest must equal the sha256 field above; Tools/test-windows-payload.py recomputes it from the committed bytes on every run",
       "minBytes": 76623,
       "mustContain": [
         "Microsoft",
@@ -327,6 +339,9 @@
     },
     {
       "path": "swift-LICENSE.txt",
+      "source": "Windows/notices/swift-LICENSE.txt",
+      "sha256": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55",
+      "regenerate": "shasum -a 256 Windows/notices/swift-LICENSE.txt  # the printed digest must equal the sha256 field above; Tools/test-windows-payload.py recomputes it from the committed bytes on every run",
       "minBytes": 11751,
       "mustContain": [
         "Apache License",
@@ -336,6 +351,9 @@
     },
     {
       "path": "foundation-LICENSE.txt",
+      "source": "Windows/notices/foundation-LICENSE.txt",
+      "sha256": "0ca84095d1de77cad1a866ebbad28f8db98a0826c6055d92b0608c5baa1643e2",
+      "regenerate": "shasum -a 256 Windows/notices/foundation-LICENSE.txt  # the printed digest must equal the sha256 field above; Tools/test-windows-payload.py recomputes it from the committed bytes on every run",
       "minBytes": 11759,
       "mustContain": [
         "Apache License",
@@ -434,6 +452,8 @@
       ".txt",
       ".pdb"
     ],
+    "scanExtensionless": true,
+    "selectionComment": "A file's content is pattern-scanned when its suffix is in blockExtensions, when its path is one this table itself mandates (`required` or a `notices[].path`), or when it has no suffix at all and scanExtensionless is true. The empty suffix means 'type unknown', never 'not of interest': `AI/LICENSE` is extension-less, is mandated by this table, and is a licence text -- the exact kind of file a copied build path or token lands in -- so an extension filter alone skipped it while still counting it as scanned. Files with a known suffix outside blockExtensions stay ignored by policy. `blockExtensions` must not contain \"\" or \".\" and `firstPartyPrefixes` must not contain \"\" or a non-lowercase entry; all four are load errors. `scanExtensionless` defaults to true, so a table that omits it is fail-closed.",
     "patterns": [
       "D:\\a\\",
       "D:/a/",
@@ -450,9 +470,11 @@
       "retouchstudio",
       "studioscore",
       "ai/retouchstudio",
+      "ai/license",
       "license.txt",
       "notices.txt"
     ],
+    "firstPartyComment": "Matched leaf-prefix or lowered-path-prefix against the payload-relative path. `ai/license` is the exact mandated path of the shipped .NET runtime licence, added deliberately as a full path rather than a bare `license` leaf: a bare leaf prefix would also claim third-party vendored `LICENSE`/`COPYING`/`NOTICE` leaves, whose upstream texts legitimately contain contributor paths such as `/Users/...`, and would convert today's advisory third-party reports into build failures. Any extension-less file that is not `AI/LICENSE` and not first-party therefore stays report-only, which is the residual this entry does not close.",
     "credentialPatterns": [
       "-----BEGIN",
       "AKIA",

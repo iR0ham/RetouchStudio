@@ -174,6 +174,38 @@ def load_rules(path: Path) -> dict:
         raise RuleError(
             "rule table denies names it also seeds or requires: " + ", ".join(contradictions)
         )
+    # A notice may pin the exact bytes it expects. `source` names the committed
+    # repo file the payload copy is made from and `sha256` is the digest of that
+    # file, so R2 can refuse a payload whose bytes differ while keeping the same
+    # length -- the one edit the `minBytes` floor and the `mustContain` tokens
+    # cannot see. The pair is enforced at load time: a `source` with no usable
+    # digest is a shipped-byte promise nothing checks, so the table is refused
+    # rather than downgraded to prose, and a digest that is not 64 hex characters
+    # cannot match anything.
+    for entry in rules["notices"]:
+        pinned = entry.get("sha256")
+        if pinned is not None and not (
+                isinstance(pinned, str) and _looks_like_digest(pinned)):
+            raise RuleError(
+                f"notice {entry['path']!r} pins a sha256 that is not 64 hexadecimal "
+                f"characters: {pinned!r}"
+            )
+        source = entry.get("source")
+        if source is not None:
+            # The source is repo-relative by contract; the tests resolve it from
+            # the repository root, so an escaping or absolute spelling would make
+            # the pinned digest attest to a file outside the tree.
+            if not isinstance(source, str) or not source or "\\" in source \
+                    or source.startswith("/") or ".." in source.split("/"):
+                raise RuleError(
+                    f"notice {entry['path']!r} names a source that is not a "
+                    f"repository-relative path: {source!r}"
+                )
+            if pinned is None:
+                raise RuleError(
+                    f"notice {entry['path']!r} names a vendored source {source!r} "
+                    "without a sha256, so the byte-for-byte claim would be unchecked"
+                )
     rules["_system"] = {name.lower() for name in rules["systemImports"]["names"]}
     rules["_system_prefixes"] = tuple(
         prefix.lower() for prefix in rules["systemImports"]["prefixes"]
@@ -182,6 +214,52 @@ def load_rules(path: Path) -> dict:
     rules["_locales"] = set(rules["locale"]["dirs"])
     rules["_top_level_dirs"] = set(rules["topLevelDirs"])
     rules["_first_party"] = tuple(p.lower() for p in rules["disclosure"]["firstPartyPrefixes"])
+    # R10 decides *which files it pattern-scans* from this part of the table, so every
+    # part of that decision is settled here, while a wrong table is still a load error,
+    # rather than at report time where the only remaining remedy is a printed sentence.
+    disclosure = rules["disclosure"]
+    # `_suffix()` returns "" for a leaf without a dot, so an "" entry in `blockExtensions`
+    # would not mean "extension-less files" but "every name that has no extension" - the
+    # very set R10 now handles explicitly, reached by a key that looks like an extension.
+    # A "." entry would match nothing at all.  Both are refused so the empty suffix keeps
+    # exactly one meaning.
+    pseudo = sorted({ext for ext in disclosure["blockExtensions"]
+                     if not str(ext).lstrip(".").strip()})
+    if pseudo:
+        raise RuleError(
+            "disclosure.blockExtensions must not contain %s: an empty suffix is not an "
+            "extension but 'type unknown'; use disclosure.scanExtensionless for that"
+            % ", ".join(repr(ext) for ext in pseudo)
+        )
+    rules["_disclosure_extensions"] = {str(ext).lower() for ext in disclosure["blockExtensions"]}
+    extensionless = disclosure.get("scanExtensionless", True)
+    if not isinstance(extensionless, bool):
+        raise RuleError(
+            "disclosure.scanExtensionless must be a boolean, got %r"
+            % type(extensionless).__name__
+        )
+    rules["_disclosure_extensionless"] = extensionless
+    # The paths this table itself demands, so a mandated leaf can never fall out of the
+    # scan for a naming reason.  `AI/LICENSE` is the only mandated payload file with no
+    # extension, which is exactly why the extension filter cannot be the only selector.
+    rules["_disclosure_mandated"] = frozenset(
+        [entry["path"].lower() for entry in rules["notices"]]
+        + [path.lower() for path in rules["required"]]
+    )
+    if "" in rules["_first_party"]:
+        raise RuleError(
+            "disclosure.firstPartyPrefixes must not contain an empty prefix: it would "
+            "classify every scanned file as first-party and turn advisory third-party "
+            "findings into build failures"
+        )
+    mismatched = sorted(prefix for prefix in disclosure["firstPartyPrefixes"]
+                        if prefix != prefix.lower())
+    if mismatched:
+        raise RuleError(
+            "disclosure.firstPartyPrefixes are matched against lowered paths, so %s could "
+            "never match and would silently drop first-party blocking"
+            % ", ".join(repr(prefix) for prefix in mismatched)
+        )
     return rules
 
 
@@ -369,8 +447,16 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
         elif record["bytes"] == 0:
             block("empty-file", required, "a required payload file is empty")
 
-    # R2 - notices fail closed. A missing, empty or wrong-text notice stops the
-    # build; the old loop copied these two files only "if (Test-Path $source)".
+    # R2 - notices fail closed. A missing, empty or wrong-text notice stops the build for
+    # every entry; a wrong-bytes one stops it for every entry the table pins. Six notices
+    # are pinned -- the four vendored upstream texts and the two committed repo files the
+    # build renames into the payload root (LICENSE.txt, NOTICES.txt) -- and
+    # Tools/build-windows.ps1 hashes each of those six sources before it copies them, so
+    # the byte-for-byte promise is checked twice rather than asserted in prose. The two
+    # ONNX Runtime texts arrive from a nupkg with no committed blob to hash offline, so for
+    # them only the floor and the tokens speak and a same-length rewrite still passes:
+    # that is a recorded limitation of those two seams, not a claim this loop makes.
+    # (Before the licence slices, the loop copied these files only "if (Test-Path $source)".)
     for notice in rules["notices"]:
         record = by_path.get(notice["path"])
         if record is None:
@@ -384,6 +470,24 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
             block("notice-too-small", notice["path"],
                   f"{record['bytes']} bytes is below the {notice['minBytes']} byte floor")
             continue
+        # The pinned digest is the only notice dimension that sees a same-length
+        # edit: a reworded licensor or a retagged upstream keeps the floor and the
+        # `mustContain` tokens intact, so the byte-for-byte claim would otherwise
+        # pass on text that is not the vendored file.
+        pinned = notice.get("sha256")
+        if pinned is not None:
+            actual = str(record.get("sha256") or "").lower()
+            if actual:
+                if actual != pinned.lower():
+                    block("notice-digest", notice["path"],
+                          f"the shipped bytes hash to {actual}, the rule table pins "
+                          f"{pinned.lower()} "
+                          f"(source {notice.get('source', 'not recorded')})")
+                    continue
+            else:
+                limitations.append(
+                    f"the sha256 pinned for {notice['path']} was not compared "
+                    "(the input manifest carries no content hashes)")
         text = _read_text(record, pefile_reader)
         if text is None:
             limitations.append(
@@ -565,24 +669,48 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
                        f"{group['bytes']} bytes each")
 
     # R10 - path disclosure and credential patterns.
+    #
+    # Selection is the whole point of this rule: a file that is never opened can never
+    # hit a pattern, and the old shape of it trusted one property - "the leaf has an
+    # extension listed in blockExtensions" - to imply "the content was screened".  It did
+    # not.  `_suffix()` reports "" for a leaf without a dot, which means *type unknown*,
+    # and the one mandated payload file with no extension is `AI/LICENSE`, a licence text
+    # of exactly the kind a copied build path or token lands in.  So the filter now has
+    # three independent admissions and a file is counted as scanned only after it passes
+    # one of them:
+    #   1. its suffix is in blockExtensions (the documented blocking set);
+    #   2. its path is one this rule table itself mandates (required/notices);
+    #   3. it has no suffix and scanExtensionless is on (default on: fail-closed).
+    # Files with a *known* suffix outside blockExtensions stay policy-ignored, which is
+    # what test_non_scanned_extension_is_ignored asserts and what the rule comment says.
     disclosure = rules["disclosure"]
-    blocked_extensions = {ext.lower() for ext in disclosure["blockExtensions"]}
+    scanned_extensions = rules["_disclosure_extensions"]
+    mandated_paths = rules["_disclosure_mandated"]
     scanned = 0
+    policy_skipped = 0
+    unreadable = 0
     for record in records:
         payload_bytes = _read_bytes(record, pefile_reader)
         if payload_bytes is None:
+            unreadable += 1
             continue
-        scanned += 1
         relative = record["path"]
         lowered = relative.lower()
+        suffix = _suffix(relative)
+        selected = (
+            suffix in scanned_extensions
+            or lowered in mandated_paths
+            or (suffix == "" and rules["_disclosure_extensionless"])
+        )
+        if not selected:
+            policy_skipped += 1
+            continue
+        scanned += 1
         leaf = lowered.rsplit("/", 1)[-1]
         first_party = any(
             leaf.startswith(prefix) or lowered.startswith(prefix)
             for prefix in rules["_first_party"]
         )
-        suffix = _suffix(relative)
-        if suffix not in blocked_extensions:
-            continue
         for pattern in disclosure["patterns"]:
             count = payload_bytes.count(pattern.encode("utf-8"))
             if not count:
@@ -601,8 +729,18 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
                 block("credential-pattern", relative, detail)
             else:
                 report("credential-pattern", relative, detail)
-    if records and not scanned:
+    # The old limitation line fired when `scanned` was 0, but `scanned` also counted files
+    # the policy had just declined to open, so a payload whose only candidate was an
+    # ignored name reported "needs file bytes" - a false excuse - while a payload in which
+    # nothing was readable and a payload in which nothing was selected looked identical.
+    # The two conditions are now separate and each is reachable.
+    if records and scanned + policy_skipped == 0:
         limitations.append("path and credential scanning needs file bytes")
+    elif records and scanned == 0:
+        limitations.append(
+            "no payload file was selected for path and credential scanning, so no "
+            "disclosure pattern was applied to any content"
+        )
 
     blocks = [v for v in violations if v["severity"] == "block"]
     reports = [v for v in violations if v["severity"] == "report"]
@@ -627,6 +765,19 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
             "policy": rules["duplicates"]["policy"],
         },
         "missingImports": missing_imports,
+        # R10 accounting: "scanned" now means "content was matched against the disclosure
+        # patterns", and the two ways a file can miss that set are named separately, so a
+        # reader of the report can tell a policy decision from a read failure from a silent
+        # gap.  candidates = scanned + policySkipped + unreadable.
+        "disclosure": {
+            "candidates": len(records),
+            "scanned": scanned,
+            "policySkipped": policy_skipped,
+            "unreadable": unreadable,
+            "extensionlessMode": (
+                "screened" if rules["_disclosure_extensionless"] else "ignored"
+            ),
+        },
         "limitations": limitations,
     }
 
