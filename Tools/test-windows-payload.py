@@ -1197,6 +1197,373 @@ class RootLicencePairTests(unittest.TestCase):
         self.assertIn("notices.txt", prefixes)
 
 
+class ReleaseDistGateTests(unittest.TestCase):
+    """The release dist gate must witness itself (issue #156, remedy 4.2).
+
+    `.github/workflows/ci.yml` turns the Windows App log into a gate by
+    demanding a fixed list of verdict strings (the `foreach ($verdict in @(`
+    array of the "Assert every Windows verdict was reported" step). That gate
+    has teeth only for strings the array names, and only when a string cannot
+    be printed by a run that skipped the check behind it. Before this repair
+    `WINDOWS MSI CLEANUP: PASS` was the caller's own `Write-Host` one statement
+    after the guard call, and `WINDOWS APP BUILD: PASS` was printed
+    unconditionally after the final call, so deleting the guard, either call
+    site, or the whole comparison body left every needle printed and the leg
+    green -- while the guard it protects is the end state of the one directory
+    `release.yml` uploads through the version-blind `*.msi` / `*.msi.sha256`
+    globs.
+
+    These cases pin the repaired shape: the cleanup verdict is printed only
+    from inside the verified path, the final verdict is derived from a sentinel
+    the guard raises on that same path, and the dist comparison itself is
+    unchanged. The suite's own verdict line is already a needle, so a failure
+    here turns the Windows App leg red without adding a needle and without
+    editing the workflow.
+
+    Scope limit, stated rather than left to the next reader: every case below
+    is a structural witness over the script's text. No host in this round
+    could execute PowerShell (`pwsh` fails with an exec-format error and no
+    .NET SDK is installed), so the hosted Windows App job remains the only
+    runtime witness of the throw paths and of what the dist tree really holds.
+    """
+
+    SCRIPT = Path(HERE) / "build-windows.ps1"
+    WORKFLOW = Path(HERE).parent / ".github" / "workflows" / "ci.yml"
+    PAYLOAD_ENGINE = Path(HERE) / "windows-payload.py"
+    HOST_TEST_PROGRAM = (Path(HERE).parent / "Windows"
+                         / "RetouchStudio.AI.Tests" / "Program.cs")
+
+    GUARD = "Assert-ReleaseDistOnly"
+    SENTINEL = "$script:ReleaseDistChecked"
+    CLEANUP_VERDICT = "WINDOWS MSI CLEANUP: PASS"
+    BUILD_VERDICT = "WINDOWS APP BUILD: PASS"
+
+    # The eight strings the Windows App assert step demanded at the base of
+    # this change. A ninth may be added by its owner; one of these going quiet
+    # is the silent-gate change this list forbids.
+    BASELINE_NEEDLES = (
+        BUILD_VERDICT,
+        "AI RUNTIME TESTS: PASS",
+        "ONNX Runtime 1.32.0 matches the recorded size and SHA-256",
+        "AI worker, protocol library and ORT CPU payload present",
+        "upscale stays blocked without an approved artifact",
+        "WINDOWS PAYLOAD RULE TESTS: PASS",
+        "WINDOWS PAYLOAD PRUNE: PASS",
+        "WINDOWS PAYLOAD CHECK: PASS",
+    )
+    # Verdicts the assert step never names, each exempt only because its line
+    # is unreachable unless the check behind it ran. The exemption is not
+    # taken on trust: test_self_witnessed_verdicts_are_coupled replays the
+    # coupling here, so the entry cannot survive a hoist back to a caller.
+    SELF_WITNESSED = {
+        CLEANUP_VERDICT: "printed only from inside Assert-ReleaseDistOnly, "
+                         "after the dist counts have passed",
+    }
+    # Needles no file spells as one literal because the verdict value is
+    # interpolated. Each entry names the fragment the emitter does print.
+    COMPOSED_NEEDLES = {"WINDOWS PAYLOAD CHECK: PASS": "WINDOWS PAYLOAD CHECK:"}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.text = cls.SCRIPT.read_text(encoding="utf-8")
+        cls.lines = cls.text.splitlines()
+        cls.workflow_text = cls.WORKFLOW.read_text(encoding="utf-8")
+
+    # -- text helpers ----------------------------------------------------
+    def code_lines(self):
+        """Numbered non-comment lines. A comment may quote a verdict to
+        explain it, so prose is never counted as a print site."""
+        return [(index, line) for index, line in enumerate(self.lines, 1)
+                if not line.lstrip().startswith("#")]
+
+    def hits(self, needle):
+        return [index for index, line in self.code_lines() if needle in line]
+
+    def one_hit(self, needle):
+        found = self.hits(needle)
+        self.assertEqual(
+            len(found), 1,
+            "%r is emitted %d time(s) by %s, expected exactly once at %s"
+            % (needle, len(found), self.SCRIPT.name, found))
+        return found[0]
+
+    def exact_hit(self, statement):
+        found = [index for index, line in self.code_lines()
+                 if line.strip() == statement]
+        self.assertEqual(
+            len(found), 1,
+            "no single statement of %s equals %r (hits: %s)"
+            % (self.SCRIPT.name, statement, found))
+        return found[0]
+
+    def guard_span(self):
+        """First and last line of Assert-ReleaseDistOnly's own definition."""
+        starts = [index for index, line in enumerate(self.lines, 1)
+                  if line.startswith("function " + self.GUARD)]
+        self.assertEqual(len(starts), 1,
+                         "the script must define %s exactly once" % self.GUARD)
+        for index in range(starts[0] + 1, len(self.lines) + 1):
+            if self.lines[index - 1] == "}":
+                return starts[0], index
+        self.fail("%s has no closing brace at column 0" % self.GUARD)
+
+    def call_sites(self):
+        return [(index, line.strip()) for index, line in self.code_lines()
+                if self.GUARD + " $" in line]
+
+    def needles(self):
+        """The verdict array of the Windows App assert step, read from the
+        workflow rather than restated here, so the two cannot drift silently."""
+        lines = self.workflow_text.splitlines()
+        starts = [index for index, line in enumerate(lines, 1)
+                  if "foreach ($verdict in @(" in line]
+        self.assertEqual(len(starts), 1,
+                         "ci.yml must carry one Windows verdict array to audit")
+        collected = []
+        for index in range(starts[0] - 1, len(lines)):
+            collected.append(lines[index])
+            if ")) {" in lines[index]:
+                break
+        else:
+            self.fail("the ci.yml verdict array never closes")
+        blob = "\n".join(collected)
+        parts = blob.split("'")
+        self.assertEqual(len(parts) % 2, 1,
+                         "unbalanced quoting in the ci.yml verdict array")
+        found = [parts[i] for i in range(1, len(parts), 2)]
+        self.assertEqual(len(found), len(set(found)),
+                         "the ci.yml verdict array holds a duplicate")
+        return found
+
+    def emitted_verdicts(self):
+        """Every `: PASS` string the script hands to the log. Extraction is by
+        quoted literal, not by statement shape: the repaired cleanup print is
+        an `if (...) { Write-Host ... }` one-liner, and a scanner that only
+        recognised a bare `Write-Host` statement would be blind to exactly the
+        line this issue is about."""
+        found = []
+        for _, line in self.code_lines():
+            if "Write-Host" not in line:
+                continue
+            for chunk in line.split("'")[1::2]:
+                if chunk.endswith(": PASS") and chunk not in found:
+                    found.append(chunk)
+        return found
+
+    # -- the guard -------------------------------------------------------
+    def test_the_guard_is_defined_and_reports_from_inside_itself(self):
+        start, end = self.guard_span()
+        signature = self.lines[start - 1]
+        self.assertEqual(
+            signature,
+            "function %s([string]$ReleaseMsi, [switch]$ReportCleanup) {" % self.GUARD)
+        verdict = self.one_hit("'" + self.CLEANUP_VERDICT + "'")
+        self.assertTrue(start <= verdict <= end,
+                        "the cleanup verdict is printed outside the guard it "
+                        "reports on (guard %d-%d, print %d)" % (start, end, verdict))
+        self.assertEqual(self.lines[verdict - 1].strip(),
+                         "if ($ReportCleanup) { Write-Host '%s' }"
+                         % self.CLEANUP_VERDICT)
+
+    def test_the_verdict_order_inside_the_guard_is_check_then_report(self):
+        start, end = self.guard_span()
+        compare = self.exact_hit(
+            "if ($msiCount -ne $want -or $sidecarCount -ne $want "
+            "-or $extra.Count -gt 0) {")
+        refuse = self.one_hit('throw "dist must hold $required')
+        verdict = self.one_hit("'" + self.CLEANUP_VERDICT + "'")
+        raised = self.one_hit(self.SENTINEL + " = $true")
+        for index in (compare, refuse, verdict, raised):
+            self.assertTrue(start < index < end,
+                            "statement at %d is outside the guard body" % index)
+        self.assertLess(compare, refuse,
+                        "the counts are no longer compared before the refusal")
+        self.assertLess(refuse, verdict,
+                        "the cleanup verdict no longer follows the refusal it "
+                        "did not take")
+        self.assertLess(verdict, raised,
+                        "the sentinel is raised before the verdict it certifies")
+
+    def test_the_release_only_comparison_was_not_weakened(self):
+        start, end = self.guard_span()
+        for statement in (
+            "$leaf = if ($ReleaseMsi) { Split-Path $ReleaseMsi -Leaf } else { '' }",
+            "$want = if ($leaf) { 1 } else { 0 }",
+            "if ($msiCount -ne $want -or $sidecarCount -ne $want "
+            "-or $extra.Count -gt 0) {",
+            "$required = if ($leaf) { \"exactly '$leaf' and '$leaf.sha256'\" } "
+            "else { 'no MSI-family artifact at all' }",
+            "$extraText = if ($extra.Count -gt 0) { \", extra: "
+            "$($extra -join ', ')\" } else { '' }",
+            "if ($leaf -and $file.Name -eq $leaf) { $msiCount++ } "
+            "else { $extra += $file.Name }",
+            "if ($leaf -and $file.Name -eq \"$leaf.sha256\") { $sidecarCount++ } "
+            "else { $extra += $file.Name }",
+        ):
+            index = self.exact_hit(statement)
+            self.assertTrue(start <= index <= end,
+                            "%r left the guard body" % statement)
+        self.assertEqual(len(self.hits("$extra += $file.Name }")), 2,
+                         "a stray-MSI branch no longer routes to the extra list")
+        refuse = self.one_hit('throw "dist must hold $required')
+        self.assertIn("$sidecarCount sidecar(s)$extraText",
+                      self.lines[refuse - 1])
+
+    def test_the_empty_argument_still_counts_as_a_verified_end_state(self):
+        # Without -RequireMsi the guard is called with an empty path, so $want
+        # is 0 and the same body must still certify "no MSI-family artifact".
+        # Keying the sentinel on $ReleaseMsi instead of on the guard returning
+        # would withhold the build verdict from every non-packaging run.
+        start, end = self.guard_span()
+        want = self.exact_hit("$want = if ($leaf) { 1 } else { 0 }")
+        raised = self.one_hit(self.SENTINEL + " = $true")
+        self.assertTrue(start < want < raised <= end)
+        self.assertNotIn("$ReleaseMsi", self.lines[raised - 1])
+        self.assertEqual(self.lines[raised - 1].strip(),
+                         self.SENTINEL + " = $true")
+        self.assertEqual(self.lines[end - 2].strip(), self.SENTINEL + " = $true",
+                         "the sentinel is no longer the last thing the guard "
+                         "does before returning")
+
+    # -- the callers -----------------------------------------------------
+    def test_the_guard_is_called_twice_and_only_the_mid_site_reports(self):
+        _, end = self.guard_span()
+        sites = self.call_sites()
+        self.assertEqual(len(sites), 2,
+                         "the release dist gate must run from the mid-script "
+                         "and the final site: %s" % sites)
+        reporting = [s for s in sites if "-ReportCleanup" in s[1]]
+        bare = [s for s in sites if "-ReportCleanup" not in s[1]]
+        self.assertEqual(len(reporting), 1, "exactly one call may print cleanup")
+        self.assertEqual(len(bare), 1)
+        for index, _ in sites:
+            self.assertGreater(index, end,
+                               "a guard call sits inside the definition")
+        self.assertEqual(reporting[0][1],
+                         "%s $msi -ReportCleanup" % self.GUARD)
+        self.assertEqual(bare[0][1], "%s $msi" % self.GUARD)
+        self.assertEqual(self.lines[bare[0][0] - 1], "%s $msi" % self.GUARD,
+                         "the final call is indented, so a path can skip it")
+        self.assertGreater(bare[0][0], reporting[0][0],
+                           "the unconditional final call must come last")
+
+    def test_the_final_verdict_is_derived_from_the_sentinel(self):
+        disarm = self.exact_hit(self.SENTINEL + " = $false")
+        _, end = self.guard_span()
+        self.assertGreater(disarm, end,
+                           "the sentinel is disarmed inside the guard body")
+        final_call = [s for s in self.call_sites()
+                      if "-ReportCleanup" not in s[1]][0][0]
+        refusal_guard = self.exact_hit("if (-not %s) {" % self.SENTINEL)
+        refusal = self.exact_hit(
+            "throw 'the release dist gate returned without verifying the end "
+            "state, so the build verdict is withheld'")
+        verdict = self.exact_hit("Write-Host '%s'" % self.BUILD_VERDICT)
+        self.assertLess(disarm, final_call,
+                        "the sentinel is armed after the call meant to clear it")
+        self.assertLess(final_call, refusal_guard)
+        self.assertLess(refusal_guard, refusal)
+        self.assertLess(refusal, verdict)
+        self.assertEqual(disarm, self.one_hit(self.SENTINEL + " = $false"),
+                         "the sentinel is disarmed more than once")
+        self.assertEqual(
+            verdict,
+            max(index for index, line in self.code_lines() if line.strip()),
+            "the build verdict is no longer the script's last statement")
+
+    def test_the_derivation_cannot_be_short_circuited(self):
+        # The two shapes that would restore the silent gate: forcing the
+        # sentinel true from a caller, or making the guard's own raise
+        # unconditional. Both leave every needle printed.
+        start, end = self.guard_span()
+        raised = self.one_hit(self.SENTINEL + " = $true")
+        self.assertTrue(start < raised < end,
+                        "the sentinel is raised outside the verified path")
+        self.assertEqual(len(self.hits(self.SENTINEL + " = $true")), 1)
+        self.assertEqual(len(self.hits("if (-not %s)" % self.SENTINEL)), 1)
+        self.assertNotIn(self.SENTINEL + " = $true",
+                         "\n".join(self.lines[end:]),
+                         "the sentinel is re-armed after the guard returns")
+        self.assertNotIn("-and $true", self.text)
+        self.assertNotIn("-or $true", self.text)
+
+    def test_no_error_handling_can_swallow_the_gate_throw(self):
+        # The whole derivation rests on a throw aborting the script: the
+        # release dist gate has no catch, and a future try/catch around the
+        # final block would print the verdict after a refusal.
+        for token in ("try {", "catch", "trap "):
+            self.assertEqual(self.hits(token), [],
+                             "%r now exists in the script, so a gate throw "
+                             "can be swallowed" % token)
+        self.assertEqual(self.hits("$ErrorActionPreference = 'Stop'"), [41],
+                         "the script no longer stops on the first error at :41")
+
+    # -- registration (issue #156 section 5) -----------------------------
+    def test_every_needle_the_workflow_demands_is_printed_by_code(self):
+        corpus = {
+            self.SCRIPT.name: self.text,
+            self.PAYLOAD_ENGINE.name:
+                self.PAYLOAD_ENGINE.read_text(encoding="utf-8"),
+            self.HOST_TEST_PROGRAM.name:
+                self.HOST_TEST_PROGRAM.read_text(encoding="utf-8"),
+        }
+        declared = self.needles()
+        for needle in self.BASELINE_NEEDLES:
+            self.assertIn(needle, declared,
+                          "ci.yml no longer demands %r; the assert step was "
+                          "softened" % needle)
+            fragment = self.COMPOSED_NEEDLES.get(needle, needle)
+            if any(fragment in body for body in corpus.values()):
+                continue
+            self.fail("no code in the Windows leg prints %r, so the workflow "
+                      "asserts a string nothing can emit" % needle)
+
+    def test_every_verdict_the_script_prints_is_asserted_or_self_witnessed(self):
+        declared = set(self.needles())
+        emitted = self.emitted_verdicts()
+        self.assertIn(self.BUILD_VERDICT, emitted,
+                      "the script stopped printing the build verdict")
+        for verdict in emitted:
+            if verdict in declared:
+                continue
+            self.assertIn(
+                verdict, self.SELF_WITNESSED,
+                "%r is printed by Tools/build-windows.ps1, is not a ci.yml "
+                "needle and is not documented as self-witnessed: this is the "
+                "unasserted-verdict gap of issue #156 reopening" % verdict)
+        self.assertEqual(
+            sorted(self.SELF_WITNESSED),
+            [v for v in emitted if v not in declared],
+            "the self-witnessed exemption list no longer matches the verdicts "
+            "the script prints without a needle")
+
+    def test_self_witnessed_verdicts_are_coupled(self):
+        # An exemption is only honest while the coupling holds: re-check the
+        # shape here rather than trusting the test above to a comment.
+        for verdict in self.SELF_WITNESSED:
+            index = self.one_hit("'" + verdict + "'")
+            start, end = self.guard_span()
+            self.assertTrue(start < index < end,
+                            "%r is exempt from a needle but is printed outside "
+                            "the guard that verifies it" % verdict)
+            self.assertTrue(self.lines[index - 1].lstrip().startswith(
+                "if ($ReportCleanup) {"),
+                "%r is no longer conditional on the reporting call site"
+                % verdict)
+            self.assertLess(index, self.one_hit(self.SENTINEL + " = $true"))
+
+    def test_no_verdict_is_printed_from_a_double_quoted_string(self):
+        # emitted_verdicts() reads single-quoted literals only, which is what
+        # this script uses for every verdict. A double-quoted one would be
+        # invisible to the registration audit above.
+        for index, line in self.code_lines():
+            for chunk in line.split('"')[1::2]:
+                self.assertNotIn(": PASS", chunk,
+                                 "line %d prints a verdict the registration "
+                                 "audit cannot see" % index)
+
+
 class LayoutRuleTests(FixtureCase):
     def test_unknown_top_level_directory_blocks(self) -> None:
         (self.directory / "toolchain").mkdir()
