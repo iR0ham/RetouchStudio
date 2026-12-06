@@ -5430,21 +5430,33 @@ executed here and none of this is Windows-side evidence.
 
 ### What was deliberately not disturbed
 
-* The ps1 edit is strictly line-neutral: one line changed at `:333`, nothing added
-  or removed, so `Tools/build-windows.ps1` stays 1329 lines and every
-  `Tools/build-windows.ps1:N` citation in this file -- including `:141`,
-  `:517-520` and `:527` in the R18-I-FIX2 needle table at `:4931-4935` -- keeps its
-  address. The three `Show-PayloadSummary` call sites are still `:642`, `:894` and
-  `:1260`.
+* The ps1 edit is strictly line-neutral: exactly one line changed, at `:333`, with nothing
+  added or removed, so `Tools/build-windows.ps1` stays 1329 lines. That is a statement about
+  positions, not an endorsement: no `Tools/build-windows.ps1:N` citation elsewhere in this
+  file shifts because of this slice, including `:141`, `:517-520` and `:527` in the
+  R18-I-FIX2 needle table at `:4931-4935` -- three of which were already pointing at the
+  wrong lines before this change, as the last bullet below records. The three
+  `Show-PayloadSummary` call sites are still `:642`, `:894` and `:1260`, and the field array
+  is still the single line at `:333` that this slice's tests parse.
 * `ci.yml` is untouched: blob `d55c93434a96e5427bd92da0cb51112eed15eb80`, 679 lines.
   The eleven gate-surface members are untouched and the composite anchor
   `a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` reproduces from
   the object store on this head.
-* A pre-existing stale citation is left standing rather than silently corrected,
-  because correcting it is not this slice: `Docs/CI_GATES.md:4935` attributes
-  `WINDOWS PAYLOAD CHECK: PASS` to `Tools/windows-payload.py:1005`. On `develop` =
-  `421454af` that print is at `:1087`, and on this head it is at `:1178`. The
-  address in that row was already wrong before this change.
+* Three pre-existing stale citations are left standing rather than silently corrected,
+  because correcting them is not this slice. The R18-I-FIX2 needle table at `:4931-4935`
+  says `WINDOWS PAYLOAD RULE TESTS: PASS` is printed by `Tools/build-windows.ps1:141`
+  through guards at `:133-140`: on `develop` = `421454af` that print is at `:153` and the
+  two guards are `:145-148` (non-zero exit) and `:149-152`
+  (`-match '^Ran [0-9]+ tests'`, a pattern and not a count, so no suite total is pinned
+  anywhere in the enforcement chain). It says `WINDOWS PAYLOAD PRUNE: PASS` is printed at
+  `:527` by a survivor guard at `:517-520`: the print is at `:625` and the guard is
+  `:613-618`. And `:4935` attributes `WINDOWS PAYLOAD CHECK: PASS` to
+  `Tools/windows-payload.py:1005`, where that print is at `:1087` on `develop` and `:1178`
+  on this head. All three were already wrong before this change, and because the ps1 edit
+  here is line-neutral they are exactly as wrong after it -- registered here instead of
+  rewritten there. The needle array itself is where that table says it is: `ci.yml:648` is
+  the assert step and `ci.yml:652-657` holds its eight needles, `WINDOWS PAYLOAD CHECK:
+  PASS` at `:657`.
 
 ### Evidence and limits
 
