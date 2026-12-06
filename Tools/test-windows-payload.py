@@ -1830,6 +1830,359 @@ class ManifestAndComparisonTests(FixtureCase):
         self.assertEqual(result["verdict"], "FAIL")
 
 
+class DigestCoverageDisclosureTests(FixtureCase):
+    """Issue #155 option 1b: a PASS states what its census proved about content.
+
+    `WINDOWS PAYLOAD CHECK: PASS` is decided by membership and byte counts, and the
+    digest dimension behind it is not uniform across the censuses the build feeds
+    it: the zip carries a SHA-256 per member, while the MSI File table dump records
+    File keys, so the MSI leg compares no file bytes at all yet prints the same
+    verdict. Before this slice the only trace of the difference was `digestCheck`
+    nested inside `report["comparisons"]`, which no summary shows. These tests pin
+    the promoted `digestCoverage` key, the limitation that names it, the byte
+    stability of the verdict line, and the coupling with the PowerShell field list
+    that prints it. No PowerShell runs on a host writing this file -- `pwsh` is an
+    unrunnable binary and `dotnet` is absent here -- so the guard is *transcribed*
+    and replayed over real report bytes rather than executed, and is labelled as an
+    emulation everywhere it is used.
+    """
+
+    repo_root = Path(HERE).parent
+    TOOL_PATH = repo_root / "Tools" / "windows-payload.py"
+    SCRIPT_PATH = repo_root / "Tools" / "build-windows.ps1"
+    NEEDLE = "WINDOWS PAYLOAD CHECK: PASS"
+
+    # -- fixtures shaped like the three shipped call sites ------------------- #
+
+    def write_zip(self) -> Path:
+        zip_path = self.root / "pkg.zip"
+        with zipfile.ZipFile(zip_path, "w") as archive:
+            for base, _dirs, files in os.walk(self.directory):
+                for name in files:
+                    full = Path(base) / name
+                    archive.write(full, full.relative_to(self.directory).as_posix())
+        return zip_path
+
+    def write_msi(self) -> Path:
+        """The census the shipped build feeds the tool: three columns whose third
+        is a heat File key, so no row carries a content digest."""
+        records = payload.inventory(self.directory)[0]
+        msi = self.root / "msi.tsv"
+        msi.write_text("".join("%s\t%d\tfile%d\n" % (r["path"], r["bytes"], index)
+                               for index, r in enumerate(records)), encoding="utf-8")
+        return msi
+
+    def run_check(self, *extra: str) -> tuple[int, str, dict]:
+        report = self.root / "report.json"
+        argv = ["check", "--rules", str(self.rules_path), "--payload",
+                str(self.directory)] + list(extra) + ["--report-out", str(report)]
+        code, out = self.cli(argv)
+        return code, out, json.loads(report.read_text(encoding="utf-8"))
+
+    # -- transcription of the PowerShell guard ------------------------------ #
+
+    def ps1_summary_fields(self) -> list[str]:
+        """The `$fields` array Show-PayloadSummary counts its matches against.
+
+        Read from the committed script rather than restated here: a copy of the
+        list would keep passing after someone edited the script, which is the
+        exact failure mode this slice exists to refuse.
+        """
+        rows = [line for line in self.SCRIPT_PATH.read_text(encoding="utf-8").splitlines()
+                if "$fields = @(" in line]
+        self.assertEqual(len(rows), 1,
+                         "the payload summary field array is no longer exactly one line")
+        declaration = rows[0].split("#", 1)[0]  # a trailing comment is not array content
+        inside = declaration.split("@(", 1)[1].rsplit(")", 1)[0]
+        names = [part.strip().strip("'") for part in inside.split(",") if part.strip()]
+        self.assertTrue(names, "the payload summary field array is empty")
+        return names
+
+    @staticmethod
+    def guard_matches(report_text: str, fields: list[str]) -> list[str]:
+        """Emulation of ``$_ -match '^  \"([A-Za-z_]+)\":' -and $fields -contains $Matches[1]``.
+
+        Two transcription facts carry the weight: the pattern is anchored at two
+        spaces, so only top-level keys of the `indent=2, sort_keys=True` dump can
+        match at all, and `-contains` is case-insensitive for strings in
+        PowerShell, so two keys differing only in case would both match one entry
+        and raise the count above the array length.
+        """
+        lowered = {name.lower() for name in fields}
+        matched: list[str] = []
+        for line in report_text.splitlines():
+            if line[:2] != "  " or line[2:3] != '"':
+                continue
+            closing = line.find('"', 3)
+            if closing < 0:
+                continue
+            name = line[3:closing]
+            if not name or not all((ch.isascii() and ch.isalpha()) or ch == "_"
+                                   for ch in name):
+                continue
+            if line[closing:closing + 2] != '":':
+                continue
+            if name.lower() in lowered:
+                matched.append(line)
+        return matched
+
+    # -- coverage states, at the checker tier -------------------------------- #
+
+    def test_inventory_only_report_declares_no_comparison(self) -> None:
+        code, out, data = self.run_check("--version", "1.0.0-ci")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_NO_COMPARISON)
+        self.assertEqual(data["comparisons"], [])
+        self.assertTrue(any("no second census" in line for line in data["limitations"]),
+                        data["limitations"])
+        self.assertIn("   digest coverage: %s" % payload.DIGEST_NO_COMPARISON, out)
+
+    def test_zip_census_declares_digests_were_compared(self) -> None:
+        code, out, data = self.run_check("--zip", str(self.write_zip()))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_COVERED)
+        self.assertEqual([c["digestCoverage"] for c in data["comparisons"]],
+                         [payload.DIGEST_COVERED])
+        comparison = data["comparisons"][0]
+        self.assertEqual(comparison["digestCheck"], "compared")
+        self.assertEqual(comparison["digestMismatch"], [])
+        self.assertFalse(any(line.startswith("digest coverage")
+                             for line in data["limitations"]),
+                         "a fully compared census must not claim a coverage gap")
+
+    def test_msi_census_declares_size_only_coverage(self) -> None:
+        # The shipped gap: every MSI row is a File key, so the pass below rests on
+        # paths and byte counts. The verdict is unchanged (option 1b adds no new
+        # verdict word); what is new is that the report can no longer hide it.
+        code, out, data = self.run_check("--msi-paths", str(self.write_msi()))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["verdict"], "PASS")
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_SIZE_ONLY)
+        comparison = data["comparisons"][0]
+        self.assertEqual(comparison["digestCheck"], "unavailable")
+        self.assertIsNone(comparison["digestMismatch"])
+        self.assertEqual(comparison["verdict"], "PASS")
+        self.assertTrue(any(line.startswith("digest coverage is size-only")
+                            for line in data["limitations"]), data["limitations"])
+        self.assertIn("   digest coverage: %s" % payload.DIGEST_SIZE_ONLY, out)
+
+    def test_two_legs_together_report_the_weaker_coverage(self) -> None:
+        zip_path = self.write_zip()
+        msi = self.write_msi()
+        code, out, data = self.run_check("--zip", str(zip_path), "--msi-paths", str(msi))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([c["digestCoverage"] for c in data["comparisons"]],
+                         [payload.DIGEST_COVERED, payload.DIGEST_SIZE_ONLY])
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_SIZE_ONLY,
+                         "the strong zip leg may not mask the hashless MSI leg")
+
+    def test_partially_unhashed_census_is_never_reported_as_compared(self) -> None:
+        # The one place `digestCheck` and `digestCoverage` part company: the
+        # dimension was switched on, so digestMismatch is a real list, yet a shared
+        # path had no far-side digest and its bytes were never compared.
+        left = [{"path": "a.dll", "bytes": 1, "sha256": "b" * 64},
+                {"path": "b.dll", "bytes": 1, "sha256": "c" * 64}]
+        right = [{"path": "a.dll", "bytes": 1, "sha256": "b" * 64},
+                 {"path": "b.dll", "bytes": 1, "sha256": ""}]
+        result = payload.compare_records(left, right, "payload", "zip")
+        self.assertEqual(result["digestCheck"], "compared")
+        self.assertEqual(result["digestMismatch"], [])
+        self.assertEqual(result["digestCoverage"], payload.DIGEST_SIZE_ONLY)
+
+    def test_neither_census_hashed_declares_no_hash_available(self) -> None:
+        left = [{"path": "a.dll", "bytes": 4, "sha256": ""}]
+        right = [{"path": "a.dll", "bytes": 4, "sha256": ""}]
+        result = payload.compare_records(left, right, "zip", "msi")
+        self.assertEqual(result["digestCoverage"], payload.DIGEST_NONE)
+        self.assertIsNone(result["digestMismatch"])
+        self.assertEqual(result["verdict"], "PASS")
+
+    def test_disjoint_censuses_declare_no_overlap(self) -> None:
+        # Nothing in common means nothing compared, on any dimension. A vacuous
+        # `all shared paths were digest-compared` over an empty set would be the
+        # same over-statement this slice removes, in a new place.
+        left = [{"path": "a.dll", "bytes": 4, "sha256": "b" * 64}]
+        right = [{"path": "z.dll", "bytes": 4, "sha256": "c" * 64}]
+        result = payload.compare_records(left, right, "zip", "msi")
+        self.assertEqual(result["digestCoverage"], payload.DIGEST_NO_OVERLAP)
+        self.assertEqual(result["verdict"], "FAIL")
+
+    def test_promotion_never_reports_the_strongest_leg(self) -> None:
+        self.assertEqual(payload._promote_digest_coverage([]), payload.DIGEST_NO_COMPARISON)
+        self.assertEqual(payload._promote_digest_coverage(
+            [{"digestCoverage": payload.DIGEST_COVERED},
+             {"digestCoverage": payload.DIGEST_NONE}]), payload.DIGEST_NONE)
+        self.assertEqual(payload._promote_digest_coverage(
+            [{"digestCoverage": payload.DIGEST_SIZE_ONLY},
+             {"digestCoverage": payload.DIGEST_NO_OVERLAP}]), payload.DIGEST_NO_OVERLAP)
+        self.assertEqual(payload._promote_digest_coverage(
+            [{"digestCoverage": payload.DIGEST_COVERED}]), payload.DIGEST_COVERED)
+
+    def test_every_reported_state_is_declared_and_disclosed(self) -> None:
+        vocabulary = {payload.DIGEST_COVERED, payload.DIGEST_SIZE_ONLY, payload.DIGEST_NONE,
+                      payload.DIGEST_NO_OVERLAP, payload.DIGEST_NO_COMPARISON}
+        # The words themselves are part of the contract: they are printed in the build log
+        # and written to the report a human reads, so they are pinned as text and not only
+        # as constants. Nothing else refuses a rename of a value that keeps its name.
+        self.assertEqual(vocabulary, {"digest-compared", "size-only", "no-hash-available",
+                                     "no-overlap", "no-comparison"},
+                         "the coverage vocabulary changed shape")
+        # Each disclosure sentence must say which dimension is missing, in words a reader of
+        # the log cannot misread as "content was checked": a prefix alone is not honesty.
+        sentences = {
+            payload.DIGEST_SIZE_ONLY: ("digest coverage is size-only", "bytes were never compared"),
+            payload.DIGEST_NONE: ("digest coverage is none", "paths and byte counts alone"),
+            payload.DIGEST_NO_OVERLAP: ("digest coverage is none", "no file was compared"),
+            payload.DIGEST_NO_COMPARISON: ("digest coverage is none", "no second census",
+                                           "says nothing about any package's file content"),
+        }
+        for state, phrases in sentences.items():
+            text = payload._DIGEST_COVERAGE_LIMITATION[state]
+            for phrase in phrases:
+                self.assertIn(phrase, text,
+                              "%s stopped disclosing what was not compared" % state)
+        self.assertNotIn(payload.DIGEST_COVERED, payload._DIGEST_COVERAGE_LIMITATION,
+                         "a fully compared census must not carry a coverage limitation")
+        zip_path = self.write_zip()
+        msi = self.write_msi()
+        shapes = [("app", ()), ("zip", ("--zip", str(zip_path))),
+                  ("msi", ("--msi-paths", str(msi)))]
+        for label, extra in shapes:
+            code, _out, data = self.run_check(*extra)
+            self.assertEqual(code, 0, label)
+            state = data["digestCoverage"]
+            self.assertIn(state, vocabulary, label)
+            self.assertTrue(all(c["digestCoverage"] in vocabulary
+                                for c in data["comparisons"]), label)
+            if state != payload.DIGEST_COVERED:
+                self.assertTrue(any(line.startswith("digest coverage")
+                                    for line in data["limitations"]),
+                                "%s reported %s with no limitation" % (label, state))
+            else:
+                for comparison in data["comparisons"]:
+                    self.assertEqual(comparison["digestCheck"], "compared", label)
+                    self.assertIsNotNone(comparison["digestMismatch"], label)
+
+    def test_verdict_line_is_byte_stable_under_the_needle(self) -> None:
+        # ci.yml:657 matches this needle with an unanchored -SimpleMatch, so an
+        # appended suffix would survive and a changed verdict word would not. This
+        # slice chose neither: the line is emitted exactly as before and the
+        # disclosure is a separate, lower-case line beneath it.
+        code, out, _data = self.run_check("--zip", str(self.write_zip()))
+        self.assertEqual(code, 0, out)
+        self.assertIn(self.NEEDLE, out)
+        printed = [line for line in out.splitlines()
+                   if line.startswith("WINDOWS PAYLOAD CHECK:")]
+        self.assertEqual(printed, [self.NEEDLE])
+        disclosed = [line for line in out.splitlines() if "digest coverage" in line]
+        self.assertEqual(disclosed, ["   digest coverage: %s" % payload.DIGEST_COVERED],
+                         "the disclosure is one lower-case line, never a verdict-shaped one")
+
+    # -- the coupling the issue is about ------------------------------------ #
+
+    def test_promoted_key_and_field_list_move_together(self) -> None:
+        tool = self.TOOL_PATH.read_text(encoding="utf-8")
+        fields = self.ps1_summary_fields()
+        self.assertEqual(tool.count('report["digestCoverage"] = '), 1,
+                         'the report must assign exactly one top-level "digestCoverage"')
+        self.assertEqual([name for name in fields
+                          if name.lower() == "digestcoverage"], ["digestCoverage"],
+                         "$fields must carry the promoted name once, and only once")
+        # The replay in this class transcribes two load-bearing facts about the real
+        # guard, so both are pinned against the shipped script: the match is anchored at
+        # exactly two spaces (only top-level keys can be seen) and the refusal is a count
+        # equality. If either changes, the emulation below stops describing the script and
+        # the coverage disclosure can be silently dropped from the build log.
+        script = self.SCRIPT_PATH.read_text(encoding="utf-8")
+        self.assertIn("""$_ -match '^  "([A-Za-z_]+)":' -and $fields -contains $Matches[1]""",
+                      script, "Show-PayloadSummary no longer filters lines the way this "
+                              "class transcribes it; re-read the guard before trusting the replay")
+        self.assertIn("if ($lines.Count -ne $fields.Count) {", script,
+                      "Show-PayloadSummary no longer refuses on a field-count mismatch")
+        self.assertIn("throw \"the payload report $ReportPath holds", script,
+                      "the payload summary refusal is no longer a throw, so a lost field "
+                      "would print instead of failing the leg")
+
+    def test_summary_field_names_survive_the_filter_shape(self) -> None:
+        fields = self.ps1_summary_fields()
+        for name in fields:
+            self.assertTrue(name, "an empty field name can never be matched")
+            self.assertTrue(all((ch.isascii() and ch.isalpha()) or ch == "_" for ch in name),
+                            "%r falls outside the guard's [A-Za-z_]+ class" % name)
+        lowered = [name.lower() for name in fields]
+        self.assertEqual(len(set(lowered)), len(fields),
+                         "the guard counts matching lines against the length of $fields, so an "
+                         "entry that duplicates another case-insensitively raises the expectation "
+                         "without adding a match: %r" % (fields,))
+
+    def test_report_bytes_satisfy_the_guard_at_every_call_site(self) -> None:
+        # Emulation, not execution: the real guard is PowerShell, and no PowerShell
+        # runs on this host. The transcription above is replayed over the bytes the
+        # tool actually wrote, for each of the three Show-PayloadSummary call sites
+        # in Tools/build-windows.ps1 (app, zip, msi).
+        fields = self.ps1_summary_fields()
+        zip_path = self.write_zip()
+        msi = self.write_msi()
+        shapes = [("app", ()), ("zip", ("--zip", str(zip_path))),
+                  ("msi", ("--msi-paths", str(msi)))]
+        self.assertEqual(len(shapes), len(self.summary_call_sites()),
+                         "Show-PayloadSummary is called somewhere other than here")
+        for label, extra in shapes:
+            code, _out, data = self.run_check(*extra)
+            self.assertEqual(code, 0, label)
+            text = (self.root / "report.json").read_text(encoding="utf-8")
+            matched = self.guard_matches(text, fields)
+            self.assertEqual(len(matched), len(fields),
+                             "%s report: the guard would see %d of %d fields: %r"
+                             % (label, len(matched), len(fields), matched))
+            self.assertEqual(sorted(name for name in fields
+                                    if any(('"%s":' % name) in line for line in matched)),
+                             sorted(fields))
+            lines = [line for line in text.splitlines() if '"digestCoverage":' in line]
+            self.assertTrue(any(line.startswith('  "digestCoverage": ') for line in lines),
+                            "%s report carries no top-level digestCoverage" % label)
+
+    def test_the_guard_controls_are_detectable_and_bounded(self) -> None:
+        # The controls that make the replay above non-vacuous, in the shapes the issue
+        # says break the summary. Only the first two are caught by the count; the third
+        # says out loud where the count is blind, and is caught structurally instead.
+        fields = self.ps1_summary_fields()
+        code, _out, data = self.run_check("--zip", str(self.write_zip()))
+        self.assertEqual(code, 0, str(data["verdict"]))
+        text = (self.root / "report.json").read_text(encoding="utf-8")
+        self.assertEqual(len(self.guard_matches(text, fields)), len(fields))
+        promoted = [line for line in text.splitlines()
+                    if line.startswith('  "digestCoverage": ')]
+        self.assertEqual(len(promoted), 1, promoted)
+
+        # (1) promoted key deleted, $fields entry kept: six lines answer seven expected
+        # fields, and the leg throws on the real bytes rather than on a guess.
+        nested_only = "\n".join(line for line in text.splitlines() if line not in promoted)
+        self.assertTrue(any('"digestCoverage":' in line
+                            for line in nested_only.splitlines()),
+                        "the control must leave the nested per-comparison copy behind")
+        self.assertEqual(len(self.guard_matches(nested_only, fields)), len(fields) - 1)
+
+        # (2) a case-colliding top-level key, the naming rule the guard enforces: two
+        # lines answer one field name, so the count overshoots.
+        colliding = text.replace('  "bytes": ', '  "Bytes": 0,\n  "bytes": ', 1)
+        self.assertNotEqual(colliding, text, "the collision fixture did not apply")
+        self.assertEqual(len(self.guard_matches(colliding, fields)), len(fields) + 1)
+
+        # (3) $fields entry deleted, promoted key kept: the count guard is BLIND, six of
+        # six still answer, and the disclosure merely stops being printed. That silence
+        # is what test_promoted_key_and_field_list_move_together refuses.
+        without_field = [name for name in fields if name != "digestCoverage"]
+        self.assertEqual(len(without_field), len(fields) - 1)
+        self.assertEqual(len(self.guard_matches(text, without_field)), len(without_field))
+
+    def summary_call_sites(self) -> list[str]:
+        """Every Show-PayloadSummary call in the shipped script, minus its def."""
+        return [line.strip() for line in
+                self.SCRIPT_PATH.read_text(encoding="utf-8").splitlines()
+                if "Show-PayloadSummary " in line and not line.startswith("function")]
+
+
 class SelectTests(FixtureCase):
     def setUp(self) -> None:
         super().setUp()
