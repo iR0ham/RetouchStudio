@@ -292,20 +292,24 @@
     },
     {
       "path": "LICENSE.txt",
+      "source": "LICENSE",
+      "sha256": "741c5b70861579af5830f059f088d87ac9645de4e441b274e58c62a7784aefcd",
       "minBytes": 1063,
       "mustContain": [
         "Permission is hereby granted"
       ],
-      "seam": "The app's own MIT text: Tools/build-windows.ps1 copies the repo LICENSE byte for byte into the payload root."
+      "seam": "The app's own MIT text: Tools/build-windows.ps1 checks the committed repo file LICENSE against the sha256 pinned in this table (sha256 741c5b70861579af5830f059f088d87ac9645de4e441b274e58c62a7784aefcd) before it copies the bytes byte for byte into the payload root as LICENSE.txt."
     },
     {
       "path": "NOTICES.txt",
+      "source": "Windows/THIRD_PARTY_NOTICES.txt",
+      "sha256": "46b6e5bff96a03d5d6dcb92a24c53ef0d11126946b4bc8097177c37056e18407",
       "minBytes": 5184,
       "mustContain": [
         "Swift",
         "ONNX Runtime"
       ],
-      "seam": "Runtime attribution index: Tools/build-windows.ps1 copies Windows/THIRD_PARTY_NOTICES.txt byte for byte into the payload root."
+      "seam": "Runtime attribution index: Tools/build-windows.ps1 checks the committed repo file Windows/THIRD_PARTY_NOTICES.txt against the sha256 pinned in this table (sha256 46b6e5bff96a03d5d6dcb92a24c53ef0d11126946b4bc8097177c37056e18407) before it copies the bytes byte for byte into the payload root as NOTICES.txt."
     },
     {
       "path": "dotnet-LICENSE.txt",

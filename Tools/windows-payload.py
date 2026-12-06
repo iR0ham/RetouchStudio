@@ -401,8 +401,16 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
         elif record["bytes"] == 0:
             block("empty-file", required, "a required payload file is empty")
 
-    # R2 - notices fail closed. A missing, empty, wrong-text or wrong-bytes notice
-    # stops the build; the old loop copied these two files only "if (Test-Path $source)".
+    # R2 - notices fail closed. A missing, empty or wrong-text notice stops the build for
+    # every entry; a wrong-bytes one stops it for every entry the table pins. Six notices
+    # are pinned -- the four vendored upstream texts and the two committed repo files the
+    # build renames into the payload root (LICENSE.txt, NOTICES.txt) -- and
+    # Tools/build-windows.ps1 hashes each of those six sources before it copies them, so
+    # the byte-for-byte promise is checked twice rather than asserted in prose. The two
+    # ONNX Runtime texts arrive from a nupkg with no committed blob to hash offline, so for
+    # them only the floor and the tokens speak and a same-length rewrite still passes:
+    # that is a recorded limitation of those two seams, not a claim this loop makes.
+    # (Before the licence slices, the loop copied these files only "if (Test-Path $source)".)
     for notice in rules["notices"]:
         record = by_path.get(notice["path"])
         if record is None:

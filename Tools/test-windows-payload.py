@@ -29,6 +29,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -2268,6 +2269,15 @@ class AuditCommandTests(FixtureCase):
 VENDORED_NOTICES = ("dotnet-LICENSE.txt", "dotnet-ThirdPartyNotices.txt",
                    "swift-LICENSE.txt", "foundation-LICENSE.txt")
 
+# Same-length, token-preserving rewordings for the two notices the build copies from a
+# committed repo path into the payload root under a different name (LICENSE -> LICENSE.txt,
+# Windows/THIRD_PARTY_NOTICES.txt -> NOTICES.txt). Issue #157 acceptance F-1/F-2 measured that
+# exactly this shape shipped untouched while those two entries carried no digest.
+ROOT_COPY_REWORDINGS = {
+    "LICENSE.txt": (b"OF MERCHANTABILITY,", b"OF MerchantAbility,"),
+    "NOTICES.txt": (b"SHA-256 verified", b"SHA-256 checked "),
+}
+
 # Same-length, token-preserving rewordings, one per vendored text. Each keeps the
 # file's byte length, its UTF-8 validity and every `mustContain` token intact, so
 # the pre-existing notice dimensions stay blind to it: this is the shape of drift
@@ -2316,23 +2326,45 @@ class VendoredLicenceDigestTests(unittest.TestCase):
         table = self.committed if data is None else data
         return [entry for entry in table["notices"] if entry.get("source")]
 
+    def vendored_entries(self, data=None) -> list:
+        """Pinned notices whose source is one of the files under `Windows/notices/`."""
+        return [entry for entry in self.pinned_entries(data)
+                if str(entry["source"]).startswith("Windows/notices/")]
+
+    def repo_root_entries(self, data=None) -> list:
+        """Pinned notices whose source is a repo file the build renames into the payload."""
+        return [entry for entry in self.pinned_entries(data)
+                if not str(entry["source"]).startswith("Windows/notices/")]
+
     def test_every_vendored_text_is_pinned_in_the_rule_table(self) -> None:
         shipped = sorted(path.name for path in self.notices_dir.iterdir()
                          if path.is_file())
         pinned = sorted(Path(entry["source"]).name
-                        for entry in self.pinned_entries())
+                        for entry in self.vendored_entries())
         # Both directions: a vendored text nobody pins, and a pin whose file is no
         # longer in the tree. The directory holds exactly the four upstream texts
         # the attribution index ships, so an unlisted fifth file is also a finding.
         self.assertEqual(shipped, pinned)
         self.assertEqual(len(shipped), 4)
+        # The remaining pins are the repo files the build copies under a new name.
+        # Naming them here keeps "the table pins everything it copies" a claim this row
+        # can falsify in both directions instead of a sentence in the seam prose.
+        self.assertEqual(sorted(entry["source"] for entry in self.repo_root_entries()),
+                         ["LICENSE", "Windows/THIRD_PARTY_NOTICES.txt"])
 
     def test_each_pinned_digest_is_the_hash_of_the_committed_bytes(self) -> None:
         for entry in self.pinned_entries():
             source = self.repo_root / entry["source"]
             with self.subTest(path=entry["path"]):
                 self.assertTrue(source.is_file(), entry["source"])
-                self.assertEqual(entry["path"], source.name)
+                if entry["source"].startswith("Windows/notices/"):
+                    # A vendored text keeps its file name into the payload root.
+                    self.assertEqual(entry["path"], source.name)
+                else:
+                    # The two repo-root copies are deliberately renamed by the build,
+                    # so the leaf spelling differs and the pairing is pinned against
+                    # the build script itself by the row below.
+                    self.assertNotEqual(entry["path"], source.name)
                 data = source.read_bytes()
                 self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest())
                 # The floor is the measured size of the same bytes, so a length
@@ -2355,17 +2387,85 @@ class VendoredLicenceDigestTests(unittest.TestCase):
                 self.assertIn(entry["source"], entry["seam"])
 
     def test_the_build_script_literals_agree_with_the_pinned_field(self) -> None:
-        # Tools/build-windows.ps1 still carries each digest inside its `upstream`
-        # string, because the copy step that prints it cannot be run on this host
-        # (no usable pwsh) and that file belongs to the MSI slices. Reading it here
-        # is the offline substitute for the pre-copy throw: a vendored text whose
-        # digest moved in the table but not in the script, or the other way round,
-        # fails this row on the same leg that ships the package.
+        # Tools/build-windows.ps1 now verifies each copy against the table's field, and
+        # it still prints the digest it carries in its own `upstream`/`origin` string.
+        # That printed half is what this row guards: a report line naming a digest the
+        # table does not pin would be the same false assurance issue #157 was raised
+        # against, just moved into a log. The script cannot be executed on this host
+        # (pwsh here is a Linux binary), so the throw itself is proven by the ordering
+        # row below and, in the hosted tier, by the Windows App leg.
         script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(
             encoding="utf-8")
         for entry in self.pinned_entries():
             with self.subTest(path=entry["path"]):
                 self.assertIn(entry["sha256"], script)
+
+    def test_the_two_repo_root_copies_are_pinned_too(self) -> None:
+        # Issue #157 is about a byte-for-byte promise nothing hashes, and the build makes
+        # that promise for the app's own licence and the attribution index too. Both
+        # sources are committed repo files, so unlike the two ONNX texts there is no
+        # version of this gap that has to stay open for want of an offline digest.
+        by_path = {entry["path"]: entry for entry in self.committed["notices"]}
+        for leaf, source in (("LICENSE.txt", "LICENSE"),
+                             ("NOTICES.txt", "Windows/THIRD_PARTY_NOTICES.txt")):
+            with self.subTest(path=leaf):
+                entry = by_path[leaf]
+                self.assertEqual(entry["source"], source)
+                self.assertTrue(payload._looks_like_digest(entry["sha256"]),
+                                entry["sha256"])
+                self.assertEqual(entry["sha256"],
+                                 hashlib.sha256((self.repo_root / source)
+                                                .read_bytes()).hexdigest())
+                self.assertEqual(entry["minBytes"],
+                                 (self.repo_root / source).stat().st_size)
+
+    def test_the_build_script_names_the_same_source_leaf_pairs_as_the_table(self) -> None:
+        # The build script is the only thing that puts these bytes into the payload, so its
+        # copy table -- not the seam prose -- is the real scope of the promise. Every
+        # `@{ source = (Join-Path $root 'X'); leaf = 'Y' }` entry must be a pinned notice
+        # naming that source, and no pinned notice may quietly lose its copy step.
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(
+            encoding="utf-8")
+        pairs = re.findall(r"Join-Path \$root '([^']+)'\)\s*;\s*leaf = '([^']+)'", script)
+        self.assertEqual(len(pairs), 6, pairs)
+        self.assertEqual(set(pairs), {(entry["source"], entry["path"])
+                                      for entry in self.pinned_entries()})
+
+    def test_the_build_script_hashes_each_copied_source_before_copying_it(self) -> None:
+        # The copy step has to consume the field, not quote it: printing a digest that is
+        # never compared is the exact shape issue #157 describes. This is a text check --
+        # pwsh on this host is a Linux binary, so the statement itself is NOT VERIFIED
+        # here and the throw firing on a real payload is the Windows App leg's evidence.
+        # What this row does prove, and what a relocated or deleted guard would not:
+        # the lookup reads the table, the comparison hashes the source, a mismatch throws,
+        # and both copy loops verify before they copy.
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(
+            encoding="utf-8")
+        definition = script.index("function Assert-RulePinnedSource(")
+        body = script[definition:script.index("\n}", definition)]
+        for needle in ("$payloadRuleTable.notices", "Get-FileHash", "-Algorithm SHA256",
+                       "ToLowerInvariant", "throw"):
+            self.assertIn(needle, body, needle)
+        # The comparison must guard a refusal, not just sit beside one: an armed
+        # condition with no throw, or a throw that no longer follows it, is the same
+        # print-instead-of-assert shape issue #157 was raised against.
+        comparison = body.index("if ($actual -ne $pinned.ToLowerInvariant()) {")
+        following = body[comparison:].splitlines()
+        self.assertTrue(following[1].strip().startswith("throw"),
+                        "the digest comparison guards nothing: %r" % following[1])
+        calls = [m.start() for m in re.finditer(r"= Assert-RulePinnedSource \$", script)]
+        self.assertEqual(len(calls), 2, calls)
+        self.assertLess(definition, min(calls))
+        for opener, closer, label in (
+                ("foreach ($licence in @(", "    # The Swift runtime", "repo-root licence pair"),
+                ("foreach ($notice in $vendoredNotices)", "    foreach ($probe in @(",
+                "vendored texts")):
+            loop = script[script.index(opener):script.index(closer)]
+            with self.subTest(loop=label):
+                self.assertIn("Assert-RulePinnedSource", loop, label)
+                self.assertLess(loop.index("Assert-RulePinnedSource"),
+                                loop.index("Copy-Item"),
+                                "%s verifies the digest only after Copy-Item" % label)
 
     def test_a_source_without_a_pinned_digest_is_refused(self) -> None:
         # Negative 3: deleting the field rather than changing it must fail closed.
@@ -2470,6 +2570,30 @@ class VendoredDigestGateTests(CommittedTableAgreementTests):
                 # The blindness proof: the same bytes satisfy the floor and every
                 # licence token, so nothing that existed before this change could
                 # have seen them.
+                self.assertEqual(self.blocked(report, "notice-too-small"), [])
+                self.assertEqual(self.blocked(report, "notice-content"), [])
+                self.assertEqual(self.blocked(report, "notice-missing"), [])
+                self.assertEqual(report["verdict"], "FAIL")
+                target.write_bytes(original)
+
+    def test_a_length_neutral_rewording_of_a_repo_root_copy_blocks(self) -> None:
+        # The witness issue #157 acceptance recorded as NOT DETECTED at the previous head:
+        # one letter changed in the shipped attribution index, same byte count, every
+        # `mustContain` token intact, floor satisfied -- and the copy of the app's own MIT
+        # text in the same shape. Both are pinned now, so R2 refuses them by digest.
+        for leaf in sorted(ROOT_COPY_REWORDINGS):
+            old, new = ROOT_COPY_REWORDINGS[leaf]
+            self.assertEqual(len(old), len(new), leaf)
+            target = self.directory / leaf
+            original = target.read_bytes()
+            self.assertIn(old, original, leaf)
+            tampered = original.replace(old, new, 1)
+            self.assertNotEqual(tampered, original, leaf)
+            self.assertEqual(len(tampered), len(original), leaf)
+            with self.subTest(path=leaf):
+                target.write_bytes(tampered)
+                report = self.check()
+                self.assertEqual(self.blocked(report, "notice-digest"), [leaf])
                 self.assertEqual(self.blocked(report, "notice-too-small"), [])
                 self.assertEqual(self.blocked(report, "notice-content"), [])
                 self.assertEqual(self.blocked(report, "notice-missing"), [])
