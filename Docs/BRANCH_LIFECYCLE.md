@@ -306,10 +306,16 @@ object**: its message, its authorship, its parents. That is not nothing; it is t
 of history that records *why* the work existed. So a `superseded` row may be executed
 only once its `evidence` field names the orphaned commit sha and the digest of the bundle
 that covers it, sealed and restore-proved like any other. The author's own witness
-`dryrun/superseded` (`96cf7ff2`, tree `cfdcd55222edad3745772be4af4b26be55fbb7f3` — the tip
-tree of `develop`) passed C4 and C5 and was deleted in the mirror, and that commit exists
-on no branch and no tag. The absolute sentence at the top of this section does not
-describe that deletion; this paragraph does.
+`dryrun/superseded` (`96cf7ff266e4530bef8653b55e5aec40685f661a`, tree `cfdcd552…` — the tip
+tree of `develop`) passed C4 and C5 and was deleted in the harness's **local** mirror, which is
+what makes the sentence safe to write: no GitHub ref was touched. Its `delete.log` and
+`post.log` records show `git push <mirror> --delete` rc 0, ref count 360 → 359, every other ref
+byte-identical, and the bundle restoring the same sha and tree. One caveat those same records
+make unavoidable: before the delete the commit was carried by **two** refs, `refs/heads/dryrun/superseded`
+and a synthetic `refs/pull/999/head`, and the pull ref is still in the after-snapshot — so C5's
+"0 commits unique across 359 other refs" passed partly because a fixture PR ref held the commit.
+A real `superseded` execution must reproduce that result with no such carrier. The absolute
+sentence at the top of this section does not describe that deletion; this paragraph does.
 
 **What C4 does not prove.** The authority requires `SUPERSEDED` to be tree-identity
 **plus per-path accounting of the relevant work**; the harness implements tree-identity
