@@ -434,6 +434,8 @@
       ".txt",
       ".pdb"
     ],
+    "scanExtensionless": true,
+    "selectionComment": "A file's content is pattern-scanned when its suffix is in blockExtensions, when its path is one this table itself mandates (`required` or a `notices[].path`), or when it has no suffix at all and scanExtensionless is true. The empty suffix means 'type unknown', never 'not of interest': `AI/LICENSE` is extension-less, is mandated by this table, and is a licence text -- the exact kind of file a copied build path or token lands in -- so an extension filter alone skipped it while still counting it as scanned. Files with a known suffix outside blockExtensions stay ignored by policy. `blockExtensions` must not contain \"\" or \".\" and `firstPartyPrefixes` must not contain \"\" or a non-lowercase entry; all four are load errors. `scanExtensionless` defaults to true, so a table that omits it is fail-closed.",
     "patterns": [
       "D:\\a\\",
       "D:/a/",
@@ -450,9 +452,11 @@
       "retouchstudio",
       "studioscore",
       "ai/retouchstudio",
+      "ai/license",
       "license.txt",
       "notices.txt"
     ],
+    "firstPartyComment": "Matched leaf-prefix or lowered-path-prefix against the payload-relative path. `ai/license` is the exact mandated path of the shipped .NET runtime licence, added deliberately as a full path rather than a bare `license` leaf: a bare leaf prefix would also claim third-party vendored `LICENSE`/`COPYING`/`NOTICE` leaves, whose upstream texts legitimately contain contributor paths such as `/Users/...`, and would convert today's advisory third-party reports into build failures. Any extension-less file that is not `AI/LICENSE` and not first-party therefore stays report-only, which is the residual this entry does not close.",
     "credentialPatterns": [
       "-----BEGIN",
       "AKIA",
