@@ -291,8 +291,8 @@ tag: seven carried only by `refs/heads/r18/docs-4cd0742b` and two (`a51a9235…`
 that reach `w5-200-truthful-docs` only through it. Measured `--contains` over the 155 fetched
 pull tips then leaves **seven of the nine advertised by nothing at all** on the remote, pull
 refs included; only those two survive in the PR namespace. None of the nine is contained in any
-of the 27 `refs/heads/preserve/*` branches either — each of those 27 tips was asked directly —
-so the earlier round's preservation sweep does not cover them. That is the
+of the **33** `refs/heads/preserve/*` branches either — each of the 33 live tips was asked
+directly, six more than the 27 the round mirror held — so the earlier round's preservation sweep does not cover them. That is the
 strongest argument this section has for treating a namespace rule as protection rather than
 housekeeping, and it is why deleting one ref of a carrying pair is not a reversible tidy-up.
 This branch's own starting head
@@ -783,7 +783,7 @@ corrections of this document's own earlier drafts.
   "would still advertise" the nine commits in the carrying-pair counterfactual above. That is
   false for seven of them: `--contains` over 155 fetched pull tips answers 1 pull ref for
   `a51a9235…` and `03818d7b…` and **0** for the other seven, and 0 of the nine are contained in
-  any of the 27 `refs/heads/preserve/*` branches. A second draft cited the size of the store it
+  any of the **33** live `refs/heads/preserve/*` branches (the round mirror held 27). A second draft cited the store it
   was measured in — "364 refs", "7,646 objects" — numbers that moved because the verification
   fetches themselves grew the store, so those sentences now cite a control object of the same
   kind instead of a total. The reachability table in *Unique-work preservation rule* carried
