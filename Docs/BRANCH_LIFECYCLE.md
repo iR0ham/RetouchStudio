@@ -117,6 +117,12 @@ commit count across all refs is 0 because `refs/pull/127/head` carries it, yet i
 the ancestry gate rather than trusting a GitHub-owned ref, and the registry records
 it as `held`.
 
+So C5 counts a PR-carried commit as covered, which is deliberate: C5 is the belt and
+C3/C4 is the braces. Remove either gate and the answer changes. The dry run pins the
+pair with two opposite witnesses: a synthetic branch whose tree is already on `develop`
+while its single commit is unique (C4 passes, C5 refuses), and `w5-flake-control`
+(C3/C4 refuse, C5 would pass). Do not "simplify" one of them out.
+
 Two further consequences of the same rule: **`git gc`, `git prune` and
 `git push --prune` are banned anywhere in this workflow** — deleting the last ref is
 the moment objects become collectable, and a bundle is the only intended recovery
