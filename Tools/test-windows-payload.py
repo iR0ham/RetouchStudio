@@ -426,6 +426,15 @@ class RulesLoadingTests(unittest.TestCase):
         self.assertEqual([p for p in prefixes if p != p.lower()], [])
         self.assertNotIn("", prefixes)
 
+    def test_block_extensions_are_lowered_when_derived(self) -> None:
+        # `_suffix()` always returns a lowercase suffix, so a table entry written as ".TXT"
+        # either gets lowered on load or silently matches nothing. The committed table is
+        # lowercase, so only a derived-set assertion can observe which of the two happened.
+        rules = payload.load_rules(self.write(self.disclosure_table(
+            blockExtensions=[".TXT", ".DLL"])))
+        self.assertEqual(rules["_disclosure_extensions"], {".txt", ".dll"})
+        self.assertNotIn(".TXT", rules["_disclosure_extensions"])
+
     def test_mandated_set_is_derived_from_the_paths_the_table_demands(self) -> None:
         # Not a copy of the list: the selection set is computed from `required` and
         # `notices[].path`, so a path added to either is screened without also being added to a
@@ -1675,6 +1684,18 @@ class DisclosureTests(FixtureCase):
         counts = self.disclosure_rules(report)
         self.assertEqual(counts["scanned"], 0)
         self.assertEqual(counts["unreadable"], counts["candidates"])
+
+    def test_uppercase_block_extension_still_screens_a_lowercase_leaf(self) -> None:
+        # Same property, observed through behaviour rather than a derived set: a table that
+        # writes ".NOTES" must screen `RetouchStudio.notes`, not quietly screen nothing. The
+        # three mandated leaves stay scanned, so the skip count names exactly the files whose
+        # known suffix is outside the (narrowed) policy set.
+        (self.directory / "RetouchStudio.notes").write_text("token=abc123\n", encoding="utf-8")
+        report = self.check_with(self.rules_with(blockExtensions=[".NOTES"]))
+        self.assertEqual(self.blocked(report, "credential-pattern"), ["RetouchStudio.notes"])
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], 4)
+        self.assertEqual(counts["policySkipped"], counts["candidates"] - 4)
 
     def test_suffix_distinguishes_no_extension_from_an_unlisted_one(self) -> None:
         # `_suffix` is what the filter compares, and its "" is the whole defect: pin the two
