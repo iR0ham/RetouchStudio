@@ -172,6 +172,16 @@ The registry header's own list is authoritative for the column's legal values; t
 section explains them. `protected` and the six content classes are the vocabulary the
 harness emits; `unclassified` is what a ref is when the harness emitted nothing.
 
+Legal is not the same as used. Across the 41 rows of the registry at this head the
+distribution is 19 `protected`, 15 `merged`, 6 `active` and 1 `held` — three declared
+classes (`superseded`, `preserved`, `unclassified`) carry **no** row: the first because no
+candidate in the validation set reached it without the tree-identity shortcut PRE-5
+demands, the second because preservation is currently expressed as `protected` rows plus
+the `preserve/**` pattern rather than as its own class, and the third because a row is
+written only for a ref somebody classified. So a reader who searches the registry for
+`superseded` or `preserved` and finds nothing has learned that no row has earned those
+words, not that the vocabulary lacks them.
+
 - `active` — expects more commits. Never deletable, whatever the object graph says.
 - `merged` — the head is an ancestor of a registered base (`git merge-base
   --is-ancestor <sha> <base>`). Deleting loses no commit.
