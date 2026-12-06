@@ -31,7 +31,7 @@ Hard rules for this document:
 
 | # | Decision | Effect on the plan |
 |---|---|---|
-| D1 | First post-rewrite release is **2.0.0** | Version bump needed in the two version sources (§3 G-VER) |
+| D1 | First post-rewrite release is **2.0.0** | Version bump needed in the two version sources (§3 G-VER) *(Updated 2026-11-26: the bump is already on `origin/main` — `2.0.0` / build `2` in `Resources/Info.plist`, `2.0.0` in `Windows/Directory.Build.props`; see the G-VER supersession marker in §3. Nothing remains to bump.)* |
 | D2 | macOS **and** Windows are first-class; Linux is not a product target | Windows evidence is a release gate, not an aspiration (§8) |
 | D3 | **MIT** stays; no GPL migration | opencv-python/x264-x265 licence pressure must be resolved by dropping the dependency, not by relicensing |
 | D4 | **No** Apple Developer Program, Developer ID or notarization | Ad-hoc signing is permanent; quarantine handling becomes load-bearing (§7) |
@@ -72,11 +72,11 @@ Source of the per-model evidence: `/private/tmp/rs-model-licences/MODEL_LICENSES
 | G-SEP | Model-weight notices are not delegated to `worker/THIRD_PARTY_NOTICES.md` | **VERIFIED as a documentation fact; the enforcement gap is NOT VERIFIED** | Measured: the worker notices file states weights are not part of the repo or bundle and carry their own licence. There is no check that keeps that separation true — see G-PKG. |
 | G-NOC | No NC-licensed model or weight is selectable | **VERIFIED** | Measured today: `grep -rniE 'gfpgan\|codeformer\|restoreformer\|lama\|modnet\|birefnet\|realesrgan\|swinir' Resources Sources worker/retouch_ai_worker Windows` → **no matches**. The shipped catalogue contains exactly four entries: `flux2-klein-4b-q4`, `sam2.1-hiera-tiny`, `swin2sr-x4`, `migan` (`Resources/model-catalog.json`). |
 | G-PKG | The app bundle ships MIT licence + third-party notices, validated by checks that can actually fail | **PARTIALLY VERIFIED** | PR #111 (`407c6fd`, `w5-license-notices`, CI green) puts `LICENSE` + `THIRD_PARTY_NOTICES.txt` into `Contents/Resources`; a hand-assembled 13-file bundle passes `Tools/validate-bundle.sh` (exit 0) and the missing/empty negatives fail (exit 1). **Independent adversarial evidence** (`/private/tmp/rs-111-evidence/REPORT.md`) also proves three checks that **cannot fail**: an un-attributed pinned distribution (N3), an empty helper notice (N4), 3-of-4 fonts removed (N5) and uppercase `ALL RIGHTS RESERVED` (N6) all exit 0. Closing those is a follow-up on the same workstream. |
-| G-BLD | A release bundle is built and validated end-to-end from the final head | **BLOCKED (D11)** | `build.sh` executes the built binary: `build.sh:229` (`--selftest`) and `:244` (Rosetta slice); `RETOUCH_SKIP_WORKER=1` does not skip it (measured `build.sh:170-176`). Until the owner grants one bounded exec of `Contents/MacOS/RetouchStudio --selftest`, no bundle-level claim can be made by anyone on this team. |
-| G-VER | Version stamping says **2.0.0** in both sources | **NOT VERIFIED — currently 1.0.0** | Measured: `Resources/Info.plist:22` = `1.0.0`, `:24` = `1`; `Tools/check-versions.sh` asserts `Info.plist` == `Windows/Directory.Build.props` == the tag, and `release.yml:174-175` runs it before publishing. Mechanism **VERIFIED**; the bump is a two-line change to be made on the RC branch. |
+| G-BLD | A release bundle is built and validated end-to-end from the final head | **BLOCKED (D11)** | `build.sh` executes the built binary: `build.sh:229` (`--selftest`) and `:244` (Rosetta slice); `RETOUCH_SKIP_WORKER=1` does not skip it (measured `build.sh:170-176`). Until the owner grants one bounded exec of `Contents/MacOS/RetouchStudio --selftest`, no bundle-level claim can be made by anyone on this team. **(Dated anchor correction 2026-11-28, measured at `fd2ce021`: `build.sh` is 285 lines there and the citations above no longer point where the row says — `:229` is `nested=$((nested + 1))`, `:244` is `if [ "${RETOUCH_SKIP_WORKER:-}" = "1" ]; then`, and `:170-176` is the M3 fixture copy block. The real locations are: the bundled binary is executed by the self-test at `:254-265` (`SELFTEST_ARGS=(--selftest --out build/selftest)` at `:254`, the `if "$BUNDLED_BINARY" …` run at `:258`), the Intel/Rosetta slice at `:270-273`, and `RETOUCH_SKIP_WORKER` only selects `--forbid-worker` versus `--require-worker` at `:244-248`. The row's conclusion is therefore **unchanged and still true**: a skip-worker build still runs the bundled binary, so the owner-exec blocker applies.)** |
+| G-VER | Version stamping says **2.0.0** in both sources | **NOT VERIFIED — currently 1.0.0** | Measured: `Resources/Info.plist:22` = `1.0.0`, `:24` = `1`; `Tools/check-versions.sh` asserts `Info.plist` == `Windows/Directory.Build.props` == the tag, and `release.yml:174-175` runs it before publishing. Mechanism **VERIFIED**; the bump is a two-line change to be made on the RC branch. **(Superseded, dated 2026-11-26: the bump has happened.** Measured at `origin/main` (`5aac9c3a`): `Resources/Info.plist:22` = `2.0.0`, `:24` = `2`; `Windows/Directory.Build.props:13` = `2.0.0`; `Tools/check-versions.sh` exits 0 with "version check: Info.plist and Directory.Build.props agree on 2.0.0 (no tag to compare)" (re-verified 2026-11-26 on a clean clone). The row's original measurement is retained above as the pre-bump historical record only. Note also the tag clause: the equality against a `v*` tag is exercised only when one exists — with no tag the script itself reports "(no tag to compare)".**)** |
 | G-QA | Core editing/export behaviour verified on the release artefact | **BLOCKED (D11)** | Regression baseline exists (24 core flows PASSed in the 2026-11-21 Wave-1 live audit) but was measured on an *older* build, not on a 2.0.0 artefact. Re-measurement needs the owner's session. |
 | G-UPD | The updater is provably disabled in the shipping build | **VERIFIED at the configuration level; NOT VERIFIED in the UI** | Measured today: no feed URL is compiled in — `UpdateController.feedURLs` (`UpdateController.swift:159-162`) reads only the Info.plist keys `RSUpdateFeedURLs` / `RSUpdateFeedURL`, and `Resources/Info.plist` defines **neither** (grep for feed/update keys → no match). So `performCheck()` takes the empty branch and reports `updateFeedMissing` = "This build has no update feed configured." (`:66-69`, `Localization.swift:884`, `PersianL10n.swift:857`). A user therefore cannot install an update from a 2.0.0 build. The rendered About panel is **NOT VERIFIED** (D11), and this inertness depends on the plist staying empty — it is a configuration guarantee, not a code flag, so it must be re-checked on the RC bundle. |
-| G-WIN | Windows release evidence | **AUDITED — see Addendum D for the current status of each sub-gate** | The earlier row here was wrong in both directions and is superseded. Windows CI does install/upgrade/uninstall the MSI and drive the app through 14 UIA passes (`ci.yml:531-545`, run `44936922862`), but **all four catalogue models are `macos-arm64` and every Windows `job.submit` is refused `-32020`: there is no AI on Windows**, and no Windows evidence exists from a real desktop. The 2.0.0 claim is therefore scoped to a first-class **light editor** with AI explicitly absent. Open sub-gates: G-WIN-1 look guard (fix in flight), G-WIN-2 package attribution, G-WIN-3 `README.md:47` false "not a shipping target", G-WIN-4 no Windows bundle validator, G-WIN-6 ONNX licence not independently read. |
+| G-WIN | Windows release evidence | **AUDITED — see Addendum D for the current status of each sub-gate** | The earlier row here was wrong in both directions and is superseded. Windows CI does install/upgrade/uninstall the MSI and drive the app through 14 UIA passes (`ci.yml:531-545` as cited then; the same assertion lives at `ci.yml:648-662` on 2026-12-01 — see Addendum U), run `44936922862`, but **all four catalogue models are `macos-arm64` and every Windows `job.submit` is refused `-32020`: there is no AI on Windows**, and no Windows evidence exists from a real desktop. The 2.0.0 claim is therefore scoped to a first-class **light editor** with AI explicitly absent. Open sub-gates: G-WIN-1 look guard (fix in flight), G-WIN-2 package attribution, G-WIN-3 `README.md:47` false "not a shipping target", G-WIN-4 no Windows bundle validator, G-WIN-6 ONNX licence not independently read. |
 | G-110 | Worker CI fail-closed hardening (PR #110) merged after independent review | **NOT VERIFIED** | Head `c72a0f418…` is open, `MERGEABLE/CLEAN`, all five required contexts SUCCESS (measured via `gh pr view`). **No review and no comment exists on the PR** (measured: empty reviews and comments lists) → the owner's "independent review before merge" gate is unmet. Three documentation corrections are also outstanding (§5). |
 | G-107 | Runtime extraction without quarantine (PR #107) | **IN PROGRESS** | Head `2c95eb798…`, no longer draft, `mergeStateStatus=BLOCKED` only because *macOS Integration* and *Windows App* were still running at audit time. Must be re-read at the final head; its `--noqtn` claim covers **extracted runtime files only**, never the downloaded `.app` (§7). |
 
@@ -262,7 +262,7 @@ Source: `/private/tmp/rs-win-200/WINDOWS_READINESS.md` (read-only audit of `cd57
 | Fact | Status | Evidence |
 |---|---|---|
 | The Windows CI jobs build **and install, upgrade and uninstall the MSI**, and **run the app** with a window marker plus 14 UIA interaction passes | **VERIFIED** (hosted runner) | `.github/workflows/ci.yml:531-545` pins five app verdict lines, each `found:` line inspected in the log of run `44936922862` (job `136945472595`) |
-| `WINDOWS HOST TESTS: PASS (396 checks)` | **VERIFIED as CI output** | same run. **NOT REPRODUCED statically** — counting `Check(` plus its loops gives 380, so the 396 figure is trusted only as far as the runner printed it |
+| `WINDOWS HOST TESTS: PASS (396 checks)` | **VERIFIED as CI output** | same run. **NOT REPRODUCED statically** — counting `Check(` plus its loops gives 380, so the 396 figure is trusted only as far as the runner printed it. *(Dated marker 2026-12-01, TASK R17-E3: this row is the 2026-11-21 record for run `44936922862` and stands as written. The current printed figure is `WINDOWS HOST TESTS: PASS (405 checks)`, measured in four green 2026-11-27 runs — see the Addendum T block at the end of this file.)* |
 | Portability suite verdict pinned | **VERIFIED** | `ci.yml:464-471` |
 | Version sources agree | **VERIFIED** | `Windows/Directory.Build.props` `<Version>1.0.0</Version>` == `Resources/Info.plist`, forced by `Tools/check-versions.sh:22-37` |
 | An actual Windows install has run on a real desktop | **NOT VERIFIED** | every artefact of Windows evidence is from a GitHub-hosted runner. Under mandate §8 this alone bars the words "ready" without qualification |
@@ -276,7 +276,7 @@ Source: `/private/tmp/rs-win-200/WINDOWS_READINESS.md` (read-only audit of `cd57
 | ID | Finding | My verdict | Basis |
 |---|---|---|---|
 | G-WIN-1 | The unsupported-edits guard names `lookID` but never `lookStrength` (`Windows/RetouchStudio.Core/Project/DocumentModel.cs:274`), so a document carrying a look grade with no id gets no prompt and silently drops the grade — while the guard's own comment (`:247`) promises "every other amount macOS writes is named here". | **Real invariant gap; severity LATENT, not live — downgraded from the audit's HIGH.** | `EditorModel.swift:657-664` (`setLook`) zeroes `lookStrength` when the look becomes `.none`, so the UI cannot produce the mismatched pair. Whether a crafted or legacy project file can arrive that way is being established on the fix branch before anything is claimed. One-clause fix + host tests, PR in flight (`w5-200-windows-look-guard`). |
-| G-WIN-2 | The Windows package attributes only ONNX Runtime. Nothing in the package carries the app's own MIT text, the ~142 redistributed Swift runtime DLLs, or the .NET/WPF runtime. PR #111 excludes Windows by design. | **RELEASE-RELEVANT compliance gap.** | An MIT application redistributing Apache/BSD/MIT dependencies owes the notices; the macOS side now has them and the Windows side does not. Queued; must reuse the notice design the #111 review settles rather than inventing a second one. |
+| G-WIN-2 | The Windows package attributes only ONNX Runtime. Nothing in the package carries the app's own MIT text, the ~142 redistributed Swift runtime DLLs, or the .NET/WPF runtime. PR #111 excludes Windows by design. | **RELEASE-RELEVANT compliance gap.** | An MIT application redistributing Apache/BSD/MIT dependencies owes the notices; the macOS side now has them and the Windows side does not. Queued; must reuse the notice design the #111 review settles rather than inventing a second one. *(Content-measured 2026-12-01 by **Addendum T** at the end of this file, which re-scopes this row two ways: the ONNX attribution genuinely does ship — `AI/LICENSE` and `AI/ThirdPartyNotices.txt` are `File` rows and cabinet members of the MSI — so the missing set is the app's own MIT text plus the Swift/.NET notices; and the Swift-derived payload measures 129 files / 158,473,416 B, of which ~71.5 MB is SwiftPM / Swift Build / compiler-side libraries that `Tools/build-windows.ps1:138-141` says in its own comment must not be shipped.)* |
 | G-WIN-3 | `README.md:47` states Windows "has no published artifact, installer…", "passes its 55 headless host checks" and "is **not** a shipping target" — all false today, and the last one contradicts the 2.0.0 claim it would sit next to. | **RELEASE-BLOCKING truthfulness defect.** | Understating a shipped capability is still a false claim, and it is in the first file a distributor reads. Fix must be a dated correction, matching the project's append-only style. |
 | G-WIN-3b | The audit also flagged `Docs/RELEASING.md:187` as stale. | **REFUTED by me.** | That item already carries an inline dated correction (2026-11-15) stating that a zip and MSI are built on CI and that install/upgrade/uninstall ran in `43563787267`. The stale lead sentence survives *with* its correction attached, which is exactly the policy. No change needed; README is the one that lacks it. |
 | G-WIN-4 | No Windows equivalent of `Tools/validate-bundle.sh`. | **Open, Medium.** | Packaging correctness is asserted by the installer succeeding, not by a content check. |
@@ -352,11 +352,11 @@ published, and MF1 is a false statement in a shipped file in every local
 helper build. Merge is still gated on MF1/MF2 because they are text defects,
 not coverage debt.
 
-Second, independent confirmation of **G-WIN-2**: `Windows/installer/Product.wxs`
+Second, independent confirmation of **G-WIN-2** *(source-level reading only; Addendum T at the end of this file opens the built installer on 2026-12-01 and refutes one clause of the paragraph below)*: `Windows/installer/Product.wxs`
 has no licence/notice reference and `Tools/package-windows-msi.ps1:68` just
 heats the publish folder, so the Windows MSI carries neither `LICENSE` nor the
 OnnxRuntime attribution MIT requires. Not a #111 blocker; **a blocker for
-publishing any Windows artefact**, which 2.0.0 intends to do.
+publishing any Windows artefact**, which 2.0.0 intends to do. *(Dated correction 2026-12-01, TASK R17-E3: the source reading above was right that `Product.wxs` never references a licence, but the inference drawn from it is half wrong. Measured content of the built MSI: the ONNX Runtime attribution **is** inside the package — `AI/LICENSE` (1,094 B, standard Microsoft MIT text) and `AI/ThirdPartyNotices.txt` (341,120 B, naming `onnx` and `onnx/onnx-tensorrt`) are harvested `File` rows **and** cabinet members. What is genuinely absent is the app's own MIT text and the Swift/.NET notices. See **Addendum T** at the end of this file.)*
 
 ### E.3 G-INT — the integrity defect is wider than the mandate states
 
@@ -475,7 +475,7 @@ absent on this machine, so CI is the only compile evidence — recorded as such.
 | G-INT | matrix requested | **Matrix delivered, implementation in flight**, defect confirmed wider (3 of 4 load paths never hash) + `RETOUCH_AI_EVAL_MODELS` env leak. Adversarial review still owed. |
 | G-CAT | fields proposed | implementation in flight (`w5-200-licence-evidence`). |
 | G-SAM2 | pin missing (dossier) | **Pin present and 4-way corroborated**; route decided DR-9; runtime compatibility NOT CONFIRMED; `unverifiableReason` stays. |
-| G-WIN-1 | LATENT, fix in flight | **Low, fixed as #113** (401 host checks); `macOS Integration` pending, not merged. |
+| G-WIN-1 | LATENT, fix in flight | **Low, fixed as #113** (401 host checks); `macOS Integration` pending, not merged. *(Dated correction 2026-12-01, TASK R17-E3, measured rather than trusted: PR #113 is `closed` with `merged: false`, and its tenth commit `c0ccce6d` is a merge of `main` that is absent from this clone - but the other nine commits are ancestors of `main` through `bf9a4ca` and PR #117's merge `19283e1`, and all 222 added non-blank lines of `Windows/RetouchStudio.Core/Project/DocumentModel.cs` and `Windows/RetouchStudio.Tests/Program.cs` are present verbatim in `main`'s blobs `db0cf5e3` and `cd01d2e8` (87 and 135). So the guard fix **is landed by inclusion**; the "not merged" wording describes only the PR object. The 401 is stale: the Windows legs print `WINDOWS HOST TESTS: PASS (405 checks)` - see §D, "Authoritative figures this sweep adopted", in the 2026-12-01 addendum of `Docs/CI_GATES.md`.)* |
 | G-WIN-2 | open | **confirmed independently**; blocker for publishing a Windows artefact, not for #111. |
 | G-UPD | VERIFIED (config) / NOT VERIFIED (UI) | independent design review now running (§6 permits it because the reviewer is free); cannot block 2.0.0. Inertness re-confirmed at `c3bdced`: `RSUpdateFeedURL` appears only in `UpdateController.swift:156-162`, never in `Resources/Info.plist`. |
 
@@ -799,7 +799,9 @@ as permanent seedings in both tools' test files, and a deliberate decision on
 ### I.3 Environment state change to disclose
 
 To run the suite at all, the reviewer installed `numpy 2.5.5` and `pillow 13.0.0`
-into the shared scratch interpreter `/private/tmp/rs-worker-venv` (it arrived with
+into the shared scratch venv interpreter — a private scratch directory under the
+system temp volume, its path redacted 2026-11-26 under the docs-path policy with
+no change to this record's substance — (it arrived with
 only pip/wheel). That venv now satisfies `requirements-test.lock` **approximately**
 (numpy 2.5.5 vs the pinned 2.5.4). Consequence for this release record: any suite
 result quoted from it is real but not lock-exact, and from now on every reported
@@ -914,7 +916,9 @@ merely unproven: it could not have been run here.
 
 ### J.4 Runner note
 
-The shared scratch interpreter `/private/tmp/rs-worker-venv` has only pip/wheel, so
+The shared scratch venv interpreter — a private scratch directory under the
+system temp volume, its path redacted 2026-11-26 under the docs-path policy with
+no change to this record's substance — has only pip/wheel, so
 six worker test modules fail there with `ModuleNotFoundError` and the suite
 misreports it as a count mismatch. A lock-exact runner now exists at
 `/private/tmp/rs-rev-gates-venv` (built with `requirements-test.lock
@@ -1007,7 +1011,7 @@ Head `cc1d9f6`, verified by test merge and direct read rather than by claim:
 | CI green at this head | run `44948957776`, `headSha cc1d9f6`, `conclusion success`, **all seven jobs** success (I read the run object, not the badge) |
 | independent review exists | `gh pr view 110` → `reviews = 0`, `reviewDecision` empty — **the §7 gate is still unmet** |
 
-The contested point from Addendum I is now **adjudicated in the implementer's favour, on evidence**. Re-running the real tool at `cc1d9f6` under the lock-exact interpreter (Python **3.13.15**, `/private/tmp/rs-worker-venv2`), after clearing `__pycache__`:
+The contested point from Addendum I is now **adjudicated in the implementer's favour, on evidence**. Re-running the real tool at `cc1d9f6` under the lock-exact interpreter (Python **3.13.15**, a second private scratch venv under the system temp volume — path redacted 2026-11-26, evidence unchanged), after clearing `__pycache__`:
 
 ```
 ['google','google.protobuf']              -> protobuf     (legitimate alias use)
@@ -1767,7 +1771,8 @@ Reading the workflow instead of the row separates two facts the ledger had merge
   the same `<hash>  <path>` form the verifier reads), and the
   `Release` workflow has run three times by `workflow_dispatch` (latest success 2026-11-15 against `main`), in
   which the macOS packaging jobs — the ones that produce the sidecars — completed.
-- **The independent re-check is encoded but has never executed.** `release.yml:181-187` re-verifies every
+- **Dated correction 2026-11-28 (the bullet above stands as the 2026-11-23 record).** `Tools/make-dmg.sh:30` and the `<hash>  <path>` form describe the pre-fix script: at `fd2ce021` (PR #140 merged) the sidecar is written at `Tools/make-dmg.sh:71` and records the portable basename-only line `<64hex>  <basename>`, with the absolute-path line preserved only in the `*.sha256.abs` companion at `:72`, which the `*.sha256` glob below does not read. The re-check status sentence ("implemented, CI-enforced at publish time, never performed") is unchanged — still no `v*` tag exists — but the pre-fix absolute-path sidecar could never have passed that gate after the artifact actions dropped the builder's directory, which is the defect #140 removed.
+- **The independent re-check is encoded but has never executed.** *(Every `release.yml`/`ci.yml` line anchor in the four bullets below is stale at `addba1f2`; **Addendum U** at the end of this file re-pins each one against the file as it now reads. The claims themselves stand.)* `release.yml:181-187` re-verifies every
   `*.sha256` inside the `release` job — a different job from the ones that produced them, on a different runner,
   from artifacts it downloaded rather than wrote — and the loop is non-vacuous because an unmatched glob leaves
   the literal `*.sha256` to fail `sha256sum -c`. But that job is gated on `startsWith(github.ref,'refs/tags/v')`
@@ -1781,7 +1786,7 @@ Reading the workflow instead of the row separates two facts the ledger had merge
 One real defect in the same file *was* found and is being fixed separately: the publish step creates the release
 with `--generate-notes` (`release.yml:195`), which means the vetted bilingual notes this release is required to
 ship (G-RN) would never reach the release body. Auto-generated GitHub notes are not a substitute for a claim the
-project has to stand behind.
+project has to stand behind. *(Dated correction 2026-12-01, TASK R17-E3: that defect is **closed** in the workflow. `release.yml` contains no `--generate-notes` anywhere; the `Publish` step at `:372` sets `NOTES="Docs/RELEASE_NOTES_…md"` at `:380`, refuses to publish when the file is missing (`:381-383`), and creates the release with `--notes-file "$NOTES"` at `:385-387`. Two consequences: the sentence above is a 2026-11-28 record, and **the vetted notes file must exist at the tag** or the job now fails by design.)*
 
 ### S.3 New open items this pass put on the record, with the evidence class stated
 
@@ -1791,7 +1796,7 @@ project has to stand behind.
 | **S-WIN-2** | Windows package attribution. `Tools/package-windows-msi.ps1` and `Windows/installer/Product.wxs` contain no licence/notice handling at all (case-insensitive grep: empty), so an MSI carries no MIT text and no third-party notices. Caveat against overstatement: `build-windows.ps1:226` *does* copy ONNX Runtime's own `LICENSE`/`ThirdPartyNotices.txt` into `AI/`, so "nothing" is too strong. |**Measured statically; no MSI was built here (`dotnet` absent).** |
 | **S-WIN-4** | No Windows counterpart to `Tools/validate-bundle.sh` exists in `Tools/`. | `git ls-tree` at `ac18c1a`. |
 | **S-WIN-6** | The ONNX Runtime MIT grant has never been read from the nupkg's own `LICENSE` by anyone in this project; every row asserting it cites an upstream claim. | No in-tree record of the read. **NOT VERIFIED.** |
-| **S-VER** | Version identity is still 1.0.0: `Resources/Info.plist:22-24` and `Windows/Directory.Build.props:13`. `Docs/RELEASE_NOTES_2.0.0.md` does not exist; only `RELEASE_NOTES_1.0.0.md`. | Measured. |
+| **S-VER** | Version identity is still 1.0.0: `Resources/Info.plist:22-24` and `Windows/Directory.Build.props:13`. `Docs/RELEASE_NOTES_2.0.0.md` does not exist; only `RELEASE_NOTES_1.0.0.md`. | Measured. **Dated correction 2026-11-28 (row kept as the `ac18c1a` record):** at `fd2ce021` `Resources/Info.plist:22` = `2.0.0` and `:24` = `2` (matching `Windows/Directory.Build.props:13`), and `Docs/RELEASE_NOTES_2.0.0.md` exists in the tree. Both falsified halves of this row are closed on `main`; see also the dated supersession on the §3 G-VER row. |
 | **S-ADVERSARIAL** | The §4 adversarial matrix still has no committed seed→test→exit table; `WORKER_CI_VALIDATION_PLAN` lists seeds with nothing pinning them. | `git grep` at `ac18c1a`. |
 | **S-DISK** | The disk probe still conflates "capacity unknown" with "volume full" at five sites, and `Tests/ModelStoreTests.swift` pins `freeBytes: 0` assertions that encode the conflation. | Carried forward from §Phase-1; **re-confirmed open, not re-measured this pass.** |
 
@@ -3161,6 +3166,8 @@ server that answers 200 and never redirects — so W5-2's exit criterion, which 
 met while the feature was broken. Filed as **R1** here rather than as a GitHub issue: this order authorises research
 and a remediation plan, not tracker writes.
 
+**Dated correction 2026-11-28 (this paragraph stands as the R1 filing record).** The defect described above was fixed and merged: PR #139 (`11d05952`, merged 2026-11-27T22:46:13+03:30) made both hosts validate the raw wire `Location` before any canonicalised copy can erase information, with `[M19]`/`[M19b]` now present on `main` at `fd2ce021` (re-verified in `Docs/W5_MODEL_MANAGER.md`'s dated correction). "No catalogue entry is obtainable through the app on either platform" therefore no longer describes `main`'s code; it remains an accurate description of the measured pre-fix binaries. What the merge does not prove: an end-to-end download of a real catalogue file through the shipped app on either platform — that stays NOT VERIFIED.
+
 **The fifth symptom is the same cause as the first.** The owner's report was accurate on all five points; nothing in
 it was a misobservation.
 
@@ -3179,6 +3186,10 @@ work and nothing proves it survives a bump. **There is no SHIPPED-WORKING AI cel
   `CFBundleVersion` is `5`, which is the fifth `release.yml` run's `GITHUB_RUN_NUMBER` (a per-workflow counter, run
   `45197302277`) and not the repository-wide run id; `Resources/Info.plist` defaults are `2.0.0` plus build `2`. A
   `v*` tag stamps from the tag name, so an RC reporting `0.0.0-ci` is correct behaviour. §3 G-VER stands.
+  *(Amended 2026-11-26: this bullet's own statement that "`Resources/Info.plist` defaults are `2.0.0` plus build `2`"
+  was already at odds with §3 G-VER's then-current measurement text; G-VER now carries a dated supersession marker,
+  so "stands" applies only to this bullet's conclusion that tag-derived RC stamping is correct behaviour, not to the
+  pre-bump `1.0.0`/`1` measurement quoted in §3.)*
 - Mounting the DMG for inspection left a second read-only mount of the same image, which was ejected after the
   listing. The pre-existing mount of the same file was left in place: it may be the owner's own from the session, and
   nothing of his was unmounted without asking.
@@ -3268,3 +3279,173 @@ matters: no CI job on a release path has ever produced that helper, `Tools/notar
 `validate-bundle.sh` checks the architecture of the app executable but not the nested interpreter, and every release job
 carries a `timeout-minutes: 60` budget that a source-built CPython plus 67 pinned ML distributions has not been shown to
 fit. The historical text above is untouched; this paragraph is the dated correction.
+
+## Addendum T — 2026-12-01: the Windows installer was opened, and one readiness claim in this file is refuted
+
+Written by TASK R17-E3 (documentation truth sweep) on branch `docs/r17-truth-sweep-addba1f2`
+at head `addba1f2`. Nothing above this heading is rewritten: the rows named below keep their
+wording and acquire dated markers where a measurement contradicts them. This addendum exists
+because every Windows statement in this file, up to and including Addendum S, was read from
+`Windows/installer/Product.wxs`, from `Tools/package-windows-msi.ps1`, or from a CI log. **No
+one had enumerated the bytes inside the built package.** That is now done.
+
+**T.0 Provenance of the audited bytes.** The object opened was the `windows-packages` artifact
+of `CI` run `46084962841` (artifact `15239092856`, 369,596,644 B, `pull_request` on
+`sec-hygiene-shell-digest` at `82b3b09f`, created 2026-11-28T00:10:08Z, job `140792279297`
+success), cross-checked against run `46084325593` (artifact `15238684655`, 369,596,525 B at
+`4a5f3b2a`). **These are not packages built from `addba1f2`**, and no claim below is made about
+a build that has not been produced. The audit is a sealed evidence package; its acceptance
+document is identified by SHA-256
+`87706de20d8b9d969c99a7526d3060fe040af98b3d32d9555f6bf7044f18e00a`, and every table it cites is
+hashed in that package's own delivery manifest.
+
+**T.1 Payload census.** 755 files, 499,257,409 B uncompressed, and zip↔MSI content parity is
+proven three independent ways: identical path sets (0 only-in-MSI, 0 only-in-zip), identical
+byte sum on both sides, and 0 size mismatches on common paths. By extension: `.dll` 732 /
+454,312,880 B, `.lib` 6 / 43,852,960 B, `.exe` 4 / 468,144 B, `.pdb` 6 / 188,340 B, `.json` 5 /
+92,871 B, `.txt` 1 / 341,120 B, extension-less 1 / 1,094 B. By provenance: .NET 10 + VC runtime
+249 / 163,987,424 (32.8%), `AI/` subtree 196 / 123,946,974 (24.8%), Swift redistributable
+runtime 52 / 87,006,720 (17.4%), SwiftPM/Swift Build/compiler-side 77 / 71,466,696 (14.3%),
+ONNX Runtime 5 / 42,550,464 (8.5%), locale satellites 156 / 8,688,768 (1.7%), first-party +
+model catalog 20 / 1,610,363 (**0.3%**). Layout: root 396 files / 366,265,361 B, `AI/` 203 /
+124,303,280 B, 13 locale dirs 156 / 8,688,768 B. No model weights, no symlink members, no
+`..`/absolute member names, and the archive does not set the UTF-8 name flag. The single most
+important packaging fact is that ratio in bold: **99.7% of the installed bytes are redistributed
+third-party runtime, not this project's code.**
+
+**T.2 §E.2's ONNX clause is refuted, its MIT clause survives.** `AI/LICENSE` (1,094 B, the
+standard Microsoft MIT text) and `AI/ThirdPartyNotices.txt` (341,120 B, Microsoft "THIRD PARTY
+SOFTWARE NOTICES AND INFORMATION", naming `onnx`, `onnx/onnx-tensorrt` and an OnnxRuntime
+extensions clause) are present in the zip **and** harvested into the MSI: they appear as `File`
+rows and as cabinet members, and the `.wixpdb` carries `>LICENSE<` once and
+`ThirdPartyNotices.txt` three times. So "the Windows MSI carries neither `LICENSE` nor the
+OnnxRuntime attribution MIT requires" is false in its second half. Correct current statement:
+the MSI carries the ONNX Runtime attribution; it does **not** carry the app's own MIT text, and
+it carries no notice set for the Swift runtime or the .NET/WPF runtime. That is still an
+attribution gap for an MIT application, and it is still a blocker for publishing any Windows
+artefact — but it is a *narrower* blocker than this file recorded on 2026-11-22, and any plan
+built on the wider claim is over-scoped.
+
+**T.3 G-WIN-2's number is corrected, not its substance.** The G-WIN-2 row of **Addendum D**'s verdict
+table" at `:279` says "~142 redistributed Swift runtime DLLs". Measured Swift-derived payload is
+**129 files / 158,473,416 B** — 52 redistributable-runtime files (87,006,720 B) plus the
+compiler-side cluster. The compiler-side cluster is itself counted twice by the audit at two
+near-identical partitions (77 files / 71,466,696 B in the whole-payload census, 78 / 71,486,449 B
+in the refined root-level split); either way it is ~71.5 MB of Swift package-manager, Swift Build
+and compiler libraries, including `CoreCommands.dll`, `Commands.dll`, `Workspace.dll`,
+`SWBBuildService.dll`, `SWBCore.dll`, `PackageCollectionsSigning.dll`, `PackageRegistryCommand.dll`,
+`SPMBuildCore.dll`, `SwiftDriver.dll`, `SwiftSyntax.dll`, `llbuildSwift.dll`, `TSCBasic.dll` and
+`cmark-gfm.dll`. `Tools/build-windows.ps1:138-141` states the opposite intent in its own comment
+("the directory containing swiftc.exe is the compiler toolchain … Copying every DLL from that
+directory bloats the app by hundreds of MiB"), and `:149-153` lists the exclusion set — **seven**
+names (`liblldb.dll`, `sourcekitdInProc.dll`, `_InternalSwiftScan.dll`, `libclang.dll`, `LTO.dll`,
+`libIndexStore.dll`, `_InternalSwiftStaticMirror.dll`). The post-build guard at `:249-253` can
+only ever fire for those seven. So the stated rule is implemented as a seven-name deny-list, and
+the shipped payload is the evidence that the deny-list is not the same thing as "only ship
+Swift's redistributable runtime locations".
+
+**T.4 Dead weight with no run-time use.** Six `.lib` import libraries ship, 43,852,960 B — 8.8% of
+the package — three distinct libraries, each present **twice** byte-identically (`onnxruntime.lib` 2,124 B, `onnxruntime_providers_shared.lib` 2,314 B, `onnxruntime_providers_azure.lib` 21,922,042 B; the azure pair shares SHA-256 `e613e7bac11411f810d7dae2932387719402cf91ef16ba66c30351f9dafe90f8`). These are
+link-time artifacts; nothing in an installed application loads them. Six `.pdb` files (188,340 B)
+also ship, carrying CI build paths and SourceLink metadata; they are the vector by which runner
+paths reach a distributable. The `AI/` directory is a second self-contained .NET publish of the
+worker (196 files / 123,946,974 B): the root `onnxruntime*.lib` set is repeated verbatim under `AI/`, and first-party `.pdb` files are duplicated the same way (`RetouchStudio.AI.pdb` appears twice with SHA-256 `b380c7d387cde7440fc88fadf7d768b7fc2382d5f89874b50c3fc5abe086ff5b`), so the second publish is the mechanism by which the same dead weight is carried twice.
+
+**T.5 Installer shape (30 tables, measured, not inferred).** Present: `File` 755, `Component` 756,
+`FeatureComponents` 756, `Feature` 1 (`MainFeature`), `Directory` 19, `Shortcut` 1, `Registry` 1,
+`RemoveFile` 1, `Media` 3, `MsiFileHash` **130**, `Property` 8, `Upgrade` 2, `LaunchCondition` 1,
+`InstallExecuteSequence` 23, `_Validation` 104, `WixBuildInfo` 1. Absent: `Dialog`, `Control`,
+`Text`, `Icon`, `Binary`, `Error`, `Locale`, and `Signature`. Consequences, in order of how much
+they change what may be promised: (a) with no UI tables the installer **cannot** show a licence or
+EULA agreement, and the string pool contains no `License`/`Agreement`/`Copyright` token and no
+`LICENSEFILE`/`EULAPATH` property — the notice files ride along as inert data files; (b) with no
+`Signature` table and 134 unsigned modules (all 9 first-party binaries among them), **nothing in
+the shipped package attests to a publisher** — consistent with ad-hoc-only signing, now a measured
+fact rather than an assumption; (c) `MsiFileHash` covers 130 of 755 files, so Windows Installer can
+self-verify 17% of the payload and has no in-package digest for the other 625; (d) one `RemoveFile`
+row (the shortcut) and one `Registry` row (the HKLM marker) means the documented uninstall does not
+touch per-user state — downloaded models and AI runtime state under the user profile survive
+`msiexec /x`, which is why the Windows wording in `Docs/RELEASING.md:923` is now qualified.
+
+**T.6 What this changes in the release ledger.** `G-WIN-2` stays open and is re-scoped (missing
+app-MIT + Swift/.NET notices; ONNX attribution already satisfied). `G-WIN-4` ("no Windows equivalent
+of `Tools/validate-bundle.sh`") is **confirmed and now has a worked example**: T.3, T.4 and T.5(c)
+are exactly the defect classes a content assertion would have caught, and none of them is visible
+from `Product.wxs`, from the packaging script, or from a green `Windows App` job. `G-WIN-6` (ONNX
+MIT asserted, not independently verified) is **partly closed by content**: the shipped
+`AI/LICENSE` is a genuine MIT text and `AI/ThirdPartyNotices.txt` is genuine Microsoft third-party
+notices; verifying the *pin* against the nupkg's own `LICENSE` is still open.
+
+**T.7 NOT VERIFIED by this addendum.** (1) `msiexec /i … /qn` and `msiexec /x` were not executed
+locally — install/upgrade/uninstall behaviour rests on CI job logs, not on this audit. (2) The
+transitive import closure of the compiler-side cluster is **not proven**: the import walker failed
+its own sanity check, so the finding rests on name-string evidence plus the script's stated intent,
+which is enough to say "these do not belong in an app payload" and not enough to say "removing
+them cannot break the app". (3) Whether a package built from `addba1f2` differs in content from the
+audited `82b3b09f` build is unmeasured. (4) Whether `MsiFileHash`'s 130-row coverage is a WiX
+default or an explicit setting was not established from the toolchain. (5) No macOS package content
+was re-opened in this sweep; §3's macOS rows keep their own evidence basis.
+
+**T.8 Follow-up tickets raised by this addendum (all in paths this task may not edit).**
+(i) `Tools/build-windows.ps1`: replace the seven-name deny-list with an allow-list derived from
+`runtimeLibraryPaths`/`runtimeResourcePaths`, and make the post-build guard assert on the *rule*
+(e.g. reject any payload DLL whose name matches a compiler/SwiftPM/Swift Build family) instead of
+on seven literal names. (ii) Same file: exclude `.lib` and `.pdb` from the publish payload, and
+de-duplicate the `AI/` subtree's second publish where the size justifies it. (iii)
+`Windows/installer/Product.wxs` + `Tools/package-windows-msi.ps1`: add the app's own `LICENSE` and a
+generated Swift/.NET notice set, and decide explicitly whether the installer should present a
+licence (a `Dialog`/`Text` row set) or whether the notice-files-only posture is the product
+decision. (iv) `Tools/package-windows-msi.ps1`: widen `MsiFileHash` coverage toward the full file
+set. (v) `Windows/README.md` + `Docs/RELEASING.md`: state the per-user-state behaviour of the
+Windows uninstall rather than inheriting macOS wording. (vi) `Tools/build-windows.ps1:224-231`, the
+notice-copy loop that is guarded only by `if (Test-Path $source)`: add a **content** assertion (file present, non-trivial size, expected digest)
+so that the latent fail-open becomes a build failure instead of a silently notice-free package.
+
+## Addendum U — 2026-12-01: every workflow line anchor this file leans on was re-read, and nine groups were stale
+
+Written by TASK R17-E3 immediately after Addendum T, same branch, same head `addba1f2`. Additive:
+no citation above this heading was silently rewritten. Where a stale anchor sits in a sentence that
+still needs to be *followed* rather than merely understood — `Docs/RELEASING.md:921`,
+`Docs/RELEASE_2.0.0_ACCEPTANCE.md:746`, `Docs/CI_GATES.md:542`, and the live `G-WIN` row `:79` — an
+inline dated re-pin was added in place. Everything else is corrected here, in one table, because
+those rows are dated records and their line numbers are what the author saw on the date written.
+
+**Method, and why the obvious check is worthless.** A script parsed all 15 human-facing documents in
+`Docs/` plus `README.md`, extracted every `path:line` or `path:line-line` citation (**990** of them),
+resolved each target against the tree at `addba1f2`, and compared the cited range with the file's
+length. Result: **0 citations point past end-of-file**, and the only 5 unresolvable targets are 4
+mutation-probe scripts (`/private/tmp/rs-235-bin/mutate6.py`, `/private/tmp/rs-256-bin/r10-nopy.py`,
+`bin/mutate2.py`) named inside dated evidence rows, where they were scratch tools by admission. So the
+cheap fitness function — "does the line still exist?" — reports **all clear** while nine anchor groups
+in the table below point at the wrong construct, including one that points at a blank line and one at
+a bare `env:`. Citation rot in this repository is *semantic*, never *length*, which is exactly what
+Addendum S.0 said and what a `wc -l` guard would still miss. Two file lengths are worth pinning as the
+reference frame for the table: `.github/workflows/ci.yml` = **679 lines**, `.github/workflows/release.yml`
+= **387 lines**.
+
+| Citation as written | Cited at | What that range actually is at `addba1f2` | Measured site for the claim |
+|---|---|---|---|
+| `release.yml:181-187` re-verifies every `*.sha256` | `:1775` | the `release` job header — `needs` `:181`, `runs-on` `:182`, `timeout-minutes: 20` `:183`, `permissions` `:184`, `contents: write` `:185`, `steps` `:186`, checkout `:187` | the checksum step is **`release.yml:195`**, running to `:371`; manifest loop `:312`, `sha256sum -c --strict` `:345`, format/CR guards `:325-326` and `:340-344`, post-loop sweep `:351-371` |
+| `:159-165` for the tag gate | `:1779` | the tail of the Windows upload path list plus the `release:` job header | the gate is **`release.yml:173-179`** (`always() && !cancelled() && startsWith(github.ref,'refs/tags/v')` with explicit result tests) |
+| `release.yml:154-165` uses `always()` | `:1781` | `Upload the zip, the MSI and their checksums` (`:154`, `if-no-files-found: error` `:163`) | **`release.yml:173-179`**, same block; it accepts `windows-app` as `success` **or** `skipped` |
+| `release.yml:111` is the Windows gate | `:1532`, `:2986`, `Docs/CI_GATES.md:542`, `Docs/RELEASE_2.0.0_ACCEPTANCE.md:746` | a bare `env:` line | **`release.yml:121`** (`windows-app:`) with **`release.yml:125`** `if: ${{ vars.WINDOWS_APP_READY == 'true' }}` |
+| `release.yml:195` publishes with `--generate-notes` | `:1786-1789` | the checksum-verification step, not the publish step | publish is `:372`; `NOTES` is set at `:380` with a missing-file refusal at `:381-383`; **`gh release create … --notes-file "$NOTES"`** is `:385-387`. `--generate-notes` does not occur in the file, so the defect these lines report is closed |
+| `ci.yml:524` runs `build-windows.ps1 -RequireMsi` | `Docs/RELEASING.md:921` | a comment inside the macOS runtime-import step | **`ci.yml:642`** |
+| `ci.yml:546` uploads the zip and MSI | `Docs/RELEASING.md:921` | a blank line in `windows-core` | **`ci.yml:664-669`** (`name: windows-packages`, `path: build/windows/dist/**`, `if-no-files-found: error`) |
+| `ci.yml:531-545` pins the Windows install/upgrade/uninstall and 14 UIA verdicts | `:79`, `:264` | the macOS extracted-runtime import (env lines `:531-536`, `import_smoke.py` `:537`) | **`ci.yml:648-662`**, five needles at `:653-657`, each echoed as `found:` on `:661` |
+| `ci.yml:464-471` pins the portability verdict | `:266` | the `pip_check_gate.py` step (`:466-469`) | **`ci.yml:581-588`**, needle `StudioCore Windows portability check: PASS` at `:585` |
+| `Tools/make-dmg.sh:71-72` writes the portable sidecar and the `.abs` companion | `:1774` (the 2026-11-28 correction) | two comment lines explaining the `*.sha256` glob | variables `SIDECAR` `:30` and `SIDECAR_ABS` `:34`; digests computed `:88-89`; **written `:90` (portable) and `:91` (absolute)** |
+
+**What the table does not touch.** The substantive claims those rows carry all survived re-reading:
+the release job really does re-verify checksums on a different runner from downloaded artifacts
+(`release.yml:195-371`), the loop really is non-vacuous (`:325-326` shape test, `:340-344` CR refusal,
+`sha256sum -c --strict` `:345`, plus the sweep at `:351-371`), the tag gate really accepts a skipped
+Windows job, and publication really is unexercised because no `v*` tag exists. Addendum U corrects
+*where*, not *whether*.
+
+**Standing recommendation (a ticket, not a change).** Anchor human-facing prose to **step names and
+quoted needle text**, not to line numbers of executable files. `ci.yml` and `release.yml` are the two
+most frequently cited files in this corpus and the two that move most, and a shifted line never fails
+a test — only a reader does. Every corrected site in the table above is therefore also given by its
+`name:` (`"Assert every Windows verdict was reported"`, `"Verify every checksum before publishing"`,
+`"Upload the packaged zip and MSI"`), which is what a future sweep can re-grep reliably.

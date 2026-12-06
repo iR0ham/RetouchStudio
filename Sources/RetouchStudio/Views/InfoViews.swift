@@ -102,6 +102,42 @@ final class InfoWindows {
 
 // MARK: - About
 
+/// The About panel's one-line update status, as a function the shipped view
+/// calls. It was a private computed property of `AboutView`, which meant the
+/// bidi-isolation rule it implements could only be tested by re-typing the
+/// `String(format: …, BidiSafe.untrusted(…))` composition in the suite — a test
+/// that stayed green when the isolation was deleted from the real call site.
+/// Now the suite drives this function, so deleting `BidiSafe.untrusted` here
+/// turns that suite red. `AboutView.updateStatus` is the only caller.
+enum UpdateStatusLine {
+    static func text(for phase: UpdateController.Phase, strings s: L10n) -> String? {
+        switch phase {
+        case .idle: return nil
+        case .checking: return s.updateChecking
+        case .upToDate: return s.updateUpToDate
+        case .available(let plan):
+            return String(format: s.updateAvailable, plan.release.version)
+        case .incompatible(let reason):
+            // The reason text is assembled from manifest fields — channel,
+            // versions, artifact notes — so it is as untrusted as the failure
+            // line below. Both are presented as one isolated run (no-op in
+            // English, and invisible-control-free in both languages).
+            return String(format: s.updateIncompatible, BidiSafe.untrusted(reason))
+        case .failed(let message):
+            return String(format: s.updateFailed, BidiSafe.untrusted(message))
+        case .downloading(let version):
+            return String(format: s.updateDownloading, version)
+        case .readyToRelaunch(let version):
+            return String(format: s.updateReady, version)
+        // No reason text: a stop is not a fault, and the line must not read like one.
+        // The distinct key is what makes the owner's "cancellation must be
+        // distinguishable from failure in both state and user-visible message"
+        // true on screen rather than only in `Phase`.
+        case .cancelled: return s.updateCancelled
+        }
+    }
+}
+
 struct AboutView: View {
     @StateObject private var updates = UpdateController()
 
@@ -207,6 +243,15 @@ struct AboutView: View {
                 updateButton(s.updateRelaunch) { updates.relaunch() }
             } else if case .available = updates.phase {
                 updateButton(s.updateInstall) { updates.installAvailableUpdate() }
+            } else if case .downloading = updates.phase {
+                // The only phase with a stop affordance. It is a request, not a
+                // claim: `cancelInstallation()` records the stop and leaves the
+                // phase alone, so the line still says "downloading" until the
+                // stage gate decides between `.cancelled` and a completed
+                // install. That ordering is what keeps a click that lands inside
+                // the atomic swap from ever reporting a cancellation the app did
+                // not perform.
+                updateButton(s.updateCancel) { updates.cancelInstallation() }
             } else {
                 updateButton(s.updateCheck) { updates.check() }
                     .disabled(updates.isBusy)
@@ -215,22 +260,7 @@ struct AboutView: View {
     }
 
     private var updateStatus: String? {
-        let s = L10n.current
-        switch updates.phase {
-        case .idle: return nil
-        case .checking: return s.updateChecking
-        case .upToDate: return s.updateUpToDate
-        case .available(let plan):
-            return String(format: s.updateAvailable, plan.release.version)
-        case .incompatible(let reason):
-            return String(format: s.updateIncompatible, reason)
-        case .failed(let message):
-            return String(format: s.updateFailed, message)
-        case .downloading(let version):
-            return String(format: s.updateDownloading, version)
-        case .readyToRelaunch(let version):
-            return String(format: s.updateReady, version)
-        }
+        UpdateStatusLine.text(for: updates.phase, strings: L10n.current)
     }
 
     private func updateButton(_ title: String, action: @escaping () -> Void) -> some View {

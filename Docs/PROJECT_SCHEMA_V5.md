@@ -17,7 +17,7 @@ Evidence:
 | `Tests/run-studiocore.sh` (arm64 and x86_64) | 287 checks passed |
 | `Tests/run-abi.sh` (arm64 and x86_64) | ABI TESTS: PASS (104 checks) |
 | `Tests/run.sh` (arm64: engine, model, runtime process, runtime v2) | all four suites PASS, exit 0; the model suite carries the `[v5]` checks, including the recovery snapshot and the capability refusal |
-| Windows suite (CI only; no Windows machine here) | run 43719176158 on `3996049`: `Windows StudioCore` 287 core checks, ABI 104 checks, `R1 conformance: PASS`; `Windows App` 295 host checks and the twelve UI modes |
+| Windows suite (CI only; no Windows machine here) | run 43719176158 on `3996049`: `Windows StudioCore` 287 core checks, ABI 104 checks, `R1 conformance: PASS`; `Windows App` 295 host checks and the twelve UI modes (dated record: the current figures are 405 host checks and fourteen UI modes on the 2026-11-27 runs — `Docs/CI_GATES.md` §Documentation truth sweep addendum) |
 
 Windows reads and writes v5 through this same Swift codec behind the C ABI
 (`StudioCoreABI`); there is no second parser to keep in step.
