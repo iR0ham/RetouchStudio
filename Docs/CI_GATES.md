@@ -5421,12 +5421,18 @@ of issue #156 section 5. What the repair changes is that the string can no longe
 a run that skipped the counts, and that the verdict the workflow does assert is derived from
 those counts.
 
-Measured witnesses. Eleven destructive shapes were replayed against the class in scratch copies
-(mid call deleted, final call deleted, body hollowed, verdict hoisted, sentinel forced, disarm
-deleted, a new unasserted verdict added, the stray-artifact clause dropped, a full revert to the
-pre-fix shape, a fake witness keeping the prints and the sentinel but not the comparison, and an
-added signing verdict), each `rc=1` with the failing case named on all three interpreters; the
-identity copy and a benign `Step` label edit stayed `rc=0`.
+Measured witnesses. Ten destructive shapes were replayed against the class in scratch copies:
+M1 drop the mid `-ReportCleanup` call site, M2 drop the final call, M3 hollow the body but keep both
+prints, M4 hoist the cleanup verdict back to the caller, M5 arm the sentinel unconditionally in the
+caller, M6 delete the pre-call disarm, M7 add a `WINDOWS MSI SIGNING: PASS` verdict no needle asserts,
+M8 drop the stray-artifact clause from the throw condition, M9 restore the pre-fix shape wholesale, and
+M11 keep the prints and the sentinel while deleting the comparison. Every one returned `rc=1` with the
+failing case named, on 3.9.6, 3.13.15 and 3.15.0 alike; the table is in the pull request and the raw
+output is in `mutations_python3.log`, `mutations_python3.13.log`, `mutations_python3.15.log`. The two
+controls stayed `rc=0`: M0, an identity copy of the repaired script, and M10, an unrelated `Step` label
+edit. (This paragraph first read "eleven destructive shapes"; the replay produced ten destructive rows
+plus those two controls, so the count is corrected here rather than left to the commit message, whose
+"eleven" was wrong in the same way.)
 
 NOT VERIFIED here, and open for whoever runs the leg: this host cannot execute PowerShell
 (`pwsh` fails with an exec-format error, no .NET SDK is installed), so every local witness above
