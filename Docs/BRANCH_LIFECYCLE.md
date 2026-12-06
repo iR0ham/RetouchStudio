@@ -210,41 +210,55 @@ this recipe is written to avoid.
 
 ```
 S=$SCRATCH          # an isolated clone; P6H_REPO=$S — see the note in Backup before deletion
+SELF_REF=refs/heads/BRANCH_NAME                   # the candidate, named, not hashed
 git -C "$S" fetch --no-tags origin \
     '+refs/heads/*:refs/remotes/origin/*' '+refs/pull/*/head:refs/remotes/pr/*'
-git -C "$S" for-each-ref --format='%(objectname)' refs/remotes/origin refs/tags \
-  | /usr/bin/sort -u > "$D/anchors.txt"          # branch tips + peeled tags
-git -C "$S" for-each-ref --format='%(objectname)' refs/remotes/pr \
-  | /usr/bin/sort -u >> "$D/anchors.txt"
-git -C "$S" for-each-ref --format='%(objectname)' refs/remotes/origin refs/tags \
-  | /usr/bin/grep -v -x "$SHA" | /usr/bin/xargs \
-  git -C "$S" rev-list --count "$SHA" --not      # branch+tag anchors only
-git -C "$S" for-each-ref --format='%(objectname)' refs/remotes/origin refs/remotes/pr refs/tags \
-  | /usr/bin/grep -v -x "$SHA" | /usr/bin/xargs \
-  git -C "$S" rev-list --count "$SHA" --not      # the same candidate plus the PR tips
+git -C "$S" for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin refs/tags \
+  | /usr/bin/grep -v " $SELF_REF\$" | /usr/bin/awk '{print $1}' | /usr/bin/sort -u \
+  > "$D/anchors-bt.txt"                           # branch tips + peeled tags
+git -C "$S" for-each-ref --format='%(objectname) %(refname)' \
+    refs/remotes/origin refs/remotes/pr refs/tags \
+  | /usr/bin/grep -v " $SELF_REF\$" | /usr/bin/awk '{print $1}' | /usr/bin/sort -u \
+  > "$D/anchors-btp.txt"                          # the same set plus the PR tips
+git -C "$S" rev-list --count "$SHA" --not $(/usr/bin/tr '\n' ' ' < "$D/anchors-bt.txt")
+git -C "$S" rev-list --count "$SHA" --not $(/usr/bin/tr '\n' ' ' < "$D/anchors-btp.txt")
 ```
 
-Piping through `grep -v -x "$SHA"` and `xargs`, rather than spelling the exclusion list
-into the command line, is what makes the recipe reproducible: a bare
-`rev-list <sha> --not --remotes --tags` counts the candidate's own ref as its anchor and
-answers 0 for every branch, and `--not --remotes` silently includes the local `origin/HEAD`
-symbolic tip. The second measured form on this host is the `ls-remote` file, which is where
-the 202-head and 155-PR-tip counts in this document come from — 203 branch/tag anchors for
-`w5-flake-control` (202 live heads + 1 peeled tag − itself), 358 with the PR tips.
+Three traps in that pipeline are load-bearing, and each was hit and measured rather than
+assumed. A bare `rev-list <sha> --not --remotes --tags` counts the candidate's own ref as an
+anchor and answers 0 for every branch; `--not --remotes` also silently includes the local
+`origin/HEAD` symbolic tip. Batch the anchors through `xargs -n 50` instead of one command
+line and each batch becomes its own `rev-list`, so only the first batch answers and the count
+is a lie about 50 anchors. And exclusion must be by **ref name**, never by sha: filtering the
+list with `grep -v -x "$SHA"` also drops every anchor whose tip *equals* the candidate,
+including a pull ref that is the other carrier of the very same commit, so the filter silently
+changes the verdict. Measured on `w5-flake-control`
+(`405dd7d88178d86211a775be9818c96ba65f9a36`), whose sha is shared by exactly one other ref,
+`refs/pull/127/head`. The store used for the reachability half of this round holds 201 heads,
+1 tag and 162 `refs/pull/*` lines (154 tips, 8 merges); the counts below are that store's
+distinct anchor shas:
 
-An anchor only counts if it is **a branch or a tag**. `refs/pull/*/head` is excluded
-as an anchor for this purpose: it is read-only, cannot be restored by a push, and is
-not fetched by an ordinary clone (`refs/pull/*` needs an explicit refspec, which the
-harness adds deliberately). `w5-flake-control` is the worked example, measured against
-`405dd7d88178d86211a775be9818c96ba65f9a36` with both commands above: **1** unique commit
-across the 203 branch and tag anchor lines, **0** once the 155 PR tips are added (359
-anchor lines) — because exactly two advertised tips point at that commit, its own head and
-`refs/pull/127/head`.
-Read from the PR tips alone the ref looks fully covered; read from branches and tags
-alone it is the sole carrier of `Docs/CI_WINDOWS_FLAKE_CONTROL.md`, 51 insertions, never
-merged into `develop` or `main` and 1 commit ahead of merge-base `11a4b8fc`. The harness
-refuses it at the ancestry gate rather than trusting a GitHub-owned ref, and the registry
-records it as `held`.
+| anchor set | anchors, distinct shas | unique commits |
+| --- | --- | --- |
+| branches + tags, candidate excluded by name | 200 | **1** |
+| branches + tags + PR tips, candidate excluded by name | 227 | **0** |
+| branches + tags + PR tips, candidate excluded by sha | 226 | **1** |
+
+The 0 in the middle row is **not integration**: the commit is reachable from a GitHub-owned
+pull ref that points at the identical object, so no branch ever took the work. It is coverage
+of a different kind, and the harness refuses the ref at the ancestry gate instead of trusting
+a ref it cannot restore. The same run described in `ls-remote` lines rather than shas is 202
+heads + 2 tag lines = 204 branch/tag lines, 203 once the candidate's own line is excluded, and
+358 with the 155 `refs/pull/*/head` lines; the distinct-sha counts in the table are smaller
+because many advertised refs share a tip.
+
+For the never-delete table an anchor only counts if it is **a branch or a tag**.
+`refs/pull/*/head` is not an anchor for that purpose: it is read-only, cannot be restored by a
+push, and is not fetched by an ordinary clone (`refs/pull/*` needs an explicit refspec, which
+the harness adds deliberately). `w5-flake-control` is the worked example: **1** unique commit
+across the branch and tag anchors — the tip itself, the sole carrier of
+`Docs/CI_WINDOWS_FLAKE_CONTROL.md`, 51 insertions, never merged into `develop` or `main` and
+1 commit ahead of merge-base `11a4b8fc` — and the registry records it as `held`.
 
 Two more refs were run through the same pair, because a rule with one example is an
 anecdote. `w5-200-truthful-docs` (`a51a92359a9ba131c1c12d7e669af12febea7f4f`, the head of
@@ -255,24 +269,29 @@ with `main` as its merge-base, and against `develop` 2 ahead / 156 behind with m
 `for-each-ref --contains` names it as the only carrier. C5 therefore says "nothing is lost by
 deleting this"; C3 says "this work is integrated nowhere"; and the two are reconciled only
 because the ref is the source of an open PR, which is what `active` / `keep-until-pr-closes`
-means. Delete the `r18/**` namespace rule, or let a future pass treat that sibling as clutter,
-and 26 commits become unreachable from any branch. This branch's own head `07e4b881…` is the
-opposite shape and a warning: `develop` is its merge-base with **behind 0**, so the branch is
-a clean fast-forward over the integration line, yet it holds **2** unique commits against the
-branch and tag anchors, carried elsewhere only by `refs/pull/161/head`. Until this PR merges,
-deleting this ref would orphan the policy this file states.
+means. If the `r18/**` namespace rule ever stopped protecting that sibling, or a future pass
+treated it as clutter, the two refs would go together and **9** commits would stop being
+reachable from any branch or tag: 7 carried only by `refs/heads/r18/docs-4cd0742b` and 2 more
+that reach `w5-200-truthful-docs` only through it. The PR refs would still advertise them,
+which is coverage of the kind this section refuses to count. This branch's own starting head
+`07e4b881…` is the opposite shape and a warning: `develop` is its merge-base with **behind 0**,
+so the branch is a clean fast-forward over the integration line, yet it holds **2** unique
+commits against the branch and tag anchors, carried elsewhere only by `refs/pull/161/head`.
+Until PR #161 merges, this branch is the sole carrier of the policy this file states.
 
 `sec-hygiene-shell-digest` (`82b3b09fbc671088aa2d74afd7babcf7549e7295`, open PR #142, base
 `main`) is the mirror image. Against `develop`, `rev-list --count develop..82b3b09f` = 0 and
-`merge-base --is-ancestor` returns rc 0, so C3 calls it `merged` — into the other branch than
-the one the PR targets, which is 175 commits ahead of it — while `for-each-ref --contains`
-finds the commit on 31 refs; against its own base `main` it is 3 ahead and not an ancestor.
+`merge-base --is-ancestor 82b3b09f develop` returns rc 0, so C3 calls it `merged` — into the
+other branch than the one the PR targets, which is 175 commits ahead of it — while
+`for-each-ref --contains` finds the commit on 51 refs (30 branches and 21 pull refs). Against
+its own base `main` the same two calls read 3 ahead and rc 1, so the ancestry answer depends
+entirely on which base is in the registered list.
 C2 still pins the row to `keep-until-pr-closes` because the review is open. A row is never one
 gate's answer; the `reason_code` column records which gate produced the action that binds, and
 a base list containing only `develop` would mis-classify anything aimed at `main`.
 
 So C5 counts a PR-carried commit as covered, which is deliberate: C5 is the belt and
-C3/C4 are the braces. Remove either gate and the answer changes — the same branch
+C3/C4 are the braces. Take either gate away and the answer changes — the same branch
 answers 1 and 0 depending on the anchor set, which is why the anchor set belongs in the
 record, not the count alone. The dry run pins the pair with two opposite witnesses: a
 synthetic branch whose tree is already on `develop` while its single commit is unique
@@ -641,9 +660,12 @@ recomputation of the class from the policy's own rules. Four open-PR heads had n
 all and are added by this change, together with this branch's own row, which is the
 registry half of findings F-1 and F-3. The tally after the additions is 15
 `delete-eligible`, 5 `keep-until-pr-closes`, 9 `never-delete` by class, 1 `owner-decision`
-— 30 `ref` rows over 29 heads plus the release tag, against 202 advertised heads, and the
-edited table re-verifies 30 MATCH / 0 DRIFT / 0 ABSENT against the same snapshot. Three of
-the five new rows are `protected` rather than `active`: `r18/i-fix2-witness-6a8c640` and
+— 30 `ref` rows over 29 heads plus the release tag, against 202 advertised heads.
+Re-verified against the live listing: **29 MATCH, 0 true drift, 0 absent**, where the one
+row that is not a plain match is `docs/r202-branch-lifecycle` itself, described next. A tag
+row counts as a match when its `sha` equals **either** advertised line — see the next
+section.
+Three of the five new rows are `protected` rather than `active`: `r18/i-fix2-witness-6a8c640` and
 `r18/i-fix2-witness2-6a8c640` sit inside the `r18/**` namespace, so C1 refuses them by name
 even though they are also the heads of open PRs #146 and #147, and `r200/d-doc-truth` (PR
 #153) is an uncleared `r200/**` conditional — the layering the never-delete table claims.
@@ -655,9 +677,12 @@ row. A ref cannot record the sha of the commit that records it, so C7 must speci
 row of the branch it is reading, and a verification pass run after this commit merges will
 rightly report that one row as drift until the registry catches up.
 
-`w5-flake-control` was re-derived with both anchor sets and answers **1** unique commit
-across the 203 branch and tag anchors and **0** once the 155 PR tips are included, exactly
-as *Unique-work preservation rule* now states. It stays `held` / `owner-decision`.
+`w5-flake-control` was re-derived with both anchor sets. Across the branch and tag anchors
+(200 distinct shas, from 203 advertised branch and tag lines once its own line is excluded) it
+answers **1** unique commit — itself. Adding the PR tips gives **0**, but only because
+`refs/pull/127/head` points at the identical object, which is coverage by a GitHub-owned ref
+rather than integration, so the first number is the one the policy acts on; exactly as
+*Unique-work preservation rule* now states. It stays `held` / `owner-decision`.
 
 ### Verified ancestry facts
 
