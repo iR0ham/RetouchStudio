@@ -2948,12 +2948,12 @@ do {
           probe.order.joined(separator: " "))
 }
 
-// A count proves a site RAN, never that it still tests anything. Each witness below reports its own
-// fact through `witness`, so erasing a predicate erases the report and F-C sees an unfilled mask.
-// `witness(k, true)` keeps its bit and stays invisible here: the residual is registered on PR #160.
-nonisolated(unsafe) var witnessMask = 0        // bits 0...4, one per registered witness
-func witness(_ bit: Int, _ held: Bool) -> Bool { if held { witnessMask |= (1 << bit) }; return held }
-let witnessAll = 31                            // the five witnesses registered in this file
+// A count proves a site RAN, never that it still tests anything. Each witness reports its own fact
+// through `witness`, which now keeps two views of it: the bit set, which an erased predicate leaves
+// empty, and a per-index hit count, which a report re-made from another closure overshoots (row D).
+nonisolated(unsafe) var witnessMask = 0, witnessHits = [Int](repeating: 0, count: 64)   // one bit and one hit slot per registered witness
+func witness(_ bit: Int, _ held: Bool) -> Bool { if held { witnessMask |= (1 << bit); witnessHits[bit] += 1 }; return held }
+let witnessAll = 31, witnessOneEach = [1, 1, 1, 1, 1] + Array(repeating: 0, count: 59)   // five sites, each speaking exactly once; a hollow `witness(k, true)` left at its own site is still invisible
 
 // A stop while `ditto` is extracting: thousands of files, so the child is provably still working
 // when an ask is answered, and the shipped code must stop the process it started instead of waiting
@@ -2963,7 +2963,7 @@ let witnessAll = 31                            // the five witnesses registered 
 // and the hosted macos-15 runner unpacks this payload (~1.5 s uninterrupted on the author's machine)
 // faster than the floor assumed: run 47467543455, attempt 1 job 145507976553 said "7 unpack polls"
 // and FAIL (3), attempt 2 job 145519200434 said "8 unpack polls" and PASS (436). The block now
-// witnesses extraction STATE and asserts no duration; PR #151's Docs/CI_GATES.md `:2972`/`:2976` wording gets a dated fix there. (FLAKE, 2026-12-06, Issue #159.)
+// witnesses extraction STATE and asserts no duration; PR #151 owns the stale midunpack wording in Docs/CI_GATES.md (§A midunpack rows of the R200-E correction table, and the R201-P7a Mechanism block). (FLAKE, 2026-12-06, Issue #159.)
 do {
     let fixture = makeInstallFixture(label: "midunpack", route: "/install-midunpack.zip",
                                      payloadZip: bigZip)
@@ -3926,10 +3926,10 @@ do {
     let reapCalls = verificationLines.filter { $0.contains("try reapExtraction(process") }.count
     let polls = verificationLines.filter { $0.hasPrefix(
         "        while process.isRunning && Date() < extractionEnds {") }.count
-    // The signal the cancel branch owes its child, and the reap it must precede: no payload can see it
-    // — `reapExtraction` reaches the same `Process` through `stop(... terminate:)` and signals again, so
-    // deleting the branch's own call changes nothing readable. Hence a textual term keyed to the call
-    // `reapCalls` pins — deletion or a move past the reap fails it; comments, indentation and joins do not.
+    // The signal the cancel branch owes its child, and the reap it must precede: no payload can see it — `reapExtraction` reaches the same
+    // `Process` through `stop(... terminate:)` and signals again, so a deleted call changes nothing readable. The term is therefore textual,
+    // keyed to the line `reapCalls` pins: it counts LINES whose trimmed text does not start with //, so RED are a deleted call, a move past the
+    // first reap, or any second such line before it, while a whole-line // mention, a mention on the call's own line, indentation and joins stay GREEN.
     let askedReap = verificationLines.firstIndex { $0.contains("try reapExtraction(process") } ?? verificationLines.count
     let cancelSignals = verificationLines.prefix(askedReap).filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains(".terminate()") }.count
     check(witness(4, waits == 1 && reapCalls == 2 && polls == 1 && cancelSignals == 1),
@@ -4393,12 +4393,12 @@ do {
     }
 }
 
-// F-C invariant, last so every section above has already reported its count.
-// A skipped or duplicated check site now fails the suite on any machine instead
-// of quietly changing the number on the PASS line.
-check(checks == checksBeforeInvariant && witnessMask == witnessAll,
+// F-C invariant, last so every section above has already reported its count. A skipped or duplicated
+// check site, an emptied witness bit, and a bit that another closure refilled all fail the suite on any
+// machine instead of quietly changing the number on the PASS line.
+check(checks == checksBeforeInvariant && witnessMask == witnessAll && witnessHits == witnessOneEach,
       "no check site was silently skipped and no registered witness was hollowed (F-C)",
-      "seen \(checks), expected \(checksBeforeInvariant); witness mask \(witnessMask)/\(witnessAll) "
+      "seen \(checks), expected \(checksBeforeInvariant); witness mask \(witnessMask)/\(witnessAll) hits \(witnessHits.prefix(5)) outside \(witnessHits.dropFirst(5).reduce(0, +)) "
       + "— update checksBeforeInvariant and the ci.yml literal together, deliberately")
 
 print("\n" + String(repeating: "-", count: 60))
