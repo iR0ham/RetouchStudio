@@ -2265,5 +2265,274 @@ class AuditCommandTests(FixtureCase):
         self.assertIn("WINDOWS PAYLOAD AUDIT: PASS", out)
 
 
+VENDORED_NOTICES = ("dotnet-LICENSE.txt", "dotnet-ThirdPartyNotices.txt",
+                   "swift-LICENSE.txt", "foundation-LICENSE.txt")
+
+# Same-length, token-preserving rewordings, one per vendored text. Each keeps the
+# file's byte length, its UTF-8 validity and every `mustContain` token intact, so
+# the pre-existing notice dimensions stay blind to it: this is the shape of drift
+# a floor and a token list cannot see (issue #157 witnesses W1 and W2).
+LENGTH_NEUTRAL_REWORDINGS = {
+    "dotnet-LICENSE.txt": (b"OF MERCHANTABILITY,", b"OF MerchantAbility,"),
+    "dotnet-ThirdPartyNotices.txt": (b"Copyright (c) .NET Foundation",
+                                    b"Copyright (c) Vendor Holdings"),
+    "swift-LICENSE.txt": (b"[name of copyright owner]", b"[name of trademark owner]"),
+    "foundation-LICENSE.txt": (b"[name of copyright owner]", b"[name of trademark owner]"),
+}
+
+
+class VendoredLicenceDigestTests(unittest.TestCase):
+    """The shipped-byte promise is a check, not a sentence (issue #157).
+
+    Windows/THIRD_PARTY_NOTICES.txt states twice that the four texts under
+    `Windows/notices/` were SHA-256 verified against their upstream tags. The
+    digests were committed, but only inside the `seam` prose of the rule table and
+    the `upstream` string of the build script, and nothing read them: the suite
+    compared each vendored text's byte *length* and its licence tokens, so
+    `Copyright (c) .NET Foundation` could become `Copyright (c) Vendor Holdings` --
+    same length, same tokens -- and every leg stayed green while the shipped
+    attribution went false. These rows make that claim machine-checked in both
+    directions and keep the prose and the field from drifting apart.
+
+    The table-side rows here catch a tampered vendored text. The payload-side rows
+    in VendoredDigestGateTests catch a payload copy that differs from the pin,
+    which is what the build itself enforces through R2.
+    """
+
+    repo_root = Path(HERE).parent
+    notices_dir = Path(HERE).parent / "Windows" / "notices"
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="rspay-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+
+    def write(self, data: dict) -> Path:
+        path = self.root / "rules.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def pinned_entries(self, data=None) -> list:
+        table = self.committed if data is None else data
+        return [entry for entry in table["notices"] if entry.get("source")]
+
+    def test_every_vendored_text_is_pinned_in_the_rule_table(self) -> None:
+        shipped = sorted(path.name for path in self.notices_dir.iterdir()
+                         if path.is_file())
+        pinned = sorted(Path(entry["source"]).name
+                        for entry in self.pinned_entries())
+        # Both directions: a vendored text nobody pins, and a pin whose file is no
+        # longer in the tree. The directory holds exactly the four upstream texts
+        # the attribution index ships, so an unlisted fifth file is also a finding.
+        self.assertEqual(shipped, pinned)
+        self.assertEqual(len(shipped), 4)
+
+    def test_each_pinned_digest_is_the_hash_of_the_committed_bytes(self) -> None:
+        for entry in self.pinned_entries():
+            source = self.repo_root / entry["source"]
+            with self.subTest(path=entry["path"]):
+                self.assertTrue(source.is_file(), entry["source"])
+                self.assertEqual(entry["path"], source.name)
+                data = source.read_bytes()
+                self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest())
+                # The floor is the measured size of the same bytes, so a length
+                # change and a content change are both refused, not just one.
+                self.assertEqual(entry["minBytes"], len(data))
+
+    def test_the_pinned_digest_is_a_full_sha256(self) -> None:
+        for entry in self.pinned_entries():
+            with self.subTest(path=entry["path"]):
+                self.assertTrue(payload._looks_like_digest(entry["sha256"]),
+                                entry["sha256"])
+
+    def test_the_seam_prose_agrees_with_the_pinned_field(self) -> None:
+        # The prose is what a human reads and the field is what the gate checks;
+        # the two naming different digests would be the same false assurance this
+        # issue is about, so neither may move without the other.
+        for entry in self.pinned_entries():
+            with self.subTest(path=entry["path"]):
+                self.assertIn(entry["sha256"], entry["seam"])
+                self.assertIn(entry["source"], entry["seam"])
+
+    def test_the_build_script_literals_agree_with_the_pinned_field(self) -> None:
+        # Tools/build-windows.ps1 still carries each digest inside its `upstream`
+        # string, because the copy step that prints it cannot be run on this host
+        # (no usable pwsh) and that file belongs to the MSI slices. Reading it here
+        # is the offline substitute for the pre-copy throw: a vendored text whose
+        # digest moved in the table but not in the script, or the other way round,
+        # fails this row on the same leg that ships the package.
+        script = (self.repo_root / "Tools" / "build-windows.ps1").read_text(
+            encoding="utf-8")
+        for entry in self.pinned_entries():
+            with self.subTest(path=entry["path"]):
+                self.assertIn(entry["sha256"], script)
+
+    def test_a_source_without_a_pinned_digest_is_refused(self) -> None:
+        # Negative 3: deleting the field rather than changing it must fail closed.
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = self.pinned_entries(data)[0]
+        del entry["sha256"]
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(data))
+        self.assertIn("without a sha256", str(caught.exception))
+
+    def test_a_null_pinned_digest_is_refused(self) -> None:
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        self.pinned_entries(data)[0]["sha256"] = None
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(data))
+
+    def test_an_empty_pinned_digest_is_refused(self) -> None:
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        self.pinned_entries(data)[0]["sha256"] = ""
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(data))
+        self.assertIn("64 hexadecimal", str(caught.exception))
+
+    def test_a_truncated_pinned_digest_is_refused(self) -> None:
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = self.pinned_entries(data)[0]
+        entry["sha256"] = entry["sha256"][:63]
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(data))
+
+    def test_a_non_hexadecimal_pinned_digest_is_refused(self) -> None:
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = self.pinned_entries(data)[0]
+        entry["sha256"] = "z" * 64
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(data))
+
+    def test_a_source_escaping_the_repository_is_refused(self) -> None:
+        for spelling in ("../LICENSE", "/etc/passwd", "Windows\\notices\\x.txt", ""):
+            data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+            entry = self.pinned_entries(data)[0]
+            entry["source"] = spelling
+            with self.subTest(source=spelling):
+                with self.assertRaises(payload.RuleError) as caught:
+                    payload.load_rules(self.write(data))
+                self.assertIn("repository-relative path", str(caught.exception))
+
+    def test_a_pinned_digest_may_stay_without_a_source(self) -> None:
+        # A payload-side pin needs no repo file: the ONNX texts arrive from a
+        # nupkg, so an entry that pins only the shipped bytes must keep loading.
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = next(n for n in data["notices"] if n["path"] == "AI/LICENSE")
+        entry["sha256"] = "a" * 64
+        rules = payload.load_rules(self.write(data))
+        self.assertEqual([n for n in rules["notices"] if n["path"] == "AI/LICENSE"][0]
+                         ["sha256"], "a" * 64)
+
+    def test_an_unpinned_notice_still_loads(self) -> None:
+        # The fixture table most of this file runs on carries one synthetic notice
+        # with neither field; making the digest unconditionally required would
+        # have broken every fixture row instead of only the vendored ones.
+        data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        data["notices"] = [{"path": "AI/LICENSE", "minBytes": 32,
+                            "mustContain": ["Permission is hereby granted"],
+                            "seam": "fixture"}]
+        rules = payload.load_rules(self.write(data))
+        self.assertEqual(len(rules["notices"]), 1)
+
+
+class VendoredDigestGateTests(CommittedTableAgreementTests):
+    """R2 refuses a payload copy whose bytes differ from the pinned digest.
+
+    Inherited rows re-run here on purpose: the payload this class builds mirrors
+    `Windows/notices/` byte for byte, so the same fixture that proves the pin
+    matches a correct build is the fixture a length-neutral rewrite must break.
+    The class adds the witness issue #157 asked for -- a tampered vendored text is
+    now a red leg -- and the counterfactual that shows the pre-existing notice
+    dimensions were blind to it.
+    """
+
+    def test_the_byte_for_byte_copy_passes_the_pinned_digest(self) -> None:
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-digest"), [])
+        self.assertEqual([limitation for limitation in report["limitations"]
+                          if "was not compared" in limitation], [])
+        self.assertEqual(report["verdict"], "PASS", json.dumps(report["blocking"], indent=1))
+
+    def test_a_length_neutral_rewording_of_a_vendored_copy_blocks(self) -> None:
+        for leaf in VENDORED_NOTICES:
+            old, new = LENGTH_NEUTRAL_REWORDINGS[leaf]
+            self.assertEqual(len(old), len(new), leaf)
+            target = self.directory / leaf
+            original = target.read_bytes()
+            self.assertIn(old, original, leaf)
+            tampered = original.replace(old, new, 1)
+            self.assertNotEqual(tampered, original, leaf)
+            self.assertEqual(len(tampered), len(original), leaf)
+            with self.subTest(path=leaf):
+                target.write_bytes(tampered)
+                report = self.check()
+                self.assertEqual(self.blocked(report, "notice-digest"), [leaf])
+                # The blindness proof: the same bytes satisfy the floor and every
+                # licence token, so nothing that existed before this change could
+                # have seen them.
+                self.assertEqual(self.blocked(report, "notice-too-small"), [])
+                self.assertEqual(self.blocked(report, "notice-content"), [])
+                self.assertEqual(self.blocked(report, "notice-missing"), [])
+                self.assertEqual(report["verdict"], "FAIL")
+                target.write_bytes(original)
+
+    def test_the_digest_block_survives_the_checks_it_short_circuits(self) -> None:
+        # Removing the pinned field must return the same tampered bytes to a silent
+        # pass, which is what ties the new block to the specific defect rather than
+        # to the fixture: without the field, the byte-for-byte claim is unchecked.
+        leaf = "dotnet-LICENSE.txt"
+        old, new = LENGTH_NEUTRAL_REWORDINGS[leaf]
+        target = self.directory / leaf
+        tampered = target.read_bytes().replace(old, new, 1)
+        self.assertEqual(len(tampered), target.stat().st_size)
+        target.write_bytes(tampered)
+        unpinned = dict(self.rules)
+        unpinned["notices"] = [{key: value for key, value in entry.items()
+                                if key != "sha256"} for entry in self.rules["notices"]]
+        self.rules = unpinned
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-digest"), [])
+        self.assertEqual(self.blocked(report, "notice-too-small"), [])
+        self.assertEqual(self.blocked(report, "notice-content"), [])
+
+    def test_an_uppercase_spelling_of_the_pinned_digest_still_passes(self) -> None:
+        # Hex case is presentation, not content: a pin written in upper case must
+        # not fail a correct payload.
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        for entry in data["notices"]:
+            if entry.get("sha256"):
+                entry["sha256"] = entry["sha256"].upper()
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        self.rules = payload.load_rules(self.rules_path)
+        report = self.check()
+        self.assertEqual(self.blocked(report, "notice-digest"), [])
+        self.assertEqual(report["verdict"], "PASS", json.dumps(report["blocking"], indent=1))
+
+    def test_a_pinned_notice_without_content_hashes_is_a_limitation(self) -> None:
+        # A recorded census carries no hashes, and an absent hash is not a mismatch:
+        # the run reports the comparison it could not make instead of inventing a
+        # pass or a failure.
+        records = [{"path": record["path"], "bytes": record["bytes"], "sha256": ""}
+                   for record in payload.inventory(self.directory)[0]]
+        report = payload.evaluate(records, self.rules)
+        self.assertEqual(self.blocked(report, "notice-digest"), [])
+        unnamed = [leaf for leaf in VENDORED_NOTICES
+                   if not any(leaf in limitation for limitation in report["limitations"]
+                              if "was not compared" in limitation)]
+        self.assertEqual(unnamed, [], report["limitations"])
+
+    def test_the_cli_reports_the_digest_block_and_refuses_the_payload(self) -> None:
+        leaf = "dotnet-LICENSE.txt"
+        old, new = LENGTH_NEUTRAL_REWORDINGS[leaf]
+        target = self.directory / leaf
+        target.write_bytes(target.read_bytes().replace(old, new, 1))
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory)])
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"BLOCK\s+notice-digest\s+dotnet-LICENSE\.txt\b")
+        self.assertIn("Windows/notices/dotnet-LICENSE.txt", out)
+        self.assertNotIn("WINDOWS PAYLOAD CHECK: PASS", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

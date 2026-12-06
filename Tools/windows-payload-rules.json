@@ -309,6 +309,8 @@
     },
     {
       "path": "dotnet-LICENSE.txt",
+      "source": "Windows/notices/dotnet-LICENSE.txt",
+      "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
       "minBytes": 1116,
       "mustContain": [
         "The MIT License",
@@ -318,6 +320,8 @@
     },
     {
       "path": "dotnet-ThirdPartyNotices.txt",
+      "source": "Windows/notices/dotnet-ThirdPartyNotices.txt",
+      "sha256": "66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54",
       "minBytes": 76623,
       "mustContain": [
         "Microsoft",
@@ -327,6 +331,8 @@
     },
     {
       "path": "swift-LICENSE.txt",
+      "source": "Windows/notices/swift-LICENSE.txt",
+      "sha256": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55",
       "minBytes": 11751,
       "mustContain": [
         "Apache License",
@@ -336,6 +342,8 @@
     },
     {
       "path": "foundation-LICENSE.txt",
+      "source": "Windows/notices/foundation-LICENSE.txt",
+      "sha256": "0ca84095d1de77cad1a866ebbad28f8db98a0826c6055d92b0608c5baa1643e2",
       "minBytes": 11759,
       "mustContain": [
         "Apache License",
