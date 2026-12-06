@@ -5486,3 +5486,90 @@ line has never been printed by a real `build-windows.ps1` run on a runner at the
 time of writing, so the hosted leg's treatment of the seventh field is CI evidence
 to be read from this PR's own run, not from this section. Nothing here observes a
 packaged runtime or a clean install.
+
+
+## Release dist gate self-witnessing (TASK R202-D4, 2026-12-06)
+
+Issue #156 recorded a Windows verdict with no witness. At `f538fc09`, and still at the base
+of this change (`develop` = `421454af`, re-grepped here rather than copied from the issue),
+the script printed `WINDOWS MSI CLEANUP: PASS` as the *caller's* own `Write-Host` one
+statement after `Assert-ReleaseDistOnly $msi`, while the Windows App assert step's needle
+array (`.github/workflows/ci.yml:652-657`, eight strings) never named it; the enclosing
+`WINDOWS APP BUILD: PASS` was an unconditional `Write-Host` after the final call. Three of
+the issue's four shapes therefore stayed green: either call site, the whole body, or the
+comparison inside that body could be deleted and the leg would still report every verdict it
+claims to enforce. The gate left unprotected was the one that decides what sits in the only
+directory `release.yml` uploads through the version-blind `*.msi` / `*.msi.sha256` globs.
+
+Remedy 4.2 was taken, not 4.1. A ninth needle would edit `.github/workflows/ci.yml`, which is
+a `GATE_SURFACE` member (`Tools/verify-gate.py:106`, with `CIYML` at `:65`) and is additionally
+described by the witness sidecar `Tools/ci-workflow.sha256` (`:87`); any byte change there
+moves the anchor and requires the out-of-band `GATE_VERIFIER_SHA256` repository Variable, an
+owner-reserved action. Remedy 4.1 stays open for the owner; this section records the
+alternative that needed no workflow byte to move.
+
+Measured shape at this head (`Tools/build-windows.ps1`, blob `54c02734` -> `f609dba6`):
+
+| Site | Line | Statement |
+| --- | --- | --- |
+| guard definition | `:1217` | `function Assert-ReleaseDistOnly([string]$ReleaseMsi, [switch]$ReportCleanup) {` |
+| conditional verdict | `:1237` | `if ($ReportCleanup) { Write-Host 'WINDOWS MSI CLEANUP: PASS' }` |
+| sentinel raise | `:1238` | `$script:ReleaseDistChecked = $true`, the last statement before the closing brace |
+| mid call | `:1329` | `Assert-ReleaseDistOnly $msi -ReportCleanup` -- the caller's `Write-Host` is gone |
+| disarm | `:1346` | `$script:ReleaseDistChecked = $false` |
+| final call | `:1347` | `Assert-ReleaseDistOnly $msi`, at column 0, so no path can skip it |
+| derivation guard | `:1348-1350` | `if (-not $script:ReleaseDistChecked) { throw ... }` |
+| asserted verdict | `:1351` | `Write-Host 'WINDOWS APP BUILD: PASS'` -- now the last statement, and no longer unconditional |
+
+Two conditions from the issue drove that shape. `Assert-ReleaseDistOnly` accepts an empty
+argument (`:1218-1219`, which yields `$want = 0`), so the sentinel is keyed on the guard
+*returning* and never on `$msi` being non-empty: a run without `-RequireMsi` still reaches the
+verdict, and a stray or duplicate MSI in dist still throws, because the comparison block moved
+by nothing. The guard is called twice, so the cleanup line prints from inside it only under
+`-ReportCleanup`, which the mid site carries alone: the verdict still appears exactly once per
+log, which is what a `-SimpleMatch` needle grep needs to keep meaning what it says.
+
+Enforcement and its ceiling. `Tools/test-windows-payload.py` now carries `ReleaseDistGateTests`
+at `:1199-1563`, twelve cases, suite total `Ran 153 tests` -> `Ran 165 tests`, green on
+`/usr/bin/python3` 3.9.6, `/opt/homebrew/bin/python3.13` 3.13.15 and
+`/opt/homebrew/bin/python3.15` 3.15.0. That file is the home the round-18 payload work already
+established for assertions over this script's own text, and it needs no new wiring: the script
+runs it at `:143`, refuses on a non-zero exit at `:145-148`, and refuses on a missing
+`^Ran [0-9]+ tests` summary at `:149-152` before printing `WINDOWS PAYLOAD RULE TESTS: PASS` at
+`:153` -- a ci.yml needle. A structural failure therefore removes an already-asserted line and
+aborts the script before the build verdict, and because that marker is the runner's format
+rather than a count, these twelve cases pin no number a later round must re-measure. No
+`ci.yml` byte moved: blob `d55c93434a96e5427bd92da0cb51112eed15eb80` is identical at base and
+head, the file is still 679 lines, and the anchor
+`a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` reproduces from the eleven
+`GATE_SURFACE` members at this head exactly as it does at the base.
+
+`WINDOWS MSI CLEANUP: PASS` is still not a needle, and this section does not pretend otherwise.
+It is exempted inside the registration case with a stated reason, and the exemption is
+re-checked rather than trusted: `test_self_witnessed_verdicts_are_coupled` fails if that literal
+ever moves outside the guard body, and
+`test_every_verdict_the_script_prints_is_asserted_or_self_witnessed` fails for any new
+`Write-Host '<X>: PASS'` that is neither a needle nor listed -- which is the registration demand
+of issue #156 section 5. What the repair changes is that the string can no longer be printed by
+a run that skipped the counts, and that the verdict the workflow does assert is derived from
+those counts.
+
+Measured witnesses. Ten destructive shapes were replayed against the class in scratch copies:
+M1 drop the mid `-ReportCleanup` call site, M2 drop the final call, M3 hollow the body but keep both
+prints, M4 hoist the cleanup verdict back to the caller, M5 arm the sentinel unconditionally in the
+caller, M6 delete the pre-call disarm, M7 add a `WINDOWS MSI SIGNING: PASS` verdict no needle asserts,
+M8 drop the stray-artifact clause from the throw condition, M9 restore the pre-fix shape wholesale, and
+M11 keep the prints and the sentinel while deleting the comparison. Every one returned `rc=1` with the
+failing case named, on 3.9.6, 3.13.15 and 3.15.0 alike; the table is in the pull request and the raw
+output is in `mutations_python3.log`, `mutations_python3.13.log`, `mutations_python3.15.log`. The two
+controls stayed `rc=0`: M0, an identity copy of the repaired script, and M10, an unrelated `Step` label
+edit. (This paragraph first read "eleven destructive shapes"; the replay produced ten destructive rows
+plus those two controls, so the count is corrected here rather than left to the commit message, whose
+"eleven" was wrong in the same way.)
+
+NOT VERIFIED here, and open for whoever runs the leg: this host cannot execute PowerShell
+(`pwsh` fails with an exec-format error, no .NET SDK is installed), so every local witness above
+is structural, and the log consequences in the pull request come from an explicitly labelled
+Python emulation of the print order, not from a run. Still unobserved: whether these shapes turn
+the *hosted* Windows App job red, the real dist contents on a runner, MSI install, upgrade and
+uninstall behaviour, packaged inference, GUI behaviour, signing and notarisation.
