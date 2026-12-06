@@ -5354,3 +5354,110 @@ reachable from either parent of this merge. If that work is published and become
 candidate must be forward-merged against it rather than re-derived, and the 679-line invariant, the
 `:294` needle and the anchor recorded in section E all move again. Until then, the merge base and the
 pins above describe exactly two parents: `aed2698e` and `df6f2be6`.
+## Windows payload digest coverage disclosure (TASK R202-D3, 2026-12-07)
+
+Issue #155 records that `Tools/windows-payload.py` can print `WINDOWS PAYLOAD
+CHECK: PASS` for a census that carries no content hash at all. Re-measured on
+`develop` = `421454af` before any edit, and it is true: the verdict is decided by
+membership, byte counts and duplicates (`compare_records`), and the digest
+dimension is only real when both censuses carry digests. The zip census does
+(`zip_records` hashes every member); the MSI File table dump does not -- its third
+column is a heat File key, so every MSI row has an empty `sha256` and the MSI leg
+compares no file byte while printing the same word. A same-size content
+substitution makes the difference concrete: the zip leg exits 1 with
+`BLOCK zip-member-differs coreclr.dll`, the MSI leg over the identical tampering
+exits 0 with `PASS`. Before this slice the only trace of that gap was
+`digestCheck`, nested inside `report["comparisons"]` at six spaces, which no
+summary shows and no log line states.
+
+Option 1b is implemented: the coverage fact is surfaced in the build summary
+without touching a single asserted verdict string. Options 1a (a new verdict
+word), 2 (a real MSI content dimension, which needs an `MsiFileHash` reading on a
+Windows host) and 3 (`INCONCLUSIVE`, which needs `ci.yml`) are **held**; none is
+implemented here and no existing check was weakened to make the new path pass.
+
+### What the tool now emits
+
+Five coverage states, defined once at `Tools/windows-payload.py:904-908` and
+ranked weakest-decides at `:911`:
+
+| State | Meaning | Reported by |
+| --- | --- | --- |
+| `digest-compared` | every shared path carried two digests and they were compared | zip leg |
+| `size-only` | a shared path had no far-side digest: path plus byte count only | MSI leg (the shipped gap) |
+| `no-hash-available` | neither census carries a single content digest | unreachable from the shipped legs |
+| `no-overlap` | the censuses share no path, so nothing was compared at all | unreachable from the shipped legs |
+| `no-comparison` | the report holds no second census | the `app` leg |
+
+`compare_records` returns the per-comparison value at
+`Tools/windows-payload.py:1002` beside the pre-existing `digestCheck` at `:1001`,
+and `command_check` promotes the weakest of them to a genuine top-level report key
+at `:1135-1136`. Every non-covering state also appends a limitation naming it
+(`:1146`, table at `:920`), so the report file and the log carry the same words,
+and the existing `MsiFileHash coverage is measured on Windows, not here`
+limitation is untouched. The disclosure line is printed **below** the verdict at
+`:1179`, in lower case and without a colon-verdict shape, and
+`print("WINDOWS PAYLOAD CHECK: %s" ...)` at `:1178` is byte-identical to the base
+head. That choice is deliberate: `ci.yml:657` matches the needle with an
+unanchored `-SimpleMatch`, so an appended suffix would have survived -- a separate
+lower-case line survives too, and cannot be mistaken for a ninth gate.
+
+### The coupling with the summary printer
+
+`Show-PayloadSummary` (`Tools/build-windows.ps1:329`) selects top-level keys of the
+report with `'^  "([A-Za-z_]+)":'`, keeps only the names in `$fields` (`:333`), and
+throws unless the matched count equals the array length. So the JSON key and the
+`$fields` entry are one change:
+
+* promoted key **and** field entry: 7 of 7, prints. Measured over real report bytes
+  for all three call sites (`:642` app, `:894` zip, `:1260` msi).
+* field entry without a top-level key (a nested-only disclosure): 6 of 7, throws.
+  `digestCheck` itself is invisible to that filter for exactly this reason.
+* a promoted name colliding case-insensitively with an existing field: two lines
+  answer one name, 8 of 7, throws -- hence the lower-case, non-colliding name
+  `digestCoverage`.
+* promoted key with the field entry deleted: 6 of 6, **does not throw**; the count
+  guard is blind there and the disclosure silently stops being printed. That is the
+  one direction the ps1 cannot police, so `Tools/test-windows-payload.py`,
+  `DigestCoverageDisclosureTests.test_promoted_key_and_field_list_move_together`,
+  polices it from the committed script text.
+
+The last three shapes are replayed as an executed table, not as prose: the
+transcription of the PowerShell predicate over the bytes the tool wrote shows
+`prints` / `THROW` for each pair. It is an **emulation**. `pwsh` is an unrunnable
+binary on the host that wrote this and `dotnet` is absent, so no PowerShell has
+executed here and none of this is Windows-side evidence.
+
+### What was deliberately not disturbed
+
+* The ps1 edit is strictly line-neutral: one line changed at `:333`, nothing added
+  or removed, so `Tools/build-windows.ps1` stays 1329 lines and every
+  `Tools/build-windows.ps1:N` citation in this file -- including `:141`,
+  `:517-520` and `:527` in the R18-I-FIX2 needle table at `:4931-4935` -- keeps its
+  address. The three `Show-PayloadSummary` call sites are still `:642`, `:894` and
+  `:1260`.
+* `ci.yml` is untouched: blob `d55c93434a96e5427bd92da0cb51112eed15eb80`, 679 lines.
+  The eleven gate-surface members are untouched and the composite anchor
+  `a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` reproduces from
+  the object store on this head.
+* A pre-existing stale citation is left standing rather than silently corrected,
+  because correcting it is not this slice: `Docs/CI_GATES.md:4935` attributes
+  `WINDOWS PAYLOAD CHECK: PASS` to `Tools/windows-payload.py:1005`. On `develop` =
+  `421454af` that print is at `:1087`, and on this head it is at `:1178`. The
+  address in that row was already wrong before this change.
+
+### Evidence and limits
+
+Local: `Tools/test-windows-payload.py` grows 153 to 167 checks on `develop` =
+`421454af` (fourteen cases in `DigestCoverageDisclosureTests`, `:1833-2147`,
+inserted before `class SelectTests` so that no other open slice's insertion base is
+shared with it: #162 appends after base `:2267`, #163 inserts after base
+`:358`/`:908`/`:1411`, #164 after base `:1198`). Green on CPython 3.9.6, 3.13.15
+and 3.15.0. Raw CLI rc and stdout for the five shapes above are captured in the
+task evidence bundle, and the mutation battery records which of the fourteen cases
+refuse each of the eleven destructive shapes -- with the not-detected rows named.
+Not verified, and not claimed here: any Windows behaviour. The `digestCoverage`
+line has never been printed by a real `build-windows.ps1` run on a runner at the
+time of writing, so the hosted leg's treatment of the seventh field is CI evidence
+to be read from this PR's own run, not from this section. Nothing here observes a
+packaged runtime or a clean install.
