@@ -1326,7 +1326,7 @@ if (-not $SkipPackage -and -not $SkipPublish) {
                     throw "the upgrade proof artifact '$ghost' is present in dist although the proof built to the temp tree"
                 }
             }
-            Assert-ReleaseDistOnly $msi -ReportCleanup
+            Assert-ReleaseDistOnly $msi
         }
     }
 }
