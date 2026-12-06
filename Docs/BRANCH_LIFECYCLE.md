@@ -718,13 +718,22 @@ one correction of this document's own earlier draft.
   in `pulls/141/commits`, and it is the direct parent of #141's live head `a51a9235…` — one
   commit behind, and an ancestor of neither `develop` nor `main`. So it is a superseded
   revision of a *different* pull request, not a fix for this one; nothing on this branch was
-  recovered from it. `cb82c021…`, `3f47e598…`, `f51e2305…` and `4992231e…` expand to no
-  object in any store of this round (`git rev-parse <prefix>` fails in the mirror that holds
-  201 heads) and match no byte in the round's evidence tree. They are recorded as
-  **UNRESOLVED, not disproved**: `git/commits/<sha>` needs a full 40-character object id, so
-  an abbreviated probe answers 404 whatever the truth, and an earlier draft of this section
-  read those 404s as non-existence. That inference was wrong and is corrected here. The work
-  is therefore authored on this branch, not recovered.
+  recovered from it. `cb82c021…`, `3f47e598…`, `f51e2305…` and `4992231e…` expand to no object
+  anywhere this round can reach, and four independent probes with controls say so:
+  `git rev-parse <prefix>` fails in the bare mirror of 364 refs;
+  `git cat-file --batch-all-objects --batch-check` matches **0 of its 7,646 objects** for each
+  of them while a real sha of the same prefix length matches 1; no line of `git ls-remote`
+  (369 advertised lines) carries them; and the two REST routes disagree in a way that is
+  itself evidence — `git/commits/<sha>` needs a full 40-character id and answers **404 to every
+  abbreviated probe whether or not the commit exists** (`fd2ce021` → 404 while
+  `45274b4c314222b6e2acc55d75433e3665d0b45e` → 200), whereas `commits/<sha>` resolves prefixes
+  and answers **200 for a real commit and 422 for anything that does not resolve**, an
+  all-zero sha included. An earlier draft of this section was right that the first route's 404
+  proves nothing, and wrong to stop there: the prefix-capable route plus the object-store scan
+  do discriminate. The verdict is therefore **not present in anything the remote publishes**,
+  with one honest residual — a commit that lived only in an unpushed local store on another
+  machine is invisible from here, and no such store is part of this round. The work is
+  therefore authored on this branch, not recovered.
 - A tag pair (`f51e2305…` object, `4992231e…` peel) and two protection lists
   (`p6-protected-names.csv`, `p6-c161-protected-names.csv`, 33 and 39 names) were cited as
   artifacts to reconcile. This repository advertises exactly one tag
