@@ -1109,7 +1109,16 @@ def command_check(arguments: argparse.Namespace) -> int:
             report["violations"].append({"rule": "msi-extra-file", "path": path,
                                         "detail": "the MSI carries a file the payload does not have",
                                         "severity": "block"})
-        for path in comparison["sizeMismatch"]:
+        # A digest mismatch blocks, exactly as it does on the zip leg above.
+        # Before this line the MSI loop consumed only `sizeMismatch`, so a census
+        # that carried digests could record `comparisons[0]["verdict"] == "FAIL"`
+        # over a same-size substituted file while the report still printed
+        # `WINDOWS PAYLOAD CHECK: PASS` with `blocking: 0`. The shipped heat dump
+        # names File keys, so `digestMismatch` is None there and this stays a
+        # no-op for the census the build actually feeds it -- the two lists are
+        # concatenated in the same shape as `:1084` because a path can differ in
+        # size and digest at once, and one difference must not erase the other.
+        for path in comparison["sizeMismatch"] + (comparison["digestMismatch"] or []):
             report["violations"].append({"rule": "msi-file-differs", "path": path,
                                         "detail": "the MSI file row differs from the payload file",
                                         "severity": "block"})
