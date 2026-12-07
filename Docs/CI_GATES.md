@@ -5486,3 +5486,113 @@ line has never been printed by a real `build-windows.ps1` run on a runner at the
 time of writing, so the hosted leg's treatment of the seventh field is CI evidence
 to be read from this PR's own run, not from this section. Nothing here observes a
 packaged runtime or a clean install.
+
+### Digest mismatch now blocks on both legs (TASK R202-D3-FIX, 2026-12-07)
+
+The disclosure above made a PASS say what it compared. It did not make a PASS *enforce*
+what it had already measured. Two independent review lanes reproduced the residue with
+an executed probe, and it is real: `command_check`'s MSI loop turned only
+`comparison["sizeMismatch"]` into violations, while the zip loop three lines above
+consumed `comparison["digestMismatch"]` as well. A census that carries content digests
+and disagrees with the payload on an unchanged byte count therefore produced
+`rc 0`, `verdict PASS`, `blocking 0` and the coverage word `digest-compared`, beside a
+comparison record whose own `verdict` was `FAIL` with `digestMismatch:
+['Foundation.dll']`. The substituted file was measured, found different, written into
+the report, and never blocked. Measured rows are in the task evidence bundle
+(`logs/pre-fix-shipped.log`, case A and case E).
+
+One line closes it, mirroring the zip leg exactly:
+
+```python
+        for path in comparison["sizeMismatch"] + (comparison["digestMismatch"] or []):
+```
+
+The `or []` is load-bearing in both directions and each direction has its own case: the
+shipped heat dump leaves `digestMismatch` at `None`, so an unconditional concatenation
+would raise `TypeError` on the census the build actually feeds the tool, and an empty
+list must not read as a mismatch. The lists are concatenated rather than unioned because
+a file can differ in size *and* content at once, and one difference must not erase the
+other -- that path yields two blocking rows for one path, which is what the zip leg has
+always done; `test_size_and_digest_drift_on_one_path_yields_both_blocking_rows` pins the
+count so a future "cleanup" that drops a dimension has to move it on purpose.
+
+**Why this remedy and not the other one.** The rejected option was to refuse
+`digest-compared` in `_digest_coverage` whenever the mismatch list is non-empty. It was
+measured, not argued (`logs/optionb-alone-counter.log`, produced by
+`probe/repro_mustfix1.py --option-b`, which rewrites a temporary copy and never the
+repository). On the same fixture it returns `rc 0`, `verdict PASS`, `blocking 0`: the
+substituted file still ships. And it introduces a new misstatement to remove an old one,
+because `digestCheck` stays `compared` -- the bytes *were* compared, they disagreed -- so
+the emitted word becomes `size-only` and the limitation sentence "their bytes were never
+compared" becomes false. It also relabels the zip leg, the branch that already worked, as
+`size-only` on a genuinely full comparison. The suite refuses that remedy too: the same
+five cases fail against an option-(b) tree as against the pre-fix tree
+(`logs/optionb-with-new-tests.log`, `Ran 175 … FAILED (failures=5)`).
+
+**What this does not close.** The MSI census the build harvests records File *keys*, so
+its `digestMismatch` is `None` and no MSI byte is compared on the hosted leg either
+before or after this change. That is issue #155 option 2 (read `MsiFileHash`), it needs a
+Windows host, and it stays held. So this branch is enforcement for a hash-bearing census,
+not a content dimension for the shipped MSI, and #166 is **part of** #155. Acceptance
+criterion AC1 -- the qualification living "in the same line" as the verdict -- still
+requires option 1a, which edits `.github/workflows/ci.yml`, which is a gate-surface member
+with its own `Tools/ci-workflow.sha256` witness, so it moves two anchor members and needs
+the owner-held `GATE_VERIFIER_SHA256` Variable. It is not attempted here.
+
+### The four cases #155 §5 asks for
+
+`DigestMismatchEnforcementTests` (8 cases) joins `DigestCoverageDisclosureTests`, and the
+four required shapes now exist with the enforcement outcome asserted -- exit code,
+`verdict`, `blocking`, the violation's own `severity`, and the comparison fields that
+produced it -- never merely a printed substring:
+
+| §5 case | shape | case | status |
+| --- | --- | --- | --- |
+| 1 | MSI same path, same byte count, different digest | `test_msi_digest_mismatch_blocks_the_file_row`, plus `test_msi_digest_mismatch_blocks_even_when_the_zip_leg_is_clean` so a clean zip cannot mask it | new here |
+| 2 | the zip leg must keep blocking on `digestMismatch` | `test_zip_digest_mismatch_still_blocks_the_member`, which also pins `sizeMismatch == []` so the fixture cannot pass on the size dimension | new here |
+| 3 | a key-only MSI census is not an unqualified content PASS | `test_msi_census_declares_size_only_coverage` (disclosure slice) plus `test_the_shipped_keyed_census_still_passes_with_a_null_mismatch_list` (the hosted-neutral witness) | covered |
+| 4 | a genuinely shorter MSI still fails via `msi-missing-file` | `test_msi_membership_missing_file_blocks` | covered |
+
+`test_no_comparison_may_fail_under_a_pass_report` states the invariant rather than an
+instance: `compare_records` decides its own verdict from six fields, so each of
+`onlyInLeft`, `onlyInRight`, `sizeMismatch`, `digestMismatch` and `duplicates.right` must
+reach `report["violations"]` at block severity on the leg that carries it.
+`test_both_legs_consume_the_same_comparison_fields` pins the symmetry in the source text,
+because the defect was a shape in the code and a rewrite that keeps the same data flow is
+invisible to behaviour: mutation row M20 (`or []` replaced by a comprehension that can
+never yield) is caught **only** by that structural case, while row M4 (loop line
+byte-identical, digest rows filtered out) is caught **only** by the behavioural ones.
+
+### Evidence and the blind spots
+
+Suite: `Ran 167 tests … OK` at `594097d3` before the fix, `Ran 175 tests … OK` after on
+CPython 3.9.6, 3.13.15 and 3.15.0 (`logs/suite-python3.log`, `-python3.13.log`,
+`-python3.15.log`). The new cases are not vacuous: run against the pre-fix tool in a
+disposable full-tree copy they report `Ran 175 … FAILED (failures=5)` with zero errors and
+every failure inside the new class (`logs/prefix-tool-with-new-tests.log`).
+
+Mutation battery (`probe/mutation_battery.py`, `logs/mutation-battery-python3.13.log`):
+23 rows, **19 DETECTED / 4 NOT DETECTED**, each row a fresh tree copy and its own exit
+code, with the refusing test names printed. Delete, hollow and observer-block-cut shapes
+are all present. The four that stayed green, named rather than omitted:
+
+| row | mutation | rc | why it stays green |
+| --- | --- | --- | --- |
+| M18 | delete the two static MSI limitations (`MSI installation…`, `MsiFileHash coverage is measured on Windows, not here`) | 0 | pre-existing, and outside this slice: no case asserts those two sentences. Deleting them removes real disclosure, so this is a coverage gap in the suite, not a sign the lines are unimportant. |
+| T1 | delete the whole `DigestMismatchEnforcementTests` class | 0 (`Ran 167`) | a suite cannot see its own observers. The count moves and nothing else notices, which is exactly why the production-side rows above matter and why these cases are the enforcement evidence for the next reader. |
+| T2 | delete the per-field battery inside `test_no_comparison_may_fail_under_a_pass_report` | 0 | the scenarios list in the same case already contains an MSI digest-mismatch shape, so no regression becomes invisible. What the block uniquely buys is *attribution* -- it names which comparison field went unconsumed -- not extra coverage. |
+| T3 | double: enforcement class deleted **and** the zip leg's digest term dropped | 0 (`Ran 167`) | the pre-existing repo never tested digest enforcement on either leg. This row is the measured size of the hole #155 §5 case 2 was written to fill. |
+
+Registered, deliberately not changed: `command_audit --compare` prints
+`comparison %s: only-in-left=%d only-in-right=%d size-mismatch=%d`
+(`Tools/windows-payload.py:1220`) with no digest column, so an audit whose only
+difference is a content clash prints `FAIL` with three zero counts. The audit tier turns
+no comparison field into a violation and no CI needle matches its line, so this is a
+legible-output defect in a development entry point, not a gate that can pass over a
+failure -- which is why it is recorded here instead of edited in this slice.
+
+Nothing here ran PowerShell or .NET: `pwsh` on this host is a Linux binary
+(`exec format error`) and `dotnet` is absent, so every statement above is local Python and
+the hosted MSI shape is reasoned from `read_manifest_file`'s documented third column plus
+the keyed-census cases, and will only be *observed* by this PR's own Windows leg.
+
