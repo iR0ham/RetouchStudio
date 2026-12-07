@@ -336,7 +336,7 @@ function Show-PayloadSummary([string]$ReportPath, [string]$Label) {
     if (-not (Test-Path $ReportPath -PathType Leaf)) {
         throw "the payload check wrote no report at $ReportPath, so its counts cannot be shown"
     }
-    $fields = @('blocking', 'bytes', 'files', 'modules', 'reported', 'verdict')
+    $fields = @('blocking', 'bytes', 'digestCoverage', 'files', 'modules', 'reported', 'verdict')  # key and entry are one change: Docs/CI_GATES.md
     $lines = @(Get-Content $ReportPath | Where-Object {
         $_ -match '^  "([A-Za-z_]+)":' -and $fields -contains $Matches[1] })
     if ($lines.Count -ne $fields.Count) {

@@ -2500,6 +2500,671 @@ class ManifestAndComparisonTests(FixtureCase):
         self.assertEqual(result["verdict"], "FAIL")
 
 
+class DigestCoverageDisclosureTests(FixtureCase):
+    """Issue #155 option 1b: a PASS states what its census proved about content.
+
+    `WINDOWS PAYLOAD CHECK: PASS` is decided by membership and byte counts, and the
+    digest dimension behind it is not uniform across the censuses the build feeds
+    it: the zip carries a SHA-256 per member, while the MSI File table dump records
+    File keys, so the MSI leg compares no file bytes at all yet prints the same
+    verdict. Before this slice the only trace of the difference was `digestCheck`
+    nested inside `report["comparisons"]`, which no summary shows. These tests pin
+    the promoted `digestCoverage` key, the limitation that names it, the byte
+    stability of the verdict line, and the coupling with the PowerShell field list
+    that prints it. No PowerShell runs on a host writing this file -- `pwsh` is an
+    unrunnable binary and `dotnet` is absent here -- so the guard is *transcribed*
+    and replayed over real report bytes rather than executed, and is labelled as an
+    emulation everywhere it is used.
+    """
+
+    repo_root = Path(HERE).parent
+    TOOL_PATH = repo_root / "Tools" / "windows-payload.py"
+    SCRIPT_PATH = repo_root / "Tools" / "build-windows.ps1"
+    NEEDLE = "WINDOWS PAYLOAD CHECK: PASS"
+
+    # -- fixtures shaped like the three shipped call sites ------------------- #
+
+    def write_zip(self) -> Path:
+        zip_path = self.root / "pkg.zip"
+        with zipfile.ZipFile(zip_path, "w") as archive:
+            for base, _dirs, files in os.walk(self.directory):
+                for name in files:
+                    full = Path(base) / name
+                    archive.write(full, full.relative_to(self.directory).as_posix())
+        return zip_path
+
+    def write_msi(self) -> Path:
+        """The census the shipped build feeds the tool: three columns whose third
+        is a heat File key, so no row carries a content digest."""
+        records = payload.inventory(self.directory)[0]
+        msi = self.root / "msi.tsv"
+        msi.write_text("".join("%s\t%d\tfile%d\n" % (r["path"], r["bytes"], index)
+                               for index, r in enumerate(records)), encoding="utf-8")
+        return msi
+
+    def run_check(self, *extra: str) -> tuple[int, str, dict]:
+        report = self.root / "report.json"
+        argv = ["check", "--rules", str(self.rules_path), "--payload",
+                str(self.directory)] + list(extra) + ["--report-out", str(report)]
+        code, out = self.cli(argv)
+        return code, out, json.loads(report.read_text(encoding="utf-8"))
+
+    # -- transcription of the PowerShell guard ------------------------------ #
+
+    def ps1_summary_fields(self) -> list[str]:
+        """The `$fields` array Show-PayloadSummary counts its matches against.
+
+        Read from the committed script rather than restated here: a copy of the
+        list would keep passing after someone edited the script, which is the
+        exact failure mode this slice exists to refuse.
+        """
+        rows = [line for line in self.SCRIPT_PATH.read_text(encoding="utf-8").splitlines()
+                if "$fields = @(" in line]
+        self.assertEqual(len(rows), 1,
+                         "the payload summary field array is no longer exactly one line")
+        declaration = rows[0].split("#", 1)[0]  # a trailing comment is not array content
+        inside = declaration.split("@(", 1)[1].rsplit(")", 1)[0]
+        names = [part.strip().strip("'") for part in inside.split(",") if part.strip()]
+        self.assertTrue(names, "the payload summary field array is empty")
+        return names
+
+    @staticmethod
+    def guard_matches(report_text: str, fields: list[str]) -> list[str]:
+        """Emulation of ``$_ -match '^  \"([A-Za-z_]+)\":' -and $fields -contains $Matches[1]``.
+
+        Two transcription facts carry the weight: the pattern is anchored at two
+        spaces, so only top-level keys of the `indent=2, sort_keys=True` dump can
+        match at all, and `-contains` is case-insensitive for strings in
+        PowerShell, so two keys differing only in case would both match one entry
+        and raise the count above the array length.
+        """
+        lowered = {name.lower() for name in fields}
+        matched: list[str] = []
+        for line in report_text.splitlines():
+            if line[:2] != "  " or line[2:3] != '"':
+                continue
+            closing = line.find('"', 3)
+            if closing < 0:
+                continue
+            name = line[3:closing]
+            if not name or not all((ch.isascii() and ch.isalpha()) or ch == "_"
+                                   for ch in name):
+                continue
+            if line[closing:closing + 2] != '":':
+                continue
+            if name.lower() in lowered:
+                matched.append(line)
+        return matched
+
+    # -- coverage states, at the checker tier -------------------------------- #
+
+    def test_inventory_only_report_declares_no_comparison(self) -> None:
+        code, out, data = self.run_check("--version", "1.0.0-ci")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_NO_COMPARISON)
+        self.assertEqual(data["comparisons"], [])
+        self.assertTrue(any("no second census" in line for line in data["limitations"]),
+                        data["limitations"])
+        self.assertIn("   digest coverage: %s" % payload.DIGEST_NO_COMPARISON, out)
+
+    def test_zip_census_declares_digests_were_compared(self) -> None:
+        code, out, data = self.run_check("--zip", str(self.write_zip()))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_COVERED)
+        self.assertEqual([c["digestCoverage"] for c in data["comparisons"]],
+                         [payload.DIGEST_COVERED])
+        comparison = data["comparisons"][0]
+        self.assertEqual(comparison["digestCheck"], "compared")
+        self.assertEqual(comparison["digestMismatch"], [])
+        self.assertFalse(any(line.startswith("digest coverage")
+                             for line in data["limitations"]),
+                         "a fully compared census must not claim a coverage gap")
+
+    def test_msi_census_declares_size_only_coverage(self) -> None:
+        # The shipped gap: every MSI row is a File key, so the pass below rests on
+        # paths and byte counts. The verdict is unchanged (option 1b adds no new
+        # verdict word); what is new is that the report can no longer hide it.
+        code, out, data = self.run_check("--msi-paths", str(self.write_msi()))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["verdict"], "PASS")
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_SIZE_ONLY)
+        comparison = data["comparisons"][0]
+        self.assertEqual(comparison["digestCheck"], "unavailable")
+        self.assertIsNone(comparison["digestMismatch"])
+        self.assertEqual(comparison["verdict"], "PASS")
+        self.assertTrue(any(line.startswith("digest coverage is size-only")
+                            for line in data["limitations"]), data["limitations"])
+        self.assertIn("   digest coverage: %s" % payload.DIGEST_SIZE_ONLY, out)
+
+    def test_two_legs_together_report_the_weaker_coverage(self) -> None:
+        zip_path = self.write_zip()
+        msi = self.write_msi()
+        code, out, data = self.run_check("--zip", str(zip_path), "--msi-paths", str(msi))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([c["digestCoverage"] for c in data["comparisons"]],
+                         [payload.DIGEST_COVERED, payload.DIGEST_SIZE_ONLY])
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_SIZE_ONLY,
+                         "the strong zip leg may not mask the hashless MSI leg")
+
+    def test_partially_unhashed_census_is_never_reported_as_compared(self) -> None:
+        # The one place `digestCheck` and `digestCoverage` part company: the
+        # dimension was switched on, so digestMismatch is a real list, yet a shared
+        # path had no far-side digest and its bytes were never compared.
+        left = [{"path": "a.dll", "bytes": 1, "sha256": "b" * 64},
+                {"path": "b.dll", "bytes": 1, "sha256": "c" * 64}]
+        right = [{"path": "a.dll", "bytes": 1, "sha256": "b" * 64},
+                 {"path": "b.dll", "bytes": 1, "sha256": ""}]
+        result = payload.compare_records(left, right, "payload", "zip")
+        self.assertEqual(result["digestCheck"], "compared")
+        self.assertEqual(result["digestMismatch"], [])
+        self.assertEqual(result["digestCoverage"], payload.DIGEST_SIZE_ONLY)
+
+    def test_neither_census_hashed_declares_no_hash_available(self) -> None:
+        left = [{"path": "a.dll", "bytes": 4, "sha256": ""}]
+        right = [{"path": "a.dll", "bytes": 4, "sha256": ""}]
+        result = payload.compare_records(left, right, "zip", "msi")
+        self.assertEqual(result["digestCoverage"], payload.DIGEST_NONE)
+        self.assertIsNone(result["digestMismatch"])
+        self.assertEqual(result["verdict"], "PASS")
+
+    def test_disjoint_censuses_declare_no_overlap(self) -> None:
+        # Nothing in common means nothing compared, on any dimension. A vacuous
+        # `all shared paths were digest-compared` over an empty set would be the
+        # same over-statement this slice removes, in a new place.
+        left = [{"path": "a.dll", "bytes": 4, "sha256": "b" * 64}]
+        right = [{"path": "z.dll", "bytes": 4, "sha256": "c" * 64}]
+        result = payload.compare_records(left, right, "zip", "msi")
+        self.assertEqual(result["digestCoverage"], payload.DIGEST_NO_OVERLAP)
+        self.assertEqual(result["verdict"], "FAIL")
+
+    def test_promotion_never_reports_the_strongest_leg(self) -> None:
+        self.assertEqual(payload._promote_digest_coverage([]), payload.DIGEST_NO_COMPARISON)
+        self.assertEqual(payload._promote_digest_coverage(
+            [{"digestCoverage": payload.DIGEST_COVERED},
+             {"digestCoverage": payload.DIGEST_NONE}]), payload.DIGEST_NONE)
+        self.assertEqual(payload._promote_digest_coverage(
+            [{"digestCoverage": payload.DIGEST_SIZE_ONLY},
+             {"digestCoverage": payload.DIGEST_NO_OVERLAP}]), payload.DIGEST_NO_OVERLAP)
+        self.assertEqual(payload._promote_digest_coverage(
+            [{"digestCoverage": payload.DIGEST_COVERED}]), payload.DIGEST_COVERED)
+
+    def test_every_reported_state_is_declared_and_disclosed(self) -> None:
+        vocabulary = {payload.DIGEST_COVERED, payload.DIGEST_SIZE_ONLY, payload.DIGEST_NONE,
+                      payload.DIGEST_NO_OVERLAP, payload.DIGEST_NO_COMPARISON}
+        # The words themselves are part of the contract: they are printed in the build log
+        # and written to the report a human reads, so they are pinned as text and not only
+        # as constants. Nothing else refuses a rename of a value that keeps its name.
+        self.assertEqual(vocabulary, {"digest-compared", "size-only", "no-hash-available",
+                                     "no-overlap", "no-comparison"},
+                         "the coverage vocabulary changed shape")
+        # Each disclosure sentence must say which dimension is missing, in words a reader of
+        # the log cannot misread as "content was checked": a prefix alone is not honesty.
+        sentences = {
+            payload.DIGEST_SIZE_ONLY: ("digest coverage is size-only", "bytes were never compared"),
+            payload.DIGEST_NONE: ("digest coverage is none", "paths and byte counts alone"),
+            payload.DIGEST_NO_OVERLAP: ("digest coverage is none", "no file was compared"),
+            payload.DIGEST_NO_COMPARISON: ("digest coverage is none", "no second census",
+                                           "says nothing about any package's file content"),
+        }
+        for state, phrases in sentences.items():
+            text = payload._DIGEST_COVERAGE_LIMITATION[state]
+            for phrase in phrases:
+                self.assertIn(phrase, text,
+                              "%s stopped disclosing what was not compared" % state)
+        self.assertNotIn(payload.DIGEST_COVERED, payload._DIGEST_COVERAGE_LIMITATION,
+                         "a fully compared census must not carry a coverage limitation")
+        zip_path = self.write_zip()
+        msi = self.write_msi()
+        shapes = [("app", ()), ("zip", ("--zip", str(zip_path))),
+                  ("msi", ("--msi-paths", str(msi)))]
+        for label, extra in shapes:
+            code, _out, data = self.run_check(*extra)
+            self.assertEqual(code, 0, label)
+            state = data["digestCoverage"]
+            self.assertIn(state, vocabulary, label)
+            self.assertTrue(all(c["digestCoverage"] in vocabulary
+                                for c in data["comparisons"]), label)
+            if state != payload.DIGEST_COVERED:
+                self.assertTrue(any(line.startswith("digest coverage")
+                                    for line in data["limitations"]),
+                                "%s reported %s with no limitation" % (label, state))
+            else:
+                for comparison in data["comparisons"]:
+                    self.assertEqual(comparison["digestCheck"], "compared", label)
+                    self.assertIsNotNone(comparison["digestMismatch"], label)
+
+    def test_verdict_line_is_byte_stable_under_the_needle(self) -> None:
+        # ci.yml:657 matches this needle with an unanchored -SimpleMatch, so an
+        # appended suffix would survive and a changed verdict word would not. This
+        # slice chose neither: the line is emitted exactly as before and the
+        # disclosure is a separate, lower-case line beneath it.
+        code, out, _data = self.run_check("--zip", str(self.write_zip()))
+        self.assertEqual(code, 0, out)
+        self.assertIn(self.NEEDLE, out)
+        printed = [line for line in out.splitlines()
+                   if line.startswith("WINDOWS PAYLOAD CHECK:")]
+        self.assertEqual(printed, [self.NEEDLE])
+        disclosed = [line for line in out.splitlines() if "digest coverage" in line]
+        self.assertEqual(disclosed, ["   digest coverage: %s" % payload.DIGEST_COVERED],
+                         "the disclosure is one lower-case line, never a verdict-shaped one")
+
+    # -- the coupling the issue is about ------------------------------------ #
+
+    def test_promoted_key_and_field_list_move_together(self) -> None:
+        tool = self.TOOL_PATH.read_text(encoding="utf-8")
+        fields = self.ps1_summary_fields()
+        self.assertEqual(tool.count('report["digestCoverage"] = '), 1,
+                         'the report must assign exactly one top-level "digestCoverage"')
+        self.assertEqual([name for name in fields
+                          if name.lower() == "digestcoverage"], ["digestCoverage"],
+                         "$fields must carry the promoted name once, and only once")
+        # The replay in this class transcribes two load-bearing facts about the real
+        # guard, so both are pinned against the shipped script: the match is anchored at
+        # exactly two spaces (only top-level keys can be seen) and the refusal is a count
+        # equality. If either changes, the emulation below stops describing the script and
+        # the coverage disclosure can be silently dropped from the build log.
+        script = self.SCRIPT_PATH.read_text(encoding="utf-8")
+        self.assertIn("""$_ -match '^  "([A-Za-z_]+)":' -and $fields -contains $Matches[1]""",
+                      script, "Show-PayloadSummary no longer filters lines the way this "
+                              "class transcribes it; re-read the guard before trusting the replay")
+        self.assertIn("if ($lines.Count -ne $fields.Count) {", script,
+                      "Show-PayloadSummary no longer refuses on a field-count mismatch")
+        self.assertIn("throw \"the payload report $ReportPath holds", script,
+                      "the payload summary refusal is no longer a throw, so a lost field "
+                      "would print instead of failing the leg")
+
+    def test_summary_field_names_survive_the_filter_shape(self) -> None:
+        fields = self.ps1_summary_fields()
+        for name in fields:
+            self.assertTrue(name, "an empty field name can never be matched")
+            self.assertTrue(all((ch.isascii() and ch.isalpha()) or ch == "_" for ch in name),
+                            "%r falls outside the guard's [A-Za-z_]+ class" % name)
+        lowered = [name.lower() for name in fields]
+        self.assertEqual(len(set(lowered)), len(fields),
+                         "the guard counts matching lines against the length of $fields, so an "
+                         "entry that duplicates another case-insensitively raises the expectation "
+                         "without adding a match: %r" % (fields,))
+
+    def test_report_bytes_satisfy_the_guard_at_every_call_site(self) -> None:
+        # Emulation, not execution: the real guard is PowerShell, and no PowerShell
+        # runs on this host. The transcription above is replayed over the bytes the
+        # tool actually wrote, for each of the three Show-PayloadSummary call sites
+        # in Tools/build-windows.ps1 (app, zip, msi).
+        fields = self.ps1_summary_fields()
+        zip_path = self.write_zip()
+        msi = self.write_msi()
+        shapes = [("app", ()), ("zip", ("--zip", str(zip_path))),
+                  ("msi", ("--msi-paths", str(msi)))]
+        self.assertEqual(len(shapes), len(self.summary_call_sites()),
+                         "Show-PayloadSummary is called somewhere other than here")
+        for label, extra in shapes:
+            code, _out, data = self.run_check(*extra)
+            self.assertEqual(code, 0, label)
+            text = (self.root / "report.json").read_text(encoding="utf-8")
+            matched = self.guard_matches(text, fields)
+            self.assertEqual(len(matched), len(fields),
+                             "%s report: the guard would see %d of %d fields: %r"
+                             % (label, len(matched), len(fields), matched))
+            self.assertEqual(sorted(name for name in fields
+                                    if any(('"%s":' % name) in line for line in matched)),
+                             sorted(fields))
+            lines = [line for line in text.splitlines() if '"digestCoverage":' in line]
+            self.assertTrue(any(line.startswith('  "digestCoverage": ') for line in lines),
+                            "%s report carries no top-level digestCoverage" % label)
+
+    def test_the_guard_controls_are_detectable_and_bounded(self) -> None:
+        # The controls that make the replay above non-vacuous, in the shapes the issue
+        # says break the summary. Only the first two are caught by the count; the third
+        # says out loud where the count is blind, and is caught structurally instead.
+        fields = self.ps1_summary_fields()
+        code, _out, data = self.run_check("--zip", str(self.write_zip()))
+        self.assertEqual(code, 0, str(data["verdict"]))
+        text = (self.root / "report.json").read_text(encoding="utf-8")
+        self.assertEqual(len(self.guard_matches(text, fields)), len(fields))
+        promoted = [line for line in text.splitlines()
+                    if line.startswith('  "digestCoverage": ')]
+        self.assertEqual(len(promoted), 1, promoted)
+
+        # (1) promoted key deleted, $fields entry kept: six lines answer seven expected
+        # fields, and the leg throws on the real bytes rather than on a guess.
+        nested_only = "\n".join(line for line in text.splitlines() if line not in promoted)
+        self.assertTrue(any('"digestCoverage":' in line
+                            for line in nested_only.splitlines()),
+                        "the control must leave the nested per-comparison copy behind")
+        self.assertEqual(len(self.guard_matches(nested_only, fields)), len(fields) - 1)
+
+        # (2) a case-colliding top-level key, the naming rule the guard enforces: two
+        # lines answer one field name, so the count overshoots.
+        colliding = text.replace('  "bytes": ', '  "Bytes": 0,\n  "bytes": ', 1)
+        self.assertNotEqual(colliding, text, "the collision fixture did not apply")
+        self.assertEqual(len(self.guard_matches(colliding, fields)), len(fields) + 1)
+
+        # (3) $fields entry deleted, promoted key kept: the count guard is BLIND, six of
+        # six still answer, and the disclosure merely stops being printed. That silence
+        # is what test_promoted_key_and_field_list_move_together refuses.
+        without_field = [name for name in fields if name != "digestCoverage"]
+        self.assertEqual(len(without_field), len(fields) - 1)
+        self.assertEqual(len(self.guard_matches(text, without_field)), len(without_field))
+
+    def summary_call_sites(self) -> list[str]:
+        """Every Show-PayloadSummary call in the shipped script, minus its def."""
+        return [line.strip() for line in
+                self.SCRIPT_PATH.read_text(encoding="utf-8").splitlines()
+                if "Show-PayloadSummary " in line and not line.startswith("function")]
+
+class DigestMismatchEnforcementTests(FixtureCase):
+    """Issue #155 §5, the two rule-layer cases the disclosure slice could not add.
+
+    `DigestCoverageDisclosureTests` proves that a PASS now *says* what its census
+    compared. These cases prove what a PASS *enforces*. Before this class the MSI leg
+    of `command_check` turned only `comparison["sizeMismatch"]` into violations while
+    the zip leg above it consumed `digestMismatch` too, so a census that carried real
+    content digests and disagreed with the payload on the same byte count produced
+    `rc 0`, `verdict PASS`, `blocking 0` and the coverage word `digest-compared`
+    beside a comparison record whose own verdict was `FAIL`. The substituted file was
+    measured, found different, written to the report, and never blocked.
+
+    Two boundaries keep this honest. The census the shipped build actually feeds the
+    tool is the heat File-table dump, whose third column is a File key and whose
+    `digestMismatch` is therefore `None`; the hosted verdict is unchanged by this
+    branch, which is what the null-list case below measures. And a null-list census
+    still compares no file byte at all -- closing *that* is option 2 (`MsiFileHash`),
+    which needs a Windows host and is not implemented here. So this is enforcement for
+    a hash-bearing census, not a content dimension for the shipped MSI.
+    """
+
+    repo_root = Path(HERE).parent
+    TOOL_PATH = repo_root / "Tools" / "windows-payload.py"
+
+    # -- census builders, in each of the three layouts the reader accepts ------ #
+
+    def records(self) -> list[dict]:
+        return payload.inventory(self.directory)[0]
+
+    def write_msi(self, name: str, row_for) -> Path:
+        """One `path<TAB>bytes<TAB>third` census, shaped by `row_for` per record.
+
+        `row_for(record, index)` returns the three columns, so the keyed and hashed
+        fixtures differ only in the third column -- the same byte counts, the same
+        paths, the same ordering. A fixture that changed two things at once could not
+        show which column is load-bearing.
+        """
+        lines = ["\t".join(str(part) for part in row_for(record, index))
+                 for index, record in enumerate(self.records())]
+        out = self.root / name
+        out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return out
+
+    @staticmethod
+    def keyed_row(record: dict, index: int) -> tuple:
+        """The shipped heat dump: a File key, never a digest."""
+        return record["path"], record["bytes"], "file%d" % index
+
+    @staticmethod
+    def hashed_row(record: dict, _index: int) -> tuple:
+        return record["path"], record["bytes"], record["sha256"]
+
+    @staticmethod
+    def clashing_row(target: str, resize: int = 0):
+        """A hash-bearing row for `target` whose content differs (and optionally its
+        size too), i.e. the stale-rebuild substitution §7 of the issue describes."""
+        def row_for(record: dict, _index: int) -> tuple:
+            digest = record["sha256"]
+            size = record["bytes"]
+            if record["path"] == target:
+                digest = "".join("0" if ch != "0" else "1" for ch in digest)
+                size += resize
+            return record["path"], size, digest
+        return row_for
+
+    def write_zip(self, name: str = "pkg.zip", swap: str | None = None) -> Path:
+        """A zip of the payload; with `swap`, that member keeps its length and every
+        byte is flipped, so only a digest can catch it."""
+        zip_path = self.root / name
+        with zipfile.ZipFile(zip_path, "w") as archive:
+            for base, _dirs, files in os.walk(self.directory):
+                for fname in files:
+                    full = Path(base) / fname
+                    relative = full.relative_to(self.directory).as_posix()
+                    if relative == swap:
+                        original = full.read_bytes()
+                        self.assertEqual(len(original), len(bytes(b ^ 0xFF for b in original)))
+                        archive.writestr(relative, bytes(b ^ 0xFF for b in original))
+                    else:
+                        archive.write(full, relative)
+        return zip_path
+
+    def run_check(self, *extra: str) -> tuple[int, str, dict]:
+        report = self.root / "report.json"
+        code, out = self.cli(["check", "--rules", str(self.rules_path), "--payload",
+                              str(self.directory)] + list(extra)
+                             + ["--report-out", str(report)])
+        return code, out, json.loads(report.read_text(encoding="utf-8"))
+
+    def rules_of(self, data: dict, rule: str) -> list[dict]:
+        return [v for v in data["violations"] if v["rule"] == rule]
+
+    # -- §5 case 1: the MSI leg must block a same-size content difference ------ #
+
+    def test_msi_digest_mismatch_blocks_the_file_row(self) -> None:
+        census = self.write_msi("msi-clash.tsv", self.clashing_row("Foundation.dll"))
+        code, out, data = self.run_check("--msi-paths", str(census))
+        self.assertEqual(code, 1, out)
+        self.assertIn("WINDOWS PAYLOAD CHECK: FAIL", out)
+        self.assertEqual(data["verdict"], "FAIL")
+        self.assertRegex(out, r"BLOCK\s+msi-file-differs\s+Foundation\.dll\b")
+        blocking = self.rules_of(data, "msi-file-differs")
+        self.assertEqual([v["path"] for v in blocking], ["Foundation.dll"],
+                         "the mismatched row must produce exactly one blocking finding")
+        self.assertEqual([v["severity"] for v in blocking], ["block"],
+                         "a content difference may not be downgraded to a report")
+        self.assertEqual(data["blocking"], 1, data["violations"])
+        comparison = data["comparisons"][0]
+        self.assertEqual(comparison["digestCheck"], "compared")
+        self.assertEqual(comparison["digestMismatch"], ["Foundation.dll"])
+        self.assertEqual(comparison["sizeMismatch"], [])
+        self.assertEqual(comparison["verdict"], "FAIL")
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_COVERED,
+                         "both digests existed and were compared; the word is about "
+                         "coverage, and the verdict now agrees with the comparison")
+
+    def test_msi_digest_mismatch_blocks_even_when_the_zip_leg_is_clean(self) -> None:
+        # The shipped report carries both legs, and the zip leg was always the strong
+        # one. A clean zip must not be able to mask a mismatching MSI: the pre-fix
+        # report over exactly this fixture printed `rc 0 / PASS / blocking 0` while
+        # `comparisons[1]["verdict"]` said FAIL.
+        zip_path = self.write_zip("pkg-clean.zip")
+        census = self.write_msi("msi-clash.tsv", self.clashing_row("coreclr.dll"))
+        code, out, data = self.run_check("--zip", str(zip_path), "--msi-paths", str(census))
+        self.assertEqual(code, 1, out)
+        self.assertEqual([c["verdict"] for c in data["comparisons"]], ["PASS", "FAIL"])
+        self.assertEqual([c["digestMismatch"] for c in data["comparisons"]],
+                         [[], ["coreclr.dll"]])
+        self.assertEqual([v["rule"] for v in data["violations"]], ["msi-file-differs"])
+        self.assertEqual(data["blocking"], 1, data["violations"])
+        self.assertEqual(data["verdict"], "FAIL")
+
+    # -- §5 case 2: the branch that already worked must keep working ----------- #
+
+    def test_zip_digest_mismatch_still_blocks_the_member(self) -> None:
+        zip_path = self.write_zip("pkg-swap.zip", swap="Foundation.dll")
+        code, out, data = self.run_check("--zip", str(zip_path))
+        self.assertEqual(code, 1, out)
+        self.assertIn("WINDOWS PAYLOAD CHECK: FAIL", out)
+        self.assertRegex(out, r"BLOCK\s+zip-member-differs\s+Foundation\.dll\b")
+        blocking = self.rules_of(data, "zip-member-differs")
+        self.assertEqual([v["path"] for v in blocking], ["Foundation.dll"])
+        self.assertEqual([v["severity"] for v in blocking], ["block"])
+        self.assertEqual(data["blocking"], 1, data["violations"])
+        self.assertEqual(data["comparisons"][0]["digestMismatch"], ["Foundation.dll"])
+        self.assertEqual(data["comparisons"][0]["sizeMismatch"], [],
+                         "the fixture must stay a same-size substitution, or this case "
+                         "would be passing on the size dimension it is not testing")
+        self.assertEqual(self.rules_of(data, "msi-file-differs"), [],
+                         "no MSI leg was given, so the zip finding must not be relabelled")
+
+    def test_size_and_digest_drift_on_one_path_yields_both_blocking_rows(self) -> None:
+        # The two lists are concatenated, not unioned, exactly as the zip leg has
+        # always done: one file that differs in size *and* content is reported twice.
+        # The verdict is unaffected (one block is enough to fail), and the duplication
+        # is pinned here rather than left as an accident, so a future "cleanup" that
+        # drops a dimension has to move this case on purpose.
+        census = self.write_msi("msi-both.tsv", self.clashing_row("Foundation.dll", resize=2))
+        code, out, data = self.run_check("--msi-paths", str(census))
+        self.assertEqual(code, 1, out)
+        blocking = self.rules_of(data, "msi-file-differs")
+        self.assertEqual([v["path"] for v in blocking], ["Foundation.dll", "Foundation.dll"])
+        self.assertEqual(data["blocking"], 2, data["violations"])
+        comparison = data["comparisons"][0]
+        self.assertEqual(comparison["sizeMismatch"], ["Foundation.dll"])
+        self.assertEqual(comparison["digestMismatch"], ["Foundation.dll"])
+
+    # -- the hosted leg must not move ------------------------------------------ #
+
+    def test_the_shipped_keyed_census_still_passes_with_a_null_mismatch_list(self) -> None:
+        # Every MSI row the build harvests is a File key, so `digestMismatch` is None
+        # and the new consumption contributes nothing. This is the witness that the
+        # hosted verdict is unchanged by this branch: rc 0, no MSI finding, and the
+        # disclosure still names the gap out loud.
+        census = self.write_msi("msi-keyed.tsv", self.keyed_row)
+        code, out, data = self.run_check("--msi-paths", str(census))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["verdict"], "PASS")
+        self.assertEqual(data["blocking"], 0, data["violations"])
+        self.assertEqual(self.rules_of(data, "msi-file-differs"), [])
+        comparison = data["comparisons"][0]
+        self.assertIsNone(comparison["digestMismatch"])
+        self.assertEqual(comparison["digestCheck"], "unavailable")
+        self.assertEqual(comparison["verdict"], "PASS")
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_SIZE_ONLY)
+        self.assertTrue(any(line.startswith("digest coverage is size-only")
+                            for line in data["limitations"]), data["limitations"])
+
+    def test_an_agreeing_hashed_census_adds_no_violation(self) -> None:
+        # The other half of the null-list guard: an *empty* list is not a failure. If
+        # the branch consumed `digestMismatch` unconditionally it would still be
+        # correct here, so this case exists to refuse over-blocking, while the case
+        # above refuses a `TypeError` on None.
+        census = self.write_msi("msi-agree.tsv", self.hashed_row)
+        code, out, data = self.run_check("--msi-paths", str(census))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["verdict"], "PASS")
+        self.assertEqual(data["violations"], [])
+        self.assertEqual(data["comparisons"][0]["digestMismatch"], [])
+        self.assertEqual(data["digestCoverage"], payload.DIGEST_COVERED)
+        self.assertFalse(any(line.startswith("digest coverage")
+                             for line in data["limitations"]),
+                         "a fully compared and agreeing census must not claim a gap")
+
+    # -- the generalised invariant, and the shape that keeps it ---------------- #
+
+    def test_no_comparison_may_fail_under_a_pass_report(self) -> None:
+        """The defect class, not one instance of it.
+
+        `compare_records` decides its own verdict from six fields. Every one of them
+        must reach `report["violations"]` at block severity on *both* legs, or a PASS
+        can be printed over a comparison that says FAIL -- which is exactly what the
+        MSI digest branch did. Each scenario below is a single-field perturbation of a
+        census that otherwise matches, so a scenario that goes green while its
+        comparison fails names the unconsumed field.
+        """
+        clean_zip = self.write_zip("inv-clean.zip")
+        swapped_zip = self.write_zip("inv-swap.zip", swap="hostpolicy.dll")
+
+        scenarios = [
+            ("clean zip + keyed msi", ["--zip", str(clean_zip),
+                                       "--msi-paths", str(self.write_msi("i1.tsv", self.keyed_row))],
+             "PASS"),
+            ("clean zip + agreeing hashed msi", ["--zip", str(clean_zip),
+                                                "--msi-paths", str(self.write_msi("i2.tsv", self.hashed_row))],
+             "PASS"),
+            ("swapped zip member", ["--zip", str(swapped_zip)], "FAIL"),
+            ("msi digest mismatch", ["--msi-paths",
+                                     str(self.write_msi("i4.tsv", self.clashing_row("Foundation.dll")))],
+             "FAIL"),
+            ("msi size mismatch", ["--msi-paths",
+                                   str(self.write_msi("i5.tsv", self.clashing_row("Foundation.dll", 3)))],
+             "FAIL"),
+        ]
+        for label, extra, expected in scenarios:
+            code, out, data = self.run_check(*extra)
+            failed = [c["verdict"] for c in data["comparisons"] if c["verdict"] == "FAIL"]
+            self.assertEqual(data["verdict"], expected, "%s: %s" % (label, out))
+            self.assertEqual(code, 0 if expected == "PASS" else 1, label)
+            if not failed:
+                continue
+            self.assertEqual(expected, "FAIL",
+                             "%s: comparison %s failed under a %s report" % (label, failed, expected))
+
+        # The four single-field perturbations, each observed as its own violation, so
+        # an unconsumed field cannot hide behind the others.
+        fields = [
+            ("onlyInLeft", self.msi_missing(), "msi-missing-file"),
+            ("onlyInRight", self.msi_extra(), "msi-extra-file"),
+            ("sizeMismatch", self.msi_size(), "msi-file-differs"),
+            ("digestMismatch", self.msi_digest(), "msi-file-differs"),
+            ("duplicates.right", self.msi_duplicate(), "duplicate-msi-path"),
+        ]
+        for field, census, rule in fields:
+            code, out, data = self.run_check("--msi-paths", str(census))
+            comparison = data["comparisons"][0]
+            observed = comparison["duplicates"]["right"] if field.startswith("duplicates") \
+                else comparison[field]
+            self.assertTrue(observed, "%s produced no %s to consume" % (field, field))
+            self.assertEqual(comparison["verdict"], "FAIL", field)
+            self.assertEqual(data["verdict"], "FAIL", "%s: %s" % (field, out))
+            self.assertEqual(code, 1, field)
+            self.assertTrue(self.rules_of(data, rule),
+                            "%s failed the comparison without a %s violation" % (field, rule))
+            self.assertGreaterEqual(data["blocking"], 1, field)
+
+    def msi_missing(self) -> Path:
+        def row_for(record, index):
+            return None if record["path"] == "AI/LICENSE" else self.keyed_row(record, index)
+        rows = [row_for(record, index) for index, record in enumerate(self.records())]
+        out = self.root / "inv-missing.tsv"
+        out.write_text("\n".join("\t".join(str(part) for part in row)
+                                 for row in rows if row is not None) + "\n", encoding="utf-8")
+        return out
+
+    def msi_extra(self) -> Path:
+        census = self.write_msi("inv-extra.tsv", self.keyed_row)
+        with open(census, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write("pl/sw4stfr0.dll|swift-frontend.dll\t4242\tfileX\n")
+        return census
+
+    def msi_size(self) -> Path:
+        return self.write_msi("inv-size.tsv", self.clashing_row("hostpolicy.dll", resize=4))
+
+    def msi_digest(self) -> Path:
+        return self.write_msi("inv-digest.tsv", self.clashing_row("Foundation.dll"))
+
+    def msi_duplicate(self) -> Path:
+        census = self.write_msi("inv-dupe.tsv", self.keyed_row)
+        with open(census, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write("AI/LICENSE\t1094\tdup\n")
+        return census
+
+    def test_both_legs_consume_the_same_comparison_fields(self) -> None:
+        # The structural half of the fix: the asymmetry was in the source, not in a
+        # value, so the symmetry is pinned in the source too. If either leg drops a
+        # dimension the behaviour cases above catch it only while their fixtures still
+        # reach it; this one refuses the shape outright.
+        tool = self.TOOL_PATH.read_text(encoding="utf-8")
+        loops = [line.strip() for line in tool.splitlines()
+                 if line.strip().startswith('for path in comparison["sizeMismatch"]')]
+        self.assertEqual(len(loops), 2,
+                         "the zip and MSI legs no longer hold one size-mismatch loop each: %r"
+                         % (loops,))
+        expected = 'for path in comparison["sizeMismatch"] + (comparison["digestMismatch"] or []):'
+        for line in loops:
+            self.assertEqual(line, expected,
+                             "one leg stopped consuming digestMismatch, so a comparison "
+                             "can fail there without blocking the report")
+        self.assertIn('for dup in comparison["duplicates"]["right"]:', tool)
+        self.assertIn('for path in comparison["onlyInLeft"]:', tool)
+
+
 class SelectTests(FixtureCase):
     def setUp(self) -> None:
         super().setUp()
