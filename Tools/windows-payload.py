@@ -199,6 +199,52 @@ def load_rules(path: Path) -> dict:
     rules["_locales"] = set(rules["locale"]["dirs"])
     rules["_top_level_dirs"] = set(rules["topLevelDirs"])
     rules["_first_party"] = tuple(p.lower() for p in rules["disclosure"]["firstPartyPrefixes"])
+    # R10 decides *which files it pattern-scans* from this part of the table, so every
+    # part of that decision is settled here, while a wrong table is still a load error,
+    # rather than at report time where the only remaining remedy is a printed sentence.
+    disclosure = rules["disclosure"]
+    # `_suffix()` returns "" for a leaf without a dot, so an "" entry in `blockExtensions`
+    # would not mean "extension-less files" but "every name that has no extension" - the
+    # very set R10 now handles explicitly, reached by a key that looks like an extension.
+    # A "." entry would match nothing at all.  Both are refused so the empty suffix keeps
+    # exactly one meaning.
+    pseudo = sorted({ext for ext in disclosure["blockExtensions"]
+                     if not str(ext).lstrip(".").strip()})
+    if pseudo:
+        raise RuleError(
+            "disclosure.blockExtensions must not contain %s: an empty suffix is not an "
+            "extension but 'type unknown'; use disclosure.scanExtensionless for that"
+            % ", ".join(repr(ext) for ext in pseudo)
+        )
+    rules["_disclosure_extensions"] = {str(ext).lower() for ext in disclosure["blockExtensions"]}
+    extensionless = disclosure.get("scanExtensionless", True)
+    if not isinstance(extensionless, bool):
+        raise RuleError(
+            "disclosure.scanExtensionless must be a boolean, got %r"
+            % type(extensionless).__name__
+        )
+    rules["_disclosure_extensionless"] = extensionless
+    # The paths this table itself demands, so a mandated leaf can never fall out of the
+    # scan for a naming reason.  `AI/LICENSE` is the only mandated payload file with no
+    # extension, which is exactly why the extension filter cannot be the only selector.
+    rules["_disclosure_mandated"] = frozenset(
+        [entry["path"].lower() for entry in rules["notices"]]
+        + [path.lower() for path in rules["required"]]
+    )
+    if "" in rules["_first_party"]:
+        raise RuleError(
+            "disclosure.firstPartyPrefixes must not contain an empty prefix: it would "
+            "classify every scanned file as first-party and turn advisory third-party "
+            "findings into build failures"
+        )
+    mismatched = sorted(prefix for prefix in disclosure["firstPartyPrefixes"]
+                        if prefix != prefix.lower())
+    if mismatched:
+        raise RuleError(
+            "disclosure.firstPartyPrefixes are matched against lowered paths, so %s could "
+            "never match and would silently drop first-party blocking"
+            % ", ".join(repr(prefix) for prefix in mismatched)
+        )
     return rules
 
 
@@ -631,24 +677,48 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
                        f"{group['bytes']} bytes each")
 
     # R10 - path disclosure and credential patterns.
+    #
+    # Selection is the whole point of this rule: a file that is never opened can never
+    # hit a pattern, and the old shape of it trusted one property - "the leaf has an
+    # extension listed in blockExtensions" - to imply "the content was screened".  It did
+    # not.  `_suffix()` reports "" for a leaf without a dot, which means *type unknown*,
+    # and the one mandated payload file with no extension is `AI/LICENSE`, a licence text
+    # of exactly the kind a copied build path or token lands in.  So the filter now has
+    # three independent admissions and a file is counted as scanned only after it passes
+    # one of them:
+    #   1. its suffix is in blockExtensions (the documented blocking set);
+    #   2. its path is one this rule table itself mandates (required/notices);
+    #   3. it has no suffix and scanExtensionless is on (default on: fail-closed).
+    # Files with a *known* suffix outside blockExtensions stay policy-ignored, which is
+    # what test_non_scanned_extension_is_ignored asserts and what the rule comment says.
     disclosure = rules["disclosure"]
-    blocked_extensions = {ext.lower() for ext in disclosure["blockExtensions"]}
+    scanned_extensions = rules["_disclosure_extensions"]
+    mandated_paths = rules["_disclosure_mandated"]
     scanned = 0
+    policy_skipped = 0
+    unreadable = 0
     for record in records:
         payload_bytes = _read_bytes(record, pefile_reader)
         if payload_bytes is None:
+            unreadable += 1
             continue
-        scanned += 1
         relative = record["path"]
         lowered = relative.lower()
+        suffix = _suffix(relative)
+        selected = (
+            suffix in scanned_extensions
+            or lowered in mandated_paths
+            or (suffix == "" and rules["_disclosure_extensionless"])
+        )
+        if not selected:
+            policy_skipped += 1
+            continue
+        scanned += 1
         leaf = lowered.rsplit("/", 1)[-1]
         first_party = any(
             leaf.startswith(prefix) or lowered.startswith(prefix)
             for prefix in rules["_first_party"]
         )
-        suffix = _suffix(relative)
-        if suffix not in blocked_extensions:
-            continue
         for pattern in disclosure["patterns"]:
             count = payload_bytes.count(pattern.encode("utf-8"))
             if not count:
@@ -667,8 +737,18 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
                 block("credential-pattern", relative, detail)
             else:
                 report("credential-pattern", relative, detail)
-    if records and not scanned:
+    # The old limitation line fired when `scanned` was 0, but `scanned` also counted files
+    # the policy had just declined to open, so a payload whose only candidate was an
+    # ignored name reported "needs file bytes" - a false excuse - while a payload in which
+    # nothing was readable and a payload in which nothing was selected looked identical.
+    # The two conditions are now separate and each is reachable.
+    if records and scanned + policy_skipped == 0:
         limitations.append("path and credential scanning needs file bytes")
+    elif records and scanned == 0:
+        limitations.append(
+            "no payload file was selected for path and credential scanning, so no "
+            "disclosure pattern was applied to any content"
+        )
 
     blocks = [v for v in violations if v["severity"] == "block"]
     reports = [v for v in violations if v["severity"] == "report"]
@@ -693,6 +773,19 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
             "policy": rules["duplicates"]["policy"],
         },
         "missingImports": missing_imports,
+        # R10 accounting: "scanned" now means "content was matched against the disclosure
+        # patterns", and the two ways a file can miss that set are named separately, so a
+        # reader of the report can tell a policy decision from a read failure from a silent
+        # gap.  candidates = scanned + policySkipped + unreadable.
+        "disclosure": {
+            "candidates": len(records),
+            "scanned": scanned,
+            "policySkipped": policy_skipped,
+            "unreadable": unreadable,
+            "extensionlessMode": (
+                "screened" if rules["_disclosure_extensionless"] else "ignored"
+            ),
+        },
         "limitations": limitations,
     }
 
