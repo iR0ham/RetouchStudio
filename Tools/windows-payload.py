@@ -889,6 +889,76 @@ def _duplicate_paths(records: list[dict]) -> list[dict]:
             for path, count in sorted(counts.items()) if count > 1]
 
 
+# --------------------------------------------------------------------------- #
+# digest coverage (issue #155, option 1b)
+# --------------------------------------------------------------------------- #
+# `WINDOWS PAYLOAD CHECK: PASS` is a membership and byte-count verdict. Whether
+# it also means "the bytes were compared" depends on the census on the far side:
+# the zip carries a digest per member, but the MSI File table dump that
+# `check --msi-paths` reads records File keys ("fil..."), never hashes, so that
+# leg never opened a byte of the installed files while printing the same PASS.
+# These names state, per comparison, how much of the overlap was actually
+# compared on content, so the summary can carry the fact next to the verdict.
+# They are deliberately coverage words, not verdict words: no state here changes
+# `verdict`, and `ci.yml`'s `-SimpleMatch` needle stays byte-identical.
+DIGEST_COVERED = "digest-compared"      # every shared path had two digests and they were compared
+DIGEST_SIZE_ONLY = "size-only"          # a shared path had no digest: path plus byte count only
+DIGEST_NONE = "no-hash-available"       # neither census carries a single content digest
+DIGEST_NO_OVERLAP = "no-overlap"        # the censuses share no path, so nothing was compared
+DIGEST_NO_COMPARISON = "no-comparison"  # the report holds no second census at all
+
+# Weakest leg decides, because a strong zip leg must not hide a hashless MSI leg.
+_DIGEST_COVERAGE_RANK = {
+    DIGEST_COVERED: 0,
+    DIGEST_SIZE_ONLY: 1,
+    DIGEST_NO_OVERLAP: 2,
+    DIGEST_NONE: 3,
+}
+
+# Every non-covering state is restated as a limitation, so a reader of the report
+# file alone gets the same disclosure as a reader of the build log.
+_DIGEST_COVERAGE_LIMITATION = {
+    DIGEST_SIZE_ONLY: (
+        "digest coverage is size-only: a census carries no content digest for at "
+        "least one shared path, so those files were matched by path and byte count "
+        "and their bytes were never compared"
+    ),
+    DIGEST_NONE: (
+        "digest coverage is none: neither census carries a content digest, so the "
+        "verdict rests on paths and byte counts alone"
+    ),
+    DIGEST_NO_OVERLAP: (
+        "digest coverage is none: the two censuses share no path, so no file was "
+        "compared by content or by size"
+    ),
+    DIGEST_NO_COMPARISON: (
+        "digest coverage is none: this report matches no second census against the "
+        "payload inventory, so its verdict says nothing about any package's file content"
+    ),
+}
+
+
+def _digest_coverage(left_by: dict, right_by: dict, shared: "set[str]") -> str:
+    """Classify how much of `shared` was compared on content, not just by size."""
+    left_hashed = any(record["sha256"] for record in left_by.values())
+    right_hashed = any(record["sha256"] for record in right_by.values())
+    if not left_hashed and not right_hashed:
+        return DIGEST_NONE
+    if not shared:
+        return DIGEST_NO_OVERLAP
+    compared = sum(1 for path in shared
+                   if left_by[path]["sha256"] and right_by[path]["sha256"])
+    return DIGEST_COVERED if compared == len(shared) else DIGEST_SIZE_ONLY
+
+
+def _promote_digest_coverage(comparisons: list[dict]) -> str:
+    """One coverage word for the whole report: the weakest comparison decides it."""
+    if not comparisons:
+        return DIGEST_NO_COMPARISON
+    return max((comparison["digestCoverage"] for comparison in comparisons),
+               key=lambda state: _DIGEST_COVERAGE_RANK[state])
+
+
 def compare_records(left: list[dict], right: list[dict], left_name: str,
                     right_name: str) -> dict:
     left_by = {record["path"]: record for record in left}
@@ -915,6 +985,11 @@ def compare_records(left: list[dict], right: list[dict], left_name: str,
             and left_by[path]["sha256"] != right_by[path]["sha256"]
         )
     duplicates = {"left": _duplicate_paths(left), "right": _duplicate_paths(right)}
+    # `digestCheck` says whether the digest dimension was switched on at all; this
+    # says how much of the overlap it actually reached, which is the honest measure
+    # of what the PASS below proves about file bytes. The two agree on every census
+    # this project ships and part company only when one side is partly unhashed.
+    coverage = _digest_coverage(left_by, right_by, set(left_by) & set(right_by))
     return {
         "left": {"name": left_name, "files": len(left),
                  "bytes": sum(r["bytes"] for r in left)},
@@ -924,6 +999,7 @@ def compare_records(left: list[dict], right: list[dict], left_name: str,
         "onlyInRight": only_right,
         "sizeMismatch": size_mismatch,
         "digestCheck": digest_check,
+        "digestCoverage": coverage,
         "digestMismatch": digest_mismatch,
         "duplicates": duplicates,
         "verdict": "PASS" if not (only_left or only_right or size_mismatch
@@ -1033,7 +1109,16 @@ def command_check(arguments: argparse.Namespace) -> int:
             report["violations"].append({"rule": "msi-extra-file", "path": path,
                                         "detail": "the MSI carries a file the payload does not have",
                                         "severity": "block"})
-        for path in comparison["sizeMismatch"]:
+        # A digest mismatch blocks, exactly as it does on the zip leg above.
+        # Before this line the MSI loop consumed only `sizeMismatch`, so a census
+        # that carried digests could record `comparisons[0]["verdict"] == "FAIL"`
+        # over a same-size substituted file while the report still printed
+        # `WINDOWS PAYLOAD CHECK: PASS` with `blocking: 0`. The shipped heat dump
+        # names File keys, so `digestMismatch` is None there and this stays a
+        # no-op for the census the build actually feeds it -- the two lists are
+        # concatenated in the same shape as `:1084` because a path can differ in
+        # size and digest at once, and one difference must not erase the other.
+        for path in comparison["sizeMismatch"] + (comparison["digestMismatch"] or []):
             report["violations"].append({"rule": "msi-file-differs", "path": path,
                                         "detail": "the MSI file row differs from the payload file",
                                         "severity": "block"})
@@ -1050,6 +1135,14 @@ def command_check(arguments: argparse.Namespace) -> int:
         report["verdict"] = "FAIL" if report["blocking"] else "PASS"
 
     report["comparisons"] = comparisons
+    # Issue #155 option 1b: the coverage word is promoted to a genuine top-level
+    # report key rather than staying inside report["comparisons"], because
+    # Tools/build-windows.ps1 restates the summary fields of this file and its
+    # guard counts them -- `digestCoverage` and the ps1 `$fields` entry are one
+    # change and must never ship apart (Tools/test-windows-payload.py,
+    # DigestCoverageDisclosureTests).
+    coverage = _promote_digest_coverage(comparisons)
+    report["digestCoverage"] = coverage
     report["exclusions"] = {
         "deniedExtensions": rules["denyExtensions"],
         "refusedNameCount": len(rules["refusedNames"]),
@@ -1059,6 +1152,9 @@ def command_check(arguments: argparse.Namespace) -> int:
         "MSI installation, upgrade and uninstall are not exercised by this tool",
         "MsiFileHash coverage is measured on Windows, not here",
     ]
+    if coverage in _DIGEST_COVERAGE_LIMITATION:
+        report["limitations"] = report["limitations"] + [
+            _DIGEST_COVERAGE_LIMITATION[coverage]]
 
     print("payload files %d, %d bytes, %d modules"
           % (report["files"], report["bytes"], report["modules"]))
@@ -1084,7 +1180,12 @@ def command_check(arguments: argparse.Namespace) -> int:
         _write(Path(arguments.manifest_out), "\n".join([header] + lines) + "\n")
     if arguments.report_out:
         _write(Path(arguments.report_out), json.dumps(report, indent=2, sort_keys=True) + "\n")
+    # Printed below the verdict, in lower case, on purpose: `WINDOWS PAYLOAD
+    # CHECK: %s` is matched by ci.yml's unanchored -SimpleMatch needle, so it must
+    # stay byte-stable, and a new verdict-shaped upper-case line would be read as
+    # one. This is a disclosure line, not a gate.
     print("WINDOWS PAYLOAD CHECK: %s" % report["verdict"])
+    print("   digest coverage: %s" % report["digestCoverage"])
     return 0 if report["verdict"] == "PASS" else 1
 
 
