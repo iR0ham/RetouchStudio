@@ -1444,6 +1444,22 @@ class RuntimeVersionRuleTests(FixtureCase):
         self.assertIn("v10.0.15", json.dumps(dotnet))
 
     # --- band enforcement ------------------------------------------------------
+    def test_the_index_size_pin_has_a_second_witness(self) -> None:
+        """The attribution index is size-frozen, and one line of that freeze lives in
+        CommittedTableAgreementTests. A pin with a single witness is a pin someone can
+        delete silently, so the equality is repeated here, in a class that has no other
+        reason to be edited when the prose changes: the file is 5184 bytes, the table
+        says 5184, and the ceiling the payload suite tolerates is 5184. If the index
+        legitimately changes size, all three move together with this row.
+        """
+        repo_root = Path(HERE).parent
+        size = (repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt").stat().st_size
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        entry = next(n for n in committed["notices"] if n["path"] == "NOTICES.txt")
+        self.assertEqual(size, 5184)
+        self.assertEqual(entry["minBytes"], size)
+        self.assertLessEqual(size, 5184)
+
     def test_runtime_outside_the_declared_band_blocks(self) -> None:
         self.stamp("hostpolicy.dll", "9.0.11.0")
         self.stamp("System.Private.CoreLib.dll", "9.0.11.0")
