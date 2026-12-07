@@ -157,10 +157,27 @@ def load_rules(path: Path) -> dict:
     for key in (
         "seed", "refusedNames", "denyExtensions", "required", "notices",
         "locale", "topLevelDirs", "duplicates", "disclosure", "systemImports",
-        "arch", "version",
+        "arch", "version", "runtimeVersion",
     ):
         if key not in rules:
             raise RuleError(f"rule table is missing required key {key!r}")
+    # runtimeVersion is the machine-readable counterpart of the .NET version
+    # claim in Windows/THIRD_PARTY_NOTICES.txt. A table that lost the block, or
+    # the band it compares against, is a broken table: the claim would silently
+    # stop being checked while the index kept asserting it.
+    runtime = rules["runtimeVersion"]
+    if not isinstance(runtime, dict):
+        raise RuleError("runtimeVersion must be an object")
+    if not isinstance(runtime.get("modules"), list):
+        raise RuleError("runtimeVersion.modules must be a list of payload paths")
+    if not str(runtime.get("band", "")).strip():
+        raise RuleError("runtimeVersion.band is empty (the series the payload must carry)")
+    if runtime.get("comparison", "file-version-prefix") != "file-version-prefix":
+        raise RuleError(
+            f"runtimeVersion.comparison {runtime.get('comparison')!r} is not supported; "
+            "the runtime is never stamped with the packaged app version, so only the "
+            "band-prefix comparison exists here"
+        )
     rules["_refused"] = {name.lower() for name in rules["refusedNames"]}
     rules["_seed"] = [name for name in rules["seed"]]
     # A table that denies a name it also seeds or requires would silently drop a
@@ -588,6 +605,55 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
             if text and not text.startswith(version) and not text.startswith(numeric):
                 block("version-mismatch", relative,
                       f"ProductVersion {text!r} does not start with {version!r}")
+
+    # R8b - the .NET runtime the payload actually carries, against the band this
+    # repository declares. It is a separate rule from R8 because R8's reference
+    # version is the packaged app version, which no Microsoft runtime DLL can
+    # ever match: hostpolicy.dll and System.Private.CoreLib.dll carry the runtime
+    # version, not the app version. A module that is present and readable but
+    # outside the band is a false claim in the shipped attribution index, so it
+    # blocks; a module that is absent or carries no readable version resource is
+    # a gap in this tool's reach, so it is reported and named in `limitations`
+    # rather than being allowed to read as agreement.
+    runtime_rule = rules.get("runtimeVersion") or {}
+    runtime_modules = list(runtime_rule.get("modules") or [])
+    if runtime_modules:
+        band = str(runtime_rule.get("band", "")).strip()
+        tag = str(runtime_rule.get("claimedUpstreamTag", "")).strip()
+        tag_series = tag.lstrip("vV")
+        observed_any = False
+        for relative in runtime_modules:
+            record = by_path.get(relative)
+            if record is None:
+                report("runtime-version-absent", relative,
+                       f"named for the runtime band check but not in the payload "
+                       f"(declared band {band})")
+                continue
+            pe = parsed.get(relative)
+            stamped = ""
+            if pe is not None and pe.parsed:
+                stamped = pe.file_version or pe.string_values.get("FileVersion", "")
+            if not stamped:
+                report("runtime-version-unreadable", relative,
+                       f"carries no readable FileVersion resource, so the runtime band "
+                       f"({band}) was not observed in this payload")
+                continue
+            observed_any = True
+            detail = f"FileVersion {stamped}, declared band {band}"
+            if tag:
+                detail += f", licence text vendored from {tag}"
+            if not stamped.startswith(band):
+                block("runtime-version-mismatch", relative,
+                      f"{detail}: the shipped runtime is outside the band this "
+                      "repository declares")
+            elif tag_series and not stamped.startswith(tag_series + ".") and stamped != tag_series:
+                detail += ("; the patch that ships is not the tag the vendored licence "
+                           "text was taken from (that tag is provenance, not a pin)")
+            report("runtime-version-observed", relative, detail)
+        if not observed_any:
+            limitations.append(
+                f"the .NET runtime band {band} was not observed: no module named by "
+                "runtimeVersion carried a readable FileVersion")
 
     # R9 - duplicates between the root and AI/.
     duplicate_groups = []
