@@ -237,6 +237,13 @@ class FixtureCase(unittest.TestCase):
 
         Rule semantics, deny lists, locale handling, architecture, version,
         duplicate, disclosure and executable policies are the real ones.
+
+        `runtimeVersion.modules` is emptied here because the synthetic payload has
+        no .NET runtime closure: `hostpolicy.dll` is written without a version
+        resource and `System.Private.CoreLib.dll` is not created, so the band rule
+        would report a gap in all 150-odd unrelated fixtures instead of only where
+        it is the subject. RuntimeVersionRuleTests restores the committed block and
+        stamps real synthetic resources.
         """
         data = json.loads(RULES_PATH.read_text(encoding="utf-8"))
         data["required"] = ["RetouchStudio.exe", "studioscore_core.dll"]
@@ -246,6 +253,7 @@ class FixtureCase(unittest.TestCase):
         }]
         data["version"] = {"modules": ["RetouchStudio.exe"],
                            "comparison": "file-version-prefix"}
+        data["runtimeVersion"] = dict(data["runtimeVersion"], modules=[])
         data["disclosure"]["firstPartyPrefixes"] = ["retouchstudio", "studioscore", "ai/"]
         for key, value in overrides.items():
             data[key] = value
@@ -1331,6 +1339,214 @@ class VersionIdentityTests(FixtureCase):
         report = self.check(version="1.0.0-ci")
         self.assertEqual(self.blocked(report, "version-module-missing"),
                          ["RetouchStudio.exe"])
+
+
+class RuntimeVersionRuleTests(FixtureCase):
+    """Issue #158 A2: the .NET version claim is a rule, not only prose.
+
+    Windows/THIRD_PARTY_NOTICES.txt used to assert that every entry names "the
+    version pinned in this repository". For .NET that was not true: the repo
+    declares the install band 10.0.x in two workflow files and holds no
+    global.json and no RuntimeFrameworkVersion, so the shipped patch is chosen by
+    the runner image. R8 could not check the claim either, because its reference
+    version is the packaged app version. This class holds the committed
+    runtimeVersion block to account on both sides: the claim stays true of the
+    repository as it stands, and the shipped FileVersions are compared with the
+    band it declares.
+    """
+
+    def fixture_rules(self, **overrides) -> dict:
+        super().fixture_rules(**overrides)
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["runtimeVersion"] = committed["runtimeVersion"]
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        return payload.load_rules(self.rules_path)
+
+    def stamp(self, name: str, text: str, quadruple=None) -> Path:
+        """Write one synthetic runtime DLL carrying `text` as its FileVersion."""
+        parts = quadruple or tuple(int(p) for p in text.split(".")[:4])
+        return write_image(self.directory, name, imports=["kernel32.dll"],
+                           version=parts, file_text=text)
+
+    # --- the committed block against the repository as it stands ---------------
+    def test_committed_block_names_a_band_the_workflows_actually_declare(self) -> None:
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        block = committed["runtimeVersion"]
+        self.assertEqual(block["band"], "10.0")
+        self.assertEqual(block["comparison"], "file-version-prefix")
+        self.assertEqual(block["modules"],
+                         ["hostpolicy.dll", "System.Private.CoreLib.dll"])
+        self.assertTrue(block["declaredIn"], "the band must name where it is declared")
+        repo_root = Path(HERE).parent
+        for declared in block["declaredIn"]:
+            path = repo_root / declared
+            self.assertTrue(path.is_file(), f"{declared} is cited but absent")
+            self.assertIn(block["declaredInstallConstraint"],
+                          path.read_text(encoding="utf-8"),
+                          f"{declared} no longer declares {block['declaredInstallConstraint']!r}")
+
+    def test_committed_block_does_not_claim_a_patch_pin_that_does_not_exist(self) -> None:
+        # The whole point of A1/A2 is that the repository must not assert more than
+        # it enforces. If a pin is ever added, this row goes red and the claim - in
+        # this table, in the attribution index and in this test - has to move
+        # together; that coupling is the guard against the over-claim returning.
+        repo_root = Path(HERE).parent
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+        block = committed["runtimeVersion"]
+        self.assertFalse((repo_root / "global.json").exists(),
+                         "a global.json now pins the SDK: the band claim is stale")
+        self.assertNotIn("RuntimeFrameworkVersion",
+                         (repo_root / "Windows" / "RetouchStudio.App"
+                          / "RetouchStudio.App.csproj").read_text(encoding="utf-8"),
+                         "the app now pins the runtime: the band claim is stale")
+        index = (repo_root / "Windows" / "THIRD_PARTY_NOTICES.txt").read_text(
+            encoding="utf-8")
+        self.assertIn(block["claimedUpstreamTag"], index)
+        self.assertIn("10.0.x", index)
+
+    def test_no_table_string_calls_ai_license_the_dotnet_runtime_licence(self) -> None:
+        # Two different MIT texts ship, and the rule table names both: AI/LICENSE is
+        # the ONNX Runtime text copied from the pinned nupkg, and the .NET runtime's
+        # own MIT text is dotnet-LICENSE.txt at the payload root. Conflating them is
+        # not a wording nicety - the table is the only committed file that records
+        # where each licence comes from, so a string that sends a reader to
+        # AI/LICENSE for the .NET licence misattributes the file that actually
+        # discharges the MIT retention duty. The scan walks every string in the
+        # committed table, so the claim cannot survive by moving to another key.
+        committed = json.loads(RULES_PATH.read_text(encoding="utf-8"))
+
+        def strings(node):
+            if isinstance(node, str):
+                yield node
+            elif isinstance(node, dict):
+                for value in node.values():
+                    yield from strings(value)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from strings(value)
+
+        offenders = [text for text in strings(committed)
+                     if "ai/license" in text.lower()
+                     and ".net runtime licence" in text.lower()]
+        self.assertEqual(offenders, [],
+                         "AI/LICENSE is the ONNX Runtime MIT text; the .NET runtime "
+                         "licence is dotnet-LICENSE.txt")
+        seam = next(n for n in committed["notices"]
+                    if n["path"] == "AI/LICENSE")["seam"]
+        self.assertIn("ONNX Runtime", seam)
+        dotnet = next(n for n in committed["notices"]
+                      if n["path"] == "dotnet-LICENSE.txt")
+        self.assertIn("v10.0.15", json.dumps(dotnet))
+
+    # --- band enforcement ------------------------------------------------------
+    def test_runtime_outside_the_declared_band_blocks(self) -> None:
+        self.stamp("hostpolicy.dll", "9.0.11.0")
+        self.stamp("System.Private.CoreLib.dll", "9.0.11.0")
+        report = self.check()
+        mismatched = self.violations(report, "runtime-version-mismatch")
+        self.assertEqual([v["path"] for v in mismatched],
+                         ["hostpolicy.dll", "System.Private.CoreLib.dll"])
+        self.assertEqual({v["severity"] for v in mismatched}, {"block"})
+        details = " | ".join(v["detail"] for v in mismatched)
+        self.assertIn("FileVersion 9.0.11.0", details)
+        self.assertIn("declared band 10.0", details)
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_runtime_inside_the_band_does_not_block(self) -> None:
+        self.stamp("hostpolicy.dll", "10.0.15.2507")
+        self.stamp("System.Private.CoreLib.dll", "10.0.15.2507")
+        report = self.check()
+        self.assertEqual(self.violations(report, "runtime-version-mismatch"), [])
+        observed = self.violations(report, "runtime-version-observed")
+        self.assertEqual([v["severity"] for v in observed], ["report", "report"])
+        self.assertEqual(report["verdict"], "PASS")
+
+    def test_the_observed_stamp_is_printed_even_when_it_agrees_with_the_tag(self) -> None:
+        # The hosted log has to record what actually shipped; a rule that only
+        # speaks on failure leaves the version unmeasured, which is the gap this
+        # issue was opened about.
+        self.stamp("hostpolicy.dll", "10.0.15.2507")
+        report = self.check()
+        rows = {v["path"]: v["detail"] for v in self.violations(report, "runtime-version-observed")}
+        self.assertIn("FileVersion 10.0.15.2507", rows["hostpolicy.dll"])
+        self.assertIn("v10.0.15", rows["hostpolicy.dll"])
+        self.assertNotIn("not the tag", rows["hostpolicy.dll"])
+
+    def test_patch_drift_from_the_licence_tag_is_reported_not_blocked(self) -> None:
+        # A newer patch inside the band is not a packaging defect: 10.0.15 is the
+        # tag the vendored licence text was fetched from, not a pin on the runtime.
+        self.stamp("hostpolicy.dll", "10.0.16.0")
+        report = self.check()
+        self.assertEqual(self.violations(report, "runtime-version-mismatch"), [])
+        rows = {v["path"]: v["detail"] for v in self.violations(report, "runtime-version-observed")}
+        self.assertIn("not the tag the vendored licence text was taken from",
+                      rows["hostpolicy.dll"])
+        self.assertEqual(report["verdict"], "PASS")
+
+    def test_the_rule_runs_without_a_packaged_version(self) -> None:
+        # R8 only fires when --version is supplied; the runtime band must not
+        # inherit that condition, or a check run without the app version silently
+        # drops the only .NET version assertion in the package.
+        self.stamp("hostpolicy.dll", "11.0.0.0")
+        self.stamp("System.Private.CoreLib.dll", "11.0.0.0")
+        report = self.check()
+        self.assertEqual(sorted(v["path"] for v in
+                                self.violations(report, "runtime-version-mismatch")),
+                         ["System.Private.CoreLib.dll", "hostpolicy.dll"])
+        self.assertEqual(self.violations(report, "version-mismatch"), [])
+
+    # --- degradation, stated rather than hidden --------------------------------
+    def test_absent_module_is_reported_and_does_not_read_as_agreement(self) -> None:
+        self.stamp("hostpolicy.dll", "10.0.15.2507")
+        report = self.check()
+        absent = self.violations(report, "runtime-version-absent")
+        self.assertEqual([v["path"] for v in absent], ["System.Private.CoreLib.dll"])
+        self.assertEqual([v["severity"] for v in absent], ["report"])
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertIn("declared band 10.0", absent[0]["detail"])
+
+    def test_unreadable_resource_adds_a_limitation_instead_of_a_block(self) -> None:
+        # build_payload writes hostpolicy.dll with no version resource at all.
+        report = self.check()
+        self.assertEqual(self.violations(report, "runtime-version-mismatch"), [])
+        self.assertEqual([v["path"] for v in self.violations(report, "runtime-version-unreadable")],
+                         ["hostpolicy.dll"])
+        self.assertTrue(any("runtime band 10.0 was not observed" in line
+                            for line in report["limitations"]), report["limitations"])
+        self.assertEqual(report["verdict"], "PASS")
+
+    def test_manifest_only_rows_cannot_observe_the_band(self) -> None:
+        records = [{"path": r["path"], "bytes": r["bytes"], "sha256": r["sha256"]}
+                   for r in payload.inventory(self.directory)[0]]
+        self.assertTrue(all("abs" not in r for r in records))
+        report = payload.evaluate(records, self.rules, problems=[])
+        self.assertEqual(self.blocked(report, "runtime-version-mismatch"), [])
+        self.assertTrue(any("runtime band 10.0 was not observed" in line
+                            for line in report["limitations"]), report["limitations"])
+
+    # --- table integrity -------------------------------------------------------
+    def test_a_table_without_the_runtime_block_refuses_to_load(self) -> None:
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        del data["runtimeVersion"]
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.rules_path)
+
+    def test_an_empty_band_refuses_to_load(self) -> None:
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["runtimeVersion"] = dict(data["runtimeVersion"], band="  ")
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.rules_path)
+
+    def test_an_unsupported_runtime_comparison_refuses_to_load(self) -> None:
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["runtimeVersion"] = dict(data["runtimeVersion"],
+                                      comparison="file-version-exact")
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.rules_path)
 
 
 class DuplicateTests(FixtureCase):
