@@ -1404,6 +1404,10 @@ class RuntimeVersionRuleTests(FixtureCase):
             encoding="utf-8")
         self.assertIn(block["claimedUpstreamTag"], index)
         self.assertIn("10.0.x", index)
+        # Positive tokens alone would still pass if the reword only added a sentence
+        # and kept the old assertions, so the removed claims are pinned negatively.
+        self.assertNotIn("version pinned in this repository", index)
+        self.assertNotIn("produced by the .NET 10 SDK", index)
 
     def test_no_table_string_calls_ai_license_the_dotnet_runtime_licence(self) -> None:
         # Two different MIT texts ship, and the rule table names both: AI/LICENSE is
