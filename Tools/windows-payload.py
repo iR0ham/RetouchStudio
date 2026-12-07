@@ -191,6 +191,38 @@ def load_rules(path: Path) -> dict:
         raise RuleError(
             "rule table denies names it also seeds or requires: " + ", ".join(contradictions)
         )
+    # A notice may pin the exact bytes it expects. `source` names the committed
+    # repo file the payload copy is made from and `sha256` is the digest of that
+    # file, so R2 can refuse a payload whose bytes differ while keeping the same
+    # length -- the one edit the `minBytes` floor and the `mustContain` tokens
+    # cannot see. The pair is enforced at load time: a `source` with no usable
+    # digest is a shipped-byte promise nothing checks, so the table is refused
+    # rather than downgraded to prose, and a digest that is not 64 hex characters
+    # cannot match anything.
+    for entry in rules["notices"]:
+        pinned = entry.get("sha256")
+        if pinned is not None and not (
+                isinstance(pinned, str) and _looks_like_digest(pinned)):
+            raise RuleError(
+                f"notice {entry['path']!r} pins a sha256 that is not 64 hexadecimal "
+                f"characters: {pinned!r}"
+            )
+        source = entry.get("source")
+        if source is not None:
+            # The source is repo-relative by contract; the tests resolve it from
+            # the repository root, so an escaping or absolute spelling would make
+            # the pinned digest attest to a file outside the tree.
+            if not isinstance(source, str) or not source or "\\" in source \
+                    or source.startswith("/") or ".." in source.split("/"):
+                raise RuleError(
+                    f"notice {entry['path']!r} names a source that is not a "
+                    f"repository-relative path: {source!r}"
+                )
+            if pinned is None:
+                raise RuleError(
+                    f"notice {entry['path']!r} names a vendored source {source!r} "
+                    "without a sha256, so the byte-for-byte claim would be unchecked"
+                )
     rules["_system"] = {name.lower() for name in rules["systemImports"]["names"]}
     rules["_system_prefixes"] = tuple(
         prefix.lower() for prefix in rules["systemImports"]["prefixes"]
@@ -386,8 +418,16 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
         elif record["bytes"] == 0:
             block("empty-file", required, "a required payload file is empty")
 
-    # R2 - notices fail closed. A missing, empty or wrong-text notice stops the
-    # build; the old loop copied these two files only "if (Test-Path $source)".
+    # R2 - notices fail closed. A missing, empty or wrong-text notice stops the build for
+    # every entry; a wrong-bytes one stops it for every entry the table pins. Six notices
+    # are pinned -- the four vendored upstream texts and the two committed repo files the
+    # build renames into the payload root (LICENSE.txt, NOTICES.txt) -- and
+    # Tools/build-windows.ps1 hashes each of those six sources before it copies them, so
+    # the byte-for-byte promise is checked twice rather than asserted in prose. The two
+    # ONNX Runtime texts arrive from a nupkg with no committed blob to hash offline, so for
+    # them only the floor and the tokens speak and a same-length rewrite still passes:
+    # that is a recorded limitation of those two seams, not a claim this loop makes.
+    # (Before the licence slices, the loop copied these files only "if (Test-Path $source)".)
     for notice in rules["notices"]:
         record = by_path.get(notice["path"])
         if record is None:
@@ -401,6 +441,24 @@ def evaluate(records: list[dict], rules: dict, *, version: str = "",
             block("notice-too-small", notice["path"],
                   f"{record['bytes']} bytes is below the {notice['minBytes']} byte floor")
             continue
+        # The pinned digest is the only notice dimension that sees a same-length
+        # edit: a reworded licensor or a retagged upstream keeps the floor and the
+        # `mustContain` tokens intact, so the byte-for-byte claim would otherwise
+        # pass on text that is not the vendored file.
+        pinned = notice.get("sha256")
+        if pinned is not None:
+            actual = str(record.get("sha256") or "").lower()
+            if actual:
+                if actual != pinned.lower():
+                    block("notice-digest", notice["path"],
+                          f"the shipped bytes hash to {actual}, the rule table pins "
+                          f"{pinned.lower()} "
+                          f"(source {notice.get('source', 'not recorded')})")
+                    continue
+            else:
+                limitations.append(
+                    f"the sha256 pinned for {notice['path']} was not compared "
+                    "(the input manifest carries no content hashes)")
         text = _read_text(record, pefile_reader)
         if text is None:
             limitations.append(
