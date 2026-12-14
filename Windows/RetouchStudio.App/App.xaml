@@ -4,6 +4,13 @@
              xmlns:ws="clr-namespace:RetouchStudio.App.Workspace"
              StartupUri="MainWindow.xaml">
   <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <!-- The reference shell's design layer: tokens, type, chrome and row templates.
+             Its keys are all Rs-prefixed, so nothing below is shadowed. -->
+        <ResourceDictionary Source="Themes/Shell.xaml" />
+      </ResourceDictionary.MergedDictionaries>
+
     <SolidColorBrush x:Key="ShellBrush" Color="#17191B" />
     <SolidColorBrush x:Key="PanelBrush" Color="#212528" />
     <SolidColorBrush x:Key="LineBrush" Color="#32383D" />
@@ -410,5 +417,6 @@
         </Button.IsEnabled>
       </Button>
     </DataTemplate>
+    </ResourceDictionary>
   </Application.Resources>
 </Application>

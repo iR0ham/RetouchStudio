@@ -193,3 +193,50 @@ public static class ShellCopy
             "chevron.down", "lock.shield",
         };
 }
+
+/// <summary>
+/// The two generative cards above the status card, as the reference lays them out.
+///
+/// Both are owner-gated on this build: the surfaces render, the controls do not act, and
+/// the reason is on screen rather than in a log. The strength defaults are the reference's
+/// own (<c>AppSettings.Defaults</c>), so the tracks read as they do in the screenshot.
+/// </summary>
+public static class GenerativeCards
+{
+    public const double AutoRetouchDefault = 70;
+    public const double AutoColorDefault = 100;
+
+    public sealed record StrengthRow(string Id, string Title, double Value, string Tint);
+
+    /// <summary>Track order and tint, from <c>ToolPanel.swift</c> strengthRow calls.</summary>
+    public static readonly IReadOnlyList<StrengthRow> StrengthRows =
+        new StrengthRow[]
+        {
+            new("autoRetouch", ShellCopy.AutoRetouch, AutoRetouchDefault, "sky"),
+            new("autoColor", ShellCopy.AutoColorLight, AutoColorDefault, "accent"),
+        };
+
+    public sealed record Chip(string Id, string Title, string Instruction);
+
+    /// <summary>Quick Edit presets, in the order the reference lists them.</summary>
+    public static readonly IReadOnlyList<Chip> QuickEditChips =
+        new Chip[]
+        {
+            new("removeObject", ShellCopy.AiRemoveObject,
+                "Click the object on the photo. The AI rebuilds only that area and leaves "
+                + "every other pixel as it was."),
+            new("healArea", ShellCopy.AiHealArea,
+                "Paint over a small spot. The local inpaint model fills it from the nearby "
+                + "texture in under a second."),
+            new("reimagine", ShellCopy.AiReimagine,
+                "Describe the change. The AI redraws the whole frame from your words - the "
+                + "subject stays recognisable, but every pixel is new."),
+        };
+
+    /// <summary>Mask input modes, in the reference's order.</summary>
+    public static readonly IReadOnlyList<string> MaskTools =
+        new[] { ShellCopy.AiMaskPoint, ShellCopy.AiMaskBrush, ShellCopy.AiMaskBox };
+
+    /// <summary>What the surfaces say while they are switched off.</summary>
+    public const string OwnerGatedReason = ToolRailCatalog.AiOwnerGated;
+}

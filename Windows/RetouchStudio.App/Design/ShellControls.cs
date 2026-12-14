@@ -1,0 +1,251 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using RetouchStudio.Core.Design;
+
+namespace RetouchStudio.App.Design;
+
+/// <summary>
+/// Draws one glyph from <see cref="GlyphCatalog"/> as a vector mark.
+///
+/// This is the Windows equivalent of the reference app's <c>Icon</c> view: a square of
+/// the requested size, the glyph stroked on the 24-unit grid with the shared weight rule,
+/// round caps and joins, and the filled parts laid under the line work. No text is
+/// involved, so a glyph cannot shift with the font or the locale.
+/// </summary>
+public sealed class Glyph : FrameworkElement
+{
+    /// <summary>
+    /// The glyph key. Called <c>Icon</c> rather than <c>Name</c> because FrameworkElement
+    /// already owns a Name property for namescope registration, and a mark whose key is
+    /// also its XAML name would make the two disagree about what a setter means.
+    /// </summary>
+    public static readonly DependencyProperty IconProperty =
+        DependencyProperty.Register(nameof(Icon), typeof(string), typeof(Glyph),
+            new FrameworkPropertyMetadata(string.Empty,
+                FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty SizeProperty =
+        DependencyProperty.Register(nameof(Size), typeof(double), typeof(Glyph),
+            new FrameworkPropertyMetadata(15.0,
+                FrameworkPropertyMetadataOptions.AffectsMeasure
+                | FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty EmphasisedProperty =
+        DependencyProperty.Register(nameof(Emphasised), typeof(bool), typeof(Glyph),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>Ink of the mark. Inherits so a card can set one colour for its icons.</summary>
+    public static readonly DependencyProperty InkProperty =
+        DependencyProperty.Register(nameof(Ink), typeof(Brush), typeof(Glyph),
+            new FrameworkPropertyMetadata(ShellTheme.Text,
+                FrameworkPropertyMetadataOptions.AffectsRender
+                | FrameworkPropertyMetadataOptions.Inherits));
+
+    public string Icon
+    {
+        get => (string)GetValue(IconProperty);
+        set => SetValue(IconProperty, value);
+    }
+
+    public double Size
+    {
+        get => (double)GetValue(SizeProperty);
+        set => SetValue(SizeProperty, value);
+    }
+
+    public bool Emphasised
+    {
+        get => (bool)GetValue(EmphasisedProperty);
+        set => SetValue(EmphasisedProperty, value);
+    }
+
+    public Brush Ink
+    {
+        get => (Brush)GetValue(InkProperty);
+        set => SetValue(InkProperty, value);
+    }
+
+    protected override Size MeasureOverride(Size availableSize) => new(Size, Size);
+
+    protected override void OnRender(DrawingContext drawingContext)
+    {
+        var art = GlyphCatalog.Build(Icon, Size);
+        if (art is null)
+        {
+            // A name with no drawing is a defect, not a reason to fall back to a
+            // character. Draw an obvious empty frame so the gap is visible on screen and
+            // in a screenshot instead of being filled with a letter nobody asked for.
+            var inset = Size * 0.18;
+            drawingContext.DrawRoundedRectangle(Brushes.Transparent,
+                new Pen(ShellTheme.Faint, 1) { DashStyle = DashStyles.Dash },
+                new Rect(inset, inset, Size - inset * 2, Size - inset * 2), 2, 2);
+            return;
+        }
+
+        var weight = GlyphCatalog.StrokeWeight(Size, Emphasised);
+        var pen = new Pen(Ink, weight)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round,
+        };
+        pen.Freeze();
+
+        if (art.Value.Fill is { } fill)
+        {
+            drawingContext.DrawGeometry(Ink, null, fill);
+        }
+
+        drawingContext.DrawGeometry(null, pen, art.Value.Stroke);
+    }
+}
+
+/// <summary>
+/// Frozen brushes for the reference palette, created from the same hex strings the Core
+/// catalogue publishes. XAML uses the resource keys in <c>Themes/Shell.xaml</c>, which
+/// carry the identical values; this class exists so code-behind and the checks can ask for
+/// a token by name rather than repeating a literal.
+/// </summary>
+public static class ShellTheme
+{
+    private static Brush Make(string hex)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
+    }
+
+    public static readonly Brush Bone = Make(DesignColors.Bone);
+    public static readonly Brush Background = Make(DesignColors.Background);
+    public static readonly Brush Panel = Make(DesignColors.Panel);
+    public static readonly Brush Inset = Make(DesignColors.Inset);
+    public static readonly Brush Raised = Make(DesignColors.Raised);
+    public static readonly Brush Text = Make(DesignColors.Text);
+    public static readonly Brush Muted = Make(DesignColors.Muted);
+    public static readonly Brush Faint = Make(DesignColors.Faint);
+    public static readonly Brush Accent = Make(DesignColors.Accent);
+    public static readonly Brush AccentBright = Make(DesignColors.AccentBright);
+    public static readonly Brush AccentInk = Make(DesignColors.AccentInk);
+    public static readonly Brush AccentSoft = Make(DesignColors.AccentSoft);
+    public static readonly Brush Sky = Make(DesignColors.Sky);
+    public static readonly Brush SkyInk = Make(DesignColors.SkyInk);
+    public static readonly Brush SkySoft = Make(DesignColors.SkySoft);
+    public static readonly Brush Positive = Make(DesignColors.Positive);
+    public static readonly Brush Warning = Make(DesignColors.Warning);
+    public static readonly Brush Stroke = Make(DesignColors.Stroke);
+    public static readonly Brush Hairline = Make(DesignColors.Hairline);
+    public static readonly Brush Track = Make(DesignColors.Track);
+    public static readonly Brush ZeroTick = Make(DesignColors.ZeroTick);
+
+    /// <summary>The window colour, which an active tool pill uses as its ink.</summary>
+    public static readonly Brush Window = Make(DesignColors.Background);
+
+    /// <summary>Semi-transparent fills that need their own key rather than an opacity.</summary>
+    public static readonly Brush WindowBackground = Make("#FF1D1D1D");
+    public static readonly Brush BarBackground = Make("#F2242424");
+    public static readonly Brush AccentFill = Make("#B8DFF57A");
+    public static readonly Brush SkyFill = Make("#B88FC8F8");
+    public static readonly Brush Bullet = Make("#DFF6F6F6");
+    public static readonly Brush EyeOverlay = Make(DesignColors.OverlayEye);
+    public static readonly Brush LipOverlay = Make(DesignColors.OverlayLip);
+
+    /// <summary>Every token by name, so a check can prove the layer is complete.</summary>
+    public static IReadOnlyDictionary<string, Brush> Tokens { get; } =
+        new Dictionary<string, Brush>(StringComparer.Ordinal)
+        {
+            ["bone"] = Bone, ["background"] = Background, ["panel"] = Panel,
+            ["inset"] = Inset, ["raised"] = Raised, ["text"] = Text, ["muted"] = Muted,
+            ["faint"] = Faint, ["accent"] = Accent, ["accentBright"] = AccentBright,
+            ["accentInk"] = AccentInk, ["accentSoft"] = AccentSoft, ["sky"] = Sky,
+            ["skyInk"] = SkyInk, ["skySoft"] = SkySoft, ["positive"] = Positive,
+            ["warning"] = Warning, ["stroke"] = Stroke, ["hairline"] = Hairline,
+            ["track"] = Track, ["zeroTick"] = ZeroTick,
+            ["window"] = Window, ["accentFill"] = AccentFill, ["skyFill"] = SkyFill,
+            ["bullet"] = Bullet, ["eyeOverlay"] = EyeOverlay, ["lipOverlay"] = LipOverlay,
+        };
+}
+
+/// <summary>
+/// Places the filled part of a slider track and its knob.
+///
+/// The reference slider fills from the row's neutral value to the current one, which is
+/// why a bipolar row grows outward from the middle and a one-sided row from the left.
+/// Doing that in a template needs the pixel width of the groove, so the converter reads
+/// the control's own width instead of having the layout arithmetic written twice.
+/// </summary>
+public sealed class SliderGeometryConverter : IMultiValueConverter
+{
+    /// <summary>
+    /// Parameter picks the output: <c>fill</c> is the margin-and-width pair of the painted
+    /// part, <c>knob</c> the left margin of the handle, <c>zero</c> the left offset of the
+    /// neutral tick.
+    /// </summary>
+    public object Convert(object[] values, Type targetType, object parameter,
+        CultureInfo culture)
+    {
+        var kind = parameter as string ?? "fill";
+        if (values.Length < 4 || values[0] is not double width || values[1] is not double min
+            || values[2] is not double max || values[3] is not double value)
+        {
+            return new Thickness(0, 0, 0, 0);
+        }
+
+        var span = Math.Max(max - min, 1e-6);
+        var neutral = values.Length > 4 && values[4] is double n ? n : 0.0;
+        var knob = DesignMetrics.SliderKnob;
+        // The knob centre travels the groove minus its own width, so a handle at either
+        // end stays inside the card rather than being clipped.
+        var travel = Math.Max(width - knob, 1.0);
+        var at = (value - min) / span * travel + knob / 2;
+        var home = (neutral - min) / span * travel + knob / 2;
+
+        return kind switch
+        {
+            "knob" => new Thickness(Math.Round(Math.Max(at - knob / 2, 0), 2), 0, 0, 0),
+            "zero" => new Thickness(Math.Round(home, 2), 0, 0, 0),
+            _ => new Thickness(Math.Round(Math.Min(at, home), 2), 0,
+                Math.Round(Math.Max(travel + knob / 2 - Math.Max(at, home), 0), 2), 0),
+        };
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter,
+        CultureInfo culture) => throw new NotSupportedException();
+}
+
+/// <summary>
+/// Maps the shell's boolean states onto the things a template needs: an ink colour that
+/// flips with selection, a visibility that flips with emptiness.
+/// </summary>
+public sealed class ShellStateConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter,
+        CultureInfo culture)
+    {
+        var flag = value is bool b && b;
+        var invert = (parameter as string)?.StartsWith("!", StringComparison.Ordinal) == true;
+        if (invert)
+        {
+            flag = !flag;
+        }
+
+        if (targetType == typeof(Visibility))
+        {
+            return flag ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (targetType == typeof(Brush))
+        {
+            // The rule from TopBar.swift:76 - an active tool takes the window's own
+            // background as its ink, an inactive one the faint tone.
+            return flag ? ShellTheme.Background : ShellTheme.Faint;
+        }
+
+        return flag;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter,
+        CultureInfo culture) => throw new NotSupportedException();
+}

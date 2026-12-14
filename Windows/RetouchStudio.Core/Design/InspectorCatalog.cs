@@ -77,7 +77,16 @@ public sealed record InspectorSection(
     string? UnavailableReason = null)
 {
     public bool IsWiredOnWindows => UnavailableReason is null;
+
     public bool HasPresets { get; init; }
+
+    /// <summary>
+    /// True when this section's body is a control the host already has rather than a
+    /// list of catalogue rows. The two Windows sections are like this: crop and export
+    /// have real interaction on this host and no macOS inspector equivalent, so their
+    /// markup is their own and the catalogues only name and order them.
+    /// </summary>
+    public bool HasHostBody { get; init; }
 }
 
 /// <summary>
@@ -230,19 +239,6 @@ public static class InspectorCatalog
         Slider("analysisStrength", "Line strength", 5, 100, 0),
     };
 
-    private static InspectorRow[] CropRows =
-    {
-        Slider("straighten", "Angle", -45, 45, 0, wired: "straighten"),
-        new("cropPresets", "Aspect presets and the crop frame are set on the canvas.",
-            Kind: InspectorRowKind.Note),
-    };
-
-    private static InspectorRow[] ExportRows =
-    {
-        new("exportFormat", "Format", Kind: InspectorRowKind.Note),
-        Slider("exportQuality", "Quality", 40, 100, 92, wired: "quality"),
-    };
-
     private static readonly InspectorSection[] All =
     {
         new("presets", PresetsSection, "Presets",
@@ -277,11 +273,19 @@ public static class InspectorCatalog
 
         // Beyond the macOS list: this host has a crop interaction and an export panel
         // that the macOS inspector does not carry, and the S1 navigation contract names
-        // both sections. They come last so the reference order reads first.
+        // both sections. They come last so the reference order reads first. Their bodies
+        // are the host's own controls, kept exactly as S1 shipped them.
         new("crop", CropSection, "Crop & Orientation", "Reframe the photo", "crop",
-            CropRows),
+            Array.Empty<InspectorRow>())
+        {
+            HasHostBody = true,
+        },
         new("export", ExportSection, "Export & Batch",
-            "Format, long edge, quality and metadata", null, ExportRows),
+            "Format, long edge, quality and metadata", null,
+            Array.Empty<InspectorRow>())
+        {
+            HasHostBody = true,
+        },
     };
 
     /// <summary>Sections in accordion order.</summary>
