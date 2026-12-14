@@ -111,6 +111,12 @@ public static class ShellCopy
     public const string UndoHelp = "Undo (Ctrl+Z)";
     public const string RedoHelp = "Redo (Ctrl+Shift+Z)";
     public const string HelpButton = "Show the guided tour";
+
+    /// <summary>
+    /// Why the bar's help mark is switched off. The reference tours the panels on first launch;
+    /// this host has no tour, so the button states that plainly instead of opening nothing.
+    /// </summary>
+    public const string HelpDisabled = "parity: this build has no guided tour to show";
     public const string Edited = "Edited";
 
     // Smart Analyze card.
@@ -170,6 +176,17 @@ public static class ShellCopy
             ("camera.filters", FeatureColor),
             ("hand.draw", FeatureZoom),
         };
+
+    /// <summary>
+    /// The host's own scope sentence, which the accordion prints under its sections. It states what
+    /// this build writes and what it cannot do; it is catalogued with the shell's other words so
+    /// the markup quotes a constant instead of carrying a sentence nobody can check.
+    /// </summary>
+    public const string HostScopeNote =
+        "The Windows host writes JPEG, and 16-bit PNG and TIFF, applies the nine global sliders, "
+        + "crop and orientation, and keeps the project file format shared with macOS. Exports keep "
+        + "only the resolution unless you choose to keep camera metadata, which carries the camera "
+        + "model and ISO. AI tools, healing and stickers are not part of this host yet.";
 
     /// <summary>Bar chrome that has no macOS glyph of its own.</summary>
     public const string ExportIcon = "arrow.down.to.line.compact";

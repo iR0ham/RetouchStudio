@@ -1,11 +1,34 @@
+<!--
+  The reference shell, mounted.
+
+  Three things are true of this file and worth stating before the markup, because they explain
+  the shapes the styles take:
+
+  1. The content is catalogued, not typed. The twelve pills, the thirteen inspector sections, the
+     empty-state sentences and the reason each read-only control carries all come from
+     RetouchStudio.Core.Design. Not one of those words is written here.
+  2. Regions are given the object they read. The tool rail, the bar's status, the left column and
+     the accordion take their DataContext from ShellState (assigned in the constructor, the way
+     the workspace rail and the toast host already were), so a binding inside a region names a
+     member of the thing it renders. The view-model's own state is still the window's DataContext,
+     which keeps every S1 binding - preview, histogram, crop, export, status - where it was.
+  3. A control that cannot act here says why. The generative surfaces and the tools whose engine
+     is macOS-only are mounted and switched off with the parity sentence on the control, because
+     showing a working-looking button that does nothing is the one failure this layer must not
+     have. No weights are fetched and no inference runs, whatever the reference screenshot shows.
+-->
 <Window x:Class="RetouchStudio.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:RetouchStudio.App.Design"
+        xmlns:core="clr-namespace:RetouchStudio.Core.Design;assembly=RetouchStudio.Core"
         Title="{Binding Title}"
-        Width="1280" Height="840" MinWidth="960" MinHeight="620"
-        Background="{StaticResource ShellBrush}"
-        Foreground="{StaticResource TextBrush}"
-        FontFamily="Segoe UI"
+        Width="1280" Height="840"
+        MinWidth="{x:Static core:DesignMetrics.MinWidth}"
+        MinHeight="{x:Static core:DesignMetrics.MinHeight}"
+        Background="{DynamicResource RsShellSurface}"
+        Foreground="{DynamicResource RsText}"
+        FontFamily="{DynamicResource RsFace}"
         Loaded="Window_Loaded"
         Closing="Window_Closing"
         PreviewKeyDown="Window_PreviewKeyDown"
@@ -15,7 +38,9 @@
     <!--
       The menu bar, mirroring the macOS command tree (App.swift:208-314). MenuBarBuilder
       fills it from EditorCommandCatalog, so the titles, the gesture column and which
-      items are enabled all come from the same table the tests read.
+      items are enabled all come from the same table the tests read. The reference window
+      has no menu bar - macOS puts it on the system strip - so this stays the host's own
+      line above the shell rather than part of the reproduced layout.
     -->
     <Menu x:Name="MainMenu" DockPanel.Dock="Top" Background="{StaticResource PanelBrush}"
           Foreground="{StaticResource MutedBrush}" FontSize="12" Padding="6,2"
@@ -23,159 +48,55 @@
           AutomationProperties.AutomationId="menu.bar" />
 
     <!--
-      The workspace rail: the Windows spelling of macOS's TopBar pill group
-      (TopBar.swift:51-88). Only modes this host backs appear, and the busy chip is
-      the same one macOS puts beside the document name.
+      The host's own strip. The reference has no equivalent, so it is deliberately outside the
+      three columns: the workspace rail (the S1 navigation contract), the file and batch actions
+      that have no menu command, and the status line the checks read by id. These stayed here
+      rather than moving onto the canvas overlay because the centre column is only about 470
+      wide at the minimum window size, and a control that fits only at full width is a control
+      nobody finds.
     -->
-    <Border DockPanel.Dock="Top" Background="{StaticResource ShellBrush}"
-            BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"
-            Padding="10,5">
-      <DockPanel>
-        <ItemsControl x:Name="ModeRail" DockPanel.Dock="Left" ItemTemplate="{StaticResource ModePillTemplate}"
-                      ItemsSource="{Binding Modes}"
-                      AutomationProperties.AutomationId="shell.rail" />
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
-                    VerticalAlignment="Center" Margin="10,0,0,0">
-          <TextBlock x:Name="BusyChip" Text="Working…" Visibility="Collapsed"
-                     Foreground="{StaticResource SkyBrush}" FontSize="11"
-                     Margin="0,0,10,0"
-                     AutomationProperties.AutomationId="shell.busy" />
-          <TextBlock x:Name="ModeHint" Foreground="{StaticResource MutedBrush}"
-                     FontSize="11" TextTrimming="CharacterEllipsis"
-                     VerticalAlignment="Center"
-                     AutomationProperties.AutomationId="shell.hint" />
-        </StackPanel>
-        <Border />
-      </DockPanel>
-    </Border>
-
-    <Border DockPanel.Dock="Top" Background="{StaticResource PanelBrush}"
-            BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"
-            Padding="12,8">
-      <StackPanel Orientation="Horizontal">
-        <Button Content="Open Photo" Style="{StaticResource PrimaryButton}" Click="OpenPhoto_Click" />
-        <Button Content="Open Project" Style="{StaticResource ToolButton}" Click="OpenProject_Click" />
-        <Button Content="Save Project" Style="{StaticResource ToolButton}" Click="Save_Click" />
-        <Button Content="Export" Style="{StaticResource ToolButton}" Click="Export_Click"
-                IsEnabled="{Binding CanStartExport}" />
-        <Button Content="Batch Export…" Style="{StaticResource ToolButton}" Click="BatchExport_Click"
-                IsEnabled="{Binding CanStartBatch}" />
-        <Button Content="Cancel Batch" Style="{StaticResource ToolButton}" Click="CancelBatch_Click"
-                IsEnabled="{Binding IsBatchRunning}"
-                ToolTip="Stop the batch before its next photo" />
-        <Border Width="1" Background="{StaticResource LineBrush}" Margin="6,2,12,2" />
-        <Button Content="Undo" Style="{StaticResource ToolButton}" Click="Undo_Click"
-                IsEnabled="{Binding CanUndo}" />
-        <Button Content="Redo" Style="{StaticResource ToolButton}" Click="Redo_Click"
-                IsEnabled="{Binding CanRedo}" />
-        <Border Width="1" Background="{StaticResource LineBrush}" Margin="6,2,12,2" />
-        <Button Content="Rotate Left" Style="{StaticResource ToolButton}" Click="RotateLeft_Click" />
-        <Button Content="Rotate Right" Style="{StaticResource ToolButton}" Click="RotateRight_Click" />
-        <Button Content="Flip" Style="{StaticResource ToolButton}" Click="Flip_Click" />
-        <Border Width="1" Background="{StaticResource LineBrush}" Margin="6,2,12,2" />
-        <ToggleButton x:Name="CompareToggle" Content="Compare" IsChecked="False"
-                      Style="{StaticResource ToolToggle}" Click="CompareToggle_Click"
-                      IsEnabled="{Binding HasDocument}"
-                      AutomationProperties.Name="Compare before and after"
-                      ToolTip="Show the untouched photo left of the split" />
-      </StackPanel>
-    </Border>
-
-    <Border DockPanel.Dock="Bottom" Background="{StaticResource PanelBrush}"
+    <Border DockPanel.Dock="Bottom" Background="{StaticResource RsPanel}"
             BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0"
-            Padding="12,5">
-      <DockPanel>
-        <Button DockPanel.Dock="Left" Content="Cancel Export" Style="{StaticResource ToolButton}"
-                Click="CancelExport_Click" IsEnabled="{Binding IsExportRunning}"
-                Margin="0,0,10,0"
-                ToolTip="Stop the export before it publishes the photo" />
-        <Button DockPanel.Dock="Left" Content="AI Models…" Style="{StaticResource ToolButton}"
-                Click="OpenModels_Click" Margin="0,0,10,0"
-                ToolTip="Download, verify, switch or remove local AI models" />
-        <TextBlock DockPanel.Dock="Right" Text="{Binding DimensionText}"
-                   Foreground="{StaticResource MutedBrush}" FontSize="11" />
-        <TextBlock DockPanel.Dock="Right" Text="·  drag to pan · Ctrl+wheel to zoom · hold Space to compare  ·"
-                   Foreground="{StaticResource MutedBrush}" FontSize="11"
-                   Margin="0,0,10,0">
-          <TextBlock.Style>
-            <Style TargetType="TextBlock">
-              <Setter Property="Visibility" Value="Collapsed" />
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding HasDocument}" Value="True">
-                  <Setter Property="Visibility" Value="Visible" />
-                </DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </TextBlock.Style>
-        </TextBlock>
-        <!-- The status line is the Windows spelling of the macOS status pill, so the
-             shell reports a vanished recent file here and a check reads it by id. -->
-        <TextBlock Text="{Binding Status}" Foreground="{StaticResource TextBrush}"
-                   FontSize="11" TextTrimming="CharacterEllipsis"
-                   AutomationProperties.AutomationId="shell.status" />
-      </DockPanel>
-    </Border>
-
-    <Grid>
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="336" />
-      </Grid.ColumnDefinitions>
-
-      <Border Grid.Column="0" Background="#0E1012" Margin="10" CornerRadius="6">
-        <Grid x:Name="PreviewHost" ClipToBounds="True" Background="Transparent"
-              AllowDrop="True" DragOver="PreviewHost_DragOver" Drop="PreviewHost_Drop"
-              MouseLeftButtonDown="PreviewHost_MouseLeftButtonDown"
-              MouseMove="PreviewHost_MouseMove"
-              MouseLeftButtonUp="PreviewHost_MouseLeftButtonUp"
-              MouseWheel="PreviewHost_MouseWheel"
-              LostMouseCapture="PreviewHost_LostMouseCapture">
-          <TextBlock Text="Drop a photo or project here, or open one from the top bar."
-                     Foreground="{StaticResource MutedBrush}" FontSize="13"
-                     HorizontalAlignment="Center" VerticalAlignment="Center">
+            Padding="10,4,10,5" AutomationProperties.AutomationId="shell.hostStrip">
+      <StackPanel>
+        <DockPanel>
+          <ItemsControl x:Name="ModeRail" DockPanel.Dock="Left"
+                        ItemTemplate="{StaticResource ModePillTemplate}"
+                        ItemsSource="{Binding Modes}" VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="shell.rail" />
+          <Border DockPanel.Dock="Left" Width="1" Background="{StaticResource LineBrush}"
+                  Margin="10,2" />
+          <Button DockPanel.Dock="Right" Content="AI Models…" Style="{StaticResource ToolButton}"
+                  Click="OpenModels_Click" Margin="6,0,0,0"
+                  ToolTip="Download, verify, switch or remove local AI models" />
+          <Button DockPanel.Dock="Left" Content="Open Project" Style="{StaticResource ToolButton}"
+                  Click="OpenProject_Click" />
+          <Button DockPanel.Dock="Left" Content="Save Project" Style="{StaticResource ToolButton}"
+                  Click="Save_Click" Margin="6,0,0,0" />
+          <Button DockPanel.Dock="Left" Content="Batch Export…" Style="{StaticResource ToolButton}"
+                  Click="BatchExport_Click" Margin="6,0,0,0"
+                  IsEnabled="{Binding CanStartBatch}"
+                  ToolTip="Export every photo in a folder with these settings" />
+          <Button DockPanel.Dock="Left" Content="Cancel Batch" Style="{StaticResource ToolButton}"
+                  Click="CancelBatch_Click" Margin="6,0,0,0"
+                  IsEnabled="{Binding IsBatchRunning}"
+                  ToolTip="Stop the batch before its next photo" />
+          <Button DockPanel.Dock="Left" Content="Cancel Export" Style="{StaticResource ToolButton}"
+                  Click="CancelExport_Click" Margin="6,0,0,0"
+                  IsEnabled="{Binding IsExportRunning}"
+                  ToolTip="Stop the export before it publishes the photo" />
+          <Border />
+        </DockPanel>
+        <DockPanel Margin="0,5,0,0">
+          <TextBlock DockPanel.Dock="Right" Text="{Binding DimensionText}"
+                     Foreground="{StaticResource MutedBrush}" FontSize="11" />
+          <!-- The wheel gesture is the host's, not the reference's: macOS has no Ctrl+wheel
+               binding on this canvas. Recorded as an intentional deviation. -->
+          <TextBlock DockPanel.Dock="Right" Text="·  drag to pan · Ctrl+wheel to zoom · hold Space to compare  ·"
+                     Foreground="{StaticResource MutedBrush}" FontSize="11"
+                     Margin="0,0,10,0">
             <TextBlock.Style>
               <Style TargetType="TextBlock">
-                <Setter Property="Visibility" Value="Collapsed" />
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding HasDocument}" Value="False">
-                    <Setter Property="Visibility" Value="Visible" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </TextBlock.Style>
-          </TextBlock>
-          <Grid x:Name="PhotoPlane" Margin="18" RenderTransformOrigin="0.5,0.5">
-            <Grid.RenderTransform>
-              <TransformGroup>
-                <ScaleTransform x:Name="PreviewScale" />
-                <TranslateTransform x:Name="PreviewPan" />
-              </TransformGroup>
-            </Grid.RenderTransform>
-            <Image x:Name="PreviewImage" Source="{Binding Preview}" Stretch="Uniform" />
-            <Image x:Name="PreviewOriginal" Source="{Binding OriginalPreview}"
-                   Stretch="Uniform" IsHitTestVisible="False" Visibility="Collapsed" />
-          </Grid>
-          <Canvas x:Name="CompareOverlay" Visibility="Collapsed">
-            <Line x:Name="CompareLine" Stroke="#E6F4F7F9" StrokeThickness="1"
-                  IsHitTestVisible="False" />
-            <Border x:Name="CompareBeforeBadge" Background="#CC0B0D0F" CornerRadius="3"
-                    Padding="5,2" IsHitTestVisible="False">
-              <TextBlock Text="BEFORE" Foreground="{StaticResource MutedBrush}" FontSize="9" />
-            </Border>
-            <Border x:Name="CompareAfterBadge" Background="#CC0B0D0F" CornerRadius="3"
-                    Padding="5,2" IsHitTestVisible="False">
-              <TextBlock Text="AFTER" Foreground="{StaticResource AccentBrush}" FontSize="9" />
-            </Border>
-            <Thumb x:Name="CompareThumb" Style="{StaticResource CompareHandle}"
-                   AutomationProperties.Name="Compare split"
-                   DragDelta="CompareThumb_Drag" />
-          </Canvas>
-          <Border x:Name="ZoomDock" Background="#B30B0D0F" CornerRadius="5"
-                  BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                  Padding="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                  Margin="0,0,14,12">
-            <Border.Style>
-              <Style TargetType="Border">
                 <Setter Property="Visibility" Value="Collapsed" />
                 <Style.Triggers>
                   <DataTrigger Binding="{Binding HasDocument}" Value="True">
@@ -183,214 +104,730 @@
                   </DataTrigger>
                 </Style.Triggers>
               </Style>
-            </Border.Style>
-            <StackPanel Orientation="Horizontal">
-              <Button x:Name="ZoomFitButton" Content="Fit" Style="{StaticResource ToolButton}"
-                      Padding="7,2" FontSize="11" Click="ZoomFit_Click"
-                      AutomationProperties.Name="Fit to window"
-                      ToolTip="Fit to window (Ctrl+0)" />
-              <Button x:Name="ZoomOutButton" Content="−" Style="{StaticResource ToolButton}"
-                      Padding="7,2" FontSize="12" Click="ZoomOut_Click"
-                      AutomationProperties.Name="Zoom out"
-                      ToolTip="Zoom out (Ctrl+-)" />
-              <TextBlock x:Name="ZoomText" Text="Fit" Foreground="{StaticResource TextBrush}"
-                         FontSize="11" MinWidth="40" TextAlignment="Center"
-                         VerticalAlignment="Center" />
-              <Button x:Name="ZoomInButton" Content="+" Style="{StaticResource ToolButton}"
-                      Padding="7,2" FontSize="12" Click="ZoomIn_Click"
-                      AutomationProperties.Name="Zoom in"
-                      ToolTip="Zoom in (Ctrl++)" />
-            </StackPanel>
-          </Border>
-          <Canvas x:Name="CropOverlay" Visibility="Collapsed" ClipToBounds="True">
-            <Rectangle x:Name="CropShadeTop" Fill="#8C0B0D0F" IsHitTestVisible="False" />
-            <Rectangle x:Name="CropShadeBottom" Fill="#8C0B0D0F" IsHitTestVisible="False" />
-            <Rectangle x:Name="CropShadeLeft" Fill="#8C0B0D0F" IsHitTestVisible="False" />
-            <Rectangle x:Name="CropShadeRight" Fill="#8C0B0D0F" IsHitTestVisible="False" />
-            <Rectangle x:Name="CropFrame" Stroke="{StaticResource AccentBrush}"
-                       StrokeThickness="1.5" StrokeDashArray="5 3" IsHitTestVisible="False" />
-            <Line x:Name="CropThirdV1" Stroke="#57FFFFFF" StrokeThickness="0.5"
-                  IsHitTestVisible="False" />
-            <Line x:Name="CropThirdV2" Stroke="#57FFFFFF" StrokeThickness="0.5"
-                  IsHitTestVisible="False" />
-            <Line x:Name="CropThirdH1" Stroke="#57FFFFFF" StrokeThickness="0.5"
-                  IsHitTestVisible="False" />
-            <Line x:Name="CropThirdH2" Stroke="#57FFFFFF" StrokeThickness="0.5"
-                  IsHitTestVisible="False" />
-            <Thumb x:Name="CropBody" Style="{StaticResource CropBody}"
-                   AutomationProperties.Name="Crop frame"
-                   DragDelta="CropBody_Drag" />
-            <Border x:Name="CropBadge" Background="#CC0B0D0F" CornerRadius="3"
-                    Padding="7,3" IsHitTestVisible="False">
-              <TextBlock x:Name="CropBadgeText" Foreground="{StaticResource TextBrush}"
-                         FontSize="10" />
-            </Border>
-            <Thumb x:Name="CropTopLeft" AutomationProperties.Name="Crop corner handle" Tag="TopLeft" Style="{StaticResource CropHandle}"
-                   Cursor="SizeNWSE" DragDelta="CropHandle_Drag" />
-            <Thumb x:Name="CropTopRight" AutomationProperties.Name="Crop corner handle" Tag="TopRight" Style="{StaticResource CropHandle}"
-                   Cursor="SizeNESW" DragDelta="CropHandle_Drag" />
-            <Thumb x:Name="CropBottomLeft" AutomationProperties.Name="Crop corner handle" Tag="BottomLeft" Style="{StaticResource CropHandle}"
-                   Cursor="SizeNESW" DragDelta="CropHandle_Drag" />
-            <Thumb x:Name="CropBottomRight" AutomationProperties.Name="Crop corner handle" Tag="BottomRight" Style="{StaticResource CropHandle}"
-                   Cursor="SizeNWSE" DragDelta="CropHandle_Drag" />
-          </Canvas>
-          <StackPanel x:Name="CropBar" Visibility="Collapsed" Orientation="Horizontal"
-                      HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14">
-            <Button Content="Apply crop" Style="{StaticResource PrimaryButton}"
-                    Click="CropApply_Click" />
-            <Button Content="Cancel" Style="{StaticResource ToolButton}"
-                    Click="CropCancel_Click" />
+            </TextBlock.Style>
+          </TextBlock>
+          <!-- The status line is the Windows spelling of the macOS status pill, so the
+               shell reports a vanished recent file here and a check reads it by id. -->
+          <TextBlock Text="{Binding Status}" Foreground="{StaticResource TextBrush}"
+                     FontSize="11" TextTrimming="CharacterEllipsis"
+                     AutomationProperties.AutomationId="shell.status" />
+        </DockPanel>
+      </StackPanel>
+    </Border>
+
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+
+      <!-- MARK: (a) The floating bar -->
+
+      <!--
+        One rounded capsule across the top: twelve tool pills, the document name in the middle,
+        and the actions the reference puts at the right (TopBar.swift:35-150). The centre label is
+        the reference's own "No image open" until a photo opens, and the dot beside it is the
+        unsaved state rather than an ornament. Undo, redo and Export are real commands; the help
+        mark is switched off because this build has no guided tour, and says so.
+      -->
+      <Border Grid.Row="0" Style="{StaticResource RsBar}"
+              AutomationProperties.AutomationId="shell.bar"
+              AutomationProperties.Name="Tool bar">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <ItemsControl x:Name="ToolRailHost" Grid.Column="0" Focusable="False"
+                        VerticalAlignment="Center" ItemsSource="{Binding Tools}"
+                        AutomationProperties.AutomationId="bar.tools"
+                        AutomationProperties.Name="Retouch tools">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <!-- A pill for a tool this host cannot run still selects: the bar is how a
+                     person finds out what the panel holds, and the panel carries the reason. -->
+                <Button Style="{StaticResource RsToolPill}"
+                        Command="{Binding DataContext.SelectCommand,
+                                  RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                        CommandParameter="{Binding}"
+                        ToolTip="{Binding Help}"
+                        AutomationProperties.AutomationId="{Binding AutomationId}"
+                        AutomationProperties.Name="{Binding Title}"
+                        AutomationProperties.HelpText="{Binding Reason}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <StackPanel x:Name="BarStatusHost" Grid.Column="1" Orientation="Horizontal"
+                      VerticalAlignment="Center" HorizontalAlignment="Center">
+            <!-- Working… is the host's word for a batch or export in flight, which the
+                 reference shows as a progress pill. It keeps its own automation id. -->
+            <TextBlock x:Name="BusyChip" Text="Working…" Visibility="Collapsed"
+                       Foreground="{DynamicResource RsSky}" FontSize="11" Margin="0,0,10,0"
+                       VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="shell.busy" />
+            <TextBlock Text="{Binding DocumentLabel}" FontSize="11.5" MaxWidth="190"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="bar.document" />
+            <Ellipse Width="5" Height="5" Margin="7,0,0,0" VerticalAlignment="Center"
+                     Fill="{DynamicResource RsAccent}"
+                     Visibility="{Binding ShowsUnsavedDot, Converter={StaticResource RsState},
+                                 ConverterParameter='vis'}"
+                     AutomationProperties.AutomationId="bar.unsavedDot" />
+            <TextBlock Text="{x:Static core:ShellCopy.Edited}" Foreground="{DynamicResource RsAccent}"
+                       FontSize="10.5" Margin="6,0,0,0" VerticalAlignment="Center"
+                       Visibility="{Binding ShowsEdited, Converter={StaticResource RsState},
+                                   ConverterParameter='vis'}" />
+            <TextBlock x:Name="ModeHint" Foreground="{DynamicResource RsFaint}" FontSize="11"
+                       TextTrimming="CharacterEllipsis" MaxWidth="200" Margin="12,0,0,0"
+                       VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="shell.hint" />
+          </StackPanel>
+
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Style="{StaticResource RsBarAction}" Tag="{x:Static core:ShellCopy.UndoIcon}"
+                    Click="Undo_Click" IsEnabled="{Binding CanUndo}"
+                    ToolTip="{x:Static core:ShellCopy.UndoHelp}"
+                    AutomationProperties.AutomationId="bar.undo"
+                    AutomationProperties.Name="Undo" />
+            <Button Style="{StaticResource RsBarAction}" Tag="{x:Static core:ShellCopy.RedoIcon}"
+                    Click="Redo_Click" IsEnabled="{Binding CanRedo}" Margin="2,0,0,0"
+                    ToolTip="{x:Static core:ShellCopy.RedoHelp}"
+                    AutomationProperties.AutomationId="bar.redo"
+                    AutomationProperties.Name="Redo" />
+            <Button Style="{StaticResource RsBarAction}" Tag="{x:Static core:ShellCopy.HelpIcon}"
+                    Margin="2,0,10,0" IsEnabled="False"
+                    ToolTip="{x:Static core:ShellCopy.HelpButton}"
+                    AutomationProperties.AutomationId="bar.help"
+                    AutomationProperties.Name="Help"
+                    AutomationProperties.HelpText="{x:Static core:ShellCopy.HelpDisabled}" />
+            <Button Style="{StaticResource RsExportPill}" Content="{x:Static core:ShellCopy.Export}"
+                    Click="Export_Click" IsEnabled="{Binding CanStartExport}"
+                    ToolTip="{x:Static core:ShellCopy.ExportHelp}"
+                    AutomationProperties.AutomationId="bar.export"
+                    AutomationProperties.Name="Export" />
           </StackPanel>
         </Grid>
       </Border>
 
-      <Border Grid.Column="1" Background="{StaticResource PanelBrush}"
-              BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16,4,16,16">
-          <StackPanel>
-            <!--
-              The three groups below are the rail's navigation targets, so each is a
-              named StackPanel with the id ShellModeCatalog and the UI checks read. The
-              children keep the indentation they had: re-indenting sixty lines of
-              existing markup to wrap them would bury the change that matters.
-            -->
-            <TextBlock Text="HISTOGRAM" Style="{StaticResource SectionTitle}" Margin="0,0,0,6" />
-            <Border Height="92" Background="#101214" CornerRadius="4"
-                    BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                    Padding="1">
-              <Viewbox Stretch="Fill">
-                <Canvas Width="256" Height="100">
-                  <Line X1="0" Y1="50" X2="256" Y2="50" Stroke="#1E242A"
-                        StrokeThickness="1" />
-                  <Polyline Points="{Binding HistogramRed}" Stroke="#E2564F"
-                            StrokeThickness="1.1" />
-                  <Polyline Points="{Binding HistogramGreen}" Stroke="#6FD08C"
-                            StrokeThickness="1.1" />
-                  <Polyline Points="{Binding HistogramBlue}" Stroke="#6FA8F0"
-                            StrokeThickness="1.1" />
-                  <Polyline Points="{Binding HistogramLuma}" Stroke="#DDE3E8"
-                            StrokeThickness="1.1" Opacity="0.65" />
-                </Canvas>
-              </Viewbox>
+      <!-- MARK: (b), (c), (d) The three columns -->
+
+      <Grid Grid.Row="1" Margin="14,14,14,10">
+        <Grid.ColumnDefinitions>
+          <!-- Widths are the reference's own metrics (Theme.Metrics leftPanel / rightPanel), so
+               the window can be measured against the target without scaling. -->
+          <ColumnDefinition Width="{x:Static core:DesignMetrics.LeftPanel}" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="{x:Static core:DesignMetrics.RightPanel}" />
+        </Grid.ColumnDefinitions>
+
+        <!-- MARK: (b) Left column - Smart Analyze, AI Edit, status -->
+
+        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Focusable="False"
+                      Padding="0,0,2,0">
+          <StackPanel x:Name="LeftColumn" Style="{StaticResource RsColumn}"
+                      AutomationProperties.AutomationId="column.left">
+            <Border Style="{StaticResource RsCard}"
+                    AutomationProperties.AutomationId="card.smart"
+                    AutomationProperties.Name="Smart Analyze">
+              <StackPanel>
+                <DockPanel>
+                  <Border Style="{StaticResource RsCardTile}" DockPanel.Dock="Left"
+                          Margin="0,0,10,0" Background="{DynamicResource RsSkySoft}">
+                    <ui:Glyph Icon="{x:Static core:ShellCopy.SmartIcon}" Size="15"
+                              Ink="{DynamicResource RsSky}" HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+                  </Border>
+                  <StackPanel>
+                    <TextBlock Text="{x:Static core:ShellCopy.SmartAnalyze}"
+                               Style="{StaticResource RsCardTitle}" />
+                    <TextBlock Text="{x:Static core:ShellCopy.SmartSubtitle}"
+                               Style="{StaticResource RsCardSubtitle}" Margin="0,2,0,0" />
+                  </StackPanel>
+                </DockPanel>
+                <ItemsControl Margin="0,14,0,0" ItemsSource="{Binding StrengthRows}"
+                              AutomationProperties.AutomationId="card.smart.strengths">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel Margin="0,0,0,10">
+                        <Grid>
+                          <TextBlock Text="{Binding Title}" Style="{StaticResource RsLabel}" />
+                          <TextBlock Text="{Binding Value, StringFormat={}{0:0}%}"
+                                     Style="{StaticResource RsValue}" HorizontalAlignment="Right" />
+                        </Grid>
+                        <!--
+                          Both defaults are the settings the macOS build ships, so the fills read
+                          as they do in the capture. The track is switched off because nothing on
+                          this host consumes the value, and the reason is on the control.
+                        -->
+                        <Slider Minimum="0" Maximum="100" Value="{Binding Value, Mode=OneWay}"
+                                Tag="0" IsEnabled="False" Margin="0,2,0,0"
+                                ToolTip="{Binding DataContext.GenerativeReason,
+                                          RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                AutomationProperties.AutomationId="{Binding Id}"
+                                AutomationProperties.Name="{Binding Title}"
+                                AutomationProperties.HelpText="{Binding DataContext.GenerativeReason,
+                                          RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                          <Slider.Style>
+                            <Style TargetType="Slider" BasedOn="{StaticResource RsSlider}">
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Tint}" Value="sky">
+                                  <Setter Property="Foreground" Value="{DynamicResource RsSkyFill}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Slider.Style>
+                        </Slider>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Style="{StaticResource RsFilledSky}" Content="{x:Static core:ShellCopy.Analyze}"
+                        Margin="0,4,0,0" IsEnabled="False" ToolTip="{Binding AnalyzeReason}"
+                        AutomationProperties.AutomationId="card.smart.analyze"
+                        AutomationProperties.Name="Analyze"
+                        AutomationProperties.HelpText="{Binding AnalyzeReason}" />
+              </StackPanel>
             </Border>
 
-            <!-- The rail's "Light and Color" entry names this group; the id is the
-                 same one ShellModeCatalog and the checks read. -->
-            <StackPanel x:Name="ToneSection"
-                        AutomationProperties.AutomationId="inspector.tone">
-            <TextBlock Text="LIGHT &amp; COLOR" Style="{StaticResource SectionTitle}" />
-            <ItemsControl ItemsSource="{Binding Adjustments}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <StackPanel Margin="0,0,0,8">
-                    <DockPanel>
-                      <TextBlock DockPanel.Dock="Right" Text="{Binding ValueText}"
-                                 Foreground="{StaticResource SkyBrush}" FontSize="12" />
-                      <TextBlock Text="{Binding Label}" Style="{StaticResource SliderText}" />
-                    </DockPanel>
-                    <Slider Minimum="-100" Maximum="100" Margin="0,2,0,0"
-                            AutomationProperties.Name="{Binding Label}"
-                            Value="{Binding Value, Mode=TwoWay}" />
+            <Border Style="{StaticResource RsCardGap}" />
+
+            <Border Style="{StaticResource RsCard}"
+                    AutomationProperties.AutomationId="card.ai"
+                    AutomationProperties.Name="AI Edit">
+              <StackPanel>
+                <DockPanel>
+                  <Border Style="{StaticResource RsCardTile}" DockPanel.Dock="Left"
+                          Margin="0,0,10,0" Background="{DynamicResource RsAccentSoft}">
+                    <ui:Glyph Icon="{x:Static core:ShellCopy.AiIcon}" Size="15"
+                              Ink="{DynamicResource RsAccent}" HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+                  </Border>
+                  <StackPanel>
+                    <TextBlock Text="{x:Static core:ShellCopy.AiSection}"
+                               Style="{StaticResource RsCardTitle}" />
+                    <!-- The reference's own sentence, kept verbatim on this host and recorded
+                         as a copy deviation in the evidence file. -->
+                    <TextBlock Text="{x:Static core:ShellCopy.AiLocalNote}"
+                               Style="{StaticResource RsCardSubtitle}" Margin="0,2,0,0" />
                   </StackPanel>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                </DockPanel>
+                <TextBlock Text="{x:Static core:ShellCopy.AiQuickEdit}" Margin="0,14,0,6"
+                           Style="{StaticResource RsSectionHeader}" />
+                <ItemsControl ItemsSource="{Binding QuickEditChips}"
+                              AutomationProperties.AutomationId="card.ai.chips">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <ToggleButton Style="{StaticResource RsChip}" Content="{Binding Title}"
+                                    Margin="0,0,6,6" IsEnabled="False"
+                                    ToolTip="{Binding DataContext.GenerativeReason,
+                                              RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    AutomationProperties.AutomationId="{Binding Id}"
+                                    AutomationProperties.Name="{Binding Title}"
+                                    AutomationProperties.HelpText="{Binding Instruction}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <!-- The instruction of the chip the capture shows selected, so the sentence
+                     under the chips is the reference's and not a new one. -->
+                <TextBlock Style="{StaticResource RsCaption}" Margin="0,2,0,10"
+                           Text="{Binding QuickEditNote}" />
+                <ItemsControl ItemsSource="{Binding MaskTools}"
+                              AutomationProperties.AutomationId="card.ai.masks">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <ToggleButton Style="{StaticResource RsChip}" Content="{Binding}"
+                                    Margin="0,0,6,6" IsEnabled="False"
+                                    ToolTip="{Binding DataContext.GenerativeReason,
+                                              RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    AutomationProperties.Name="{Binding}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Style="{StaticResource RsSecondary}" Content="{x:Static core:ShellCopy.AiRemoveObject}"
+                        HorizontalAlignment="Left" Margin="0,12,0,0" IsEnabled="False"
+                        ToolTip="{Binding GenerativeReason}"
+                        AutomationProperties.AutomationId="card.ai.remove"
+                        AutomationProperties.Name="Remove object"
+                        AutomationProperties.HelpText="{Binding GenerativeReason}" />
+                <Border Style="{StaticResource RsHairlineRule}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Margin="0,0,0,0"
+                           Text="{Binding GenerativeReason}" />
+              </StackPanel>
+            </Border>
 
-            <Button Content="Reset sliders" HorizontalAlignment="Left" Margin="0,4,0,0"
-                    Style="{StaticResource ToolButton}" Click="Reset_Click" />
-            </StackPanel>
+            <Border Style="{StaticResource RsCardGap}" />
 
-            <!-- Crop & Orientation: the straighten control and the crop presets are
-                 one group because that is what the rail entry describes. -->
-            <StackPanel x:Name="CropSection"
-                        AutomationProperties.AutomationId="inspector.crop">
-            <TextBlock Text="STRAIGHTEN" Style="{StaticResource SectionTitle}" />
-            <DockPanel>
-              <TextBlock DockPanel.Dock="Right"
-                         Text="{Binding StraightenAngle, StringFormat={}{0:0.0}°}"
-                         Foreground="{StaticResource SkyBrush}" FontSize="12" />
-              <TextBlock Text="Angle" Style="{StaticResource SliderText}" />
-            </DockPanel>
-            <Slider Minimum="-45" Maximum="45" TickFrequency="0.5"
-                    Margin="0,2,0,0" AutomationProperties.Name="Straighten angle"
-                    Value="{Binding StraightenAngle, Mode=TwoWay}" />
-
-            <TextBlock Text="CROP" Style="{StaticResource SectionTitle}" />
-            <WrapPanel>
-              <Button Content="Original" Tag="original" Style="{StaticResource ToolButton}"
-                      Margin="0,0,6,6" Click="Crop_Click" />
-              <Button Content="Square" Tag="square" Style="{StaticResource ToolButton}"
-                      Margin="0,0,6,6" Click="Crop_Click" />
-              <Button Content="4:5" Tag="4:5" Style="{StaticResource ToolButton}"
-                      Margin="0,0,6,6" Click="Crop_Click" />
-              <Button Content="3:2" Tag="3:2" Style="{StaticResource ToolButton}"
-                      Margin="0,0,6,6" Click="Crop_Click" />
-              <Button Content="16:9" Tag="16:9" Style="{StaticResource ToolButton}"
-                      Margin="0,0,6,6" Click="Crop_Click" />
-              <Button Content="Custom…" Style="{StaticResource ToolButton}"
-                      Margin="0,0,6,6" Click="CropCustom_Click" />
-            </WrapPanel>
-            <TextBlock Text="{Binding CropLabel}" Foreground="{StaticResource MutedBrush}"
-                       FontSize="11" Margin="0,2,0,0" />
-            </StackPanel>
-
-            <StackPanel x:Name="ExportSection"
-                        AutomationProperties.AutomationId="inspector.export">
-            <TextBlock Text="EXPORT" Style="{StaticResource SectionTitle}" />
-            <DockPanel Margin="0,0,0,8">
-              <TextBlock Text="Format" Style="{StaticResource SliderText}" />
-              <ComboBox x:Name="FormatBox" DockPanel.Dock="Right" Width="130"
-                        SelectedValuePath="Tag"
-                        SelectedValue="{Binding ExportFormat, Mode=TwoWay}">
-                <ComboBoxItem Content="JPEG" Tag="jpeg" />
-                <ComboBoxItem Content="PNG" Tag="png" />
-                <ComboBoxItem Content="TIFF" Tag="tiff" />
-              </ComboBox>
-            </DockPanel>
-            <DockPanel Margin="0,0,0,8">
-              <TextBlock Text="Long edge" Style="{StaticResource SliderText}" />
-              <ComboBox x:Name="LongEdgeBox" DockPanel.Dock="Right" Width="130"
-                        SelectedIndex="{Binding LongEdgeIndex, Mode=TwoWay}">
-                <ComboBoxItem Content="Original" />
-                <ComboBoxItem Content="4096 px" />
-                <ComboBoxItem Content="2048 px" />
-                <ComboBoxItem Content="1080 px" />
-              </ComboBox>
-            </DockPanel>
-            <DockPanel>
-              <TextBlock DockPanel.Dock="Right"
-                         Text="{Binding ExportQuality, StringFormat={}{0:P0}}"
-                         Foreground="{StaticResource SkyBrush}" FontSize="12" />
-              <TextBlock Text="Quality" Style="{StaticResource SliderText}" />
-            </DockPanel>
-            <Slider Minimum="0.4" Maximum="1" SmallChange="0.01" Margin="0,2,0,0"
-                    Value="{Binding ExportQuality, Mode=TwoWay}" />
-            <CheckBox Content="Keep camera metadata (camera model, ISO)"
-                      Margin="0,10,0,0" FontSize="12"
-                      Foreground="{StaticResource MutedBrush}"
-                      IsChecked="{Binding KeepSourceMetadata, Mode=TwoWay}" />
-            </StackPanel>
-
-            <TextBlock Text="The Windows host writes JPEG, and 16-bit PNG and TIFF, applies the nine global sliders, crop and orientation, and keeps the project file format shared with macOS. Exports keep only the resolution unless you choose to keep camera metadata, which carries the camera model and ISO. AI tools, healing and stickers are not part of this host yet."
-                       TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
-                       FontSize="11" Margin="0,16,0,0" LineHeight="16" />
+            <Border Style="{StaticResource RsCard}"
+                    AutomationProperties.AutomationId="card.status"
+                    AutomationProperties.Name="Photo status">
+              <StackPanel>
+                <Border Style="{StaticResource RsStatusChip}">
+                  <ui:Glyph Icon="{x:Static core:ShellCopy.StatusIdleIcon}" Size="12"
+                            Ink="{DynamicResource RsMuted}" />
+                </Border>
+                <TextBlock Text="{Binding StatusTitle}" Style="{StaticResource RsCardTitle}"
+                           Margin="0,10,0,0" TextTrimming="CharacterEllipsis"
+                           AutomationProperties.AutomationId="card.status.title" />
+                <TextBlock Text="{x:Static core:ShellCopy.DropHint}"
+                           Style="{StaticResource RsCardSubtitle}" Margin="0,3,0,0" />
+                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                  <Button Style="{StaticResource RsFilled}" Content="{x:Static core:ShellCopy.Open}"
+                          MinWidth="96" Click="OpenPhoto_Click"
+                          AutomationProperties.AutomationId="card.status.open"
+                          AutomationProperties.Name="Open" />
+                  <!-- Reset clears the sliders, so it is only offered once there is something
+                      the host could clear: an unwired panel has no work to throw away. -->
+                  <Button Style="{StaticResource RsSecondary}" Content="{x:Static core:ShellCopy.Reset}"
+                          Margin="8,0,0,0" Click="Reset_Click"
+                          IsEnabled="{Binding DataContext.HasDocument,
+                                      RelativeSource={RelativeSource AncestorType=Window}}"
+                          ToolTip="{x:Static core:ShellCopy.ResetHelp}"
+                          AutomationProperties.AutomationId="card.status.reset"
+                          AutomationProperties.Name="Reset" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
           </StackPanel>
         </ScrollViewer>
-      </Border>
 
-      <!--
-        Non-modal reports. The macOS status pill floats over the stage instead of
-        stopping the app (CompareCanvas.swift:145-215), so a failed open, save or
-        export is now a card in this window rather than a dialog the owner has to
-        answer before the window is usable again. An information card leaves on its
-        own; an error stays until it is dismissed.
-      -->
-      <ItemsControl x:Name="ToastHost" Grid.Column="0"
-                    ItemTemplate="{StaticResource ToastCard}"
-                    ItemsSource="{Binding Items}" Panel.ZIndex="5"
-                    HorizontalAlignment="Center" VerticalAlignment="Top"
-                    Margin="0,18,0,0" Focusable="False"
-                    AutomationProperties.AutomationId="shell.toasts" />
+        <!-- MARK: (c) Centre column - the canvas card and its overlays -->
+
+        <Grid Grid.Column="1" Margin="14,0"
+              AutomationProperties.AutomationId="column.canvas">
+          <Border Style="{StaticResource RsCanvasCard}">
+            <Grid x:Name="PreviewHost" ClipToBounds="True" Background="Transparent"
+                  AllowDrop="True" DragOver="PreviewHost_DragOver" Drop="PreviewHost_Drop"
+                  MouseLeftButtonDown="PreviewHost_MouseLeftButtonDown"
+                  MouseMove="PreviewHost_MouseMove"
+                  MouseLeftButtonUp="PreviewHost_MouseLeftButtonUp"
+                  MouseWheel="PreviewHost_MouseWheel"
+                  LostMouseCapture="PreviewHost_LostMouseCapture">
+              <Grid x:Name="PhotoPlane" Margin="18" RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform>
+                  <TransformGroup>
+                    <ScaleTransform x:Name="PreviewScale" />
+                    <TranslateTransform x:Name="PreviewPan" />
+                  </TransformGroup>
+                </Grid.RenderTransform>
+                <Image x:Name="PreviewImage" Source="{Binding Preview}" Stretch="Uniform" />
+                <Image x:Name="PreviewOriginal" Source="{Binding OriginalPreview}"
+                       Stretch="Uniform" IsHitTestVisible="False" Visibility="Collapsed" />
+              </Grid>
+              <Canvas x:Name="CompareOverlay" Visibility="Collapsed">
+                <!-- The split divider and the crop grid are ink over a photograph, not over a
+                     shell surface, so they keep their own alpha rather than a palette token:
+                     the reference draws them the same way, on top of whatever the image is. -->
+                <Line x:Name="CompareLine" Stroke="#E6F4F7F9" StrokeThickness="1"
+                      IsHitTestVisible="False" />
+                <Border x:Name="CompareBeforeBadge" Background="{DynamicResource RsScrim}"
+                        CornerRadius="5" Padding="7,3" IsHitTestVisible="False">
+                  <TextBlock Text="BEFORE" Foreground="{DynamicResource RsMuted}" FontSize="10" />
+                </Border>
+                <Border x:Name="CompareAfterBadge" Background="{DynamicResource RsScrim}"
+                        CornerRadius="5" Padding="7,3" IsHitTestVisible="False">
+                  <TextBlock Text="AFTER" Foreground="{DynamicResource RsAccent}" FontSize="10" />
+                </Border>
+                <Thumb x:Name="CompareThumb" Style="{StaticResource CompareHandle}"
+                       AutomationProperties.Name="Compare split"
+                       DragDelta="CompareThumb_Drag" />
+              </Canvas>
+              <!-- The zoom cluster stays where the host put it: bottom-right of the canvas,
+                   visible only while a photo is open, and still driven from code. -->
+              <Border x:Name="ZoomDock" Background="{DynamicResource RsScrim}" CornerRadius="9"
+                      BorderBrush="{DynamicResource RsStroke}" BorderThickness="0.75"
+                      Padding="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                      Margin="0,0,14,12">
+                <Border.Style>
+                  <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding HasDocument}" Value="True">
+                        <Setter Property="Visibility" Value="Visible" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Border.Style>
+                <StackPanel Orientation="Horizontal">
+                  <Button x:Name="ZoomFitButton" Content="Fit" Style="{StaticResource ToolButton}"
+                          Padding="7,2" FontSize="11" Click="ZoomFit_Click"
+                          AutomationProperties.Name="Fit to window"
+                          ToolTip="Fit to window (Ctrl+0)" />
+                  <Button x:Name="ZoomOutButton" Content="−" Style="{StaticResource ToolButton}"
+                          Padding="7,2" FontSize="12" Click="ZoomOut_Click"
+                          AutomationProperties.Name="Zoom out"
+                          ToolTip="Zoom out (Ctrl+-)" />
+                  <TextBlock x:Name="ZoomText" Text="Fit" Foreground="{StaticResource TextBrush}"
+                             FontSize="11" MinWidth="40" TextAlignment="Center"
+                             VerticalAlignment="Center" />
+                  <Button x:Name="ZoomInButton" Content="+" Style="{StaticResource ToolButton}"
+                          Padding="7,2" FontSize="12" Click="ZoomIn_Click"
+                          AutomationProperties.Name="Zoom in"
+                          ToolTip="Zoom in (Ctrl++)" />
+                </StackPanel>
+              </Border>
+              <Canvas x:Name="CropOverlay" Visibility="Collapsed" ClipToBounds="True">
+                <Rectangle x:Name="CropShadeTop" Fill="{DynamicResource RsScrim}" IsHitTestVisible="False" />
+                <Rectangle x:Name="CropShadeBottom" Fill="{DynamicResource RsScrim}" IsHitTestVisible="False" />
+                <Rectangle x:Name="CropShadeLeft" Fill="{DynamicResource RsScrim}" IsHitTestVisible="False" />
+                <Rectangle x:Name="CropShadeRight" Fill="{DynamicResource RsScrim}" IsHitTestVisible="False" />
+                <Rectangle x:Name="CropFrame" Stroke="{DynamicResource RsAccent}"
+                           StrokeThickness="1.5" StrokeDashArray="5 3" IsHitTestVisible="False" />
+                <Line x:Name="CropThirdV1" Stroke="#57FFFFFF" StrokeThickness="0.5"
+                      IsHitTestVisible="False" />
+                <Line x:Name="CropThirdV2" Stroke="#57FFFFFF" StrokeThickness="0.5"
+                      IsHitTestVisible="False" />
+                <Line x:Name="CropThirdH1" Stroke="#57FFFFFF" StrokeThickness="0.5"
+                      IsHitTestVisible="False" />
+                <Line x:Name="CropThirdH2" Stroke="#57FFFFFF" StrokeThickness="0.5"
+                      IsHitTestVisible="False" />
+                <Thumb x:Name="CropBody" Style="{StaticResource CropBody}"
+                       AutomationProperties.Name="Crop frame"
+                       DragDelta="CropBody_Drag" />
+                <Border x:Name="CropBadge" Background="{DynamicResource RsScrim}" CornerRadius="5"
+                        Padding="7,3" IsHitTestVisible="False">
+                  <TextBlock x:Name="CropBadgeText" Foreground="{DynamicResource RsText}"
+                             FontSize="10" />
+                </Border>
+                <Thumb x:Name="CropTopLeft" AutomationProperties.Name="Crop corner handle" Tag="TopLeft"
+                       Style="{StaticResource CropHandle}" Cursor="SizeNWSE" DragDelta="CropHandle_Drag" />
+                <Thumb x:Name="CropTopRight" AutomationProperties.Name="Crop corner handle" Tag="TopRight"
+                       Style="{StaticResource CropHandle}" Cursor="SizeNESW" DragDelta="CropHandle_Drag" />
+                <Thumb x:Name="CropBottomLeft" AutomationProperties.Name="Crop corner handle" Tag="BottomLeft"
+                       Style="{StaticResource CropHandle}" Cursor="SizeNESW" DragDelta="CropHandle_Drag" />
+                <Thumb x:Name="CropBottomRight" AutomationProperties.Name="Crop corner handle" Tag="BottomRight"
+                       Style="{StaticResource CropHandle}" Cursor="SizeNWSE" DragDelta="CropHandle_Drag" />
+              </Canvas>
+              <StackPanel x:Name="CropBar" Visibility="Collapsed" Orientation="Horizontal"
+                          HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14">
+                <Button Content="Apply crop" Style="{StaticResource RsFilled}"
+                        Click="CropApply_Click" />
+                <Button Content="Cancel" Style="{StaticResource RsSecondary}" Margin="8,0,0,0"
+                        Click="CropCancel_Click" />
+              </StackPanel>
+
+              <!--
+                The view tools the S1 top bar carried, now over the canvas: they belong to the
+                photo, and the reference gives them no other home. They appear with a photo,
+                because rotating an empty canvas is not a thing.
+              -->
+              <Border x:Name="ViewTools" Margin="14"
+                      AutomationProperties.AutomationId="canvas.viewTools">
+                <Border.Style>
+                  <Style TargetType="Border" BasedOn="{StaticResource RsOverlayStrip}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding HasDocument}" Value="True">
+                        <Setter Property="Visibility" Value="Visible" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Border.Style>
+                <StackPanel Orientation="Horizontal">
+                  <Button Style="{StaticResource RsOverlayAction}" Content="Rotate left"
+                          Click="RotateLeft_Click" AutomationProperties.AutomationId="canvas.rotateLeft"
+                          AutomationProperties.Name="Rotate left" ToolTip="Rotate left 90 degrees" />
+                  <Button Style="{StaticResource RsOverlayAction}" Content="Rotate right"
+                          Click="RotateRight_Click" AutomationProperties.AutomationId="canvas.rotateRight"
+                          AutomationProperties.Name="Rotate right" ToolTip="Rotate right 90 degrees" />
+                  <Button Style="{StaticResource RsOverlayAction}" Content="Flip" Click="Flip_Click"
+                          AutomationProperties.AutomationId="canvas.flip"
+                          AutomationProperties.Name="Flip horizontally" ToolTip="Mirror the photo" />
+                  <ToggleButton x:Name="CompareToggle" Content="Compare" IsChecked="False"
+                                Style="{StaticResource RsOverlayToggle}" Click="CompareToggle_Click"
+                                IsEnabled="{Binding HasDocument}"
+                                AutomationProperties.AutomationId="canvas.compare"
+                                AutomationProperties.Name="Compare before and after"
+                                ToolTip="Show the untouched photo left of the split" />
+                </StackPanel>
+              </Border>
+
+              <!--
+                The empty state (CompareCanvas.swift:690-780): the mark, the invitation, the pill
+                that opens a file, and the five sentences the reference lists under it. It collapses
+                as soon as a photo is in the plane, so the live canvas and the promise about the
+                canvas are never both on screen.
+              -->
+              <Grid x:Name="EmptyStateHost" Margin="24"
+                    AutomationProperties.AutomationId="canvas.emptyState"
+                    AutomationProperties.Name="No photo open">
+                <Grid.Style>
+                  <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding DataContext.HasDocument,
+                                            RelativeSource={RelativeSource AncestorType=Window}}"
+                                   Value="False">
+                        <Setter Property="Visibility" Value="Visible" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Grid.Style>
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="430">
+                  <ui:Glyph Icon="{x:Static core:ShellCopy.EmptyStateIcon}"
+                            Size="{x:Static core:DesignMetrics.EmptyStateIcon}"
+                            Ink="{DynamicResource RsFaint}" HorizontalAlignment="Center" />
+                  <TextBlock Text="{x:Static core:ShellCopy.DropTitle}"
+                             Style="{StaticResource RsEmptyTitle}" Margin="0,16,0,0" />
+                  <!-- The format list is the host's: the reference also reads HEIC and RAW, which
+                       this build does not decode. Recorded as an intentional deviation. -->
+                  <TextBlock Text="{x:Static core:ShellCopy.DropSubtitle}"
+                             Style="{StaticResource RsEmptySubtitle}" Margin="0,6,0,0" />
+                  <Button Style="{StaticResource RsOpenPill}" Content="{x:Static core:ShellCopy.OpenImage}"
+                          HorizontalAlignment="Center" Margin="0,18,0,0" Click="OpenPhoto_Click"
+                          AutomationProperties.AutomationId="canvas.openImage"
+                          AutomationProperties.Name="Open Image" />
+                  <ItemsControl ItemsSource="{Binding Bullets}" Margin="0,22,0,0"
+                                HorizontalAlignment="Center"
+                                AutomationProperties.AutomationId="canvas.bullets">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <ContentControl Content="{Binding}" Focusable="False" Margin="0,0,0,7"
+                                        ContentTemplate="{StaticResource RsFeatureBullet}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Border>
+
+          <!--
+            Non-modal reports. The macOS status pill floats over the stage instead of
+            stopping the app (CompareCanvas.swift:145-215), so a failed open, save or
+            export is now a card in this window rather than a dialog the owner has to
+            answer before the window is usable again. An information card leaves on its
+            own; an error stays until it is dismissed.
+          -->
+          <ItemsControl x:Name="ToastHost" ItemTemplate="{StaticResource ToastCard}"
+                        ItemsSource="{Binding Items}" Panel.ZIndex="5" Focusable="False"
+                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,18,0,0"
+                        AutomationProperties.AutomationId="shell.toasts" />
+        </Grid>
+
+        <!-- MARK: (d) Right column - the inspector accordion -->
+
+        <!--
+          Thirteen sections in catalogue order: the eleven the reference has, then the crop and
+          export panels this host has and macOS does not. Skin is the section the capture shows
+          expanded, and it is the one the shell selects on launch, so the bar's highlight and the
+          open panel are one fact rather than two that can disagree.
+
+          Each catalogue body sets its own DataContext to the section, which is how the row
+          template reaches the section's reset command through the ItemsControl, and prints the
+          section's note once, under its rows: the sentence that says what this host cannot do.
+        -->
+        <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" Focusable="False"
+                      Padding="0,0,4,0">
+          <StackPanel x:Name="AccordionHost" AutomationProperties.AutomationId="inspector.root">
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Presets}">
+              <StackPanel DataContext="{Binding Presets}">
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Skin}">
+              <StackPanel DataContext="{Binding Skin}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Shape}">
+              <StackPanel DataContext="{Binding Shape}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Eyes}">
+              <StackPanel DataContext="{Binding Eyes}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Makeup}">
+              <StackPanel DataContext="{Binding Makeup}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <!-- The reference's "Color & Light" panel keeps the S1 automation id, so the
+                 workspace navigation contract and the accordion name the same section. -->
+            <HeaderedContentControl x:Name="ToneSection" Style="{StaticResource RsAccordion}"
+                                    Header="{Binding Color}">
+              <StackPanel DataContext="{Binding Color}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Looks}">
+              <StackPanel DataContext="{Binding Looks}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Body}">
+              <StackPanel DataContext="{Binding Body}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Background}">
+              <StackPanel DataContext="{Binding Background}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Stickers}">
+              <StackPanel DataContext="{Binding Stickers}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Analysis}">
+              <StackPanel DataContext="{Binding Analysis}">
+                <ItemsControl ItemsSource="{Binding Rows}"
+                              ItemTemplateSelector="{StaticResource RsRowTemplates}" />
+                <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <!-- Crop & Orientation: the straighten control and the crop presets are one group
+                 because that is what the rail entry describes. The controls are the host's own
+                 and are live: crop is real on this build. -->
+            <HeaderedContentControl x:Name="CropSection" Style="{StaticResource RsAccordion}"
+                                    Header="{Binding Crop}">
+              <StackPanel DataContext="{Binding DataContext,
+                                        RelativeSource={RelativeSource AncestorType=Window}}">
+                <TextBlock Text="STRAIGHTEN" Style="{StaticResource RsSectionHeader}"
+                           Margin="0,2,0,6" />
+                <Grid>
+                  <TextBlock Text="Angle" Style="{StaticResource RsLabel}" />
+                  <TextBlock Text="{Binding StraightenAngle, StringFormat={}{0:0.0}°}"
+                             Style="{StaticResource RsValue}" HorizontalAlignment="Right" />
+                </Grid>
+                <Slider Minimum="-45" Maximum="45" TickFrequency="0.5" Margin="0,2,0,8"
+                        Value="{Binding StraightenAngle, Mode=TwoWay}"
+                        Style="{StaticResource RsSlider}"
+                        AutomationProperties.AutomationId="row.straighten"
+                        AutomationProperties.Name="Straighten angle" />
+                <TextBlock Text="CROP" Style="{StaticResource RsSectionHeader}" Margin="0,2,0,6" />
+                <WrapPanel>
+                  <Button Content="Original" Tag="original" Style="{StaticResource RsHostChip}"
+                          Margin="0,0,6,6" Click="Crop_Click"
+                          AutomationProperties.Name="Crop to the original ratio" />
+                  <Button Content="Square" Tag="square" Style="{StaticResource RsHostChip}"
+                          Margin="0,0,6,6" Click="Crop_Click"
+                          AutomationProperties.Name="Crop to a square" />
+                  <Button Content="4:5" Tag="4:5" Style="{StaticResource RsHostChip}"
+                          Margin="0,0,6,6" Click="Crop_Click"
+                          AutomationProperties.Name="Crop to 4 by 5" />
+                  <Button Content="3:2" Tag="3:2" Style="{StaticResource RsHostChip}"
+                          Margin="0,0,6,6" Click="Crop_Click"
+                          AutomationProperties.Name="Crop to 3 by 2" />
+                  <Button Content="16:9" Tag="16:9" Style="{StaticResource RsHostChip}"
+                          Margin="0,0,6,6" Click="Crop_Click"
+                          AutomationProperties.Name="Crop to 16 by 9" />
+                  <Button Content="Custom…" Style="{StaticResource RsHostChip}"
+                          Margin="0,0,6,6" Click="CropCustom_Click"
+                          AutomationProperties.Name="Enter a custom crop ratio" />
+                </WrapPanel>
+                <TextBlock Text="{Binding CropLabel}" Style="{StaticResource RsCaption}" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <HeaderedContentControl x:Name="ExportSection" Style="{StaticResource RsAccordion}"
+                                    Header="{Binding Export}">
+              <StackPanel DataContext="{Binding DataContext,
+                                        RelativeSource={RelativeSource AncestorType=Window}}">
+                <DockPanel Margin="0,2,0,8">
+                  <TextBlock Text="Format" Style="{StaticResource RsLabel}" />
+                  <ComboBox x:Name="FormatBox" DockPanel.Dock="Right" Width="130"
+                            SelectedValuePath="Tag"
+                            SelectedValue="{Binding ExportFormat, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="export.format"
+                            AutomationProperties.Name="Export format">
+                    <ComboBoxItem Content="JPEG" Tag="jpeg" />
+                    <ComboBoxItem Content="PNG" Tag="png" />
+                    <ComboBoxItem Content="TIFF" Tag="tiff" />
+                  </ComboBox>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,8">
+                  <TextBlock Text="Long edge" Style="{StaticResource RsLabel}" />
+                  <ComboBox x:Name="LongEdgeBox" DockPanel.Dock="Right" Width="130"
+                            SelectedIndex="{Binding LongEdgeIndex, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="export.longEdge"
+                            AutomationProperties.Name="Long edge">
+                    <ComboBoxItem Content="Original" />
+                    <ComboBoxItem Content="4096 px" />
+                    <ComboBoxItem Content="2048 px" />
+                    <ComboBoxItem Content="1080 px" />
+                  </ComboBox>
+                </DockPanel>
+                <Grid Margin="0,0,0,2">
+                  <TextBlock Text="Quality" Style="{StaticResource RsLabel}" />
+                  <TextBlock Text="{Binding ExportQuality, StringFormat={}{0:P0}}"
+                             Style="{StaticResource RsValue}" HorizontalAlignment="Right" />
+                </Grid>
+                <Slider Minimum="0.4" Maximum="1" SmallChange="0.01" Tag="0.4" Margin="0,2,0,8"
+                        Value="{Binding ExportQuality, Mode=TwoWay}"
+                        Style="{StaticResource RsSlider}"
+                        AutomationProperties.AutomationId="row.exportQuality"
+                        AutomationProperties.Name="Export quality" />
+                <CheckBox Content="Keep camera metadata (camera model, ISO)" Margin="0,4,0,0"
+                          FontSize="12" Foreground="{DynamicResource RsMuted}"
+                          IsChecked="{Binding KeepSourceMetadata, Mode=TwoWay}" />
+                <Button Style="{StaticResource RsFilled}" Content="{x:Static core:ShellCopy.Export}"
+                        Margin="0,12,0,0" Click="Export_Click"
+                        IsEnabled="{Binding CanStartExport}"
+                        ToolTip="{x:Static core:ShellCopy.ExportHelp}"
+                        AutomationProperties.AutomationId="export.run"
+                        AutomationProperties.Name="Export" />
+              </StackPanel>
+            </HeaderedContentControl>
+
+            <!-- The host's own scope sentence, kept from S1 verbatim and catalogued so the
+                 checks can read the same string the window renders. -->
+            <TextBlock Text="{x:Static core:ShellCopy.HostScopeNote}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource RsFaint}"
+                       FontSize="10.5" Margin="0,16,0,0" LineHeight="15" />
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
     </Grid>
   </DockPanel>
 </Window>

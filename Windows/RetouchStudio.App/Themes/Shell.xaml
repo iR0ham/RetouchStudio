@@ -12,6 +12,7 @@
 <ResourceDictionary
   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
   xmlns:d="clr-namespace:RetouchStudio.App.Design">
 
   <!-- MARK: Palette -->
@@ -27,35 +28,65 @@
     Palette. Each hex is the transcription DesignColors publishes; ShellTheme builds the
     identical brushes in code so a check can compare the two rather than trusting either.
   -->
-  <SolidColorBrush x:Key="RsBone" Color="#F6F6F6" />
-  <SolidColorBrush x:Key="RsBackground" Color="#1D1D1D" />
-  <SolidColorBrush x:Key="RsWindow" Color="#1D1D1D" />
-  <SolidColorBrush x:Key="RsPanel" Color="#242424" />
-  <SolidColorBrush x:Key="RsInset" Color="#2E2E2E" />
-  <SolidColorBrush x:Key="RsRaised" Color="#383838" />
-  <SolidColorBrush x:Key="RsText" Color="#F2F2F2" />
-  <SolidColorBrush x:Key="RsMuted" Color="#A3A3A3" />
-  <SolidColorBrush x:Key="RsFaint" Color="#969696" />
-  <SolidColorBrush x:Key="RsAccent" Color="#DFF57A" />
-  <SolidColorBrush x:Key="RsAccentBright" Color="#EFF9AE" />
-  <SolidColorBrush x:Key="RsAccentInk" Color="#1B2105" />
-  <SolidColorBrush x:Key="RsAccentSoft" Color="#21DFF57A" />
-  <SolidColorBrush x:Key="RsAccentFill" Color="#B8DFF57A" />
-  <SolidColorBrush x:Key="RsSky" Color="#8FC8F8" />
-  <SolidColorBrush x:Key="RsSkyInk" Color="#061F32" />
-  <SolidColorBrush x:Key="RsSkySoft" Color="#218FC8F8" />
-  <SolidColorBrush x:Key="RsSkyFill" Color="#B88FC8F8" />
-  <SolidColorBrush x:Key="RsPositive" Color="#8BC9A8" />
-  <SolidColorBrush x:Key="RsWarning" Color="#D9AD70" />
-  <SolidColorBrush x:Key="RsWarn" Color="#D9AD70" />
-  <SolidColorBrush x:Key="RsEyeOverlay" Color="#90BED0" />
-  <SolidColorBrush x:Key="RsLipOverlay" Color="#DA9894" />
-  <SolidColorBrush x:Key="RsStroke" Color="#16F6F6F6" />
-  <SolidColorBrush x:Key="RsStrokeHover" Color="#1FF6F6F6" />
-  <SolidColorBrush x:Key="RsHairline" Color="#13F6F6F6" />
-  <SolidColorBrush x:Key="RsTrack" Color="#24F6F6F6" />
-  <SolidColorBrush x:Key="RsZeroTick" Color="#38F6F6F6" />
-  <SolidColorBrush x:Key="RsBullet" Color="#DFF6F6F6" />
+  <SolidColorBrush x:Key="RsBone" Color="#F6F6F6" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsBackground" Color="#1D1D1D" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsWindow" Color="#1D1D1D" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsPanel" Color="#242424" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsInset" Color="#2E2E2E" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsRaised" Color="#383838" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsText" Color="#F2F2F2" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsMuted" Color="#A3A3A3" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsFaint" Color="#969696" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsAccent" Color="#DFF57A" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsAccentBright" Color="#EFF9AE" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsAccentInk" Color="#1B2105" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsAccentSoft" Color="#21DFF57A" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsAccentFill" Color="#B8DFF57A" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsSky" Color="#8FC8F8" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsSkyInk" Color="#061F32" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsSkySoft" Color="#218FC8F8" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsSkyFill" Color="#B88FC8F8" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsPositive" Color="#8BC9A8" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsWarning" Color="#D9AD70" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsWarn" Color="#D9AD70" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsEyeOverlay" Color="#90BED0" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsLipOverlay" Color="#DA9894" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsStroke" Color="#16F6F6F6" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsStrokeHover" Color="#1FF6F6F6" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsHairline" Color="#13F6F6F6" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsTrack" Color="#24F6F6F6" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsZeroTick" Color="#38F6F6F6" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsBullet" Color="#DFF6F6F6" po:Freeze="True" />
+
+  <!--
+    Surface fills as the reference screenshot measures them (verification plan §7.6,
+    target spec §0). A SwiftUI card is a translucent panel over the shell ground, so the
+    colour a camera reads is darker than the Theme.swift constant; an opaque WPF border has
+    to be painted with the colour that results, or the same region samples a different value.
+    DesignColors keeps the source numbers, which the checks still assert.
+  -->
+  <SolidColorBrush x:Key="RsShellSurface" Color="#1D1D1D" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsBarSurface" Color="#1D1D1D" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsCardSurface" Color="#202020" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsCanvasSurface" Color="#232323" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsSeparator" Color="#3A3A3A" po:Freeze="True" />
+  <SolidColorBrush x:Key="RsScrim" Color="#A6000000" po:Freeze="True" />
+
+  <!--
+    The palette as colours rather than brushes, so the S1 keys that App.xaml already
+    publishes can alias these numbers instead of writing a second copy of each hex. One
+    place holds the value; a stale sibling becomes impossible.
+  -->
+  <Color x:Key="RsColorShell">#1D1D1D</Color>
+  <Color x:Key="RsColorCard">#202020</Color>
+  <Color x:Key="RsColorSeparator">#3A3A3A</Color>
+  <Color x:Key="RsColorText">#F2F2F2</Color>
+  <Color x:Key="RsColorMuted">#A3A3A3</Color>
+  <Color x:Key="RsColorAccent">#DFF57A</Color>
+  <Color x:Key="RsColorSky">#8FC8F8</Color>
+  <Color x:Key="RsColorInset">#2E2E2E</Color>
+  <Color x:Key="RsColorRaised">#383838</Color>
+  <Color x:Key="RsColorWarning">#D9AD70</Color>
 
   <!-- MARK: Type -->
 
@@ -143,9 +174,10 @@
 
   <!-- MARK: Chrome -->
 
-  <!-- CardBackground in Theme.swift: panel fill, 18 corner, 0.75 hairline, soft shadow. -->
+  <!-- CardBackground in Theme.swift: panel fill, 18 corner, 0.75 hairline, soft shadow.
+       The fill is the measured card surface, not the raw panel constant. -->
   <Style x:Key="RsCard" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource RsPanel}" />
+    <Setter Property="Background" Value="{DynamicResource RsCardSurface}" />
     <Setter Property="BorderBrush" Value="{DynamicResource RsStroke}" />
     <Setter Property="BorderThickness" Value="0.75" />
     <Setter Property="CornerRadius" Value="18" />
@@ -158,8 +190,10 @@
     </Style.Triggers>
   </Style>
 
-  <!-- A hairline inside a card: bone at 7.5 percent, one pixel tall. -->
-  <Style x:Key="RsHairline" TargetType="Border">
+  <!-- A hairline inside a card: bone at 7.5 percent, one pixel tall. Keyed apart from the
+       RsHairline brush it paints with, because one key cannot be both: the later definition
+       shadows the earlier, and the brush below is what the rules and separators bind. -->
+  <Style x:Key="RsHairlineRule" TargetType="Border">
     <Setter Property="Height" Value="1" />
     <Setter Property="Background" Value="{DynamicResource RsHairline}" />
     <Setter Property="Margin" Value="0,12" />
@@ -167,11 +201,22 @@
 
   <!-- MARK: Bar -->
 
-  <!-- The tool pill: 46x34, a capsule that appears under the selected one, the glyph
-       re-inked to the window colour when active. TopBar.swift:59-88. -->
+  <!--
+    The tool pill: 46x34, a bone capsule that appears under the selected one, the glyph
+    re-inked to the window colour when active. TopBar.swift:59-88.
+
+    The glyph key and the selected state are both read from the pill's item, because the
+    templated parent is a plain Button: it has no Icon property, so a binding that asked
+    TemplatedParent for the key resolved to nothing and every pill drew the empty-frame
+    fallback instead of a mark. Tag stays free for the styles that use it as a brush key.
+    The selected state comes from the item's own IsSelected through a DataTrigger, not from
+    a property trigger on Tag: Tag is typed object, so a trigger reading "True" compares a
+    string with a boxed bool and never matches.
+  -->
   <Style x:Key="RsToolPill" TargetType="Button">
     <Setter Property="Width" Value="46" />
     <Setter Property="Height" Value="34" />
+    <Setter Property="Margin" Value="1,0" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Focusable" Value="False" />
     <Setter Property="Template">
@@ -181,16 +226,15 @@
             <Border x:Name="Halo" CornerRadius="17" Background="{DynamicResource RsBone}"
                     Visibility="Collapsed" Margin="1,0" />
             <d:Glyph x:Name="Mark" Size="19" HorizontalAlignment="Center"
-                     VerticalAlignment="Center" Ink="{DynamicResource RsWindow}"
-                     Icon="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
-                     Emphasised="False" />
+                      VerticalAlignment="Center" Ink="{DynamicResource RsFaint}"
+                      Icon="{Binding Icon}" Emphasised="False" />
           </Grid>
           <ControlTemplate.Triggers>
-            <Trigger Property="Tag" Value="True">
+            <DataTrigger Binding="{Binding IsSelected}" Value="True">
               <Setter TargetName="Halo" Property="Visibility" Value="Visible" />
               <Setter TargetName="Mark" Property="Emphasised" Value="True" />
               <Setter TargetName="Mark" Property="Ink" Value="{DynamicResource RsWindow}" />
-            </Trigger>
+            </DataTrigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Mark" Property="Opacity" Value="0.9" />
             </Trigger>
@@ -562,7 +606,9 @@
     </Setter>
   </Style>
 
-  <!-- One accordion section: a header that carries the section's own state, then its body. -->
+  <!-- One accordion section: a header that carries the section's own state, then its body.
+       The commands come off the templated parent's inherited DataContext, which is the shell
+       state, so the style works whether the section is written in markup or generated. -->
   <Style x:Key="RsAccordion" TargetType="HeaderedContentControl">
     <Setter Property="Focusable" Value="False" />
     <Setter Property="Template">
@@ -570,12 +616,13 @@
         <ControlTemplate TargetType="HeaderedContentControl">
           <StackPanel>
             <ToggleButton x:Name="Head" Style="{StaticResource RsSectionToggle}"
-                          Content="{TemplateBinding Header}"
+                          Content="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
                           IsChecked="{Binding Header.IsExpanded,
                                     RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
-                          Command="{Binding DataContext.Shell.ExpandCommand,
-                                    RelativeSource={RelativeSource AncestorType=Window}}"
-                          CommandParameter="{TemplateBinding Header}"
+                          Command="{Binding DataContext.ExpandCommand,
+                                    RelativeSource={RelativeSource TemplatedParent}}"
+                          CommandParameter="{Binding Header,
+                                    RelativeSource={RelativeSource TemplatedParent}}"
                           AutomationProperties.AutomationId="{Binding Header.AutomationId,
                                     RelativeSource={RelativeSource TemplatedParent}}"
                           AutomationProperties.Name="{Binding Header.Title,
@@ -614,8 +661,8 @@
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
           <Button Width="18" Height="18" Margin="0,0,4,0" Focusable="False"
                   ToolTip="Reset this row"
-                  Command="{Binding DataContext.Shell.ResetCommand,
-                            RelativeSource={RelativeSource AncestorType=Window}}"
+                  Command="{Binding DataContext.ResetCommand,
+                            RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                   CommandParameter="{Binding}"
                   Visibility="{Binding HasValue, Converter={StaticResource RsState},
                               ConverterParameter='vis'}"
@@ -637,12 +684,16 @@
               IsEnabled="{Binding IsEnabled}"
               Style="{StaticResource RsSlider}"
               ToolTip="{Binding Reason}"
+              AutomationProperties.AutomationId="{Binding AutomationId}"
               AutomationProperties.Name="{Binding Title}"
               AutomationProperties.HelpText="{Binding Reason}" />
-      <TextBlock Text="{Binding Reason}" Style="{StaticResource RsCaption}" Margin="0,2,0,0"
-                 Opacity="0.85"
-                 Visibility="{Binding IsEnabled, Converter={StaticResource RsState},
-                             ConverterParameter='!vis'}" />
+      <!--
+        The row's reason is carried by the control's tooltip and its HelpText rather than by a
+        line of its own: in a section whose whole panel is read-only the sentence is the same for
+        every row, and nine copies of one sentence is noise. The section body prints that sentence
+        once, under the rows, and a row that is the only unwired one in a wired section still
+        says so on hover and to the automation tree.
+      -->
     </StackPanel>
   </DataTemplate>
 
@@ -703,5 +754,195 @@
                  TextWrapping="Wrap" />
     </StackPanel>
   </DataTemplate>
+
+  <!-- MARK: Mounted shell -->
+
+  <!-- The floating bar: one rounded card, 52 tall, in the gutter rhythm. -->
+  <Style x:Key="RsBar" TargetType="Border" BasedOn="{StaticResource RsCard}">
+    <Setter Property="Height" Value="52" />
+    <Setter Property="Background" Value="{DynamicResource RsBarSurface}" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Margin" Value="14,8,14,0" />
+  </Style>
+
+  <!-- The canvas card: the reference's canvas radius, and the surface it samples to. -->
+  <Style x:Key="RsCanvasCard" TargetType="Border" BasedOn="{StaticResource RsCard}">
+    <Setter Property="Background" Value="{DynamicResource RsCanvasSurface}" />
+    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <!-- A column of cards, spaced by the reference's own gutter. -->
+  <Style x:Key="RsColumn" TargetType="StackPanel">
+    <Setter Property="Margin" Value="0" />
+  </Style>
+
+  <Style x:Key="RsCardGap" TargetType="Border">
+    <Setter Property="Height" Value="14" />
+  </Style>
+
+  <!-- The strip the host's own photo actions live on, over the canvas. -->
+  <Style x:Key="RsOverlayStrip" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource RsScrim}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource RsStroke}" />
+    <Setter Property="BorderThickness" Value="0.75" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+  </Style>
+
+  <!-- A compact action on that strip: the shell's type, the host's words. -->
+  <Style x:Key="RsOverlayAction" TargetType="ButtonBase">
+    <Setter Property="Height" Value="26" />
+    <Setter Property="FontFamily" Value="{StaticResource RsFace}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
+    <Setter Property="Margin" Value="2,0" />
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ButtonBase">
+          <Border x:Name="Chrome" CornerRadius="8" Background="Transparent" Padding="9,0">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource RsInset}" />
+              <Setter Property="Foreground" Value="{DynamicResource RsText}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource RsRaised}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="RsOverlayToggle" TargetType="ToggleButton">
+    <Setter Property="Height" Value="26" />
+    <Setter Property="FontFamily" Value="{StaticResource RsFace}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
+    <Setter Property="Margin" Value="2,0" />
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToggleButton">
+          <Border x:Name="Chrome" CornerRadius="8" Background="Transparent" Padding="9,0">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource RsInset}" />
+              <Setter Property="Foreground" Value="{DynamicResource RsText}" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource RsAccent}" />
+              <Setter Property="Foreground" Value="{DynamicResource RsAccentInk}" />
+              <Setter Property="FontWeight" Value="SemiBold" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- The line a section carries when this host has no engine behind its rows. -->
+  <Style x:Key="RsSectionNote" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource RsFace}" />
+    <Setter Property="FontSize" Value="10.5" />
+    <Setter Property="Foreground" Value="{DynamicResource RsFaint}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Margin" Value="0,2,0,6" />
+  </Style>
+
+  <!--
+    The empty canvas state's own pill: the reference draws it 32 tall with an 8 radius
+    (CompareCanvas.swift:715-760), which is tighter than the 38/12 FilledButton the cards
+    use, so it needs its own style rather than a Height override that would leave the
+    corners wrong.
+  -->
+  <Style x:Key="RsOpenPill" TargetType="Button" BasedOn="{StaticResource RsFilled}">
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Padding" Value="18,0" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Chrome" CornerRadius="8" Background="{DynamicResource RsAccent}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Chrome" Property="Background"
+                      Value="{DynamicResource RsAccentBright}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Chrome" Property="Opacity" Value="0.82" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource RsInset}" />
+              <Setter Property="Foreground" Value="{DynamicResource RsFaint}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!--
+    The chip's twin for a button rather than a toggle. The crop presets are actions that
+    apply and close, not a state that stays on, so they are Buttons - and a Button cannot
+    be BasedOn a ToggleButton style, so the shape is written twice with the one difference
+    being the target type. IsChecked has no equivalent; the hover state stands alone.
+  -->
+  <Style x:Key="RsHostChip" TargetType="Button">
+    <Setter Property="Height" Value="28" />
+    <Setter Property="FontFamily" Value="{StaticResource RsFace}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Chrome" CornerRadius="10" Background="{DynamicResource RsInset}"
+                  BorderBrush="{DynamicResource RsStroke}" BorderThickness="0.75"
+                  Padding="11,0">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource RsRaised}" />
+              <Setter Property="Foreground" Value="{DynamicResource RsText}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Chrome" Property="Opacity" Value="0.85" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.5" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!--
+    The row templates the inspector's ItemsControls pick from, chosen by the row's own kind
+    rather than by four copies of a data trigger in every section.
+  -->
+  <d:InspectorRowTemplateSelector x:Key="RsRowTemplates"
+                                  Slider="{StaticResource RsSliderRow}"
+                                  Note="{StaticResource RsNoteRow}"
+                                  ColorWell="{StaticResource RsColorWellRow}"
+                                  Readout="{StaticResource RsReadoutRow}" />
 
 </ResourceDictionary>

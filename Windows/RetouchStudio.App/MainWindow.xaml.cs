@@ -9,6 +9,7 @@ using System.Windows.Media;
 using Line = System.Windows.Shapes.Line;
 using Microsoft.Win32;
 using RetouchStudio.App.Workspace;
+using RetouchStudio.Core.Design;
 using RetouchStudio.Core.Project;
 using RetouchStudio.Core.View;
 using RetouchStudio.Core.Workspace;
@@ -37,6 +38,18 @@ public partial class MainWindow : Window, IEditorCommandTarget
     private readonly ShellNavigation _nav;
     private readonly WorkspaceCommandMap _commands;
     private readonly MenuBarBuilder _menu;
+
+    /// <summary>
+    /// The reference shell's own state: the twelve tool pills, the thirteen inspector sections
+    /// and the empty-state copy, all read from the catalogues in RetouchStudio.Core.Design.
+    ///
+    /// It is a separate object from the editor view-model on purpose. The view-model owns the
+    /// session and the pixels; this owns which panel is open and what each row is allowed to do.
+    /// Four regions of the window are given this as their DataContext, so a binding inside a
+    /// region names a member of what that region renders, and the headless checks read the same
+    /// object graph the screenshot shows.
+    /// </summary>
+    private readonly ShellState _shell = null!;
 
     // Set when a close was deferred so the in-flight export or batch could be
     // cancelled and unwind. The second closing pass closes without asking
@@ -67,6 +80,18 @@ public partial class MainWindow : Window, IEditorCommandTarget
         _nav = new ShellNavigation(ComputeFlags, Navigate);
         ModeRail.DataContext = _nav;
         ToastHost.DataContext = _toasts;
+
+        // The reference shell. Each region is handed the object it renders rather than reaching
+        // through the window, which is the same arrangement the rail and the toast host already
+        // used, and leaves the S1 bindings - preview, histogram, crop, export, status - bound to
+        // the view-model exactly where they were.
+        _shell = new ShellState(_vm);
+        ToolRailHost.DataContext = _shell;
+        BarStatusHost.DataContext = _shell;
+        LeftColumn.DataContext = _shell;
+        AccordionHost.DataContext = _shell;
+        EmptyStateHost.DataContext = _shell;
+        AddToolShortcuts();
         _nav.SetActive(_nav.Modes.FirstOrDefault(mode => mode.TargetSection is not null)?.Id);
         // The catalog is the only keyboard map: every gesture it declares becomes a
         // binding here, so the text the menu shows and the key that fires are the
@@ -175,6 +200,47 @@ public partial class MainWindow : Window, IEditorCommandTarget
     }
 
     /// <summary>
+    /// The bar's own keys. <c>ToolRailCatalog</c> declares one shortcut per pill as the string
+    /// its tooltip shows; this turns those characters into window bindings, so the key a pill
+    /// advertises is the key that moves the panel, and a pill the catalogue does not list gets
+    /// no binding rather than a leftover one. Bare keys only: every catalog gesture already
+    /// carries Ctrl or Shift, so the two maps cannot disagree about the same press.
+    /// </summary>
+    private void AddToolShortcuts()
+    {
+        foreach (var entry in ToolRailCatalog.Entries)
+        {
+            if (TryShortcutKey(entry.Shortcut, out var key))
+            {
+                var id = entry.Id;
+                InputBindings.Add(new KeyBinding(
+                    new RelayCommand(_ => _shell.SelectById(id)), key, ModifierKeys.None));
+            }
+        }
+    }
+
+    private static bool TryShortcutKey(string shortcut, out Key key)
+    {
+        key = shortcut switch
+        {
+            "1" => Key.D1,
+            "2" => Key.D2,
+            "3" => Key.D3,
+            "4" => Key.D4,
+            "5" => Key.D5,
+            "6" => Key.D6,
+            "7" => Key.D7,
+            "8" => Key.D8,
+            "9" => Key.D9,
+            "0" => Key.D0,
+            "-" => Key.OemMinus,
+            "=" => Key.OemPlus,
+            _ => Key.None,
+        };
+        return key != Key.None;
+    }
+
+    /// <summary>
     /// What a rail entry does. A navigation entry scrolls the inspector to the group
     /// it names and takes the highlight; a toggle entry acts on the canvas, which is
     /// why it has no section. Nothing here hides a working control: this host shows
@@ -203,6 +269,10 @@ public partial class MainWindow : Window, IEditorCommandTarget
             return;
         }
         target.BringIntoView();
+        // The rail scrolls, and the accordion shows one section at a time, so a scroll to a
+        // collapsed heading lands on nothing. Opening the section the entry names is what makes
+        // the rail and the panel agree - and the tone entry names the reference's Color & Light.
+        _shell.OpenSection(mode.TargetSection);
         ModeHint.Text = mode.Description;
     }
 

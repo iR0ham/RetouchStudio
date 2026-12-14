@@ -6,6 +6,13 @@ using RetouchStudio.Core.Design;
 namespace RetouchStudio.App.Workspace;
 
 /// <summary>
+/// One line of the canvas empty state: the glyph the reference draws and the sentence
+/// beside it. A record with properties rather than a tuple because XAML can only bind to
+/// named members, and the bullet list must be bound rather than retyped.
+/// </summary>
+public sealed record BulletItem(string Icon, string Text);
+
+/// <summary>
 /// The state of one tool pill in the bar.
 ///
 /// Selection is navigation, so a pill for a tool this host cannot run is still clickable:
@@ -23,6 +30,13 @@ public sealed class ToolPillVm : INotifyPropertyChanged
     public ToolRailEntry Entry { get; }
 
     public string Id => Entry.Id;
+
+    /// <summary>
+    /// The id the automation tree reads, so a harness can name a pill the same way it
+    /// names a menu row instead of matching on a glyph.
+    /// </summary>
+    public string AutomationId => "tool." + Entry.Id;
+
     public string Title => Entry.Title;
     public string Subtitle => Entry.Subtitle;
     public string Icon => Entry.Icon;
@@ -69,12 +83,29 @@ public sealed class InspectorRowVm : INotifyPropertyChanged
         Row = row;
         _item = item;
         _display = row.Neutral;
+        // A wired row reads through to the engine, so the engine has to be able to speak back.
+        // Undo, redo, a project load and the menu's reset all move an AdjustmentItem without the
+        // row asking - without this the slider would keep showing the number a pointer left
+        // behind while the renderer had already moved on.
+        if (item is not null)
+        {
+            item.PropertyChanged += (_, _) =>
+            {
+                Raise(nameof(Value));
+                Raise(nameof(ValueText));
+                Raise(nameof(HasValue));
+            };
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged = null;
 
     public InspectorRow Row { get; }
     public string Id => Row.Id;
+
+    /// <summary>The automation id the row carries, so a slider is addressable by name.</summary>
+    public string AutomationId => "row." + Row.Id;
+
     public string Title => Row.Title;
     public double Minimum => Row.Minimum;
     public double Maximum => Row.Maximum;
@@ -184,15 +215,48 @@ public sealed class InspectorSectionVm : INotifyPropertyChanged
     public InspectorSection Section { get; }
     public IReadOnlyList<InspectorRowVm> Rows { get; }
 
+    /// <summary>
+    /// Reset for one row of this section, reached by the row template through the ItemsControl
+    /// that carries the section. Only a wired row is touched: clearing a display row would claim
+    /// the host had work to throw away when it never held any.
+    /// </summary>
+    public ICommand ResetCommand { get; } =
+        new AccordionCommand<InspectorRowVm>(row =>
+        {
+            if (row.IsWired)
+            {
+                row.Reset();
+            }
+        });
+
     public string Id => Section.Id;
     public string AutomationId => Section.AutomationId;
     public string Title => Section.Title;
     public string Hint => Section.Hint;
     public string? Tool => Section.Tool;
     public string? Note => Section.Note;
+
+    /// <summary>
+    /// Whether the catalogue switches this panel off as a whole. It is not the same question as
+    /// "can a person move anything here": the colour panel is not switched off and only nine of
+    /// its rows have an engine behind them, and the makeup panel is not switched off either - its
+    /// rows are. Read <see cref="IsEditable"/> for the panel-level answer.
+    /// </summary>
     public bool IsWired => Section.IsWiredOnWindows;
+
+    /// <summary>True when a pointer can change something in this panel on this host.</summary>
+    public bool IsEditable => Section.HasHostBody || Rows.Any(row => row.IsWired);
+
+    /// <summary>The host's own crop and export bodies, which the reference does not have.</summary>
     public bool HasHostBody => Section.HasHostBody;
-    public string? Reason => Section.UnavailableReason;
+
+    /// <summary>
+    /// Why the panel does less here than the reference shows. The catalogue keeps the scope
+    /// sentence in Note, which is the line the accordion prints under the rows, and reserves
+    /// UnavailableReason for a panel switched off as a whole; one accessor answers the question, so
+    /// a caller does not have to know which channel a given section used.
+    /// </summary>
+    public string? Reason => Section.UnavailableReason ?? Section.Note;
 
     /// <summary>Row count without a preset grid, for the checks that count sliders.</summary>
     public int SliderCount => Rows.Count(row => row.IsSlider);

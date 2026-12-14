@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using RetouchStudio.App.Workspace;
 using RetouchStudio.Core.Design;
 
 namespace RetouchStudio.App.Design;
@@ -136,6 +137,9 @@ public static class ShellTheme
     public static readonly Brush Positive = Make(DesignColors.Positive);
     public static readonly Brush Warning = Make(DesignColors.Warning);
     public static readonly Brush Stroke = Make(DesignColors.Stroke);
+
+    /// <summary>The card border at its hovered weight, which the reference lifts on pointer-over.</summary>
+    public static readonly Brush StrokeHover = Make(DesignColors.StrokeHover);
     public static readonly Brush Hairline = Make(DesignColors.Hairline);
     public static readonly Brush Track = Make(DesignColors.Track);
     public static readonly Brush ZeroTick = Make(DesignColors.ZeroTick);
@@ -152,6 +156,18 @@ public static class ShellTheme
     public static readonly Brush EyeOverlay = Make(DesignColors.OverlayEye);
     public static readonly Brush LipOverlay = Make(DesignColors.OverlayLip);
 
+    /// <summary>
+    /// The flat surfaces as the reference screenshot measures them. A check asserts both
+    /// families: the Theme.swift constants in <see cref="DesignColors"/> and these blended
+    /// results, so the two cannot drift apart without a failing line.
+    /// </summary>
+    public static readonly Brush ShellSurface = Make(DesignSurfaces.Shell);
+    public static readonly Brush BarSurface = Make(DesignSurfaces.Bar);
+    public static readonly Brush CardSurface = Make(DesignSurfaces.Card);
+    public static readonly Brush CanvasSurface = Make(DesignSurfaces.Canvas);
+    public static readonly Brush Separator = Make(DesignSurfaces.Separator);
+    public static readonly Brush Scrim = Make(DesignSurfaces.Scrim);
+
     /// <summary>Every token by name, so a check can prove the layer is complete.</summary>
     public static IReadOnlyDictionary<string, Brush> Tokens { get; } =
         new Dictionary<string, Brush>(StringComparer.Ordinal)
@@ -161,10 +177,14 @@ public static class ShellTheme
             ["faint"] = Faint, ["accent"] = Accent, ["accentBright"] = AccentBright,
             ["accentInk"] = AccentInk, ["accentSoft"] = AccentSoft, ["sky"] = Sky,
             ["skyInk"] = SkyInk, ["skySoft"] = SkySoft, ["positive"] = Positive,
-            ["warning"] = Warning, ["stroke"] = Stroke, ["hairline"] = Hairline,
+            ["warning"] = Warning, ["stroke"] = Stroke, ["strokeHover"] = StrokeHover,
+            ["hairline"] = Hairline,
             ["track"] = Track, ["zeroTick"] = ZeroTick,
             ["window"] = Window, ["accentFill"] = AccentFill, ["skyFill"] = SkyFill,
             ["bullet"] = Bullet, ["eyeOverlay"] = EyeOverlay, ["lipOverlay"] = LipOverlay,
+            ["shellSurface"] = ShellSurface, ["barSurface"] = BarSurface,
+            ["cardSurface"] = CardSurface, ["canvasSurface"] = CanvasSurface,
+            ["separator"] = Separator, ["scrim"] = Scrim,
         };
 }
 
@@ -194,22 +214,42 @@ public sealed class SliderGeometryConverter : IMultiValueConverter
         }
 
         var span = Math.Max(max - min, 1e-6);
-        var neutral = values.Length > 4 && values[4] is double n ? n : 0.0;
+        var neutral = values.Length > 4 ? AsNeutral(values[4]) ?? 0.0 : 0.0;
         var knob = DesignMetrics.SliderKnob;
         // The knob centre travels the groove minus its own width, so a handle at either
-        // end stays inside the card rather than being clipped.
+        // end stays inside the card rather than being clipped. Both the handle and the
+        // neutral tick are clamped into that travel, which is what keeps a host row whose
+        // range does not include zero - export quality starts at 0.4 - inside the groove.
         var travel = Math.Max(width - knob, 1.0);
-        var at = (value - min) / span * travel + knob / 2;
-        var home = (neutral - min) / span * travel + knob / 2;
+        var first = knob / 2;
+        var last = travel + knob / 2;
+        var at = Math.Clamp((value - min) / span * travel + first, first, last);
+        var home = Math.Clamp((neutral - min) / span * travel + first, first, last);
 
         return kind switch
         {
-            "knob" => new Thickness(Math.Round(Math.Max(at - knob / 2, 0), 2), 0, 0, 0),
+            "knob" => new Thickness(Math.Round(at - knob / 2, 2), 0, 0, 0),
             "zero" => new Thickness(Math.Round(home, 2), 0, 0, 0),
             _ => new Thickness(Math.Round(Math.Min(at, home), 2), 0,
-                Math.Round(Math.Max(travel + knob / 2 - Math.Max(at, home), 0), 2), 0),
+                Math.Round(Math.Max(last - Math.Max(at, home), 0), 2), 0),
         };
     }
+
+    /// <summary>
+    /// Reads the neutral value a caller passed. A markup-written neutral arrives as a string,
+    /// because Slider.Tag is typed object and XAML does not convert for an object property -
+    /// reading only a boxed double would place every host row's neutral at zero, which for a
+    /// range that starts at 0.4 is off the groove. The name says what it returns; a value that
+    /// is not a number returns null and the caller keeps its own default.
+    /// </summary>
+    private static double? AsNeutral(object? value) => value switch
+    {
+        double d => d,
+        string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture,
+            out var parsed) => parsed,
+        int i => i,
+        _ => null,
+    };
 
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter,
         CultureInfo culture) => throw new NotSupportedException();
@@ -248,4 +288,45 @@ public sealed class ShellStateConverter : IValueConverter
 
     public object ConvertBack(object value, Type targetType, object parameter,
         CultureInfo culture) => throw new NotSupportedException();
+}
+
+/// <summary>
+/// Picks the row template by the row's own kind, so an inspector section is one
+/// <c>ItemsControl</c> rather than four data triggers repeated per section.
+///
+/// A row whose kind has no template returns null: WPF then renders nothing for it, which is
+/// a visible gap in a screenshot, instead of falling back to a slider that claims the host
+/// can adjust something it cannot. The completeness of the four templates is a headless
+/// check, so the gap cannot be created silently.
+/// </summary>
+public sealed class InspectorRowTemplateSelector : DataTemplateSelector
+{
+    public DataTemplate? Slider { get; set; }
+    public DataTemplate? Note { get; set; }
+    public DataTemplate? ColorWell { get; set; }
+    public DataTemplate? Readout { get; set; }
+
+    /// <summary>
+    /// The template a kind needs. Read through this rather than a cached table: the four
+    /// properties are set by markup after construction, so anything built in a field
+    /// initializer would freeze the empties.
+    /// </summary>
+    public DataTemplate? TemplateFor(InspectorRowKind kind) => kind switch
+    {
+        InspectorRowKind.Slider => Slider,
+        InspectorRowKind.ColorWell => ColorWell,
+        InspectorRowKind.Readout => Readout,
+        InspectorRowKind.Note => Note,
+        _ => null,
+    };
+
+    public override DataTemplate? SelectTemplate(object? item, DependencyObject container)
+    {
+        if (item is not InspectorRowVm row)
+        {
+            return null;
+        }
+
+        return TemplateFor(row.Kind);
+    }
 }

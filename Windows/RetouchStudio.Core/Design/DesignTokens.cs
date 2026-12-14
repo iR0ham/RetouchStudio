@@ -89,6 +89,43 @@ public static class DesignColors
 }
 
 /// <summary>
+/// The flat surfaces as they actually land on screen in the owner's macOS capture.
+/// </summary>
+/// <remarks>
+/// <see cref="DesignColors"/> is the conversion of <c>Theme.swift</c>; this class is the
+/// median of a 5x5 sample on the reference screenshot, recorded by the visual verification
+/// plan (§7.6) and the target spec §0. The two disagree only where SwiftUI composites a
+/// translucent fill over the shell ground: a card is <c>panel</c> #242424 drawn over
+/// #1D1D1D and samples at #202020, and the canvas is the inset tone sampled at #232323.
+/// An opaque WPF surface has to be painted with the colour that results from that
+/// compositing, because that is the colour a screenshot comparison reads; the source values
+/// stay asserted through <see cref="DesignColors"/> so nobody mistakes the blend for intent.
+/// </remarks>
+public static class DesignSurfaces
+{
+    /// <summary>Window ground, sampled at the same value the theme's background is.</summary>
+    public const string Shell = "#1D1D1D";
+
+    /// <summary>The floating bar: card fill composited over the ground.</summary>
+    public const string Bar = "#1D1D1D";
+
+    /// <summary>Left and right card surfaces: panel composited over the ground.</summary>
+    public const string Card = "#202020";
+
+    /// <summary>The canvas surface inside its card.</summary>
+    public const string Canvas = "#232323";
+
+    /// <summary>The separator between the shell regions.</summary>
+    public const string Separator = "#3A3A3A";
+
+    /// <summary>
+    /// A neutral scrim for overlays that sit on a photo. The S1 markup used #0B0D0F, which
+    /// carries the same blue cast the palette had; black at a percentage is the neutral form.
+    /// </summary>
+    public const string Scrim = "#A6000000";
+}
+
+/// <summary>
 /// The fixed sizes of the reference shell, from <c>Theme.Metrics</c> and the literal
 /// frames in the view sources.
 /// </summary>
