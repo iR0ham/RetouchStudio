@@ -79,6 +79,9 @@ internal static class Program
             Histogram();
             CanvasZoom();
             CompareSplitChecks();
+            // The workspace slice has its own file; it reports through the same
+            // counters so one run is still one verdict.
+            WorkspaceTests.Run(root);
         }
         catch (Exception error)
         {
@@ -4474,7 +4477,7 @@ internal static class Program
         return total / (buffer.Pixels.Length / 4.0) / 3.0;
     }
 
-    private static void Check(string name, bool condition)
+    internal static void Check(string name, bool condition)
     {
         if (condition)
         {

@@ -222,6 +222,15 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         private set => Set(ref _status, value);
     }
 
+    /// <summary>
+    /// Puts one sentence on the status line for an event the shell, not the document,
+    /// noticed. macOS does the same: <c>EditorModel.statusToken</c> carries the text,
+    /// and only the failures that need a decision leave the pill. The window needs the
+    /// door open because a recent row can go missing between two launches, which is a
+    /// fact about the folder rather than about the photo being edited.
+    /// </summary>
+    public void ReportStatus(string text) => Status = text;
+
     /// <summary>True while a batch export is running; enables its Cancel button.</summary>
     public bool IsBatchRunning
     {
