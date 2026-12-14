@@ -67,6 +67,51 @@ function Assert-ExitCode([string]$What) {
     }
 }
 
+# --- BEGIN Resolve-SwiftLinkOutputArg (the regression test extracts this block by its markers) ---
+function Resolve-SwiftLinkOutputArg {
+<#
+    .Synopsis
+    Turns a linker output path into the argument form swiftc can be given safely.
+    .Description
+    Swift 6.4.2's Windows driver quotes the linker's /OUT: value a second time
+    when the path needs quoting at all. Captured with `swiftc -emit-library
+    -static -v`, the child command line reads
+        "/OUT:\"C:\me\Retouch studio\build\windows\native\StudioCore.lib\""
+    and link.exe then fails with
+        LINK : fatal error LNK1104: cannot open file '"C:\...StudioCore.lib"'
+    - the name it tried to open literally begins and ends with a quote character.
+    Measured on this toolchain: the static (/LIB) link is the only one affected.
+    -emit-library on its own passes the same spaced paths through intact, and a
+    spaced input .lib or spaced source file is consumed without trouble, so this
+    is about the output argument alone.
+    A path that needs no quoting is never re-quoted, so the same file is reached
+    safely by naming it relative to the working directory. This script sets that
+    to the repository root before its first step, so build/windows/native/...
+    describes every linker output it produces. The returned form keeps forward
+    slashes because that is the spelling the rest of this script already uses
+    under $root.
+    CI cannot see this defect: the hosted runner path (D:\a\...) has no space,
+    while a real user checkout such as "C:\...\Retouch studio" does, so a
+    space-free path is returned untouched and only the spaced case changes.
+    A spaced path outside $WorkingDirectory is refused rather than guessed at:
+    passing the absolute form through would reproduce the LNK1104 this exists to
+    prevent, and inventing a different base directory would move an artifact.
+#>
+    param(
+        [Parameter(Mandatory = $true)][string]$OutputPath,
+        [Parameter(Mandatory = $true)][string]$WorkingDirectory
+    )
+    if ($OutputPath -notmatch '\s') { return $OutputPath }
+    $full = [System.IO.Path]::GetFullPath($OutputPath)
+    $base = [System.IO.Path]::GetFullPath($WorkingDirectory).TrimEnd('\') + '\'
+    if (-not $full.StartsWith($base, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw ('the linker output ' + $full + ' needs quoting but is not under the working directory ' +
+            $base + '; refusing to hand a spaced absolute path to swiftc')
+    }
+    return $full.Substring($base.Length).Replace('\', '/')
+}
+# --- END Resolve-SwiftLinkOutputArg ---
+
 if (-not (Get-Command swiftc -ErrorAction SilentlyContinue)) {
     throw 'swiftc is not on PATH; install a Swift toolchain for Windows'
 }
@@ -186,11 +231,24 @@ New-Item -ItemType Directory -Force -Path $nativeDir, $cacheDir, $distDir | Out-
 Step 'building StudioCore'
 $coreSources = @(Get-ChildItem Sources/StudioCore -Filter *.swift |
     ForEach-Object { $_.FullName })
+# The output argument is the one thing here that cannot simply be an absolute
+# path: Swift 6.4.2 double-quotes the linker's /OUT: value for any path that
+# needs quoting, so a checkout under a directory containing a space made
+# link.exe try to open a file whose name includes literal quote characters and
+# die with LNK1104. Resolve-SwiftLinkOutputArg returns the working-directory
+# relative spelling of the same file (and the absolute path untouched when it
+# holds no space); the file is still asserted to exist below, because a
+# relative argument is only as good as the working directory this script set.
+$coreLib = Join-Path $nativeDir 'StudioCore.lib'
 & swiftc -O -module-name StudioCore -module-cache-path $cacheDir `
     -emit-module -emit-module-path (Join-Path $nativeDir 'StudioCore.swiftmodule') `
-    -emit-library -static -o (Join-Path $nativeDir 'StudioCore.lib') `
+    -emit-library -static -o (Resolve-SwiftLinkOutputArg -OutputPath $coreLib -WorkingDirectory $root) `
     $coreSources
 Assert-ExitCode 'StudioCore compilation'
+if (-not (Test-Path -LiteralPath $coreLib)) {
+    throw ('StudioCore compilation exited 0 but ' + $coreLib +
+        ' is not on disk; the linker wrote its output somewhere else')
+}
 
 # 2. The C ABI as a DLL. The .def file is the export surface: without it the
 #    host links and then fails at the first P/Invoke.
