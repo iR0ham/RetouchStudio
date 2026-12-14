@@ -805,6 +805,17 @@ internal static class Program
             ?? throw new InvalidOperationException("the Save Project click opened no window");
         var saveDialog = AutomationElement.FromHandle(dialogHandle);
         var project = Path.ChangeExtension(output, ".retouch");
+        // Tools/build-windows.ps1 passes a fixed file name, so the second run on
+        // the same machine finds the previous run's project there. The common
+        // dialog then answers with "…already exists. Do you want to replace it?"
+        // and stays open, which reads as a hung save (measured on the second full
+        // -RequireMsi chain), and the byte check below could be satisfied by the
+        // older file. Removing it first keeps the mode hermetic and the written
+        // bytes attributable to this run.
+        if (File.Exists(project))
+        {
+            File.Delete(project);
+        }
         var edit = SetFileName(saveDialog, project);
         if (!WaitFor(() => ReadValue(edit) == project, TimeSpan.FromSeconds(10)))
         {
@@ -1523,6 +1534,30 @@ internal static class Program
         }
 
         var windowRect = FitWindowToScreen(window);
+        // A drop lands on whichever window owns the destination pixel, and a
+        // developer desktop has windows over the canvas where an empty CI runner
+        // has none. The harness cannot settle that from outside: SetForegroundWindow
+        // and SetWindowPos(app, HWND_TOPMOST) aimed at the app's handle from this
+        // process both reported success while the app's topmost bit stayed clear and
+        // the canvas point stayed owned by another pid (measured on 10.0.26300.0),
+        // and an always-on-top app window would cover the desktop the later modes
+        // read. Asking the app's own UIA provider for the focus is the route that
+        // works: with another process's full-screen window over the canvas the point
+        // went from foreign to the app's with the window rect unchanged, so the
+        // canvas centre computed below still describes the same control.
+        try
+        {
+            window.SetFocus();
+        }
+        catch (Exception notFocusable)
+        {
+            // The canvas check before the drag names this instead of letting the
+            // failure surface as an unrelated "the app rejected the photo".
+            Console.WriteLine($"  the app's window refused the focus request: " +
+                              $"{notFocusable.GetType().Name}");
+        }
+        Thread.Sleep(300);
+
         // PreviewHost is the canvas column left of the 336-pixel accordion and
         // below the top bar. It is a bare Grid with no automation peer, so its
         // centre is found from the window rectangle, not from the tree.
@@ -1537,6 +1572,14 @@ internal static class Program
             throw new InvalidOperationException(
                 $"the canvas at {target} is off the screen {screen}");
         }
+        // The device coordinate the release must land on, fixed here so the same
+        // point can be checked before the button goes down and after the pointer
+        // arrives.
+        var arrival = new NativePoint
+        {
+            X = (int)Math.Round(target.X),
+            Y = (int)Math.Round(target.Y),
+        };
 
         // Not disposed: a failing check can leave the helper waiting on one of
         // them, and ManualResetEventSlim only allocates a handle when a wait
@@ -1695,6 +1738,23 @@ internal static class Program
                 throw new InvalidOperationException(
                     $"the drop helper failed: {helperFailure}");
             }
+            // The focus request above is asynchronous inside the app, so wait for
+            // the canvas to actually belong to it before the button goes down.
+            // Otherwise the drag is delivered to whatever window covers the point
+            // and the app looks like it rejected the photo.
+            var canvasIsApp = WaitFor(() => PointBelongsToProcess(arrival, process.Id),
+                                      TimeSpan.FromSeconds(5));
+            if (!canvasIsApp)
+            {
+                var blocker = WindowFromPoint(arrival);
+                GetWindowThreadProcessId(blocker, out var blockerOwner);
+                throw new InvalidOperationException(
+                    $"the canvas point ({arrival.X},{arrival.Y}) is not the app's before the " +
+                    $"drag: the window there is 0x{blocker.ToInt64():X} owned by pid " +
+                    $"{blockerOwner}, the app pid is {process.Id}, the window is {windowRect}");
+            }
+            Console.WriteLine($"  the canvas ({arrival.X},{arrival.Y}) belongs to the app " +
+                              $"before the drag");
             SetForegroundWindow(helperHandle);
             Thread.Sleep(300);
             var down = new NativePoint
@@ -1726,17 +1786,15 @@ internal static class Program
                             start.Y + (target.Y - start.Y) * step / steps);
                 Thread.Sleep(50);
             }
-            var arrival = new NativePoint
-            {
-                X = (int)Math.Round(target.X),
-                Y = (int)Math.Round(target.Y),
-            };
             if (!PointBelongsToProcess(arrival, process.Id))
             {
                 mouse_event(MouseLeftUp, 0, 0, 0, IntPtr.Zero);
+                var left = WindowFromPoint(arrival);
+                GetWindowThreadProcessId(left, out var leftOwner);
                 throw new InvalidOperationException(
                     $"the drag left the preview: ({arrival.X},{arrival.Y}) is not over " +
-                    $"the app; the window is {windowRect}");
+                    $"the app; the window there is 0x{left.ToInt64():X} owned by pid " +
+                    $"{leftOwner}, the app pid is {process.Id}; the window is {windowRect}");
             }
             // The release must land inside PreviewHost so the drop goes to the
             // app's target; WPF's drag source ends the drag on that button-up.
