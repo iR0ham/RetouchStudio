@@ -857,6 +857,17 @@ if (-not $SkipUiSmoke -and -not $SkipGuiSmoke -and -not $SkipPublish) {
     & dotnet run --project $uiProject -c $Configuration -- `
         $uiApp $uiPhoto $uiExportCloseOutput exportclose
     Assert-ExitCode 'UI export close tests'
+
+    # Slice S1 drives the shell a person actually uses: the menu bar built from
+    # EditorCommandCatalog, its enabled state before and after a document opens,
+    # the gestures printed beside the rows, Open Recent through Clear Menu, the
+    # tool rail's navigation, and a corrupt open raised as a card inside the
+    # window rather than as a dialog in front of it. The output name only locates
+    # the corrupt fixture this mode writes beside it; no export is produced.
+    $uiWorkspaceOutput = Join-Path $uiTemp 'retouchstudio-ui-workspace.jpg'
+    & dotnet run --project $uiProject -c $Configuration -- `
+        $uiApp $uiPhoto $uiWorkspaceOutput workspace
+    Assert-ExitCode 'UI workspace navigation tests'
 }
 
 # 7. The zip is what a release would ship, so the artifact itself is extracted
