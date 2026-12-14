@@ -82,6 +82,11 @@ internal static class Program
             // The workspace slice has its own file; it reports through the same
             // counters so one run is still one verdict.
             WorkspaceTests.Run(root);
+            // The reference shell's design layer and the window that mounts it: the palette,
+            // the glyph registry, the catalogues, the markup and the live state, in that
+            // order, so a broken token is reported before a broken binding that would use it.
+            ShellSurfaceTests.Run();
+            ShellLiveTests.Run(root);
         }
         catch (Exception error)
         {
@@ -1342,9 +1347,11 @@ internal static class Program
         Check("cancelling while a file is being rendered finishes that file",
               midCodec.Triggered && mid.Count == 1 && mid[0].Error is null
               && mid[0].Destination is not null && File.Exists(mid[0].Destination));
+        // The destination is read once so the null test and the read are about the same value;
+        // asking the array element twice left the compiler unable to carry the guard across.
+        var midFile = mid[0].Destination;
         Check("a mid-render cancel leaves a complete file",
-              mid[0].Destination is not null
-              && TryPngDepth(File.ReadAllBytes(mid[0].Destination), out var midDepth)
+              midFile is not null && TryPngDepth(File.ReadAllBytes(midFile), out var midDepth)
               && midDepth == 16);
         Check("a mid-render cancel starts no later file",
               !File.Exists(Path.Combine(midDir, "two-retouched.png")));
@@ -4304,8 +4311,11 @@ internal static class Program
     /// The checkout that holds the shared fixtures. `build-windows.ps1` runs the
     /// tests from the repository root; the upward search keeps a direct
     /// `dotnet run` from the test project working too.
+    ///
+    /// Internal rather than private because the shell surface file reads the window's
+    /// markup from the checkout, and one search for the checkout is enough for the run.
     /// </summary>
-    private static string RepoRoot()
+    internal static string RepoRoot()
     {
         var starts = new[]
         {

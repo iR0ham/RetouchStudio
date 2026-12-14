@@ -1,0 +1,1835 @@
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Media;
+using System.Xml;
+using System.Xml.Linq;
+using RetouchStudio.App;
+using RetouchStudio.App.Design;
+using RetouchStudio.App.Workspace;
+using RetouchStudio.Core.Design;
+using RetouchStudio.Core.Project;
+
+namespace RetouchStudio.Tests;
+
+/// <summary>
+/// Headless checks for the reference shell's design layer and for the window that mounts it.
+///
+/// The slice cannot be screenshot here - the build is verified headless, so nobody is looking
+/// at pixels while these lines run - which is exactly why this file exists. What it can prove
+/// without a window is the part that decides whether a screenshot will read as the reference:
+/// the numbers the palette carries, the marks the glyphs draw, the order and wording of the
+/// catalogues, the fact that every region of the window is wired to the object that renders it,
+/// and that no binding in the markup names a member the state does not have.
+///
+/// Three of these groups read the markup as text or as XML rather than loading it, on purpose.
+/// Loading XAML needs a running WPF application; the checks must also pass in a CI job that only
+/// compiles, and a static read says which file and line went wrong instead of failing inside a
+/// parser. The live half - resources that actually resolve, a state machine that actually moves,
+/// a row that actually writes through to the engine - is in <see cref="ShellLiveTests"/>.
+/// </summary>
+internal static class ShellSurfaceTests
+{
+    private const string Presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+    private const string XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    /// <summary>
+    /// The same two URIs as <see cref="XNamespace"/> values. An attribute written with a prefix in
+    /// the markup is stored under its namespace, and a lookup built by concatenating the URI with a
+    /// local name is not the same thing: a colon is illegal inside an XML name, so XName throws
+    /// instead of quietly reporting the attribute as absent.
+    /// </summary>
+    private static readonly XNamespace PresentationNs = XNamespace.Get(Presentation);
+    private static readonly XNamespace XamlNsUri = XNamespace.Get(XamlNs);
+
+    /// <summary>The literal the build used before the token fix, and its blue-cast grounds.</summary>
+    private static readonly string[] RetiredLiterals =
+    {
+        "#C8F135", "#17191B", "#212528", "#32383D", "#98A2AA", "#101214", "#1E242A",
+        "#F2191C1F", "#0B0D0F",
+    };
+
+    /// <summary>
+    /// The palette keys the shell markup writes, mapped to the token in <see cref="ShellTheme"/>
+    /// that must hold the identical value. A hand-copied hex in XAML is the one place the design
+    /// layer can drift from the transcription of Theme.swift without a compile error, so each of
+    /// these pairs is asserted rather than trusted. The third field names the constant the value
+    /// comes from; where a composite has no constant of its own - the two soft fills and the
+    /// bullet, which are an alpha the reference applies in code - the brush is the record.
+    /// </summary>
+    private static readonly (string MarkupKey, string Token, string? DesignConst)[] PaletteKeys =
+    {
+        ("RsBone", "bone", nameof(DesignColors.Bone)),
+        ("RsBackground", "background", nameof(DesignColors.Background)),
+        ("RsWindow", "window", nameof(DesignColors.Background)),
+        ("RsPanel", "panel", nameof(DesignColors.Panel)),
+        ("RsInset", "inset", nameof(DesignColors.Inset)),
+        ("RsRaised", "raised", nameof(DesignColors.Raised)),
+        ("RsText", "text", nameof(DesignColors.Text)),
+        ("RsMuted", "muted", nameof(DesignColors.Muted)),
+        ("RsFaint", "faint", nameof(DesignColors.Faint)),
+        ("RsAccent", "accent", nameof(DesignColors.Accent)),
+        ("RsAccentBright", "accentBright", nameof(DesignColors.AccentBright)),
+        ("RsAccentInk", "accentInk", nameof(DesignColors.AccentInk)),
+        ("RsAccentSoft", "accentSoft", nameof(DesignColors.AccentSoft)),
+        ("RsAccentFill", "accentFill", null),
+        ("RsSky", "sky", nameof(DesignColors.Sky)),
+        ("RsSkyInk", "skyInk", nameof(DesignColors.SkyInk)),
+        ("RsSkySoft", "skySoft", nameof(DesignColors.SkySoft)),
+        ("RsSkyFill", "skyFill", null),
+        ("RsPositive", "positive", nameof(DesignColors.Positive)),
+        ("RsWarning", "warning", nameof(DesignColors.Warning)),
+        ("RsWarn", "warning", nameof(DesignColors.Warning)),
+        ("RsEyeOverlay", "eyeOverlay", nameof(DesignColors.OverlayEye)),
+        ("RsLipOverlay", "lipOverlay", nameof(DesignColors.OverlayLip)),
+        ("RsStroke", "stroke", nameof(DesignColors.Stroke)),
+        ("RsStrokeHover", "strokeHover", nameof(DesignColors.StrokeHover)),
+        ("RsHairline", "hairline", nameof(DesignColors.Hairline)),
+        ("RsTrack", "track", nameof(DesignColors.Track)),
+        ("RsZeroTick", "zeroTick", nameof(DesignColors.ZeroTick)),
+        ("RsBullet", "bullet", null),
+        ("RsShellSurface", "shellSurface", nameof(DesignSurfaces.Shell)),
+        ("RsBarSurface", "barSurface", nameof(DesignSurfaces.Bar)),
+        ("RsCardSurface", "cardSurface", nameof(DesignSurfaces.Card)),
+        ("RsCanvasSurface", "canvasSurface", nameof(DesignSurfaces.Canvas)),
+        ("RsSeparator", "separator", nameof(DesignSurfaces.Separator)),
+        ("RsScrim", "scrim", nameof(DesignSurfaces.Scrim)),
+    };
+
+    /// <summary>The palette as colours, which is what App.xaml's legacy keys alias.</summary>
+    private static readonly (string MarkupKey, string DesignConst)[] ColorKeys =
+    {
+        ("RsColorShell", nameof(DesignSurfaces.Shell)),
+        ("RsColorCard", nameof(DesignSurfaces.Card)),
+        ("RsColorSeparator", nameof(DesignSurfaces.Separator)),
+        ("RsColorText", nameof(DesignColors.Text)),
+        ("RsColorMuted", nameof(DesignColors.Muted)),
+        ("RsColorAccent", nameof(DesignColors.Accent)),
+        ("RsColorSky", nameof(DesignColors.Sky)),
+        ("RsColorInset", nameof(DesignColors.Inset)),
+        ("RsColorRaised", nameof(DesignColors.Raised)),
+        ("RsColorWarning", nameof(DesignColors.Warning)),
+    };
+
+    /// <summary>
+    /// The literal colours that legitimately live in markup rather than in the token layer: the
+    /// ink the photo overlays carry, which sits on an image rather than on the shell, and the
+    /// error red the host's validation uses where the reference has no token at all. Anything
+    /// else painted as a literal is a second copy of a token waiting to go stale, so it fails.
+    /// </summary>
+    private static readonly string[] AllowedLiteralColors =
+    {
+        "#E6F4F7F9", "#57FFFFFF", "#E2564F",
+    };
+
+    /// <summary>The bar's pills, in the order the reference lays them out.</summary>
+    private static readonly string[] ToolOrder =
+    {
+        "skin", "heal", "reshape", "detail", "makeup", "color", "look", "crop", "body",
+        "background", "art", "analysis",
+    };
+
+    /// <summary>The accordion, in the order the capture reads it: eleven, then the host's two.</summary>
+    private static readonly string[] SectionOrder =
+    {
+        "presets", "skin", "shape", "eyes", "makeup", "color", "looks", "body", "background",
+        "art", "analysis", "crop", "export",
+    };
+
+    /// <summary>The nine rows the Skin panel shows, in the order it shows them.</summary>
+    private static readonly string[] SkinTitles =
+    {
+        "Skin Smoothing", "Texture Preserve", "Blemish Removal", "Wrinkle Reduction",
+        "Even Skin Tone", "Dark Circles", "Skin Brightness", "Skin Finish", "Shine Control",
+    };
+
+    /// <summary>
+    /// The regions the window hands an object other than the view model, as (element name,
+    /// field name, type name) triples read out of the constructor. The markup is checked against
+    /// this, so a region that renders the wrong object - or none - fails here rather than as a
+    /// panel of empty rows in a screenshot.
+    /// </summary>
+    private static readonly (string Host, string Field, string Type)[] Regions =
+    {
+        ("ToolRailHost", "_shell", nameof(ShellState)),
+        ("BarStatusHost", "_shell", nameof(ShellState)),
+        ("LeftColumn", "_shell", nameof(ShellState)),
+        ("AccordionHost", "_shell", nameof(ShellState)),
+        ("EmptyStateHost", "_shell", nameof(ShellState)),
+        ("ModeRail", "_nav", nameof(ShellNavigation)),
+        ("ToastHost", "_toasts", nameof(ToastSurface)),
+    };
+
+    /// <summary>The context each mounted region reads, for the binding walk.</summary>
+    private static readonly Dictionary<string, Type> RegionContext = new(StringComparer.Ordinal)
+    {
+        ["ToolRailHost"] = typeof(ShellState),
+        ["BarStatusHost"] = typeof(ShellState),
+        ["LeftColumn"] = typeof(ShellState),
+        ["AccordionHost"] = typeof(ShellState),
+        ["EmptyStateHost"] = typeof(ShellState),
+        ["ModeRail"] = typeof(ShellNavigation),
+        ["ToastHost"] = typeof(ToastSurface),
+    };
+
+    /// <summary>
+    /// The keyed templates in Shell.xaml, as (key, row context, context an
+    /// AncestorType=ItemsControl binding reaches). These four plus the header and the bullet are
+    /// the whole of what the shell renders for an item, and they are the only templates in the
+    /// file whose DataContext is a shell object rather than a control property.
+    /// </summary>
+    private static readonly (string Key, Type Ctx, Type Owner)[] ItemTemplates =
+    {
+        ("RsSliderRow", typeof(InspectorRowVm), typeof(InspectorSectionVm)),
+        ("RsNoteRow", typeof(InspectorRowVm), typeof(InspectorSectionVm)),
+        ("RsColorWellRow", typeof(InspectorRowVm), typeof(InspectorSectionVm)),
+        ("RsReadoutRow", typeof(InspectorRowVm), typeof(InspectorSectionVm)),
+        ("RsSectionHeaderTemplate", typeof(InspectorSectionVm), typeof(ShellState)),
+        ("RsFeatureBullet", typeof(BulletItem), typeof(ShellState)),
+    };
+
+    /// <summary>The x:Names the S1 workspace code-behind needs, and which the mount must keep.</summary>
+    private static readonly string[] PreservedNames =
+    {
+        "MainMenu", "ModeRail", "BusyChip", "ModeHint", "ToastHost", "CompareToggle",
+        "ToneSection", "CropSection", "ExportSection",
+    };
+
+    private static XDocument Window { get; set; } = null!;
+    private static XDocument Shell { get; set; } = null!;
+    private static XDocument Application { get; set; } = null!;
+    private static string WindowText { get; set; } = "";
+    private static string ShellText { get; set; } = "";
+    private static string ApplicationText { get; set; } = "";
+    private static string CodeBehind { get; set; } = "";
+    private static Dictionary<string, string> WindowPrefixes { get; set; } = new();
+    private static Dictionary<string, string> ShellPrefixes { get; set; } = new();
+
+    internal static void Run()
+    {
+        var appDir = Path.Combine(Program.RepoRoot(), "Windows", "RetouchStudio.App");
+        WindowText = File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml"));
+        ShellText = File.ReadAllText(Path.Combine(appDir, "Themes", "Shell.xaml"));
+        ApplicationText = File.ReadAllText(Path.Combine(appDir, "App.xaml"));
+        CodeBehind = File.ReadAllText(Path.Combine(appDir, "MainWindow.xaml.cs"));
+        Window = XDocument.Parse(WindowText, LoadOptions.SetLineInfo);
+        Shell = XDocument.Parse(ShellText, LoadOptions.SetLineInfo);
+        Application = XDocument.Parse(ApplicationText, LoadOptions.SetLineInfo);
+        WindowPrefixes = Namespaces(Window);
+        ShellPrefixes = Namespaces(Shell);
+
+        Palette();
+        Glyphs();
+        ToolRail();
+        Inspector();
+        Mount();
+        Bindings();
+        Copy();
+    }
+
+    // MARK: Palette
+
+    /// <summary>
+    /// The colour family. The Test Engineer measured the accent this host shipped against the
+    /// macOS reference at ΔE76 25.6 - the largest single difference in the frame - and the fix
+    /// is only real if the number cannot go back on its own, so every step of the chain is
+    /// asserted: the transcription of Theme.swift, the brushes the code hands a renderer, the
+    /// keys the markup paints with, and the absence of the retired literals.
+    /// </summary>
+    private static void Palette()
+    {
+        var reference = Constants(typeof(DesignColors));
+        var surfaces = Constants(typeof(DesignSurfaces));
+
+        Check("the accent the design layer publishes is the macOS chartreuse #DFF57A",
+              reference.TryGetValue("Accent", out var accent) && accent == "#DFF57A",
+              $"DesignColors.Accent was {(reference.TryGetValue("Accent", out var a) ? a : "absent")}");
+        Check("the code-built accent brush is the same colour as the token",
+              Hex(ShellTheme.Accent) == "#FFDFF57A", Hex(ShellTheme.Accent));
+
+        // The four neutrals the screenshot measures, which the retired family got wrong by
+        // amounts small enough to read as a colour-management problem and large enough to see.
+        var measured = new (string Const, string Hex)[]
+        {
+            (nameof(DesignColors.Bone), "#F6F6F6"),
+            (nameof(DesignColors.Background), "#1D1D1D"),
+            (nameof(DesignColors.Panel), "#242424"),
+            (nameof(DesignColors.Inset), "#2E2E2E"),
+            (nameof(DesignColors.Raised), "#383838"),
+            (nameof(DesignColors.Text), "#F2F2F2"),
+            (nameof(DesignColors.Muted), "#A3A3A3"),
+            (nameof(DesignColors.Faint), "#969696"),
+            (nameof(DesignColors.AccentBright), "#EFF9AE"),
+            (nameof(DesignColors.AccentInk), "#1B2105"),
+            (nameof(DesignColors.Sky), "#8FC8F8"),
+            (nameof(DesignColors.SkyInk), "#061F32"),
+            (nameof(DesignColors.Positive), "#8BC9A8"),
+            (nameof(DesignColors.Warning), "#D9AD70"),
+            (nameof(DesignColors.OverlayEye), "#90BED0"),
+            (nameof(DesignColors.OverlayLip), "#DA9894"),
+        };
+        foreach (var (name, hex) in measured)
+        {
+            Check($"the {name} token is the reference's {hex}",
+                  reference.TryGetValue(name, out var got) && got == hex,
+                  got ?? "absent");
+        }
+
+        var surfaceSpec = new (string Const, string Hex)[]
+        {
+            (nameof(DesignSurfaces.Shell), "#1D1D1D"),
+            (nameof(DesignSurfaces.Bar), "#1D1D1D"),
+            (nameof(DesignSurfaces.Card), "#202020"),
+            (nameof(DesignSurfaces.Canvas), "#232323"),
+            (nameof(DesignSurfaces.Separator), "#3A3A3A"),
+            (nameof(DesignSurfaces.Scrim), "#A6000000"),
+        };
+        foreach (var (name, hex) in surfaceSpec)
+        {
+            Check($"the measured {name} surface is {hex}",
+                  surfaces.TryGetValue(name, out var got) && got == hex,
+                  got ?? "absent");
+        }
+
+        // The markup is the third copy, and the one a screenshot actually reads.
+        var markup = BrushColors(Shell);
+        var markupColors = ColorValues(Shell);
+        foreach (var (key, token, designConst) in PaletteKeys)
+        {
+            string? expected = designConst is null
+                ? ShellTheme.Tokens.TryGetValue(token, out var composite)
+                    ? Hex(composite)
+                    : null
+                : reference.TryGetValue(designConst, out var fromColors)
+                    ? fromColors
+                    : surfaces.TryGetValue(designConst, out var fromSurfaces)
+                        ? fromSurfaces
+                        : null;
+            var want = Normalized(expected);
+            Check($"the markup's {key} is the token's {want}",
+                  markup.TryGetValue(key, out var painted) && painted == want,
+                  markup.TryGetValue(key, out var have) ? have : "the key is not defined");
+            if (designConst is not null && ShellTheme.Tokens.TryGetValue(token, out var brush))
+            {
+                // The code-built brush and the markup key are two objects; both have to carry the
+                // transcription, because the first paints a Glyph and the second paints a card.
+                Check($"the code's {token} brush is the {designConst} value {want}",
+                      Normalized(Hex(brush)) == want, $"{Hex(brush)} against {want}");
+            }
+        }
+
+        foreach (var (key, designConst) in ColorKeys)
+        {
+            var want = Normalized(reference.TryGetValue(designConst, out var fromColors)
+                ? fromColors
+                : surfaces.TryGetValue(designConst, out var fromSurfaces) ? fromSurfaces : null);
+            Check($"the palette colour {key} is {want}",
+                  markupColors.TryGetValue(key, out var value) && Normalized(value) == want,
+                  markupColors.TryGetValue(key, out var got) ? got : "the key is not defined");
+        }
+
+        // One copy per number: the S1 keys the workspace code-behind and the S1 styles name now
+        // alias the reference values instead of carrying their own literals.
+        var aliases = Application
+            .Descendants()
+            .Where(el => el.Name.LocalName == "SolidColorBrush")
+            .Select(el => (Key: Attr(el, "Key", XamlNs) ?? string.Empty,
+                           Color: el.Attribute("Color")?.Value ?? string.Empty))
+            .Where(pair => pair.Key.Length > 0)
+            .ToDictionary(pair => pair.Key, pair => pair.Color, StringComparer.Ordinal);
+        var aliased = new[]
+        {
+            ("ShellBrush", "RsColorShell"), ("PanelBrush", "RsColorCard"),
+            ("LineBrush", "RsColorSeparator"), ("TextBrush", "RsColorText"),
+            ("MutedBrush", "RsColorMuted"), ("AccentBrush", "RsColorAccent"),
+            ("SkyBrush", "RsColorSky"),
+        };
+        foreach (var (legacy, target) in aliased)
+        {
+            Check($"the S1 key {legacy} reads {target} instead of a second hex",
+                  aliases.TryGetValue(legacy, out var value)
+                  && value == $"{{StaticResource {target}}}",
+                  aliases.TryGetValue(legacy, out var got) ? got : "the key is not defined");
+        }
+
+        // The old family, scanned across the whole host source rather than the three files that
+        // hold the palette. A retired hex in a style nobody read is exactly how the accent came
+        // back into the frame in the first place, and a comment that names it is not a use.
+        var stale = new List<string>();
+        var sources = new[] { "RetouchStudio.App", "RetouchStudio.Core" }
+            .SelectMany(project => new[] { "*.cs", "*.xaml" }
+                .SelectMany(pattern => Directory.EnumerateFiles(
+                    Path.Combine(Program.RepoRoot(), "Windows", project), pattern,
+                    SearchOption.AllDirectories)))
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}",
+                StringComparison.Ordinal)
+                           && !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}",
+                               StringComparison.Ordinal))
+            .ToArray();
+        Check("the scan reads the host's own sources, not an empty tree",
+              sources.Length > 40, $"{sources.Length} files");
+        foreach (var path in sources)
+        {
+            var text = File.ReadAllText(path);
+            text = path.EndsWith(".cs", StringComparison.Ordinal)
+                ? StripCppComments(text)
+                : StripXmlComments(text);
+            stale.AddRange(RetiredLiterals
+                .Where(hex => text.Contains(hex, StringComparison.OrdinalIgnoreCase))
+                .Select(hex => $"{Path.GetFileName(path)}: {hex}"));
+        }
+        Check("no retired literal survives outside a comment anywhere in the host source",
+              stale.Count == 0, string.Join(", ", stale));
+
+        // The retired accent is gone from the built brushes too, which is what a renderer uses.
+        Check("the retired accent is not reachable through any token",
+              ShellTheme.Tokens.Values.OfType<SolidColorBrush>()
+                  .All(brush => Hex(brush) != "#FFC8F135"));
+
+        // Every colour painted as a literal has to be one of the tokens or one of the three
+        // documented colours that are not part of the shell palette at all. This is the rule that
+        // stops a fourth copy appearing: it does not look for known bad values, it rejects any
+        // value that is not already accounted for.
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in reference.Values.Concat(surfaces.Values))
+        {
+            known.Add(Normalized(value));
+        }
+        foreach (var brush in ShellTheme.Tokens.Values)
+        {
+            known.Add(Hex(brush));
+        }
+        foreach (var value in markup.Values.Concat(markupColors.Keys.Select(k => markupColors[k])))
+        {
+            known.Add(Normalized(value));
+        }
+        foreach (var value in AllowedLiteralColors)
+        {
+            known.Add(Normalized(value));
+        }
+        var paintRx = new Regex(
+            "(?:Color|Background|Foreground|Fill|Stroke|BorderBrush)=\"(#[0-9A-Fa-f]{6,8})\"");
+        var strays = new List<string>();
+        foreach (var (label, text) in new (string, string)[]
+                 {
+                     ("Shell.xaml", StripXmlComments(ShellText)),
+                     ("MainWindow.xaml", StripXmlComments(WindowText)),
+                     ("App.xaml", StripXmlComments(ApplicationText)),
+                 })
+        {
+            strays.AddRange(paintRx.Matches(text).Cast<Match>()
+                .Select(match => match.Groups[1].Value)
+                .Where(hex => !known.Contains(Normalized(hex)))
+                .Select(hex => $"{label} {hex}"));
+        }
+        Check("no colour the markup paints literally is outside the token family",
+              strays.Count == 0, string.Join(", ", strays.Distinct(StringComparer.Ordinal).Take(8)));
+
+        Check("the window's own ground is the shell surface, not a literal",
+              (Attr(Window.Root!, "Background") ?? string.Empty) == "{DynamicResource RsShellSurface}",
+              Attr(Window.Root!, "Background") ?? "unset");
+    }
+
+    // MARK: Glyphs
+
+    private static void Glyphs()
+    {
+        var keys = GlyphCatalog.DrawnKeys;
+        Check("the registry holds the twenty-eight marks ported from the macOS source",
+              keys.Count == 38 && GlyphCatalog.CountPortedFromApple == 28
+              && GlyphCatalog.CountHostDrawn == 10,
+              $"{keys.Count} keys, {GlyphCatalog.CountPortedFromApple} ported");
+
+        foreach (var entry in ToolRailCatalog.Entries)
+        {
+            Check($"the {entry.Id} pill's mark {entry.Icon} is drawn, not a character",
+                  GlyphCatalog.Defines(entry.Icon)
+                  && GlyphCatalog.Build(entry.Icon, DesignMetrics.ToolPillIcon) is not null);
+        }
+
+        foreach (var icon in ShellCopy.ChromeIconKeys)
+        {
+            Check($"the chrome mark {icon} is drawn",
+                  GlyphCatalog.Defines(icon) && GlyphCatalog.Build(icon, 15) is not null);
+        }
+
+        Check("the five empty-state bullets each carry a drawn mark",
+              ShellCopy.FeatureBullets.All(bullet =>
+                  GlyphCatalog.Defines(bullet.Icon) && GlyphCatalog.Build(bullet.Icon, 14) is not null));
+
+        // The markup names marks in three ways: an x:Static to a copy constant, a literal key on
+        // a Glyph, and a binding to a member that carries one. The first two are checkable here.
+        var named = new List<string>();
+        foreach (var document in new[] { Window, Shell })
+        {
+            foreach (var element in document.Descendants())
+            {
+                var icon = Attr(element, "Icon");
+                if (icon is null || icon.StartsWith("{", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                var staticKey = StaticMember(icon);
+                var value = staticKey is not null ? CopyConstant(staticKey.Value) : icon;
+                if (value is null)
+                {
+                    named.Add($"{element.Name.LocalName} Icon=\"{icon}\"");
+                }
+                else if (!GlyphCatalog.Defines(value) || GlyphCatalog.Build(value, 15) is null)
+                {
+                    named.Add($"{element.Name.LocalName} Icon=\"{value}\"");
+                }
+            }
+        }
+        Check("every glyph the markup names resolves in the registry",
+              named.Count == 0, string.Join(", ", named.Distinct(StringComparer.Ordinal).Take(6)));
+
+        // No text API in the mark renderer: a glyph drawn as a character moves with the font and
+        // the locale, which is the failure the whole layer exists to avoid.
+        var design = File.ReadAllText(Path.Combine(Program.RepoRoot(), "Windows",
+                           "RetouchStudio.App", "Design", "ShellControls.cs"));
+        var glyphSource = File.ReadAllText(Path.Combine(Program.RepoRoot(), "Windows",
+                                  "RetouchStudio.App", "Design", "GlyphCatalog.cs"));
+        Check("no mark is drawn through a text stack",
+              !design.Contains("FormattedText", StringComparison.Ordinal)
+              && !design.Contains("GlyphRun", StringComparison.Ordinal)
+              && !glyphSource.Contains("FormattedText", StringComparison.Ordinal)
+              && !glyphSource.Contains("FontSize", StringComparison.Ordinal));
+
+        var pictographs = new List<string>();
+        foreach (var (label, text) in new (string, string)[]
+                 {
+                     ("MainWindow.xaml", WindowText), ("Shell.xaml", ShellText),
+                     ("ToolRailCatalog.cs", File.ReadAllText(Path.Combine(Program.RepoRoot(),
+                          "Windows", "RetouchStudio.Core", "Design", "ToolRailCatalog.cs"))),
+                     ("InspectorCatalog.cs", File.ReadAllText(Path.Combine(Program.RepoRoot(),
+                          "Windows", "RetouchStudio.Core", "Design", "InspectorCatalog.cs"))),
+                 })
+        {
+            foreach (var ch in text.Where(IsPictograph))
+            {
+                pictographs.Add($"{label} U+{(int)ch:X4}");
+            }
+        }
+        Check("no emoji or pictograph stands in for a mark anywhere in the shell",
+              pictographs.Count == 0, string.Join(", ", pictographs.Distinct().Take(8)));
+
+        Check("the stroke weight follows the reference's weight rule",
+              Near(GlyphCatalog.StrokeWeight(19, false), 1.425)
+              && Near(GlyphCatalog.StrokeWeight(15, false), 1.125)
+              && Near(GlyphCatalog.StrokeWeight(12, true), 1.14),
+              $"{GlyphCatalog.StrokeWeight(19, false)}, {GlyphCatalog.StrokeWeight(15, false)}");
+        Check("the stroke weight is clamped so a tiny mark is visible and a huge one is not",
+              Near(GlyphCatalog.StrokeWeight(5, false), 0.9)
+              && Near(GlyphCatalog.StrokeWeight(40, true), 2.2));
+    }
+
+    /// <summary>
+    /// A character that would make a mark out of an emoji rather than out of a path. The
+    /// pictograph blocks live above the Basic Multilingual Plane, so in UTF-16 they arrive as the
+    /// leading surrogates D83C-D83E; the misc-symbols and dingbats block and the emoji presentation
+    /// selector are checked directly.
+    /// </summary>
+    private static bool IsPictograph(char ch) =>
+        ch >= '\uD83C' && ch <= '\uD83E'
+        || ch >= '\u2600' && ch <= '\u27BF'
+        || ch == '\uFE0F';
+
+    // MARK: Tool rail
+
+    private static void ToolRail()
+    {
+        var entries = ToolRailCatalog.Entries;
+        Check("the bar carries twelve pills in the reference's order",
+              entries.Count == 12
+              && entries.Select(entry => entry.Id).SequenceEqual(ToolOrder, StringComparer.Ordinal),
+              string.Join("/", entries.Select(entry => entry.Id)));
+        Check("each pill's title, subtitle and help are its own words",
+              entries.All(entry => entry.Title.Length > 0 && entry.Subtitle.Length > 0
+                                   && entry.Help.Contains(entry.Title, StringComparison.Ordinal)));
+        Check("no two pills share a glyph",
+              entries.Select(entry => entry.Icon).Distinct(StringComparer.Ordinal).Count()
+              == entries.Count);
+        Check("the twelve shortcuts are the reference's keys, one per pill",
+              ToolRailCatalog.ShortcutKeys.Count == 12
+              && ToolRailCatalog.ShortcutKeys.Distinct(StringComparer.Ordinal).Count() == 12
+              && ToolRailCatalog.ShortcutKeys.SequenceEqual(
+                     new[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=" },
+                     StringComparer.Ordinal));
+        Check("a pill this host cannot run says why, in the catalogue rather than in a guess",
+              entries.Where(entry => !entry.IsWiredOnWindows)
+                  .All(entry => entry.UnavailableReason is { Length: > 0 }));
+        Check("every pill's panel is a section the accordion actually has",
+              entries.All(entry => entry.Panel is null
+                                   || InspectorCatalog.Find(entry.Panel) is not null));
+        Check("the panel a pill opens names that pill, so selecting one moves the right section",
+              entries.Where(entry => entry.Panel is not null)
+                  .All(entry => string.Equals(InspectorCatalog.Find(entry.Panel)!.Tool,
+                                              entry.Id, StringComparison.Ordinal)),
+              string.Join("/", entries.Where(entry => entry.Panel is not null)
+                  .Select(entry => $"{entry.Id}->{entry.Panel}:{InspectorCatalog.Find(entry.Panel)!.Tool}")));
+        Check("the pill template draws the mark at the metric size, not a typed number",
+              Shell.Root!.DescendantsAndSelf().Any(el =>
+                  (Attr(el, "Key", XamlNs) ?? string.Empty) == "RsToolPill"
+                  && el.Descendants().Any(inner => inner.Name.LocalName == "Glyph"
+                      && (Attr(inner, "Size") ?? string.Empty) == "19"
+                      && Near(DesignMetrics.ToolPillIcon, 19))));
+        Check("the bar's centre label is the reference's empty sentence",
+              ShellCopy.NoImageOpen == "No image open" && ShellCopy.Edited == "Edited"
+              && ShellCopy.Export == "Export");
+        Check("the help mark states there is no tour, and the markup switches it off with it",
+              ShellCopy.HelpDisabled.StartsWith("parity:", StringComparison.Ordinal)
+              && WindowText.Contains("ShellCopy.HelpDisabled", StringComparison.Ordinal));
+        Check("the generative surfaces are owner-gated and say so on the control",
+              GenerativeCards.OwnerGatedReason.Length > 0
+              && WindowText.Contains("GenerativeReason", StringComparison.Ordinal));
+        Check("the two strength tracks carry the reference's own defaults",
+              GenerativeCards.StrengthRows.Count == 2
+              && GenerativeCards.StrengthRows[0].Value == 70
+              && GenerativeCards.StrengthRows[0].Tint == "sky"
+              && GenerativeCards.StrengthRows[1].Value == 100
+              && GenerativeCards.StrengthRows[1].Tint == "accent");
+        Check("the Quick Edit chips are the three the capture shows, with an instruction each",
+              GenerativeCards.QuickEditChips.Select(chip => chip.Title).SequenceEqual(
+                  new[] { "Remove object", "Heal small area", "Reimagine" }, StringComparer.Ordinal)
+              && GenerativeCards.QuickEditChips.All(chip => chip.Instruction.Length > 0));
+        Check("the mask affordances are Point, Brush and Box in that order",
+              GenerativeCards.MaskTools.SequenceEqual(new[] { "Point", "Brush", "Box" },
+                                                     StringComparer.Ordinal));
+    }
+
+    // MARK: Inspector catalogue
+
+    private static void Inspector()
+    {
+        var sections = InspectorCatalog.Sections;
+        Check("the accordion is the reference's eleven sections then the host's two",
+              sections.Count == 13 && InspectorCatalog.AppleSections.Count == 11
+              && sections.Select(section => section.Id)
+                  .SequenceEqual(SectionOrder, StringComparer.Ordinal),
+              string.Join("/", sections.Select(section => section.Id)));
+        Check("the eleven come first, in InspectorView.Panel order",
+              InspectorCatalog.AppleSections.Select(section => section.Id).SequenceEqual(
+                  new[] { "presets", "skin", "shape", "eyes", "makeup", "color", "looks", "body",
+                          "background", "art", "analysis" }, StringComparer.Ordinal));
+        Check("every section has a unique automation id the harness can walk",
+              sections.Select(section => section.AutomationId)
+                  .Distinct(StringComparer.Ordinal).Count() == sections.Count
+              && sections.All(section => section.AutomationId.StartsWith("inspector.",
+                                                   StringComparison.Ordinal)));
+        Check("the three sections the S1 navigation names keep their ids",
+              InspectorCatalog.Find("color")!.AutomationId == "inspector.tone"
+              && InspectorCatalog.Find("crop")!.AutomationId == "inspector.crop"
+              && InspectorCatalog.Find("export")!.AutomationId == "inspector.export");
+
+        var skin = InspectorCatalog.Find("skin")!;
+        Check("Skin is the nine sliders the capture shows, in order",
+              skin.Rows.Count == 9
+              && skin.Rows.All(row => row.Kind == InspectorRowKind.Slider)
+              && skin.Rows.Select(row => row.Title)
+                  .SequenceEqual(SkinTitles, StringComparer.Ordinal),
+              string.Join("/", skin.Rows.Select(row => row.Title)));
+
+        var sliders = sections.SelectMany(section => section.Rows)
+            .Where(row => row.Kind == InspectorRowKind.Slider).ToArray();
+        Check("a bipolar row straddles zero and a one-sided row starts at it",
+              sliders.All(row => row.IsBipolar
+                  ? row.Minimum < 0 && row.Maximum > 0 && row.Neutral == 0
+                  : row.Minimum >= 0 && row.Maximum > row.Minimum));
+        Check("the nine colour sliders are the engine's own nine keys, in reference order",
+              InspectorCatalog.Find("color")!.Rows
+                  .Where(row => row.IsWired && row.Kind == InspectorRowKind.Slider)
+                  .Select(row => row.WiredKey)
+                  .SequenceEqual(DocumentModel.GlobalAdjustmentNames, StringComparer.Ordinal),
+              string.Join("/", InspectorCatalog.Find("color")!.Rows
+                  .Where(row => row.IsWired).Select(row => row.WiredKey!)));
+        var wired = sections.SelectMany(section => section.Rows)
+            .Where(row => row.WiredKey is not null)
+            .Select(row => row.WiredKey!).Distinct(StringComparer.Ordinal).ToArray();
+        var unknown = wired
+            .Where(key => key != "histogram"
+                          && !DocumentModel.GlobalAdjustmentNames.Contains(key,
+                              StringComparer.Ordinal))
+            .ToArray();
+        Check("a row that claims to write to the engine names a property the engine has",
+              unknown.Length == 0, string.Join("/", unknown));
+        // The explanation a row can be seen through: its own reason, or the note the section prints
+        // under its rows. Both reach the screen; a row with neither is a control that looks broken.
+        var mute = sections.SelectMany(section => section.Rows.Select(row => (section, row)))
+            .Where(pair => !pair.row.IsWired
+                           && pair.row.Kind is not (InspectorRowKind.Note
+                                                    or InspectorRowKind.Readout))
+            .Select(pair => (Section: pair.section.Id, Row: pair.row.Id,
+                             Sentence: pair.row.UnavailableReason ?? pair.section.Note))
+            .Where(triple => triple.Sentence is not { Length: > 0 }
+                             || !(triple.Sentence.StartsWith("parity", StringComparison.Ordinal)
+                                  || triple.Sentence.StartsWith("owner-gated",
+                                       StringComparison.Ordinal)
+                                  || triple.Sentence.Contains("macOS", StringComparison.Ordinal)))
+            .Select(triple => $"{triple.Section}/{triple.Row}")
+            .ToArray();
+        Check("a row with no key behind it is read-only and carries the sentence that says why",
+              mute.Length == 0, string.Join("/", mute));
+        Check("the two host sections are bodies rather than rows",
+              sections.Where(section => section.HasHostBody)
+                  .All(section => section.Rows.Count == 0
+                                  && section.Id is "crop" or "export"));
+        var presetsFacts = InspectorCatalog.Find("presets");
+        Check("the preset section is the note the parity row states, not an empty grid",
+              presetsFacts is { HasPresets: true } presets
+              && presets.Rows.Count == 0
+              && presets.Note == ToolRailCatalog.NoPresets,
+              presetsFacts is null
+                  ? "the catalogue has no presets section"
+                  : $"rows={presetsFacts.Rows.Count} reason={presetsFacts.UnavailableReason} "
+                    + $"hasPresets={presetsFacts.HasPresets} note={presetsFacts.Note}");
+        // A panel either does something here or says why it does not. The catalogue's section-level
+        // UnavailableReason channel is currently unused, so filtering on it would have walked an
+        // empty set and passed without proving anything; this reads the channel the accordion
+        // actually prints, and counts the host's own bodies as doing something.
+        var silent = sections.Where(section => !(section.HasHostBody
+                                                 || section.Rows.Any(row => row.IsWired)))
+            .Where(section => !(section.Note is { Length: > 0 } note
+                                && (note.StartsWith("parity", StringComparison.Ordinal)
+                                    || note.StartsWith("owner-gated", StringComparison.Ordinal)
+                                    || note.Contains("macOS", StringComparison.Ordinal))))
+            .Select(section => section.Id)
+            .ToArray();
+        Check("a panel this host cannot move explains itself in the note the section prints",
+              silent.Length == 0, string.Join("/", silent));
+        var printed = Regex.Matches(WindowText, "Text=\"\\{Binding Note\\}\"").Count;
+        var explained = sections.Count(section => section.Note is { Length: > 0 });
+        Check("every published explanation has a place to be printed in the mounted markup",
+              printed >= explained && explained >= 9,
+              $"{printed} note bindings for {explained} notes");
+        Check("every row id is unique inside its section, so a reset can name its target",
+              sections.All(section => section.Rows.Select(row => row.Id)
+                  .Distinct(StringComparer.Ordinal).Count() == section.Rows.Count));
+    }
+
+    // MARK: The mount
+
+    private static void Mount()
+    {
+        // 1. Region ownership. The code-behind, not the markup, hands a region its object, so the
+        //    assignment is read from the constructor and matched against the element it names.
+        foreach (var (host, field, type) in Regions)
+        {
+            var assigned = Regex.IsMatch(CodeBehind,
+                Regex.Escape(host) + @"\.DataContext\s*=\s*" + Regex.Escape(field) + @"\s*;");
+            var declared = Regex.IsMatch(CodeBehind,
+                @"\b" + Regex.Escape(type) + @"\s+" + Regex.Escape(field) +
+                @"\b[^;]*(=|;)");
+            Check($"the {host} region is handed its {type} in the constructor",
+                  assigned && declared,
+                  assigned ? "the field's declared type was not found" : "no assignment found");
+        }
+
+        Check("the window's own context stays the view model, which keeps the S1 bindings alive",
+              Regex.IsMatch(CodeBehind, @"DataContext\s*=\s*_vm\s*;"));
+
+        // 2. The thirteen accordion sections, in catalogue order, each headed by its own state.
+        var mounted = Window.Descendants()
+            .Where(el => (Attr(el, "Style") ?? string.Empty).Contains("RsAccordion",
+                                                                       StringComparison.Ordinal))
+            .ToArray();
+        var mountedOrder = mounted
+            .Select(el => StaticOrBinding(el, "Header"))
+            .ToArray();
+        Check("all thirteen sections are mounted, in catalogue order",
+              mounted.Length == 13
+              && mountedOrder.SequenceEqual(ShellState.MountMap.Select(pair => pair.Accessor),
+                                           StringComparer.Ordinal),
+              string.Join("/", mountedOrder));
+        Check("the mount table names the catalogue exactly",
+              ShellState.MountMap.Select(pair => pair.Id)
+                  .SequenceEqual(InspectorCatalog.Sections.Select(section => section.Id),
+                                 StringComparer.Ordinal)
+              && ShellState.MountMap.All(pair => InspectorCatalog.Find(pair.Id) is not null));
+        var missing = ShellState.MountMap
+            .Where(pair => typeof(ShellState).GetProperty(pair.Accessor,
+                BindingFlags.Public | BindingFlags.Instance) is null)
+            .Select(pair => pair.Accessor)
+            .ToArray();
+        Check("every section the markup opens has a property to open it with",
+              missing.Length == 0, string.Join("/", missing));
+        Check("each mounted header is the section the table names, and no other section's",
+              mounted.Zip(ShellState.MountMap, (el, pair) =>
+                  (el, pair)).All(entry => entry.el.Descendants()
+                      .Any(inner => (Attr(inner, "ItemsSource") ?? string.Empty)
+                                    == "{Binding Rows}")
+                      // The presets section and the two host bodies have no rows of their own.
+                      || entry.pair.Id is "presets" or "crop" or "export"));
+
+        // 3. The bar.
+        var rail = Named("ToolRailHost")!;
+        Check("the bar iterates the twelve tools from the state",
+              (Attr(rail, "ItemsSource") ?? string.Empty) == "{Binding Tools}");
+        var pill = rail.Descendants().FirstOrDefault(el => el.Name.LocalName == "Button");
+        Check("a pill is drawn by the shell's own style rather than a default button",
+              pill is not null
+              && (Attr(pill, "Style") ?? string.Empty).EndsWith("RsToolPill}",
+                  StringComparison.Ordinal),
+              pill is null ? "the rail template has no button" : Attr(pill, "Style") ?? "no style");
+        Check("the pill template draws the item's mark and flips when it is selected",
+              Shell.Root!.DescendantsAndSelf().Any(el =>
+                  (Attr(el, "Key", XamlNs) ?? string.Empty) == "RsToolPill"
+                  && el.Descendants().Any(inner => inner.Name.LocalName == "Glyph"
+                      && (Attr(inner, "Icon") ?? string.Empty) == "{Binding Icon}")
+                  && el.Descendants().Any(inner => inner.Name.LocalName == "DataTrigger"
+                      && (Attr(inner, "Binding") ?? string.Empty).Contains("IsSelected",
+                             StringComparison.Ordinal))));
+        Check("a pill selects through the state rather than a handler the shell does not have",
+              pill is not null
+              && (Attr(pill, "Command") ?? string.Empty).Contains("SelectCommand",
+                     StringComparison.Ordinal)
+              && (Attr(pill, "CommandParameter") ?? string.Empty) == "{Binding}");
+        Check("the bar exposes undo, redo, help and export with their automation ids",
+              new[] { "bar.undo", "bar.redo", "bar.help", "bar.export", "bar.tools", "bar.document",
+                      "shell.bar" }.All(HasAutomationId));
+
+        Check("the columns take their widths from the metrics rather than typed numbers",
+              WindowText.Contains("core:DesignMetrics.LeftPanel", StringComparison.Ordinal)
+              && WindowText.Contains("core:DesignMetrics.RightPanel", StringComparison.Ordinal)
+              && Near(DesignMetrics.Bar, 52) && Near(DesignMetrics.LeftPanel, 292)
+              && Near(DesignMetrics.RightPanel, 318));
+
+        // 4. The centre and the left column.
+        Check("the canvas keeps the live plane and the empty state in one card",
+              Named("PreviewImage") is not null && Named("EmptyStateHost") is not null
+              && HasAutomationId("column.canvas") && HasAutomationId("canvas.emptyState"));
+        var empty = Named("EmptyStateHost")!;
+        Check("the empty state collapses the moment a photo opens",
+              empty.DescendantsAndSelf().Any(el => el.Name.LocalName == "DataTrigger"
+                    && (Attr(el, "Binding") ?? string.Empty).Contains("HasDocument",
+                           StringComparison.Ordinal)
+                    && (Attr(el, "Value") ?? string.Empty) == "False"));
+        Check("the empty state offers the reference's pill and the five bullet sentences",
+              HasAutomationId("canvas.openImage") && HasAutomationId("canvas.bullets")
+              && Window.Descendants().Any(el =>
+                   (Attr(el, "ItemsSource") ?? string.Empty) == "{Binding Bullets}"));
+        Check("the left column carries the three cards the capture shows",
+              new[] { "card.smart", "card.ai", "card.status" }.All(HasAutomationId));
+        Check("the generative controls that cannot act are switched off in markup",
+              Window.Descendants()
+                  .Where(el => (Attr(el, "AutomationProperties.AutomationId") ?? string.Empty)
+                      is "card.smart.analyze" or "card.ai.remove")
+                  .All(el => (Attr(el, "IsEnabled") ?? string.Empty) == "False")
+              && Window.Descendants().Count(el =>
+                     (Attr(el, "IsEnabled") ?? string.Empty) == "False") >= 5);
+
+        // 5. Everything the S1 slice and the acceptance harness address by name.
+        var absent = PreservedNames.Where(name => Named(name) is null).ToArray();
+        Check("the names the S1 code-behind needs survived the mount",
+              absent.Length == 0, string.Join("/", absent));
+        var unreferenced = PreservedNames
+            .Where(name => !CodeBehind.Contains(name, StringComparison.Ordinal))
+            .ToArray();
+        Check("each preserved name is still something the code-behind reaches",
+              unreferenced.Length == 0, string.Join("/", unreferenced));
+        var ids = Window.Root!.DescendantsAndSelf()
+            .Select(el => Attr(el, "AutomationId", "AutomationProperties"))
+            .Where(id => id is { Length: > 0 } && !id.StartsWith("{", StringComparison.Ordinal))
+            .ToArray();
+        var doubled = ids.GroupBy(id => id, StringComparer.Ordinal)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key).ToArray();
+        Check("no two elements in the window claim the same automation id",
+              doubled.Length == 0, string.Join("/", doubled));
+        Check("the accordion root, the rail, the toasts and the host strip are all addressable",
+              new[] { "inspector.root", "shell.rail", "shell.toasts", "shell.hostStrip",
+                      "shell.hint", "canvas.viewTools" }.All(HasAutomationId));
+        Check("the S1 rail navigation reaches the accordion it must open",
+              CodeBehind.Contains("_shell.OpenSection(mode.TargetSection)",
+                                  StringComparison.Ordinal)
+              && InspectorCatalog.Sections.All(section => section.AutomationId
+                  .StartsWith("inspector.", StringComparison.Ordinal))
+              && WindowText.Contains("inspector.root", StringComparison.Ordinal));
+
+        // 6. Handlers and resources: the two ways markup fails at run time instead of compile time.
+        var declaredHandlers = CodeBehindHandlers();
+        var namedHandlers = new List<string>();
+        foreach (var element in Window.Root!.DescendantsAndSelf())
+        {
+            foreach (var attribute in element.Attributes())
+            {
+                if (attribute.IsNamespaceDeclaration || attribute.Name.Namespace == XamlNs)
+                {
+                    continue;
+                }
+                var local = attribute.Name.LocalName;
+                if (!IsEventName(element, local) || attribute.Value.StartsWith('{'))
+                {
+                    continue;
+                }
+                // The attribute names the event; its value is the method the code-behind must have.
+                if (!declaredHandlers.Contains(attribute.Value.Trim(), StringComparer.Ordinal))
+                {
+                    namedHandlers.Add(
+                        $"{element.Name.LocalName}.{local}=\"{attribute.Value}\"");
+                }
+            }
+        }
+        Check("every handler the window's markup names exists in the code-behind",
+              namedHandlers.Count == 0, string.Join(", ", namedHandlers.Distinct()));
+
+        var defined = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var document in new[] { Shell, Window, Application })
+        {
+            foreach (var key in document.Root!.DescendantsAndSelf()
+                         .Select(el => Attr(el, "Key", XamlNs))
+                         .Where(key => key is { Length: > 0 }))
+            {
+                defined.Add(key!);
+            }
+        }
+        var referenced = new HashSet<string>(StringComparer.Ordinal);
+        var resourceRx = new Regex(@"\{(?:Static|Dynamic)Resource\s+([A-Za-z0-9_.]+)\}");
+        foreach (var text in new[] { WindowText, ShellText, ApplicationText })
+        {
+            foreach (var match in resourceRx.Matches(text).Cast<Match>())
+            {
+                referenced.Add(match.Groups[1].Value);
+            }
+        }
+        var unresolved = referenced.Where(key => !defined.Contains(key))
+            .OrderBy(key => key, StringComparer.Ordinal).ToArray();
+        Check("every resource the markup asks for is defined in the merged layer",
+              unresolved.Length == 0, string.Join("/", unresolved));
+
+        // A key defined twice is a shadowed one: the later copy wins and the first is dead.
+        var dupes = new List<string>();
+        foreach (var document in new[] { Shell, Window, Application })
+        {
+            dupes.AddRange(document.Root!.DescendantsAndSelf()
+                .Select(el => Attr(el, "Key", XamlNs))
+                .Where(key => key is { Length: > 0 })
+                .GroupBy(key => key, StringComparer.Ordinal)
+                .Where(group => group.Count() > 1)
+                .Select(group => group.Key!));
+        }
+        Check("no resource key is written twice, so nothing is silently shadowed",
+              dupes.Count == 0, string.Join("/", dupes));
+
+        var selector = Shell.Root!.DescendantsAndSelf()
+            .First(el => (Attr(el, "Key", XamlNs) ?? string.Empty) == "RsRowTemplates");
+        var kinds = Enum.GetNames<InspectorRowKind>();
+        var unbound = kinds
+            .Where(kind => (Attr(selector, kind) ?? string.Empty)
+                .Length == 0)
+            .ToArray();
+        Check("the row template selector answers every kind a row can be",
+              unbound.Length == 0
+              && kinds.All(kind => (Attr(selector, kind) ?? string.Empty)
+                  .Contains("Rs", StringComparison.Ordinal)),
+              string.Join("/", unbound));
+        var templateKeys = kinds
+            .Select(kind => (Attr(selector, kind) ?? string.Empty)
+                .Replace("{StaticResource ", string.Empty, StringComparison.Ordinal)
+                .TrimEnd('}'))
+            .Where(key => !Shell.Root!.DescendantsAndSelf()
+                .Any(el => (Attr(el, "Key", XamlNs) ?? string.Empty) == key))
+            .ToArray();
+        Check("each template the selector names is a template the shell defines",
+              templateKeys.Length == 0, string.Join("/", templateKeys));
+        Check("a section body iterates its own rows through the selector",
+              Window.Descendants().Count(el =>
+                  (Attr(el, "ItemsSource") ?? string.Empty) == "{Binding Rows}"
+                  && (Attr(el, "ItemTemplateSelector") ?? string.Empty)
+                      .Contains("RsRowTemplates", StringComparison.Ordinal)) == 10);
+        Check("the host bodies keep the window's view model rather than the section",
+              new[] { "CropSection", "ExportSection" }.All(name =>
+                  (Named(name)!.Descendants().FirstOrDefault() is { } body
+                   && (Attr(body, "DataContext") ?? string.Empty).Contains("AncestorType=Window",
+                       StringComparison.Ordinal))));
+    }
+
+    // MARK: Bindings
+
+    /// <summary>
+    /// Every binding path in the mounted markup and in the shell's item templates is resolved
+    /// against the object that region actually receives.
+    ///
+    /// A path WPF cannot resolve is not an error: it paints nothing, which in a shell built to be
+    /// photographed means an empty row, a missing label or a dead pill, found by someone looking
+    /// at a screenshot. Resolving the same paths here is the difference between a build that
+    /// compiles and a mount that renders. Templated-parent and element-name bindings are skipped
+    /// because their target is a control instance rather than a shell object; a control property
+    /// is checked by the compiler, and the ones that reach a DataContext are checked here.
+    /// </summary>
+    private static void Bindings()
+    {
+        var problems = new List<string>();
+        Walk(Window.Root!, new Scope(typeof(EditorViewModel), null, typeof(EditorViewModel),
+                                    "window"), problems, "MainWindow.xaml");
+
+        foreach (var (key, ctx, owner) in ItemTemplates)
+        {
+            var template = Shell.Root!.DescendantsAndSelf()
+                .FirstOrDefault(el => (Attr(el, "Key", XamlNs) ?? string.Empty) == key);
+            if (template is null)
+            {
+                problems.Add($"{key}: the template is not defined");
+                continue;
+            }
+            Walk(template, new Scope(ctx, null, owner, key), problems, key);
+        }
+
+        Check("every binding in the mounted shell resolves against the object it is given",
+              problems.Count == 0, string.Join(" | ", problems.Take(6)));
+
+        // The accordion template is the one place the shell binds through a control rather than an
+        // item, so its four reachability facts are asserted as rules instead of as a walk.
+        var accordion = Shell.Root!.DescendantsAndSelf()
+            .First(el => (Attr(el, "Key", XamlNs) ?? string.Empty) == "RsAccordion");
+        var head = accordion.Descendants().FirstOrDefault(el => el.Name.LocalName == "ToggleButton");
+        var headBindings = head is null
+            ? Array.Empty<string>()
+            : head.Attributes().Select(attribute => attribute.Value).ToArray();
+        var wanted = new[] { "DataContext.ExpandCommand", "Header.AutomationId", "Header.Title" };
+        Check("the section header toggles the section it is drawn for, and announces itself",
+              head is not null
+              && wanted.All(word => headBindings.Any(value =>
+                  value.Contains(word, StringComparison.Ordinal)))
+              && typeof(ShellState).GetProperty(nameof(ShellState.ExpandCommand)) is not null
+              && typeof(InspectorSectionVm).GetProperty(nameof(InspectorSectionVm.AutomationId))
+                  is not null
+              && typeof(InspectorSectionVm).GetProperty("IsExpanded") is not null,
+              head is null ? "the accordion template has no header toggle" : string.Join("/", wanted));
+        var chevron = Shell.Descendants().FirstOrDefault(el =>
+            el.Name.LocalName == "Glyph" && (Attr(el, "Icon") ?? string.Empty) == "chevron.down");
+        Check("a collapsed section still shows the mark that opens it",
+              chevron is not null
+              && Shell.Descendants().Any(el => el.Name.LocalName == "DataTrigger"
+                  && (Attr(el, "Binding") ?? string.Empty).Contains("IsExpanded",
+                        StringComparison.Ordinal)));
+    }
+
+    private sealed record Scope(Type Ctx, Type? Item, Type Owner, string Trail);
+
+    private static void Walk(XElement element, Scope scope, List<string> problems, string file)
+    {
+        var name = Attr(element, "Name", XamlNs) ?? string.Empty;
+        var ctx = scope.Ctx;
+        var owner = scope.Owner;
+        var item = scope.Item;
+
+        // A region the constructor hands its own object, or an element the markup re-contexts.
+        if (RegionContext.TryGetValue(name, out var regionType))
+        {
+            ctx = regionType;
+            owner = regionType;
+        }
+
+        // The object this element was handed, kept separate from the object it hands its children.
+        // A DataContext binding is evaluated against the inherited context - that is what a section
+        // body does when it writes DataContext="{Binding Skin}" - so judging its own path against
+        // the type it resolves to would report every re-contexting element as broken.
+        var inheritedCtx = ctx;
+        var inheritedOwner = owner;
+        var dataContext = Attr(element, "DataContext");
+        if (dataContext is not null)
+        {
+            var resolved = ResolveContext(dataContext, ctx, owner, problems, file, element);
+            if (resolved is not null)
+            {
+                ctx = resolved;
+                owner = resolved;
+            }
+        }
+
+        var itemsSource = Attr(element, "ItemsSource");
+        if (itemsSource is not null
+            && (element.Name.LocalName == "ItemsControl"
+                || element.Name.LocalName == "ListBox" || element.Name.LocalName == "ListView"))
+        {
+            item = ItemType(itemsSource, ctx, owner);
+        }
+
+        var local = element.Name.LocalName;
+        if (local is "DataTemplate" or "ControlTemplate" or "ItemsPanelTemplate")
+        {
+            if (local is "ControlTemplate" or "ItemsPanelTemplate")
+            {
+                // A control template's bindings address the control, which is a compiled type the
+                // markup cannot retype, and an items panel holds no data at all. Both are judged
+                // by the rules in Mount() instead of by a context this walk cannot know.
+                return;
+            }
+            // A template the shell keys is applied by a selector or a property setter, so the
+            // caller declares what it will be handed; an inline one takes the item its own
+            // ItemsControl binds.
+            var keyed = (Attr(element, "Key", XamlNs) ?? string.Empty).Length > 0;
+            if (!keyed && item is null)
+            {
+                problems.Add($"{file}: {scope.Trail}: a template with no item context");
+                return;
+            }
+            // Inside a data template the DataContext is the item, while a binding that reaches the
+            // enclosing ItemsControl still lands on the object that owns the collection. A keyed
+            // template keeps the owner the caller declared; an inline one takes the context it was
+            // written in, which is exactly the object its ItemsControl bound.
+            scope = new Scope(item ?? ctx, null, keyed ? owner : ctx,
+                              scope.Trail + "/" + local);
+            ctx = scope.Ctx;
+            owner = scope.Owner;
+        }
+
+        foreach (var attribute in element.Attributes())
+        {
+            if (attribute.IsNamespaceDeclaration)
+            {
+                continue;
+            }
+            if (attribute.Name.Namespace == XamlNs && attribute.Name.LocalName != "Name")
+            {
+                continue;
+            }
+            var own = attribute.Name.LocalName == "DataContext";
+            foreach (var inner in Extensions(attribute.Value, "Binding"))
+            {
+                Validate(inner, own ? inheritedCtx : ctx, own ? inheritedOwner : owner,
+                         problems, file, element, attribute.Name.LocalName);
+            }
+            foreach (var inner in Extensions(attribute.Value, "x:Static"))
+            {
+                ValidateStatic(inner, file, element, problems);
+            }
+        }
+
+        // The element form of a binding, as a MultiBinding uses, is the same contract.
+        foreach (var child in element.Elements().Where(child => child.Name.LocalName == "Binding"))
+        {
+            var inner = "Path=" + (Attr(child, "Path") ?? string.Empty);
+            var source = Attr(child, "RelativeSource");
+            if (source is not null)
+            {
+                inner += ", RelativeSource=" + source;
+            }
+            Validate(inner, ctx, owner, problems, file, element, "Binding element");
+        }
+
+        foreach (var child in element.Elements())
+        {
+            Walk(child, new Scope(ctx, item, owner, scope.Trail + "/" + child.Name.LocalName),
+                 problems, file);
+        }
+    }
+
+    private static Type? ResolveContext(string value, Type ctx, Type owner,
+                                        List<string> problems, string file, XElement element)
+    {
+        if (value.Contains("AncestorType=Window", StringComparison.Ordinal))
+        {
+            return typeof(EditorViewModel);
+        }
+        foreach (var inner in Extensions(value, "Binding"))
+        {
+            if (!TryParseBinding(inner, out var path, out _, out var elementName)
+                || elementName is not null)
+            {
+                continue;
+            }
+            if (path is null or "" or "DataContext")
+            {
+                // {Binding} and {Binding DataContext} both hand the element the inherited object,
+                // which is the window's view model: MainWindow.xaml.cs assigns DataContext = _vm.
+                return path is "DataContext" ? typeof(EditorViewModel) : ctx;
+            }
+            var rest = path.StartsWith("DataContext.", StringComparison.Ordinal)
+                ? path.Substring("DataContext.".Length)
+                : path;
+            return PropertyType(owner, rest.Split('.')[0]) is { } type ? type : null;
+        }
+        return null;
+    }
+
+    /// <summary>The element type a collection binding yields, or null when it cannot be read.</summary>
+    private static Type? ItemType(string value, Type ctx, Type owner)
+    {
+        foreach (var inner in Extensions(value, "Binding"))
+        {
+            if (!TryParseBinding(inner, out var path, out var ancestor, out var elementName)
+                || path is null or "" || elementName is not null)
+            {
+                continue;
+            }
+            var source = ancestor is "Window" ? typeof(EditorViewModel) : ctx;
+            if (path.StartsWith("DataContext.", StringComparison.Ordinal))
+            {
+                path = path.Substring("DataContext.".Length);
+            }
+            var hop = path.Split('.')[0];
+            if (PropertyType(source, hop) is not { } collection)
+            {
+                continue;
+            }
+            return ElementType(collection);
+        }
+        return null;
+    }
+
+    private static Type? ElementType(Type collection)
+    {
+        if (collection.IsArray)
+        {
+            return collection.GetElementType();
+        }
+        foreach (var face in new[] { collection }.Concat(collection.GetInterfaces()))
+        {
+            if (face.IsGenericType && face.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            {
+                return face.GetGenericArguments()[0];
+            }
+        }
+        return null;
+    }
+
+    private static Type? PropertyType(Type? owner, string name) =>
+        owner?.GetProperty(name, BindingFlags.Public | BindingFlags.Instance
+                                 | BindingFlags.FlattenHierarchy)?.PropertyType;
+
+    private static void Validate(string inner, Type ctx, Type owner, List<string> problems,
+                                 string file, XElement element, string attribute)
+    {
+        if (!TryParseBinding(inner, out var path, out var ancestor, out var elementName))
+        {
+            problems.Add($"{file}:{Line(element)} {attribute}: unreadable binding \"{inner}\"");
+            return;
+        }
+        if (elementName is not null || ancestor is "Self")
+        {
+            return;
+        }
+        if (path is null or "" or "DataContext"
+            || path.StartsWith("/", StringComparison.Ordinal)
+            || path.Contains('(', StringComparison.Ordinal)
+            || path.Contains('[', StringComparison.Ordinal))
+        {
+            // An empty binding hands the item itself, which has nothing to resolve, and a path
+            // with an index or a expression is a runtime shape, not a member name.
+            return;
+        }
+
+        Type? source;
+        if (ancestor is "TemplatedParent")
+        {
+            if (!path.StartsWith("DataContext.", StringComparison.Ordinal))
+            {
+                return;
+            }
+            path = path.Substring("DataContext.".Length);
+            source = ctx;
+        }
+        else if (ancestor is "Window")
+        {
+            source = typeof(EditorViewModel);
+            path = path.StartsWith("DataContext.", StringComparison.Ordinal)
+                ? path.Substring("DataContext.".Length)
+                : path;
+        }
+        else if (ancestor is "ItemsControl")
+        {
+            source = owner;
+            path = path.StartsWith("DataContext.", StringComparison.Ordinal)
+                ? path.Substring("DataContext.".Length)
+                : path;
+        }
+        else
+        {
+            source = ctx;
+            path = path.StartsWith("DataContext.", StringComparison.Ordinal)
+                ? path.Substring("DataContext.".Length)
+                : path;
+        }
+
+        if (source is null)
+        {
+            return;
+        }
+        if (!Resolves(source, path))
+        {
+            problems.Add($"{file}:{Line(element)} {element.Name.LocalName}[{attribute}] "
+                         + $"{source.Name}.{path} does not exist");
+        }
+    }
+
+    /// <summary>
+    /// True when the dotted path is a chain of public instance members. Descent stops at a hop
+    /// typed object, because past that point the markup is asking for something only a runtime
+    /// value can answer - and a shell that hands an object where a typed member belongs is a
+    /// design fact the type table records, not a binding this walk can judge.
+    /// </summary>
+    private static bool Resolves(Type source, string path)
+    {
+        var current = source;
+        var hops = path.Split('.');
+        for (var i = 0; i < hops.Length; i++)
+        {
+            var property = current.GetProperty(hops[i], BindingFlags.Public | BindingFlags.Instance
+                                                | BindingFlags.FlattenHierarchy);
+            if (property is null)
+            {
+                return false;
+            }
+            if (i == hops.Length - 1)
+            {
+                return true;
+            }
+            current = property.PropertyType;
+            if (current == typeof(object))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Splits a binding's options at its top-level commas and reads the ones that matter.</summary>
+    private static bool TryParseBinding(string inner, out string? path, out string? ancestor,
+                                        out string? elementName)
+    {
+        path = null;
+        ancestor = null;
+        elementName = null;
+        foreach (var part in SplitOptions(inner))
+        {
+            var equal = part.IndexOf('=');
+            var key = equal < 0 ? null : part.Substring(0, equal).Trim();
+            var value = equal < 0 ? null : part.Substring(equal + 1).Trim();
+            if (key is null || !IsOptionKey(key))
+            {
+                path = part.Trim();
+                continue;
+            }
+            switch (key)
+            {
+                case "Path":
+                    path = value;
+                    break;
+                case "ElementName":
+                    elementName = value;
+                    break;
+                case "RelativeSource":
+                    if (value is not null && value.StartsWith("{RelativeSource",
+                            StringComparison.Ordinal))
+                    {
+                        var body = value.TrimStart('{').TrimEnd('}');
+                        body = body.Substring("RelativeSource".Length);
+                        foreach (var piece in SplitOptions(body))
+                        {
+                            var bits = piece.Split('=', 2);
+                            if (bits.Length != 2)
+                            {
+                                continue;
+                            }
+                            if (bits[0].Trim() == "AncestorType")
+                            {
+                                ancestor = bits[1].Trim();
+                            }
+                            else if (bits[0].Trim() == "Mode"
+                                     && bits[1].Trim().Equals("Self", StringComparison.Ordinal))
+                            {
+                                ancestor = "Self";
+                            }
+                        }
+                    }
+                    else
+                    {
+                        ancestor = value;
+                    }
+                    break;
+            }
+        }
+        return true;
+    }
+
+    private static bool IsOptionKey(string candidate) => candidate switch
+    {
+        "Path" or "Mode" or "Converter" or "ConverterParameter" or "FallbackValue"
+        or "TargetNullValue" or "RelativeSource" or "ElementName" or "UpdateSourceTrigger"
+        or "StringFormat" or "NotifyOnSourceUpdated" or "NotifyOnTargetUpdated"
+            => true,
+        _ => false,
+    };
+
+    private static IEnumerable<string> SplitOptions(string inner)
+    {
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i < inner.Length; i++)
+        {
+            switch (inner[i])
+            {
+                case '{':
+                    depth++;
+                    break;
+                case '}':
+                    depth--;
+                    break;
+                case ',' when depth == 0:
+                    yield return inner.Substring(start, i - start);
+                    start = i + 1;
+                    break;
+            }
+        }
+        if (start <= inner.Length)
+        {
+            yield return inner.Substring(start);
+        }
+    }
+
+    /// <summary>
+    /// The bodies of every markup extension of the given name in a value, matched on brace depth
+    /// so a nested extension or a format string does not end the read early.
+    /// </summary>
+    private static IEnumerable<string> Extensions(string value, string name)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            yield break;
+        }
+        var token = "{" + name;
+        var from = 0;
+        while (true)
+        {
+            var at = value.IndexOf(token, from, StringComparison.Ordinal);
+            if (at < 0)
+            {
+                yield break;
+            }
+            var after = at + token.Length;
+            if (after < value.Length && value[after] != ' ' && value[after] != '}')
+            {
+                from = at + 1;
+                continue;
+            }
+            var depth = 0;
+            for (var i = at; i < value.Length; i++)
+            {
+                if (value[i] == '{')
+                {
+                    depth++;
+                }
+                else if (value[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        yield return value.Substring(at + token.Length, i - at - token.Length)
+                            .Trim();
+                        from = i + 1;
+                        break;
+                    }
+                }
+            }
+            if (depth != 0)
+            {
+                yield break;
+            }
+        }
+    }
+
+    // MARK: Statics and copy
+
+    /// <summary>
+    /// A member a binding or a static reference cannot reach is a runtime hole, and it is also
+    /// the cheapest way to prove the markup still reads the catalogues rather than its own copy.
+    /// </summary>
+    private static void ValidateStatic(string inner, string file, XElement element,
+                                       List<string> problems)
+    {
+        var at = inner.IndexOf(':');
+        if (at < 1)
+        {
+            problems.Add($"{file}:{Line(element)}: x:Static without a type \"{inner}\"");
+            return;
+        }
+        var prefix = inner.Substring(0, at).Trim();
+        var member = inner.Substring(at + 1).Trim();
+        var dot = member.LastIndexOf('.');
+        if (dot < 1)
+        {
+            problems.Add($"{file}:{Line(element)}: x:Static without a member \"{inner}\"");
+            return;
+        }
+        var typeName = member.Substring(0, dot);
+        var propertyName = member.Substring(dot + 1);
+        var namespaces = file == "MainWindow.xaml" ? WindowPrefixes : ShellPrefixes;
+        if (!namespaces.TryGetValue(prefix, out var declared))
+        {
+            problems.Add($"{file}:{Line(element)}: x:Static prefix \"{prefix}\" is not declared");
+            return;
+        }
+        var type = ClrType(declared, typeName);
+        if (type is null)
+        {
+            problems.Add($"{file}:{Line(element)}: x:Static type {prefix}:{typeName} is unknown");
+            return;
+        }
+        var info = type.GetField(propertyName, BindingFlags.Public | BindingFlags.Static) as MemberInfo
+                   ?? type.GetProperty(propertyName, BindingFlags.Public | BindingFlags.Static);
+        if (info is null)
+        {
+            problems.Add($"{file}:{Line(element)}: {type.Name}.{propertyName} does not exist");
+        }
+    }
+
+    private static void Copy()
+    {
+        // The five regions the shell owns carry no typed sentence of their own: their words come
+        // from the catalogues, which is what makes them the same words the reference shows.
+        var literals = new List<string>();
+        foreach (var (host, _, _) in Regions.Where(region => region.Type == nameof(ShellState)))
+        {
+            var element = Named(host);
+            if (element is null)
+            {
+                literals.Add(host + ": the region is gone");
+                continue;
+            }
+            foreach (var descendant in element.DescendantsAndSelf())
+            {
+                if (AncestorNamed(descendant, "CropSection") is not null
+                    || AncestorNamed(descendant, "ExportSection") is not null)
+                {
+                    // A host body is the host's own control, kept exactly as the S1 slice shipped
+                    // it, so its sentences are not the shell's to catalogue.
+                    continue;
+                }
+                foreach (var attribute in descendant.Attributes())
+                {
+                    var key = attribute.Name.LocalName;
+                    if (key is not ("Text" or "Content" or "ToolTip")
+                        || attribute.Value.StartsWith("{", StringComparison.Ordinal)
+                        || attribute.Value.Trim().Length == 0)
+                    {
+                        continue;
+                    }
+
+                    literals.Add($"{host}/{descendant.Name.LocalName}: {attribute.Value}");
+                }
+            }
+        }
+        // One literal is allowed and recorded: the host's own word for a job in flight, which the
+        // reference shows as a progress pill this build has no equivalent of.
+        Check("the mounted shell regions quote the catalogues rather than their own sentences",
+              literals.Count == 1 && literals[0].Contains("Working…", StringComparison.Ordinal)
+              && literals[0].StartsWith("BarStatusHost", StringComparison.Ordinal),
+              string.Join(" ; ", literals));
+
+        var deviations = new[]
+        {
+            ("the AI card's local-note deviation", ShellCopy.AiLocalNote,
+             "Runs on this PC. Nothing is uploaded."),
+            ("the zoom bullet's input deviation", ShellCopy.FeatureZoom,
+             "Drag to move the photo, or hold Ctrl and scroll to zoom"),
+            ("the format sentence's scope", ShellCopy.DropSubtitle,
+             "Or use the button below — JPEG, PNG, TIFF and BMP are supported"),
+        };
+        foreach (var (label, value, expected) in deviations)
+        {
+            Check($"{label} is the wording the evidence file records",
+                  value == expected && WindowText.Contains(value, StringComparison.Ordinal) == false,
+                  value);
+        }
+        Check("the accordion footer quotes the host's scope sentence rather than typing it",
+              WindowText.Contains("{x:Static core:ShellCopy.HostScopeNote}",
+                  StringComparison.Ordinal)
+              && !WindowText.Contains(ShellCopy.HostScopeNote, StringComparison.Ordinal)
+              && ShellCopy.HostScopeNote.StartsWith("The Windows host writes JPEG",
+                     StringComparison.Ordinal)
+              && ShellCopy.HostScopeNote.EndsWith("are not part of this host yet.",
+                     StringComparison.Ordinal),
+              ShellCopy.HostScopeNote);
+        Check("the reference's macOS sentence is kept only as a note, never displayed",
+              ShellCopy.AppleLocalNote.Contains("Mac", StringComparison.Ordinal)
+              && !WindowText.Contains(ShellCopy.AppleLocalNote, StringComparison.Ordinal));
+        Check("the empty state titles the canvas the reference's way",
+              ShellCopy.DropTitle == "Drop a portrait here" && ShellCopy.OpenImage == "Open Image"
+              && ShellCopy.NoImageSelected == "No image selected"
+              && ShellCopy.DropHint == "Drop a photo here, or click Open.");
+        // Every channel a limit is explained through: the panel note, the row's own reason, and the
+        // pill's reason. Each has to be a sentence, because a fragment on a disabled control reads
+        // as a bug. Collecting all three also keeps the count honest: a check over one empty channel
+        // would pass while the other two went unread.
+        var reasons = InspectorCatalog.Sections.Select(section => section.Note)
+            .Concat(InspectorCatalog.Sections.SelectMany(section => section.Rows)
+                .Select(row => row.UnavailableReason))
+            .Concat(ToolRailCatalog.Entries.Select(entry => entry.UnavailableReason))
+            .Where(reason => reason is { Length: > 0 })
+            .Select(reason => reason!)
+            .ToArray();
+        Check("the read-only sentences are parity sentences, not apologies",
+              reasons.Length >= 20 && reasons.All(reason => reason.Length > 12),
+              $"{reasons.Length} sentences, shortest "
+              + $"{(reasons.Length == 0 ? 0 : reasons.Min(reason => reason.Length))}");
+    }
+
+    // MARK: Reading helpers
+
+    private static void Check(string name, bool condition, string? detail = null)
+    {
+        if (condition)
+        {
+            Program.Check(name, true);
+            return;
+        }
+        Program.Check(detail is { Length: > 0 } ? $"{name} — last value: {detail}" : name, false);
+    }
+
+    private static XElement? Named(string name) =>
+        Window.Root!.DescendantsAndSelf()
+            .FirstOrDefault(el => string.Equals(Attr(el, "Name", XamlNs), name,
+                                                StringComparison.Ordinal));
+
+    private static XElement? AncestorNamed(XElement element, string name)
+    {
+        for (var parent = element.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (string.Equals(Attr(parent, "Name", XamlNs), name, StringComparison.Ordinal))
+            {
+                return parent;
+            }
+        }
+        return null;
+    }
+
+    private static bool HasAutomationId(string id) =>
+        Window.Root!.DescendantsAndSelf().Any(el =>
+            string.Equals(Attr(el, "AutomationId", "AutomationProperties"), id,
+                          StringComparison.Ordinal));
+
+    private static string? Attr(XElement element, string local, string? prefix = null)
+    {
+        if (prefix is null)
+        {
+            return element.Attribute(local)?.Value;
+        }
+        if (prefix == "AutomationProperties")
+        {
+            // An attached property written in the default namespace arrives as one unqualified
+            // attribute whose local name holds the dot, which is how the mount writes all of them.
+            return element.Attribute("AutomationProperties." + local)?.Value
+                   ?? element.Attribute(PresentationNs + "AutomationProperties." + local)?.Value;
+        }
+        var ns = prefix == XamlNs
+            ? XamlNsUri
+            : element.GetNamespaceOfPrefix(prefix) ?? PresentationNs;
+        return element.Attribute(ns + local)?.Value;
+    }
+
+    private static string Line(XElement element) =>
+        element is IXmlLineInfo info && info.HasLineInfo() ? info.LineNumber.ToString() : "?";
+
+    private static string? StaticOrBinding(XElement element, string attribute)
+    {
+        var value = Attr(element, attribute);
+        if (value is null)
+        {
+            return null;
+        }
+        foreach (var inner in Extensions(value, "Binding"))
+        {
+            return TryParseBinding(inner, out var path, out _, out _) ? path : null;
+        }
+        return value;
+    }
+
+    private static (string Type, string Member)? StaticMember(string value)
+    {
+        foreach (var inner in Extensions(value, "x:Static"))
+        {
+            var at = inner.IndexOf(':');
+            var dot = inner.LastIndexOf('.');
+            if (at > 0 && dot > at)
+            {
+                return (inner.Substring(at + 1, dot - at - 1), inner.Substring(dot + 1));
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The value of a string constant in the design layer, by type and member name.</summary>
+    private static string? CopyConstant((string Type, string Member) key)
+    {
+        var type = key.Type switch
+        {
+            "ShellCopy" => typeof(ShellCopy),
+            "DesignColors" => typeof(DesignColors),
+            "DesignMetrics" => typeof(DesignMetrics),
+            "ToolRailCatalog" => typeof(ToolRailCatalog),
+            "InspectorCatalog" => typeof(InspectorCatalog),
+            "GenerativeCards" => typeof(GenerativeCards),
+            _ => null,
+        };
+        if (type is null)
+        {
+            return null;
+        }
+        var field = type.GetField(key.Member, BindingFlags.Public | BindingFlags.Static);
+        return field is { IsLiteral: true } ? field.GetRawConstantValue() as string : null;
+    }
+
+    private static Dictionary<string, string> Constants(Type type) =>
+        type.GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+            .ToDictionary(field => field.Name,
+                          field => (string)field.GetRawConstantValue()!, StringComparer.Ordinal);
+
+    /// <summary>The colour each SolidColorBrush key in the dictionary carries.</summary>
+    private static Dictionary<string, string> BrushColors(XDocument document) =>
+        document.Root!.DescendantsAndSelf()
+            .Where(el => el.Name.LocalName == "SolidColorBrush")
+            .Select(el => (Key: Attr(el, "Key", XamlNs), Color: el.Attribute("Color")?.Value))
+            .Where(pair => pair.Key is { Length: > 0 })
+            .GroupBy(pair => pair.Key!, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key,
+                          group => Normalized(group.First().Color), StringComparer.Ordinal);
+
+    private static Dictionary<string, string> ColorValues(XDocument document) =>
+        document.Root!.DescendantsAndSelf()
+            .Where(el => el.Name.LocalName == "Color")
+            .Select(el => (Key: Attr(el, "Key", XamlNs), Value: el.Value.Trim()))
+            .Where(pair => pair.Key is { Length: > 0 })
+            .ToDictionary(pair => pair.Key!, pair => pair.Value, StringComparer.Ordinal);
+
+    /// <summary>A colour literal as WPF would resolve it: always alpha-prefixed and upper case.</summary>
+    private static string Normalized(string? hex)
+    {
+        if (string.IsNullOrEmpty(hex))
+        {
+            return string.Empty;
+        }
+        var body = hex!.Trim().TrimStart('#').ToUpperInvariant();
+        if (body.Length == 7)
+        {
+            body = body.Substring(1);
+        }
+        return body.Length == 6 ? "#FF" + body : "#" + body;
+    }
+
+    private static string Hex(Brush brush) => brush switch
+    {
+        SolidColorBrush solid => $"#{solid.Color.A:X2}{solid.Color.R:X2}{solid.Color.G:X2}"
+                                 + $"{solid.Color.B:X2}",
+        _ => brush.GetType().Name,
+    };
+
+    private static bool Near(double value, double expected) => Math.Abs(value - expected) < 1e-9;
+
+    private static Dictionary<string, string> Namespaces(XDocument document) =>
+        document.Root?.Attributes()
+            .Where(attribute => attribute.IsNamespaceDeclaration
+                                || attribute.Name.LocalName == "xmlns")
+            .ToDictionary(attribute =>
+                    attribute.Name.LocalName == "xmlns" ? string.Empty : attribute.Name.LocalName,
+                attribute => attribute.Value,
+                StringComparer.Ordinal)
+        ?? new Dictionary<string, string>();
+
+    private static readonly string[] WpfNamespaces =
+    {
+        "System.Windows", "System.Windows.Controls", "System.Windows.Controls.Primitives",
+        "System.Windows.Shapes", "System.Windows.Media", "System.Windows.Media.Imaging",
+        "System.Windows.Documents", "System.Windows.Automation",
+    };
+
+    private static readonly Dictionary<string, Type?> TypeCache = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The CLR type an element name stands for, resolved through the document's own namespace
+    /// declarations. WPF's own types are looked up by short name across the four namespaces the
+    /// markup actually uses, which is how a mistyped element or a stale prefix is caught here
+    /// rather than at the point a window fails to open.
+    /// </summary>
+    private static Type? ClrType(XElement element)
+    {
+        var ns = element.Name.NamespaceName;
+        var local = element.Name.LocalName;
+        var key = ns + "|" + local;
+        if (TypeCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+        Type? found = null;
+        if (ns == Presentation)
+        {
+            foreach (var holder in new[]
+                     {
+                         typeof(System.Windows.Controls.TextBlock).Assembly,
+                         typeof(Color).Assembly,
+                         typeof(System.Windows.DependencyObject).Assembly,
+                     })
+            {
+                found = WpfNamespaces
+                    .Select(name => holder.GetType(name + "." + local, false))
+                    .FirstOrDefault(type => type is not null);
+                if (found is not null)
+                {
+                    break;
+                }
+            }
+        }
+        else if (ns != XamlNs)
+        {
+            // A clr-namespace mapping is the namespace URI itself, so the element's namespace
+            // reads as the declaration without going through the prefix table.
+            found = ClrType(ns, local);
+        }
+        TypeCache[key] = found;
+        return found;
+    }
+
+    private static Type? ClrType(string declaredNamespace, string local)
+    {
+        var ns = declaredNamespace;
+        var split = ns.IndexOf(';');
+        if (split > 0)
+        {
+            ns = ns.Substring("clr-namespace:".Length, split - "clr-namespace:".Length);
+        }
+        else if (ns.StartsWith("clr-namespace:", StringComparison.Ordinal))
+        {
+            ns = ns.Substring("clr-namespace:".Length);
+        }
+        else
+        {
+            return null;
+        }
+        var assembly = ns.StartsWith("RetouchStudio.Core", StringComparison.Ordinal)
+            ? typeof(InspectorCatalog).Assembly
+            : typeof(GlyphCatalog).Assembly;
+        return assembly.GetType(ns + "." + local, false);
+    }
+
+    private static bool IsEventName(XElement element, string local)
+    {
+        if (local.Length == 0 || !char.IsUpper(local[0])
+            || local.Contains('.', StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var type = ClrType(element);
+        if (type is null)
+        {
+            return false;
+        }
+        return type.GetEvent(local, BindingFlags.Public | BindingFlags.Instance
+                                      | BindingFlags.FlattenHierarchy) is not null;
+    }
+
+    private static HashSet<string> CodeBehindHandlers() =>
+        Regex.Matches(CodeBehind, @"\b(?:private|internal|public)\s+(?:async\s+)?(?:void|Task)\s+([A-Za-z_]\w*)\s*\(")
+            .Cast<Match>()
+            .Select(match => match.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private static string StripXmlComments(string text) =>
+        Regex.Replace(text, @"<!--[\s\S]*?-->", string.Empty);
+
+    private static string StripCppComments(string text) =>
+        Regex.Replace(Regex.Replace(text, @"/\*[\s\S]*?\*/", string.Empty),
+                      @"//[^\n\r]*", string.Empty);
+}

@@ -1,0 +1,970 @@
+using System.Collections;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Threading;
+using System.Xml;
+using RetouchStudio.App;
+using RetouchStudio.App.Design;
+using RetouchStudio.App.Workspace;
+using RetouchStudio.Core.Design;
+using RetouchStudio.Core.Project;
+
+namespace RetouchStudio.Tests;
+
+/// <summary>
+/// The live half of the shell checks: the same markup the surface file reads as text, loaded as
+/// real WPF objects on an STA thread with nothing shown.
+///
+/// A design layer that never parses, a template whose resource reference misses at run time, a
+/// converter the markup asks the wrong question of, or an accordion header that does not carry its
+/// section's identity to an automation walk are all invisible to a compile. They are also exactly
+/// the failures that turn the next screenshot window into a blank panel, so they are tested here
+/// rather than discovered by eye. No window is created and none is shown: an element is measured
+/// and arranged, which is enough for its template to instantiate, for its bindings to evaluate,
+/// and for an attached property to take the value the markup gave it.
+/// </summary>
+internal static class ShellLiveTests
+{
+    private const string AppDir = "Windows/RetouchStudio.App";
+
+    /// <summary>
+    /// The S1 keys the styles written before this slice name, with the token each one has to
+    /// resolve to. Asserting the pair, rather than the literal again, is what proves the aliasing
+    /// rather than restating it.
+    /// </summary>
+    private static readonly (string Legacy, string Token, string Expected)[] Aliases =
+    {
+        ("ShellBrush", "RsColorShell", "#FF1D1D1D"),
+        ("PanelBrush", "RsColorCard", "#FF202020"),
+        ("LineBrush", "RsColorSeparator", "#FF3A3A3A"),
+        ("TextBrush", "RsColorText", "#FFF2F2F2"),
+        ("MutedBrush", "RsColorMuted", "#FFA3A3A3"),
+        ("AccentBrush", "RsColorAccent", "#FFDFF57A"),
+        ("SkyBrush", "RsColorSky", "#FF8FC8F8"),
+    };
+
+    /// <summary>
+    /// The RGB triplets of the near-miss colour family the accent fix retired, without their alpha:
+    /// the old family reused the same hues at other opacities (#CC0B0D0F scrim, #F2191C1F chip
+    /// ground), and a guard keyed on the eight-digit string would miss a variant. None may reach a
+    /// live brush.
+    /// </summary>
+    private static readonly string[] Retired =
+    {
+        "C8F135", "17191B", "212528", "32383D", "98A2AA", "101214", "1E242A", "191C1F", "0B0D0F",
+        "7FD4F5", "1B1F22", "E8A33D", "252A2E", "2E353A", "DDE3E8", "E9ECEF",
+    };
+
+    private static ResourceDictionary Table { get; set; } = null!;
+    private static ShellState Shell { get; set; } = null!;
+    private static EditorViewModel Model { get; set; } = null!;
+
+    internal static void Run(string root)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            async void Execute()
+            {
+                try
+                {
+                    await ExecuteOnSta(root);
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                }
+                finally
+                {
+                    dispatcher.InvokeShutdown();
+                }
+            }
+            dispatcher.InvokeAsync(Execute);
+            Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromMinutes(4)))
+        {
+            Program.Check("the live shell checks returned within four minutes — the STA thread "
+                          + "never came back, so a template or a document open hung", false);
+            return;
+        }
+        if (failure is not null)
+        {
+            var where = string.Join(" <- ", (failure.StackTrace ?? string.Empty)
+                .Split('\n').Take(4).Select(line => line.Trim()
+                    .Replace("at RetouchStudio.Tests.", string.Empty)
+                    .Replace(" in C:\\Users\\roham\\Documents\\Projects\\Retouch studio"
+                             + "\\dev-windows\\wt-ui1\\Windows", string.Empty)));
+            Program.Check($"the live shell checks ran without an exception — {failure.GetType().Name}"
+                          + $": {failure.Message} @ {where}", false);
+        }
+    }
+
+    /// <summary>
+    /// The live half, on the thread the dispatcher objects belong to. Each group is guarded so one
+    /// failing template reports itself and still lets the rest of the shell be read.
+    /// </summary>
+    private static async Task ExecuteOnSta(string root)
+    {
+        Table = LiveTable(out var provenance);
+        Check($"the live checks have a parsed design layer to work with — built from {provenance}",
+              Table.Contains("RsAccordion") && Table.Contains("RsRowTemplates"));
+
+        var fixture = Path.Combine(Program.RepoRoot(), "Tests", "Corpus", "Fixtures",
+                                   "F01_portrait_srgb_8.png");
+        // The shell the window mounts is built from the same view model the menu and the rail use,
+        // so these checks exercise the object the screenshot will be taken of, not a stand-in.
+        Model = new EditorViewModel();
+        Shell = new ShellState(Model);
+
+        Guard("resource table", Resources);
+        Guard("converter", Converters);
+        Guard("row template", Templates);
+        Guard("accordion", Accordion);
+        Guard("selection", Selection);
+        if (File.Exists(fixture))
+        {
+            await GuardedAsync(async () => await WithDocument(root, fixture));
+        }
+        else
+        {
+            Check("the portrait fixture was present for the live document checks — "
+                  + $"{fixture} was not found", false);
+        }
+    }
+
+    /// <summary>
+    /// The live resource table, from the application object when it can be reached from this
+    /// thread and otherwise from the same two files parsed here. The menu checks build the real
+    /// <see cref="App"/> on their own thread, and a resource dictionary belongs to the thread that
+    /// made it, so the fallback is not a workaround for a defect - it keeps the assertion about the
+    /// markup rather than about which thread got there first.
+    /// </summary>
+    private static ResourceDictionary LiveTable(out string provenance)
+    {
+        if (Application.Current is global::RetouchStudio.App.App app)
+        {
+            try
+            {
+                if (!app.Resources.Contains("RsFace"))
+                {
+                    app.InitializeComponent();
+                }
+                if (app.Resources.Contains("RsAccordion"))
+                {
+                    provenance = "the application object's own table";
+                    return app.Resources;
+                }
+            }
+            catch (Exception)
+            {
+                // The application object is owned by a dispatcher that has already shut down.
+                // Falling through is the honest answer; nothing in the product is being excused.
+            }
+        }
+
+        var dir = Path.Combine(Program.RepoRoot(), AppDir);
+        var (shellAttrs, shellBody) = DictionaryParts(File.ReadAllText(
+            Path.Combine(dir, "Themes", "Shell.xaml")));
+        var appText = File.ReadAllText(Path.Combine(dir, "App.xaml"));
+        var (appAttrs, appBody) = DictionaryParts(appText);
+        // The application's own prefixes - ws for the workspace view models - are declared on the
+        // Application root, where the window's loader can see them, so a parse of the body alone
+        // would report the prefix as undeclared.
+        appAttrs += " " + Regex.Match(appText, "<Application\\b([^>]*)>").Groups[1].Value;
+        // The application merges the shell by pack path, which needs a running application, so the
+        // two bodies are laid into one dictionary here in the order the window reads them. The S1
+        // keys are StaticResource aliases of the shell's colours, so a parse that saw only the
+        // application body would fail on them rather than prove anything about the layer.
+        appBody = new Regex("<ResourceDictionary\\.MergedDictionaries>.*?</ResourceDictionary"
+                            + "\\.MergedDictionaries>", RegexOptions.Singleline)
+            .Replace(appBody, string.Empty);
+        var combined = "<ResourceDictionary" + Namespaces(shellAttrs, appAttrs) + ">"
+            + shellBody + appBody + "</ResourceDictionary>";
+        var dictionary = (ResourceDictionary)XamlReader.Load(XmlReader.Create(
+            new StringReader(Qualify(combined))));
+        provenance = "Themes/Shell.xaml and App.xaml merged and parsed in this check";
+        return dictionary;
+    }
+
+    /// <summary>
+    /// The root element's declarations and its body, from either file. Read by position rather than
+    /// by DOM because the parse that follows needs the text itself: a loaded dictionary cannot be
+    /// re-keyed without the objects the markup built.
+    /// </summary>
+    private static (string Attributes, string Body) DictionaryParts(string text)
+    {
+        var open = Regex.Match(text, "<ResourceDictionary\\b([^>]*)>");
+        var close = text.LastIndexOf("</ResourceDictionary>", StringComparison.Ordinal);
+        if (!open.Success || close <= open.Index)
+        {
+            return (string.Empty, string.Empty);
+        }
+        return (open.Groups[1].Value,
+            text.Substring(open.Index + open.Length, close - open.Index - open.Length));
+    }
+
+    /// <summary>
+    /// The union of the two files' namespace declarations, keyed by prefix. Each file declares the
+    /// ones its own body needs, so a merged root has to carry both sets; a prefix two files agree
+    /// on is written once.
+    /// </summary>
+    private static string Namespaces(string shellAttrs, string appAttrs)
+    {
+        var byPrefix = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var match in Regex.Matches(shellAttrs + " " + appAttrs,
+                     "xmlns(?::([A-Za-z0-9_]+))?=\"([^\"]+)\"").Cast<Match>())
+        {
+            byPrefix[match.Groups[1].Value] = match.Groups[2].Value;
+        }
+        byPrefix.TryAdd(string.Empty, "http://schemas.microsoft.com/winfx/2006/xaml/presentation");
+        byPrefix.TryAdd("x", "http://schemas.microsoft.com/winfx/2006/xaml");
+        var builder = new System.Text.StringBuilder();
+        foreach (var (prefix, value) in byPrefix)
+        {
+            builder.Append(prefix.Length == 0
+                ? $" xmlns=\"{value}\""
+                : $" xmlns:{prefix}=\"{value}\"");
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Writes out the assembly each clr-namespace mapping means. Inside the application an
+    /// unqualified mapping is the assembly that owns the file; to a standalone parse it says
+    /// nothing, and XamlReader answers with an unknown type rather than the converter or selector
+    /// the markup named. The names are read from the loaded assemblies rather than typed: the
+    /// project called RetouchStudio.App builds an assembly called RetouchStudio, so a mapping
+    /// written from the folder name is a lookup that cannot succeed.
+    /// </summary>
+    private static string Qualify(string text)
+    {
+        var appAssembly = typeof(SliderGeometryConverter).Assembly.GetName().Name!;
+        var coreAssembly = typeof(DesignColors).Assembly.GetName().Name!;
+        return Regex.Replace(text, @"clr-namespace:([A-Za-z0-9_.]+)(?!;assembly=)", match =>
+        {
+            var ns = match.Groups[1].Value;
+            var assembly = ns.StartsWith("RetouchStudio.Core", StringComparison.Ordinal)
+                ? coreAssembly
+                : appAssembly;
+            return $"clr-namespace:{ns};assembly={assembly}";
+        });
+    }
+
+    // MARK: The merged layer
+
+    /// <summary>
+    /// Every key the markup asks for, found in the table the window will actually read, and every
+    /// measured colour as the renderer receives it. WPF answers a missed DynamicResource with
+    /// nothing at all, so a typo costs a surface rather than an error.
+    /// </summary>
+    private static void Resources()
+    {
+        Check("the design layer carries the token family, the chrome and the row templates",
+              Table.Contains("RsFace") && Table.Contains("RsToolPill")
+              && Table.Contains("RsAccordion") && Table.Contains("RsRowTemplates")
+              && Table.Contains("RsSlider") && Table.Contains("RsSliderGeo"));
+
+        var keys = new SortedSet<string>(StringComparer.Ordinal);
+        var pattern = new Regex(@"\{(?:Static|Dynamic)Resource\s+([A-Za-z0-9_.]+)\}");
+        foreach (var file in new[] { "MainWindow.xaml", "App.xaml", "Themes/Shell.xaml" })
+        {
+            var text = File.ReadAllText(Path.Combine(Program.RepoRoot(), AppDir, file));
+            foreach (var match in pattern.Matches(text).Cast<Match>())
+            {
+                keys.Add(match.Groups[1].Value);
+            }
+        }
+        Check("the markup asks for a usable number of resources", keys.Count > 40,
+            $"only {keys.Count}");
+        var resolved = keys.Where(key => Table.Contains(key)).ToHashSet(StringComparer.Ordinal);
+        var unresolved = keys.Where(key => !resolved.Contains(key)).ToArray();
+        Check(unresolved.Length == 0
+                ? "every resource the markup names exists in the live table"
+                : "every resource the markup names exists in the live table — missing "
+                  + string.Join("/", unresolved),
+            unresolved.Length == 0);
+
+        CheckBrush("RsAccent", "#FFDFF57A");
+        CheckBrush("RsAccentInk", "#FF1B2105");
+        CheckBrush("RsBackground", "#FF1D1D1D");
+        CheckBrush("RsBarSurface", "#FF1D1D1D");
+        CheckBrush("RsCardSurface", "#FF202020");
+        CheckBrush("RsCanvasSurface", "#FF232323");
+        CheckBrush("RsSeparator", "#FF3A3A3A");
+        CheckBrush("RsSky", "#FF8FC8F8");
+        CheckBrush("RsFaint", "#FF969696");
+
+        // A palette brush is painted with on every pass, so it has to be frozen: WPF then shares
+        // one instance instead of copying it per render, and the object is safe from the
+        // dispatcher threads the shell spans. The design layer is XAML, so the freeze is declared
+        // there - and one key would prove nothing about the other forty-five, so all of them are
+        // read off the parsed table and the unfrozen ones are named.
+        var unfrozen = Table.Cast<DictionaryEntry>()
+            .Where(entry => entry.Value is SolidColorBrush { IsFrozen: false })
+            .Select(entry => entry.Key)
+            .ToArray();
+        Check(unfrozen.Length == 0
+                ? "every brush in the live design layer is frozen, so the window paints with shared instances"
+                : "every brush in the live design layer is frozen, so the window paints with shared instances — "
+                  + "unfrozen " + string.Join("/", unfrozen),
+            unfrozen.Length == 0);
+        Check("the accent the window paints with is the reference's chartreuse, frozen",
+              Argb(((SolidColorBrush)Table["RsAccent"]!).Color) == "#FFDFF57A"
+              && ((SolidColorBrush)Table["RsAccent"]!).IsFrozen,
+              Argb(((SolidColorBrush)Table["RsAccent"]!).Color));
+
+        var aliased = Aliases.Where(pair => !(Table[pair.Legacy] is SolidColorBrush legacy
+                && legacy.Color == (Color)Table[pair.Token]
+                && Argb(legacy.Color) == pair.Expected)).ToArray();
+        Check(aliased.Length == 0
+                ? "each S1 key resolves to the reference token it was pointed at"
+                : "each S1 key resolves to the reference token it was pointed at — off "
+                  + string.Join("/", aliased.Select(pair => pair.Legacy)),
+            aliased.Length == 0);
+
+        // The retired family is compared on the colour itself, not on the eight-digit string: an
+        // EndsWith against "#C8F135" can never match "#FFC8F135", so the guard would have passed
+        // while reading nothing.
+        var stale = Brushes(Table).Where(brush => Retired.Any(rgb =>
+            Argb(brush.Color).EndsWith(rgb, StringComparison.OrdinalIgnoreCase))).ToArray();
+        Check(stale.Length == 0
+                ? "no live brush carries a colour the accent fix retired"
+                : "no live brush carries a colour the accent fix retired — found "
+                  + string.Join("/", stale.Select(brush => Argb(brush.Color))),
+            stale.Length == 0);
+    }
+
+    private static void CheckBrush(string key, string expected)
+    {
+        var brush = Table[key] as SolidColorBrush;
+        Check($"the runtime brush {key} is {expected}",
+              brush is not null && Argb(brush.Color) == expected,
+              brush is null ? "the key was not a brush" : Argb(brush.Color));
+    }
+
+    // MARK: Converters
+
+    private static void Converters()
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var geometry = Table["RsSliderGeo"] as SliderGeometryConverter;
+        Check("the slider geometry converter is the object the markup declared",
+              geometry is not null);
+        if (geometry is null)
+        {
+            return;
+        }
+
+        // Knob 12 on a 200-wide groove: the centre travels 188, so an untouched bipolar row
+        // puts its handle at 94 - the middle of the track, where the reference draws it.
+        var centre = (Thickness)geometry.Convert(
+            new object[] { 200.0, -100.0, 100.0, 0.0, 0.0 }, typeof(Thickness), "knob", culture);
+        Check("an untouched bipolar row sits its handle on the middle of the groove",
+              Math.Abs(centre.Left - 94) < 0.01, centre.Left.ToString("0.##", culture));
+        var min = (Thickness)geometry.Convert(
+            new object[] { 200.0, -100.0, 100.0, -100.0, 0.0 }, typeof(Thickness), "knob", culture);
+        var max = (Thickness)geometry.Convert(
+            new object[] { 200.0, -100.0, 100.0, 100.0, 0.0 }, typeof(Thickness), "knob", culture);
+        Check("a handle at either end of the range stays inside the card",
+              Math.Abs(min.Left) < 0.01 && Math.Abs(max.Left - 188) < 0.01,
+              $"{min.Left}/{max.Left}");
+
+        // Export quality runs 0.4 to 1, so its neutral is not zero and the groove cannot be
+        // computed as if it were. A markup-written Tag also arrives as a string.
+        var fill = (Thickness)geometry.Convert(
+            new object[] { 200.0, 0.4, 1.0, 1.0, "0.4" }, typeof(Thickness), "fill", culture);
+        Check("a range whose neutral is not zero fills from its own start, not from nothing",
+              fill.Left >= 0 && fill.Left + fill.Right <= 200.01 && fill.Right < 1,
+              $"{fill.Left}/{fill.Right}");
+        var tick = (Thickness)geometry.Convert(
+            new object[] { 200.0, 0.4, 1.0, 0.7, "0.4" }, typeof(Thickness), "zero", culture);
+        Check("the neutral tick of a range that excludes zero is drawn on the groove",
+              tick.Left >= 0 && tick.Left <= 200, tick.Left.ToString("0.##", culture));
+
+        var state = Table["RsState"] as ShellStateConverter;
+        Check("the state converter is the object the markup declared", state is not null);
+        if (state is null)
+        {
+            return;
+        }
+        Check("a true state is a visible element and a false one is gone rather than a gap",
+              (Visibility)state.Convert(true, typeof(Visibility), "vis", culture)
+                  == Visibility.Visible
+              && (Visibility)state.Convert(false, typeof(Visibility), "vis", culture)
+                  == Visibility.Collapsed
+              && (Visibility)state.Convert(true, typeof(Visibility), "!vis", culture)
+                  == Visibility.Collapsed);
+        Check("an active pill takes the window's own ground as its ink and an inactive one the faint",
+              Argb(((SolidColorBrush)state.Convert(true, typeof(Brush), null!, culture)!).Color)
+                  == "#FF1D1D1D"
+              && Argb(((SolidColorBrush)state.Convert(false, typeof(Brush), null!, culture)!).Color)
+                  == "#FF969696");
+    }
+
+    // MARK: Row templates
+
+    private static void Templates()
+    {
+        var selector = Table["RsRowTemplates"] as InspectorRowTemplateSelector;
+        Check("the row template selector is the object the markup built", selector is not null);
+        if (selector is null)
+        {
+            return;
+        }
+        Check("the selector answers every row kind the catalogue can name",
+              Enum.GetValues<InspectorRowKind>().All(kind => selector.TemplateFor(kind) is not null),
+              string.Join("/", Enum.GetValues<InspectorRowKind>()
+                  .Where(kind => selector.TemplateFor(kind) is null)));
+
+        var rows = Shell.CatalogueSections.SelectMany(section => section.Rows).ToArray();
+        var withoutTemplate = rows.Where(row => selector.SelectTemplate(row, new ContentControl())
+            is null).Select(row => $"{row.Id}:{row.Kind}").ToArray();
+        Check(withoutTemplate.Length == 0
+                ? "every catalogue row is given a template by its kind"
+                : "every catalogue row is given a template by its kind — none for "
+                  + string.Join("/", withoutTemplate),
+            withoutTemplate.Length == 0);
+        var empty = rows.Where(row => !HasContent(Realize(selector.SelectTemplate(row,
+                new ContentControl())!.LoadContent(), row))).Select(row => row.Id).ToArray();
+        Check(empty.Length == 0
+                ? "each row template builds a visual that carries content, not an empty shell"
+                : "each row template builds a visual that carries content — empty "
+                  + string.Join("/", empty),
+            empty.Length == 0);
+
+        var skin = Shell.Section("skin");
+        var smoothing = skin.Rows.First(row => row.Id == "skinSmoothing");
+        var built = Realize(selector.Slider!.LoadContent(), smoothing);
+        var slider = Descendants(built).OfType<Slider>().FirstOrDefault();
+        Check("a skin row presents a real slider rather than a painted track", slider is not null);
+        if (slider is null)
+        {
+            return;
+        }
+        Check("the slider carries the row's own automation identity into the visual tree",
+              AutomationProperties.GetAutomationId(slider) == "row.skinSmoothing"
+              && AutomationProperties.GetName(slider) == "Skin Smoothing",
+              $"{AutomationProperties.GetAutomationId(slider)}/"
+              + $"{AutomationProperties.GetName(slider)}");
+        Check("the slider's range comes from the catalogue, not from a control default",
+              Math.Abs(slider.Minimum) < 1e-9 && Math.Abs(slider.Maximum - 100) < 1e-9,
+              $"{slider.Minimum}/{slider.Maximum}");
+        Check("the slider is switched off because no engine behind it can take the value",
+              !slider.IsEnabled);
+        Check("the row's read-out and label are the catalogue's own words",
+              Descendants(built).OfType<TextBlock>().Any(text => text.Text == "Skin Smoothing")
+              && Descendants(built).OfType<TextBlock>().Any(text => text.Text == "0"),
+              string.Join("/", Descendants(built).OfType<TextBlock>().Select(text => text.Text)));
+
+        var finish = skin.Rows.First(row => row.Id == "skinFinish");
+        var bipolarVisual = Realize(selector.Slider!.LoadContent(), finish);
+        var bipolar = Descendants(bipolarVisual).OfType<Slider>().First();
+        Check("a bipolar row is given the range that straddles its neutral value",
+              Math.Abs(bipolar.Minimum - InspectorCatalog.BipolarMin) < 1e-9
+              && Math.Abs(bipolar.Maximum - InspectorCatalog.BipolarMax) < 1e-9
+              && bipolar.Tag is double neutral && Math.Abs(neutral) < 1e-9,
+              $"{bipolar.Minimum}/{bipolar.Maximum}/{bipolar.Tag}");
+
+        var note = Shell.CatalogueSections.SelectMany(section => section.Rows)
+            .First(row => row.Kind == InspectorRowKind.Note);
+        var noteVisual = Realize(selector.Note!.LoadContent(), note);
+        // The note row's template root IS the text element, and a TextBlock has no TextBlock
+        // descendants to find, so the sentence is read from the root as well as under it - the
+        // alternative is asserting a shape the markup was never written to have.
+        Check("a note row shows its sentence rather than a control nobody can use",
+              Tree(noteVisual).OfType<TextBlock>().Any(text => text.Text == note.Title),
+              $"{noteVisual.GetType().Name}: "
+              + string.Join("/", Tree(noteVisual).OfType<TextBlock>().Select(text => text.Text)));
+
+        var readout = Shell.CatalogueSections.SelectMany(section => section.Rows)
+            .First(row => row.Kind == InspectorRowKind.Readout);
+        var readoutVisual = Realize(selector.Readout!.LoadContent(), readout);
+        Check("the histogram row builds its planes without a value behind the row",
+              Descendants(readoutVisual).Count() > 2 && readout.IsWired
+              && Math.Abs(readout.Value) < 1e-9, readout.Id);
+
+        var well = Shell.CatalogueSections.SelectMany(section => section.Rows)
+            .First(row => row.Kind == InspectorRowKind.ColorWell);
+        var wellVisual = Realize(selector.ColorWell!.LoadContent(), well);
+        Check("a colour well states its reason on the control the pointer would reach",
+              Descendants(wellVisual).OfType<FrameworkElement>().Any(element =>
+                  Equals(element.ToolTip, well.Reason)
+                  || AutomationProperties.GetHelpText(element) == well.Reason),
+              well.Reason);
+    }
+
+    // MARK: The accordion
+
+    /// <summary>
+    /// The section style, instantiated against the real state. The header is the only place the
+    /// section's identity reaches an automation walk, and its command is the only thing that keeps
+    /// one panel open, so both are read off the built template rather than off the text.
+    /// </summary>
+    private static void Accordion()
+    {
+        var style = Table["RsAccordion"] as Style;
+        Check("the accordion style is a real style the mounted markup can apply", style is not null);
+        if (style is null)
+        {
+            return;
+        }
+
+        var section = Shell.Section("skin");
+        var control = BuildSection(style, section);
+        // The header is the template part named "Head", which is what the body's trigger is keyed
+        // to, so the walk takes that part by name instead of taking whichever toggle came first.
+        var toggles = Descendants(control).OfType<ToggleButton>().ToArray();
+        var head = toggles.FirstOrDefault(toggle => toggle.Name == "Head");
+        Check("each section builds one header toggle, named for the trigger that shows the body",
+              toggles.Length == 1 && head is not null,
+              string.Join("/", toggles.Select(toggle => $"{toggle.GetType().Name}:{toggle.Name}")));
+        Check("a section header is a toggle that announces the section's own id and title",
+              head is not null
+              && AutomationProperties.GetAutomationId(head) == "inspector.skin"
+              && AutomationProperties.GetName(head) == "Skin",
+              head is null ? "the template built no header" : "the identity was not on it");
+        if (head is null)
+        {
+            return;
+        }
+        Check("the open section's header reads as checked to the automation tree",
+              head.IsChecked == true);
+        Check("the collapsed sections' headers read as unchecked",
+              Descendants(BuildSection(style, Shell.Section("shape"))).OfType<ToggleButton>()
+                  .First().IsChecked == false);
+
+        head.IsChecked = false;
+        Check("closing the header writes the state back, so one fact governs the panel",
+              !section.IsExpanded, $"section={section.Id} checked={head.IsChecked}");
+        control.UpdateLayout();
+        // The template's body part is named "Body", and the header is a toggle button whose own
+        // content is a presenter too - above the body in the tree. Taking the first presenter
+        // found the header's, so the check asserted a visibility that governs no panel at all.
+        var body = Descendants(control).OfType<ContentPresenter>()
+            .FirstOrDefault(presenter => presenter.Name == "Body");
+        Check("the accordion template realizes the named body part its trigger addresses",
+              body is not null, "no ContentPresenter named Body was realized");
+        if (body is null)
+        {
+            return;
+        }
+        Check("a collapsed section keeps its body off screen",
+              body.Visibility == Visibility.Collapsed, body.Visibility.ToString());
+        head.IsChecked = true;
+        control.UpdateLayout();
+        Check("reopening the header brings the body back and the state with it",
+              section.IsExpanded && body.Visibility == Visibility.Visible,
+              body.Visibility.ToString());
+        Check("the header's command is the state's own expand command, aimed at the section",
+              head.Command is ICommand command && command.CanExecute(section)
+              && Equals(head.CommandParameter, section));
+
+        // Every mounted header, walked as the Test Engineer's UIA pass will walk them.
+        var mounted = ShellState.MountMap.Select(pair => (Shell.Section(pair.Id), pair.Accessor));
+        var mismatched = mounted.Where(entry =>
+        {
+            var built = BuildSection(style, entry.Item1);
+            var toggle = Descendants(built).OfType<ToggleButton>().FirstOrDefault();
+            return toggle is null
+                   || AutomationProperties.GetAutomationId(toggle) != entry.Item1.AutomationId
+                   || AutomationProperties.GetName(toggle) != entry.Item1.Title;
+        }).Select(entry => entry.Item1.Id).ToArray();
+        Check(mismatched.Length == 0
+                ? "each mounted section header carries its catalogue identity"
+                : "each mounted section header carries its catalogue identity — wrong on "
+                  + string.Join("/", mismatched),
+            mismatched.Length == 0);
+        var ids = mounted.Select(entry => entry.Item1.AutomationId)
+            .Distinct(StringComparer.Ordinal).Count();
+        Check("the mounted headers announce thirteen distinct ids, so a walk can name each panel",
+              ids == ShellState.MountMap.Count, ids.ToString());
+    }
+
+    private static HeaderedContentControl BuildSection(Style style, InspectorSectionVm section)
+    {
+        var control = new HeaderedContentControl
+        {
+            Style = style,
+            Header = section,
+            Content = new TextBlock { Text = section.Title },
+            DataContext = Shell,
+        };
+        control.Measure(new Size(300, 260));
+        control.Arrange(new Rect(0, 0, 300, 260));
+        control.UpdateLayout();
+        return control;
+    }
+
+    // MARK: Selection and focus
+
+    /// <summary>
+    /// The panels that are open, by id. The accordion's whole job is which of these names appears,
+    /// so a failing selection check reports the list rather than asserting a bare boolean.
+    /// </summary>
+    private static string OpenPanels() =>
+        string.Join("/", Shell.Sections.Where(section => section.IsExpanded)
+            .Select(section => section.Id));
+
+    private static void Selection()
+    {
+        Check("the shell starts where the capture does: the skin pill and its panel open",
+              Shell.SelectedTool?.Id == "skin" && Shell.Skin.IsExpanded
+              && Shell.Presets.IsExpanded, Shell.SelectedTool?.Id);
+        Check("exactly one tool panel is open, beside the presets the reference keeps expanded",
+              Shell.Sections.Count(section => section.IsExpanded) == 2,
+              string.Join("/", Shell.Sections.Where(section => section.IsExpanded)
+                  .Select(section => section.Id)));
+        Check("one pill is highlighted and it is the selected one",
+              Shell.Tools.Count(pill => pill.IsSelected) == 1
+              && Shell.Tools.Single(pill => pill.IsSelected).Id == "skin");
+
+        Shell.SelectById("color");
+        Check("choosing the colour pill opens the panel that drives it and closes the last",
+              Shell.SelectedTool?.Id == "color" && Shell.Color.IsExpanded
+              && !Shell.Skin.IsExpanded && Shell.Presets.IsExpanded);
+        Check("the highlight follows the selection rather than lagging behind it",
+              Shell.Tools.Single(pill => pill.IsSelected).Id == "color");
+        var makeupPill = Shell.Tools.First(pill => pill.Id == "makeup");
+        Check("a pill this host cannot run is still selectable and still says why",
+              !makeupPill.IsWired
+              && makeupPill.Reason!.StartsWith("parity", StringComparison.Ordinal),
+              makeupPill.Reason);
+        Shell.SelectById("makeup");
+        Check("choosing an unwired tool opens its panel, which is where the reason is read",
+              Shell.Makeup.IsExpanded && Shell.SelectedTool?.Id == "makeup"
+              && Shell.Makeup.Reason is { Length: > 0 }
+              && Shell.Makeup.Rows.All(row => !row.IsEnabled),
+              $"{Shell.Makeup.Reason}");
+        // The catalogue keeps a panel's scope sentence in Note, which is the line the section body
+        // prints under its rows; the reason accessor resolves to that same string rather than to a
+        // second copy, so "why is this off" stays one fact a screenshot and a check agree on.
+        Check("a panel's reason is the sentence its body prints, not a second copy of it",
+              Shell.Makeup.Reason == Shell.Makeup.Note && Shell.Makeup.Note is { Length: > 0 }
+              && Shell.Looks.Reason == Shell.Looks.Note && Shell.Presets.Reason == Shell.Presets.Note,
+              $"{Shell.Makeup.Reason}");
+        // Which panels can move something here is the fact the disabled states rest on, so it is
+        // named one by one: the tone sliders, and the host's two bodies.
+        var still = Shell.Sections.Where(section => !section.IsEditable)
+            .Select(section => section.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToArray();
+        Check("three panels change the photo on this host and the ten that cannot are named",
+              Shell.Color.IsEditable && Shell.Crop.IsEditable && Shell.Export.IsEditable
+              && string.Join(",", still)
+              == "analysis,art,background,body,eyes,looks,makeup,presets,shape,skin",
+              $"{Shell.Sections.Count(section => section.IsEditable)} editable: "
+              + string.Join(",", still));
+
+        Shell.SelectById("nosuchtool");
+        Check("an id the rail does not have selects nothing rather than moving the panel",
+              Shell.SelectedTool is null && Shell.Tools.All(pill => !pill.IsSelected));
+
+        // The state's focus rule and the catalogue's mapping have to agree for every pill;
+        // checking one pair would leave the other eleven unproven. The walk covers every section,
+        // not just the catalogued ones, because the crop pill legitimately maps to the host's own
+        // crop body - restricting it to catalogue sections made a correct expansion look like a
+        // miss, which is exactly the kind of difference this loop exists to catch.
+        var disagreed = new List<string>();
+        foreach (var entry in ToolRailCatalog.Entries)
+        {
+            Shell.FocusForTool(entry.Id);
+            var expected = InspectorCatalog.ForTool(entry.Id)?.Id;
+            var open = Shell.Sections.Where(section => section.Id != "presets"
+                && section.IsExpanded).Select(section => section.Id).ToArray();
+            if (open.Length != (expected is null ? 0 : 1)
+                || (expected is not null && open[0] != expected))
+            {
+                disagreed.Add($"{entry.Id}:{string.Join("+", open)}");
+            }
+        }
+        Check(disagreed.Count == 0
+                ? "every rail entry opens the panel the catalogue maps it to, and only that one"
+                : "every rail entry opens the panel the catalogue maps it to, and only that one — "
+                  + "wrong for " + string.Join("/", disagreed),
+            disagreed.Count == 0);
+        Check("presets stays open through every selection, as the reference keeps it",
+              Shell.Presets.IsExpanded);
+
+        Shell.FocusForTool("skin");
+        Check("focusing a tool opens its panel and leaves the host's bodies alone",
+              Shell.Skin.IsExpanded && !Shell.Color.IsExpanded && !Shell.Crop.IsExpanded);
+        Shell.OpenSection(Shell.Crop.AutomationId);
+        // One tool panel is open at a time, so reaching the host's crop body from the rail closes
+        // the retouching panel the rail selection had left open; presets and the other host body
+        // are governed by their own rules and stay as they were.
+        Check("the rail's crop id opens the host's crop body and closes the tool panel it replaces",
+              Shell.Crop.IsExpanded && !Shell.Skin.IsExpanded && Shell.Presets.IsExpanded
+              && !Shell.Export.IsExpanded, OpenPanels());
+        Shell.OpenSection(Shell.Export.AutomationId);
+        Check("host bodies are independent, so the export panel joins the crop one",
+              Shell.Export.IsExpanded && Shell.Crop.IsExpanded, OpenPanels());
+        Shell.OpenSection(null);
+        Shell.OpenSection("inspector.nothere");
+        Check("an absent or stale id leaves the accordion where it was instead of guessing",
+              Shell.Crop.IsExpanded && Shell.Export.IsExpanded, OpenPanels());
+        Shell.OpenSection(Shell.Color.AutomationId);
+        Check("the rail's tone id opens the colour panel and closes the tool panel",
+              Shell.Color.IsExpanded && !Shell.Skin.IsExpanded && !Shell.Shape.IsExpanded,
+              OpenPanels());
+        Shell.Expand(Shell.Color);
+        Check("the accordion toggles, so a second click on the same header closes it",
+              !Shell.Color.IsExpanded);
+
+        Check("with no photo the bar and the status card say so in the reference's own words",
+              Shell.DocumentLabel == ShellCopy.NoImageOpen
+              && Shell.StatusTitle == ShellCopy.NoImageSelected
+              && !Shell.ShowsEdited && !Shell.ShowsUnsavedDot, Shell.DocumentLabel);
+        Check("no row is live before a photo is in the plane",
+              Shell.Sections.SelectMany(section => section.Rows).All(row => !row.IsEnabled));
+        var wired = InspectorCatalog.Sections.SelectMany(section => section.Rows)
+            .Count(row => row.IsWired);
+        var mountedWired = Shell.CatalogueSections.SelectMany(section => section.Rows)
+            .Count(row => row.IsWired);
+        Check("the mounted rows report the wiring the catalogue publishes",
+              wired == mountedWired, $"{mountedWired}/{wired}");
+        Check("the live rows are the nine tone sliders and the histogram, and nothing else",
+              mountedWired == 10 && Shell.CatalogueSections.SelectMany(section => section.Rows)
+                  .Count(row => row.IsWired && row.Kind == InspectorRowKind.Slider) == 9,
+              mountedWired.ToString());
+        Check("the strength tracks reach the panel with the reference's defaults and tints",
+              Shell.StrengthRows.Count == 2 && Shell.StrengthRows[0].Value == 70
+              && Shell.StrengthRows[1].Value == 100
+              && Shell.StrengthRows[0].Tint == "sky" && Shell.StrengthRows[1].Tint == "accent",
+              string.Join("/", Shell.StrengthRows.Select(row => $"{row.Value}:{row.Tint}")));
+        Check("the quick edit chips, the mask modes and their note reach the panel in order",
+              Shell.QuickEditChips.Count == 3 && Shell.MaskTools.Count == 3
+              && Shell.QuickEditNote.Length > 40 && Shell.GenerativeReason.Length > 10);
+        Check("the five sentences under the empty state are the reference's, each with a glyph",
+              Shell.Bullets.Count == 5 && Shell.Bullets.All(bullet =>
+                  bullet.Text.Length > 10 && GlyphCatalog.Defines(bullet.Icon)),
+              string.Join("/", Shell.Bullets.Select(bullet => bullet.Icon)));
+        Check("the analyse control states why it is switched off",
+              Shell.AnalyzeReason.StartsWith("parity", StringComparison.Ordinal)
+              || Shell.AnalyzeReason.Length > 10, Shell.AnalyzeReason);
+    }
+
+    // MARK: With a document
+
+    /// <summary>
+    /// A real photo in the plane is the only way to see whether the mounted shell is wired to the
+    /// engine, so one is opened - into a redirected recovery folder, from the shared fixture - and
+    /// the row's write path is exercised in both directions.
+    /// </summary>
+    private static async Task WithDocument(string root, string fixture)
+    {
+        var previous = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
+        Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
+            Path.Combine(root, "shell-live-recovery"));
+        try
+        {
+            await Model.OpenImageAsync(fixture);
+            Check("the live checks could run against an open document", Model.HasDocument);
+            if (!Model.HasDocument)
+            {
+                return;
+            }
+
+            // The same state object the window holds: opening a photo has to move what is mounted,
+            // not merely what a fresh object would report.
+            Check("a photo open switches the wired rows live without rebuilding the shell",
+                Shell.CatalogueSections.SelectMany(section => section.Rows)
+                    .Where(row => row.IsWired && row.Kind == InspectorRowKind.Slider)
+                    .All(row => row.IsEnabled)
+                && Shell.Sections.SelectMany(section => section.Rows)
+                    .Where(row => !row.IsWired).All(row => !row.IsEnabled));
+            Check("the bar and the status card read the document's own name",
+                Shell.DocumentLabel == Model.ImageName && Shell.StatusTitle == Model.ImageName,
+                Shell.DocumentLabel);
+
+            var color = Shell.Section("color");
+            var exposure = color.Rows.First(row => row.Id == "exposure");
+            var item = Model.Adjustments.First(candidate => candidate.Key == "exposure");
+            exposure.Value = 25;
+            Check("dragging a colour row writes the engine's value rather than a copy of it",
+                Math.Abs(item.Value - 25) < 1e-9 && Math.Abs(exposure.Value - 25) < 1e-9,
+                item.Value.ToString());
+            Check("the row's read-out is the engine's own signed text",
+                exposure.ValueText == item.ValueText && exposure.ValueText == "+25",
+                exposure.ValueText);
+            Check("the unsaved mark reaches the bar once an edit exists",
+                Model.IsDirty && Shell.ShowsEdited && Shell.ShowsUnsavedDot);
+
+            // The engine moves without the row asking - undo, a reset, a project load - and the
+            // number on screen has to follow, because it is the renderer's value, not the last
+            // place a pointer happened to stop.
+            item.SetSilently(-30);
+            Check("when the engine moves on its own the row reads the new number",
+                Math.Abs(exposure.Value + 30) < 1e-9 && exposure.ValueText == "-30"
+                && exposure.ValueText == item.ValueText, exposure.ValueText);
+            Check("a row that holds work announces it, which is what lights the tint dot",
+                exposure.HasValue);
+
+            item.Value = 12;
+            exposure.Reset();
+            Check("a row's reset returns the engine to the row's neutral value",
+                Math.Abs(item.Value) < 1e-9 && Math.Abs(exposure.Value) < 1e-9
+                && exposure.ValueText == "0" && !exposure.HasValue, exposure.ValueText);
+
+            var selector = (InspectorRowTemplateSelector)Table["RsRowTemplates"];
+            var vibrance = color.Rows.First(row => row.Id == "vibrance");
+            var vibranceItem = Model.Adjustments.First(candidate => candidate.Key == "vibrance");
+            var visual = Realize(selector.Slider!.LoadContent(), vibrance);
+            var slider = Descendants(visual).OfType<Slider>().First();
+            slider.Value = 40;
+            Check("the value a slider control is given reaches the engine through the row",
+                Math.Abs(vibranceItem.Value - 40) < 1e-9 && Math.Abs(vibrance.Value - 40) < 1e-9,
+                vibranceItem.Value.ToString());
+            Check("a live row's slider is enabled and carries the row's identity",
+                slider.IsEnabled && AutomationProperties.GetAutomationId(slider) == "row.vibrance");
+            var readout = Descendants(visual).OfType<TextBlock>().FirstOrDefault(text =>
+                text.Text == "+40");
+            Check("the read-out on screen is the number the engine holds", readout is not null,
+                string.Join("/", Descendants(visual).OfType<TextBlock>().Select(t => t.Text)));
+            slider.Value = 0;
+
+            var splitTone = color.Rows.First(row => row.Id == "splitTone");
+            Check("the row this host does not apply stays switched off with its reason",
+                !splitTone.IsEnabled && !splitTone.IsWired
+                && splitTone.Reason == ToolRailCatalog.NoSplitTone);
+            Check("the nine live rows of the colour panel are the engine's nine keys",
+                color.Rows.Count(row => row.IsWired && row.Kind == InspectorRowKind.Slider) == 9
+                && DocumentModel.GlobalAdjustmentNames.Count == 9
+                && color.Rows.Where(row => row.IsWired && row.Kind == InspectorRowKind.Slider)
+                    .All(row => Model.Adjustments.Any(candidate =>
+                        candidate.Key == row.Row.WiredKey)));
+            var looks = Shell.Section("looks");
+            Check("a section with no engine behind it keeps its rows read-only with a photo open",
+                looks.Rows.Count == 2 && looks.Rows.All(row => !row.IsEnabled && !row.IsWired)
+                && looks.Reason is { Length: > 0 }, looks.Reason);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previous);
+        }
+    }
+
+    // MARK: Helpers
+
+    /// <summary>
+    /// Puts a template's or a style's visual through layout so its bindings evaluate and its
+    /// children exist, then optionally hands it a data object. Nothing is shown.
+    /// </summary>
+    private static FrameworkElement Realize(object content, object? dataContext = null)
+    {
+        var element = (FrameworkElement)content;
+        if (dataContext is not null)
+        {
+            element.DataContext = dataContext;
+        }
+        element.Measure(new Size(300, 400));
+        element.Arrange(new Rect(0, 0, 300, 400));
+        element.UpdateLayout();
+        return element;
+    }
+
+    /// <summary>
+    /// Whether a built template root put anything on screen: children for a panel, evaluated text
+    /// for a single text element. A TextBlock has no visual children of its own, so it is judged
+    /// by the string its binding produced.
+    /// </summary>
+    private static bool HasContent(FrameworkElement element) =>
+        Descendants(element).Any()
+        || element is TextBlock { Text.Length: > 0 }
+        || element is Border { Child: not null } or Border { Background: not null };
+
+    private static void Guard(string name, Action body)
+    {
+        try
+        {
+            body();
+        }
+        catch (Exception error)
+        {
+            Check($"the {name} checks ran without an exception — {error.GetType().Name}"
+                  + $": {error.Message}", false);
+        }
+    }
+
+    private static async Task GuardedAsync(Func<Task> body)
+    {
+        try
+        {
+            await body();
+        }
+        catch (Exception error)
+        {
+            Check($"the live document checks ran without an exception — {error.GetType().Name}"
+                  + $": {error.Message}", false);
+        }
+    }
+
+    private static void Check(string name, bool condition, string? detail = null)
+    {
+        if (condition)
+        {
+            Program.Check(name, true);
+            return;
+        }
+        Program.Check(detail is { Length: > 0 } ? $"{name} — last value: {detail}" : name, false);
+    }
+
+    /// <summary>
+    /// The realized element together with everything under it. Several row templates are a single
+    /// element rather than a panel, so a check that walked only the children would miss the very
+    /// node the markup put there.
+    /// </summary>
+    private static IEnumerable<DependencyObject> Tree(DependencyObject root)
+    {
+        yield return root;
+        foreach (var inner in Descendants(root))
+        {
+            yield return inner;
+        }
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var inner in Descendants(child))
+            {
+                yield return inner;
+            }
+        }
+    }
+
+    private static IEnumerable<SolidColorBrush> Brushes(ResourceDictionary dictionary)
+    {
+        foreach (var key in dictionary.Keys)
+        {
+            if (dictionary[key] is SolidColorBrush brush)
+            {
+                yield return brush;
+            }
+        }
+        foreach (var merged in dictionary.MergedDictionaries)
+        {
+            foreach (var brush in Brushes(merged))
+            {
+                yield return brush;
+            }
+        }
+    }
+
+    private static string Argb(Color color) =>
+        $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+}
