@@ -5392,12 +5392,12 @@ ranked weakest-decides at `:911`:
 `compare_records` returns the per-comparison value at
 `Tools/windows-payload.py:1002` beside the pre-existing `digestCheck` at `:1001`,
 and `command_check` promotes the weakest of them to a genuine top-level report key
-at `:1135-1136`. Every non-covering state also appends a limitation naming it
-(`:1146`, table at `:920`), so the report file and the log carry the same words,
+at `:1144-1145`. Every non-covering state also appends a limitation naming it
+(`:1155-1157`, table at `:920`), so the report file and the log carry the same words,
 and the existing `MsiFileHash coverage is measured on Windows, not here`
 limitation is untouched. The disclosure line is printed **below** the verdict at
-`:1179`, in lower case and without a colon-verdict shape, and
-`print("WINDOWS PAYLOAD CHECK: %s" ...)` at `:1178` is byte-identical to the base
+`:1188`, in lower case and without a colon-verdict shape, and
+`print("WINDOWS PAYLOAD CHECK: %s" ...)` at `:1187` is byte-identical to the base
 head. That choice is deliberate: `ci.yml:657` matches the needle with an
 unanchored `-SimpleMatch`, so an appended suffix would have survived -- a separate
 lower-case line survives too, and cannot be mistaken for a ninth gate.
@@ -5451,7 +5451,7 @@ executed here and none of this is Windows-side evidence.
   anywhere in the enforcement chain). It says `WINDOWS PAYLOAD PRUNE: PASS` is printed at
   `:527` by a survivor guard at `:517-520`: the print is at `:625` and the guard is
   `:613-618`. And `:4935` attributes `WINDOWS PAYLOAD CHECK: PASS` to
-  `Tools/windows-payload.py:1005`, where that print is at `:1087` on `develop` and `:1178`
+  `Tools/windows-payload.py:1005`, where that print is at `:1087` on `develop` and `:1187`
   on this head. All three were already wrong before this change, and because the ps1 edit
   here is line-neutral they are exactly as wrong after it -- registered here instead of
   rewritten there. The needle array itself is where that table says it is: `ci.yml:648` is
@@ -5585,7 +5585,7 @@ are all present. The four that stayed green, named rather than omitted:
 
 Registered, deliberately not changed: `command_audit --compare` prints
 `comparison %s: only-in-left=%d only-in-right=%d size-mismatch=%d`
-(`Tools/windows-payload.py:1220`) with no digest column, so an audit whose only
+(`Tools/windows-payload.py:1229-1231`) with no digest column, so an audit whose only
 difference is a content clash prints `FAIL` with three zero counts. The audit tier turns
 no comparison field into a violation and no CI needle matches its line, so this is a
 legible-output defect in a development entry point, not a gate that can pass over a
