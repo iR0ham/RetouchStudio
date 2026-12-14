@@ -1030,11 +1030,12 @@ internal static class Program
         CommitFileName(folderEdit);
         if (!WaitFor(() => !IsWindowVisible(folderHandle), TimeSpan.FromSeconds(30)))
         {
-            var select = FindButton(folderDialog, "Select Folder")
+            var select = FindDefaultButton(folderDialog)
+                ?? FindButton(folderDialog, "Select Folder")
                 ?? throw new InvalidOperationException(
                     "the folder picker has no Select Folder button: " +
                     DescribeWindow(folderDialog));
-            Invoke(select);
+            PressButton(select);
             if (!WaitFor(() => !IsWindowVisible(folderHandle), TimeSpan.FromSeconds(30)))
             {
                 throw new InvalidOperationException(
@@ -1990,11 +1991,12 @@ internal static class Program
             CommitFileName(folderEdit);
             if (!WaitFor(() => !IsWindowVisible(folderHandle), TimeSpan.FromSeconds(30)))
             {
-                var select = FindButton(folderDialog, "Select Folder")
+                var select = FindDefaultButton(folderDialog)
+                    ?? FindButton(folderDialog, "Select Folder")
                     ?? throw new InvalidOperationException(
                         "the folder picker has no Select Folder button: " +
                         DescribeWindow(folderDialog));
-                Invoke(select);
+                PressButton(select);
                 if (!WaitFor(() => !IsWindowVisible(folderHandle), TimeSpan.FromSeconds(30)))
                 {
                     throw new InvalidOperationException(
@@ -2438,10 +2440,10 @@ internal static class Program
                 $"Ctrl+A left {selected} of the {exposed.Count} visible files selected");
         }
         Ok($"Ctrl+A selected all {exposed.Count} visible files of {expected}");
-        var open = FindButton(dialog, "Open")
+        var open = FindDefaultButton(dialog) ?? FindButton(dialog, "Open")
             ?? throw new InvalidOperationException(
                 "the photo picker has no Open button: " + DescribeWindow(dialog));
-        Invoke(open);
+        PressButton(open);
     }
 
     private static List<AutomationElement> PollPickerItems(AutomationElement dialog,
@@ -2994,6 +2996,31 @@ internal static class Program
         ((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     }
 
+    /// <summary>
+    /// Press a dialog button that may not carry a usable control pattern: Invoke
+    /// when the provider exposes one, otherwise BM_CLICK on its Win32 handle. The
+    /// Pane-typed default button measured on Windows 10.0.26300 supports no pattern at
+    /// all, so a hard InvokePattern cast cannot press it. Callers poll for the visible
+    /// result, so the click only has to be delivered, not awaited.
+    /// </summary>
+    private static void PressButton(AutomationElement button)
+    {
+        if (button.TryGetCurrentPattern(InvokePattern.Pattern, out var provider)
+            && provider is InvokePattern invoke)
+        {
+            invoke.Invoke();
+            return;
+        }
+        var handle = new IntPtr(button.Current.NativeWindowHandle);
+        if (handle == IntPtr.Zero)
+        {
+            throw new InvalidOperationException(
+                $"'{button.Current.Name}' exposes no InvokePattern and has no window handle " +
+                $"(class '{button.Current.ClassName}', AutomationId '{button.Current.AutomationId}')");
+        }
+        SendMessageW(handle, BmClick, IntPtr.Zero, IntPtr.Zero);
+    }
+
     private static void SetRange(AutomationElement element, double value)
     {
         ((RangeValuePattern)element.GetCurrentPattern(RangeValuePattern.Pattern))
@@ -3223,17 +3250,13 @@ internal static class Program
     }
 
     /// <summary>
-    /// The default button of the standard dialog is button 1; the name is the
-    /// fallback, with the accelerator ampersand removed.
+    /// Press the standard dialog's default button. It is control id 1, which UI
+    /// Automation reports as AutomationId "1"; the name is the fallback, with the
+    /// accelerator ampersand removed.
     /// </summary>
     private static void PressDefaultButton(AutomationElement dialog, params string[] names)
     {
-        var button = dialog.FindFirst(
-            TreeScope.Descendants,
-            new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty,
-                                      ControlType.Button),
-                new PropertyCondition(AutomationElement.AutomationIdProperty, "1")));
+        var button = FindDefaultButton(dialog);
         foreach (var name in names)
         {
             if (button is not null)
@@ -3247,7 +3270,46 @@ internal static class Program
             throw new InvalidOperationException(
                 $"the dialog has no '{string.Join("' or '", names)}' button");
         }
-        Invoke(button);
+        PressButton(button);
+    }
+
+    // begin-default-button-selection (Tools/test-ui-dialog-default-button.ps1 extracts
+    // this method verbatim and runs it against the recorded host shapes)
+    /// <summary>
+    /// Decide whether a control reported under AutomationId "1" really is the dialog's
+    /// default push button. The Win32 class is the identity, not the UIA ControlType:
+    /// measured on Windows 10.0.26300 the common file dialog's default button is a
+    /// class 'Button' child with control id 1 that the provider exposes as
+    /// ControlType.Pane, while the items of the dialog's folder pane use their list
+    /// index as AutomationId, so "1" also matches a class 'UIItem' ListItem there.
+    /// Filtering on ControlType.Button therefore misses the button and keeps a decoy.
+    /// </summary>
+    private static bool IsDefaultPushButton(string automationId, string className,
+                                           bool isEnabled)
+    {
+        return automationId == "1" && className == "Button" && isEnabled;
+    }
+    // end-default-button-selection
+
+    /// <summary>
+    /// The default push button, selected by control id and Win32 class. The live query
+    /// still filters on AutomationId so the dialog's whole subtree is not walked, and the
+    /// predicate re-reads the id so a widened query cannot pick a list item by accident.
+    /// </summary>
+    private static AutomationElement? FindDefaultButton(AutomationElement scope)
+    {
+        foreach (AutomationElement candidate in scope.FindAll(
+                     TreeScope.Descendants,
+                     new PropertyCondition(AutomationElement.AutomationIdProperty, "1")))
+        {
+            var current = candidate.Current;
+            if (IsDefaultPushButton(current.AutomationId, current.ClassName,
+                                    current.IsEnabled))
+            {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /// <summary>The Thumb controls, once the crop overlay has laid them out.</summary>
@@ -3527,6 +3589,9 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessageW(IntPtr window, uint message,
                                               IntPtr wParam, IntPtr lParam);
+
+    // BM_CLICK, for the dialog button that carries no InvokePattern (see PressButton).
+    private const uint BmClick = 0x00F5;
 
     private const uint WmSetText = 0x000C;
     private const uint WmChar = 0x0102;
