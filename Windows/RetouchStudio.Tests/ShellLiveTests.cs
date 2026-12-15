@@ -1176,6 +1176,37 @@ internal static class ShellLiveTests
               $"empty={restPeers.Contains("canvas.emptyState")}, "
               + $"leaked [{string.Join(",", gated.Where(restPeers.Contains))}]");
 
+        // P4 negative control, at rest. Window #8 measured every Skin slider with a document open
+        // as RangeValue-IsReadOnly=True and read that shape as a product defect. The mechanism is
+        // WPF's own: RangeBaseAutomationPeer answers IsReadOnly with !IsEnabled() and refuses
+        // SetValue with ElementNotEnabledException while the element is off. This proves the
+        // refused shape on a wired row in the state the row is supposed to be off in, so the
+        // post-open block below can tell "off because no photo" from "off because no engine".
+        //
+        // The Color & Light section has to be opened first for its rows to exist at all: a
+        // collapsed accordion body is never laid out, so its ItemsControl never realizes the row
+        // containers, and the walk finds no row.exposure until the section opens. The wired rows
+        // of this window were in a collapsed panel while window #8 probed, so no tree walk could
+        // reach them; the Skin rows it could reach are the ones this host does not wire.
+        shell.OpenSection("inspector.tone");
+        Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+        var restExposure = SliderById(content, "row.exposure");
+        var restProvider = restExposure is null ? null : RangeProvider(restExposure);
+        var restRefusal = restExposure is null ? "missing" : RefuseWrite(restExposure, 25);
+        Check("with no photo open a wired slider is off and its range peer refuses the write (P4)",
+              restExposure is not null && Mounted(restExposure, content)
+              && !restExposure.IsEnabled && restProvider?.IsReadOnly == true
+              && restRefusal == "ElementNotEnabledException",
+              $"found={restExposure is not null}, "
+              + $"mounted={restExposure is not null && Mounted(restExposure, content)}, "
+              + $"enabled={restExposure?.IsEnabled}, readonly={restProvider?.IsReadOnly}, "
+              + $"refusal={restRefusal}");
+
+        // The launch state is restored: Skin is the section the reference opens on
+        // (InspectorView.swift:13), and every check after this one reads the window as it launches.
+        shell.OpenSection("inspector.skin");
+        Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+
         // P2, at the reference's content size: the status card's action row sits inside the
         // left column's viewport, not below its fold - window #7 measured it cut at C01.
         CheckLeftRowFits(window, content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight,
@@ -1232,13 +1263,85 @@ internal static class ShellLiveTests
                   $"dirty={vm.IsDirty}, shell={shell.ShowsUnsavedDot}, "
                   + $"slot={dotSlot.Content?.GetType().Name}");
 
-            // D8 + P1, edited: the first engine write wakes it and the slot puts it back in the
-            // tree - ShellState raises ShowsUnsavedDot when the session reports IsDirty.
+            // P4, the read-only half. Window #8's four candidates are Skin rows, and Skin is the
+            // panel this host does not render: the section carries "Skin retouching happens on the
+            // Mac version" and its rows name no engine key (InspectorCatalog.SkinRows), so they
+            // are unwired by design and a document being open cannot enable them. This runs while
+            // Skin is still the launch-expanded section - the exact state window #8 measured -
+            // and proves the refusal is the designed one: off, read-only, refused, with the
+            // panel's own reason beside them.
+            var candidates = new[] { "row.skinSmoothing", "row.texturePreserve", "row.skinTone",
+                                     "row.skinBrightness" };
+            var shapes = candidates.Select(id =>
+            {
+                var slider = SliderById(content, id);
+                var provider = slider is null ? null : RangeProvider(slider);
+                return (Id: id, Slider: slider, Provider: provider,
+                        Refusal: slider is null ? "missing" : RefuseWrite(slider, 30));
+            }).ToArray();
+            Check("window #8's four candidates stay read-only by design, each refused the same "
+                  + "way, and the panel says why (P4)",
+                  shell.Section("skin").Reason is { Length: > 0 }
+                  && shell.Section("skin").Reason!.Contains("Mac version")
+                  && shapes.All(shape => shape.Slider is not null && !shape.Slider.IsEnabled
+                      && shape.Provider?.IsReadOnly == true
+                      && shape.Refusal == "ElementNotEnabledException"),
+                  string.Join(" | ", shapes.Select(shape =>
+                      $"{shape.Id}: enabled={shape.Slider?.IsEnabled}, "
+                      + $"readonly={shape.Provider?.IsReadOnly}, refusal={shape.Refusal}")));
+
+            // P4, the writable half. The wired rows are the Color & Light nine, and they sit in a
+            // collapsed panel at launch - opened here through the product's own section route, the
+            // same one the accordion header's command runs. With a photo open these rows are live,
+            // writable through the very pattern window #8's driver reached for, and the write
+            // lands in the engine. This runs while the document is still clean, so the UIA write
+            // below is the document's first edit, and its wake of the unsaved dot is the D8 half
+            // window #8 could not exercise.
+            shell.OpenSection("inspector.tone");
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+            var openExposure = SliderById(content, "row.exposure");
+            var openProvider = openExposure is null ? null : RangeProvider(openExposure);
+            Check("with a photo open a wired slider is live and its range peer reports it writable (P4)",
+                  openExposure is not null && Mounted(openExposure, content)
+                  && openExposure.IsEnabled && openProvider?.IsReadOnly == false
+                  && openProvider.Value is double resting && Math.Abs(resting) < 1e-9,
+                  $"enabled={openExposure?.IsEnabled}, readonly={openProvider?.IsReadOnly}, "
+                  + $"value={openProvider?.Value}");
+
+            var vibrance = SliderById(content, "row.vibrance");
+            var vibranceProvider = vibrance is null ? null : RangeProvider(vibrance);
+            vibranceProvider?.SetValue(15);
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+            var writtenDot = dotSlot.Content as FrameworkElement;
+            var engineVibrance = vm.Adjustments.First(item => item.Key == "vibrance");
+            Check("the range-value write an automation driver makes is the first edit, it reaches "
+                  + "the engine, and it wakes the unsaved dot (D8 wake half, P4)",
+                  vibranceProvider?.IsReadOnly == false
+                  && Math.Abs(engineVibrance.Value - 15) < 1e-9
+                  && Math.Abs(vm.Adjustments.First(item => item.Key == "exposure").Value) < 1e-9
+                  && vm.IsDirty && shell.ShowsUnsavedDot && shell.ShowsEdited
+                  && writtenDot is not null && Mounted(writtenDot, content),
+                  $"engine={engineVibrance.Value}, dirty={vm.IsDirty}, "
+                  + $"shell={shell.ShowsUnsavedDot}, dot={dotSlot.Content?.GetType().Name}");
+
+            var contrast = SliderById(content, "row.contrast");
+            var contrastProvider = contrast is null ? null : RangeProvider(contrast);
+            contrastProvider?.SetValue(30);
+            var engineContrast = vm.Adjustments.First(item => item.Key == "contrast");
+            Check("a second wired row takes the same route through its own peer (P4)",
+                  contrast?.IsEnabled == true && contrastProvider?.IsReadOnly == false
+                  && Math.Abs(engineContrast.Value - 30) < 1e-9,
+                  $"enabled={contrast?.IsEnabled}, engine={engineContrast.Value}");
+
+            // D8 + P1, edited: the view model's engine write keeps the dot awake and the slot
+            // holds it in the tree - ShellState raises ShowsUnsavedDot when the session reports
+            // IsDirty. The P4 block above made the first edit through the range-value pattern;
+            // this is the same fact measured through the view model's own door.
             vm.Adjustments.First(item => item.Key == "exposure").Value = 25;
             Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
             var dot = dotSlot.Content as FrameworkElement;
             var dotMounted = dot is not null && Mounted(dot, content);
-            Check("the first edit wakes the unsaved dot and returns it to the tree (D8, P1)",
+            Check("the engine write keeps the dot awake and returns it to the tree (D8, P1)",
                   vm.IsDirty && shell.ShowsUnsavedDot && shell.ShowsEdited
                   && dot is not null && dotMounted,
                   $"dirty={vm.IsDirty}, shell={shell.ShowsUnsavedDot}, "
@@ -1365,14 +1468,18 @@ internal static class ShellLiveTests
     /// subtree that left a slot contributes nothing, because there is nothing to walk. Asking the
     /// root for one peer instead would answer null for a plain panel: only element types that
     /// override the peer factory raise one, which is why every id here sits on an Exposed container
-    /// or a control.
+    /// or a control. A visual child that is not a UIElement at all raises no peer either and must
+    /// not be handed to CreatePeerForElement, which throws on null: the walk meets one of these
+    /// once the histogram readout's rows are realized (a Viewbox hosts an internal ContainerVisual
+    /// under itself), measured in U7.
     /// </summary>
     internal static HashSet<string> PeerIds(UIElement root)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         void Walk(DependencyObject current)
         {
-            if (UIElementAutomationPeer.CreatePeerForElement(current as UIElement) is { } peer)
+            if (current is UIElement element
+                && UIElementAutomationPeer.CreatePeerForElement(element) is { } peer)
             {
                 var id = peer.GetAutomationId();
                 if (!string.IsNullOrEmpty(id))
@@ -1388,6 +1495,46 @@ internal static class ShellLiveTests
         }
         Walk(root);
         return seen;
+    }
+
+    /// <summary>
+    /// The slider the tree carries under an automation id - the way a UIA driver finds one.
+    /// </summary>
+    private static Slider? SliderById(FrameworkElement content, string automationId) =>
+        Descendants(content).OfType<Slider>().FirstOrDefault(slider =>
+            AutomationProperties.GetAutomationId(slider) == automationId);
+
+    /// <summary>
+    /// The range-value provider the platform builds for the slider: the pattern window #8's driver
+    /// reached for. WPF's RangeBaseAutomationPeer answers IsReadOnly with !IsEnabled() and throws
+    /// ElementNotEnabledException out of SetValue while the element is off, so the provider's shape
+    /// here is the shape the live window measured - not a missing pattern and not a custom control.
+    /// </summary>
+    private static IRangeValueProvider? RangeProvider(Slider slider) =>
+        UIElementAutomationPeer.CreatePeerForElement(slider) as IRangeValueProvider;
+
+    /// <summary>
+    /// What a UIA write to the slider meets: "accepted" when the value goes through, otherwise the
+    /// exception's type name. "ElementNotEnabledException" is the refusal a photo-less or unwired
+    /// row gives; recording the name keeps any other failure loud instead of letting it pass as
+    /// the expected one.
+    /// </summary>
+    private static string RefuseWrite(Slider slider, double value)
+    {
+        var provider = RangeProvider(slider);
+        if (provider is null)
+        {
+            return "no-provider";
+        }
+        try
+        {
+            provider.SetValue(value);
+            return "accepted";
+        }
+        catch (Exception exception)
+        {
+            return exception.GetType().Name;
+        }
     }
 
     /// <summary>
@@ -1490,8 +1637,10 @@ internal static class ShellLiveTests
         }
         catch (Exception error)
         {
+            var where = string.Join(" <- ", (error.StackTrace ?? string.Empty)
+                .Split('\n').Take(3).Select(line => line.Trim()));
             Check($"the live document checks ran without an exception — {error.GetType().Name}"
-                  + $": {error.Message}", false);
+                  + $": {error.Message} @ {where}", false);
         }
     }
 
