@@ -431,29 +431,41 @@ public static class GlyphCatalog
         // are drawn here on the same grid with the same pen. Each keeps the metaphor the
         // symbol name describes.
 
-        // Body: a standing figure on a ground line.
-        ["figure.stand"] = new(g => g
-            .Oval(10.2, 3.2, 3.6, 3.6)
-            .Move(12, 7.2).Line(12, 15.4)
-            .Move(8.6, 10.2).Line(15.4, 10.2)
-            .Move(12, 15.4).Line(9.2, 20.4)
-            .Move(12, 15.4).Line(14.8, 20.4)
-            .Move(6.6, 20.8).Line(17.4, 20.8), null),
+        // Body: the silhouette SF Symbols draws for this name - a solid head, a solid torso
+        // block and two solid legs, no ground line and no stick arms (the reference's own
+        // rendering, 4x crop in fse-p2-crops/ref-pills-9-11.png). The host drawing replaces
+        // the system symbol, so the fill carries the whole shape and the stroke stays empty.
+        ["figure.stand"] = new(_ => { },
+            g => g
+                .Oval(10.2, 2.8, 3.6, 3.6)
+                .RoundRect(8.7, 7.0, 6.6, 7.6, 2.6)
+                .RoundRect(9.4, 14.4, 2.2, 7.0, 1.1)
+                .RoundRect(12.4, 14.4, 2.2, 7.0, 1.1)),
 
-        // Background: a person in front of a frame drawn in dashes, so the four corner
-        // marks carry the "separated from the backdrop" idea.
-        ["person.and.background.dotted"] = new(g => g
-            .Move(4, 9).Line(4, 6.5).Quad(4, 4, 6.5, 4).Line(9, 4)
-            .Move(15, 4).Line(17.5, 4).Quad(20, 4, 20, 6.5).Line(20, 9)
-            .Move(20, 15).Line(20, 17.5).Quad(20, 20, 17.5, 20).Line(15, 20)
-            .Move(9, 20).Line(6.5, 20).Quad(4, 20, 4, 17.5).Line(4, 15)
-            .Move(7.8, 17.6).Quad(12, 13.4, 16.2, 17.6),
-            g => g.Oval(9.9, 7.9, 4.2, 4.2)),
+        // Background: a person in front of a dot grid, the reference's own reading of the
+        // symbol (ref-pills-9-11.png): dots across the whole square, a solid head and a solid
+        // bell-shaped torso over them. One fill brush means the dots inside the silhouette
+        // simply union into it, which is what the reference shows.
+        ["person.and.background.dotted"] = new(_ => { },
+            g =>
+            {
+                for (var row = 0; row < 7; row++)
+                {
+                    for (var col = 0; col < 7; col++)
+                    {
+                        g.Dot(4.2 + col * 2.6, 4.2 + row * 2.6, 0.55);
+                    }
+                }
+                g.Oval(9.5, 7.4, 5.0, 5.0);
+                g.Move(7.9, 20.2).Line(7.9, 16.9).Quad(7.9, 13.4, 12, 13.4)
+                    .Quad(16.1, 13.4, 16.1, 16.9).Line(16.1, 20.2).Close();
+            }),
 
-        // Stickers: a five-point star inside a ring.
-        ["star.circle"] = new(g => g
-            .Oval(3.5, 3.5, 17, 17)
-            .Star5(12, 12, 5.8), null),
+        // Stickers: a ring with a filled star at its centre (ref-pills-9-11.png). The ring is
+        // the stroke; the star is the fill, so it reads solid the way the symbol does instead
+        // of an outline.
+        ["star.circle"] = new(g => g.Oval(3.5, 3.5, 17, 17),
+            g => g.Star5(12, 12, 5.8)),
 
         // Analysis: four viewfinder corners around a centre mark.
         ["viewfinder"] = new(g => g

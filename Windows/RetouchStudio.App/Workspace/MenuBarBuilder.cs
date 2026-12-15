@@ -116,18 +116,22 @@ public sealed class MenuBarBuilder
         {
             // The macOS text, and the same reason it is disabled: there is nothing
             // to open, and a row that looks clickable but is not reads as broken.
-            _recentItem.Items.Add(new MenuItem
+            // The row carries a stable automation id like every other menu row, so an
+            // inspector can find the empty state by id and by text instead of by index.
+            var nothing = new MenuItem
             {
                 Header = EditorCommandCatalog.EmptyRecentsTitle,
                 IsEnabled = false,
                 Template = _leafTemplate,
-            });
+            };
+            nothing.SetValue(AutomationProperties.AutomationIdProperty, "menu.recent.empty");
+            _recentItem.Items.Add(nothing);
         }
         else
         {
-            foreach (var entry in entries)
+            for (var index = 0; index < entries.Count; index++)
             {
-                var captured = entry;
+                var captured = entries[index];
                 var item = new MenuItem
                 {
                     // A file name is not menu markup. WPF treats a string header as
@@ -137,14 +141,20 @@ public sealed class MenuBarBuilder
                     // the row says the name the folder says.
                     Header = new TextBlock
                     {
-                        Text = entry.Name,
+                        Text = captured.Name,
                         VerticalAlignment = VerticalAlignment.Center,
                     },
                     Template = _leafTemplate,
-                    ToolTip = entry.Path,
+                    ToolTip = captured.Path,
                 };
                 // A recent row is data, not a catalog command: its action is to
-                // open that one path, so it is bound here rather than in the map.
+                // open that one path, so it is bound here rather than in the map. The id is
+                // the row's position in the list, which is stable across a rebuild that
+                // re-reads the same store, and distinct from every catalog command id.
+                item.SetValue(AutomationProperties.AutomationIdProperty,
+                    "menu.recent." + index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                // A recent row is data rather than a catalog command, so it is bound here
+                // rather than in the map.
                 item.Click += (_, _) => Target.OpenRecent(captured);
                 _recentItem.Items.Add(item);
             }

@@ -278,7 +278,8 @@
                     <DataTemplate>
                       <StackPanel Margin="0,0,0,10">
                         <Grid>
-                          <TextBlock Text="{Binding Title}" Style="{StaticResource RsLabel}" />
+                          <TextBlock Text="{Binding UppercaseTitle}"
+                                     Style="{StaticResource RsStrengthLabel}" />
                           <TextBlock Text="{Binding Value, StringFormat={}{0:0}%}"
                                      Style="{StaticResource RsValue}" HorizontalAlignment="Right" />
                         </Grid>
@@ -333,33 +334,41 @@
                   <StackPanel>
                     <TextBlock Text="{x:Static core:ShellCopy.AiSection}"
                                Style="{StaticResource RsCardTitle}" />
-                    <!-- The reference's own sentence, kept verbatim on this host and recorded
-                         as a copy deviation in the evidence file. -->
-                    <TextBlock Text="{x:Static core:ShellCopy.AiLocalNote}"
+                    <!-- The reference's card header subtitle is the Quick Edit name itself
+                         (ToolPanel.swift:108-112, subtitle: model.s.aiQuickEdit), not the local
+                         note: the note moved to the card foot below the action button, where the
+                         reference prints it (ref-left-column.png, fse-p2-crops). -->
+                    <TextBlock Text="{x:Static core:ShellCopy.AiQuickEdit}"
                                Style="{StaticResource RsCardSubtitle}" Margin="0,2,0,0" />
                   </StackPanel>
                 </DockPanel>
                 <!--
-                  The sentence first, then the chips. ToolPanel.swift:108-137 orders the card as
-                  header, the selected preset's instruction, then the preset row; the first capture's
-                  tree read the chips above the note. The sentence is still the selected chip's own
-                  instruction, which is why it is a binding and not a new string.
+                  The selected preset's instruction first, then the chips: ToolPanel.swift:114-137
+                  orders the card as header, the instruction, then the preset row. The sentence is
+                  the selected chip's own instruction, which is why it is a binding and not a new
+                  string.
                 -->
-                <TextBlock Text="{x:Static core:ShellCopy.AiQuickEdit}" Margin="0,14,0,0"
-                           Style="{StaticResource RsSectionHeader}" />
-                <TextBlock Style="{StaticResource RsCaption}" Margin="0,6,0,10"
+                <TextBlock Style="{StaticResource RsCaption}" Margin="0,14,0,10"
                            Text="{Binding QuickEditNote}" />
+                <!--
+                  The reference lays each row as three equal-width chips filling the card
+                  (Components.swift:452-465, PresetChip .frame(maxWidth: .infinity) inside an
+                  HStack(spacing: 6); ToolPanel.swift:182-191), so a wrapping panel is the wrong
+                  shape here: it let "Heal small area" push "Reimagine" to a second line and read
+                  as 2/1/2 in the capture. A UniformGrid of three columns is the same geometry the
+                  reference computes - equal cells, one row per list.
+                -->
                 <ui:ExposedItems ExposedAs="List" ItemsSource="{Binding QuickEditChips}"
                               AutomationProperties.AutomationId="card.ai.chips">
                   <ui:ExposedItems.ItemsPanel>
                     <ItemsPanelTemplate>
-                      <WrapPanel />
+                      <UniformGrid Columns="3" />
                     </ItemsPanelTemplate>
                   </ui:ExposedItems.ItemsPanel>
                   <ui:ExposedItems.ItemTemplate>
                     <DataTemplate>
                       <ToggleButton Style="{StaticResource RsChip}" Content="{Binding Title}"
-                                    Margin="0,0,6,6" IsEnabled="False"
+                                    Margin="0,0,6,12" IsEnabled="False"
                                     ToolTip="{Binding DataContext.GenerativeReason,
                                               RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                     AutomationProperties.AutomationId="{Binding Id}"
@@ -372,13 +381,13 @@
                               AutomationProperties.AutomationId="card.ai.masks">
                   <ui:ExposedItems.ItemsPanel>
                     <ItemsPanelTemplate>
-                      <WrapPanel />
+                      <UniformGrid Columns="3" />
                     </ItemsPanelTemplate>
                   </ui:ExposedItems.ItemsPanel>
                   <ui:ExposedItems.ItemTemplate>
                     <DataTemplate>
                       <ToggleButton Style="{StaticResource RsChip}" Content="{Binding}"
-                                    Margin="0,0,6,6" IsEnabled="False"
+                                    Margin="0,0,6,0" IsEnabled="False"
                                     ToolTip="{Binding DataContext.GenerativeReason,
                                               RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                     AutomationProperties.Name="{Binding}" />
@@ -392,12 +401,19 @@
                         AutomationProperties.Name="Remove object"
                         AutomationProperties.HelpText="{Binding GenerativeReason}" />
                 <!--
-                  Window #7 (P3) measured a second line under the remove button - the scope reason
-                  as a printed card foot. The reference's card ends at its controls plus the local
-                  note in the header (ToolPanel.swift:108-172), so the reason lives on the controls
-                  only: the tooltip and help text above carry it to a person who asks, and no line
-                  the reference does not have is printed in the card.
+                  The card foot: the local note under the last control, with the shield mark the
+                  reference prints beside it (ref-left-column.png). Window #7 (P3) measured a
+                  different second line here - the scope reason as a printed foot - and ruled it
+                  out: the reason lives on the controls only, in the tooltip and help text above.
+                  What the reference keeps in the foot is this sentence, and only this sentence.
                 -->
+                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                  <ui:Glyph Icon="{x:Static core:ShellCopy.LockShieldIcon}" Size="12"
+                            Ink="{DynamicResource RsMuted}" VerticalAlignment="Center" />
+                  <TextBlock Text="{x:Static core:ShellCopy.AiLocalNote}"
+                             Style="{StaticResource RsCardSubtitle}" Margin="6,0,0,0"
+                             VerticalAlignment="Center" />
+                </StackPanel>
               </StackPanel>
             </ui:ExposedBorder>
 
@@ -407,34 +423,64 @@
                     AutomationProperties.AutomationId="card.status"
                     AutomationProperties.Name="Photo status">
               <StackPanel>
+                <!--
+                  The reference's own shape: the state reads as one recessed capsule holding the
+                  icon and the words together (ToolPanel.swift:409-417 with StatusChip's
+                  neutral form, Components.swift:602-628 - inset capsule, faint ink, 10.5 medium
+                  text), not as a bold heading under an icon chip. The capture's left column
+                  (fse-p2-crops/win-left-column.png vs ref-left-column.png) is the difference.
+                -->
                 <Border Style="{StaticResource RsStatusChip}">
-                  <ui:Glyph Icon="{x:Static core:ShellCopy.StatusIdleIcon}" Size="12"
-                            Ink="{DynamicResource RsMuted}" />
+                  <StackPanel Orientation="Horizontal">
+                    <ui:Glyph Icon="{x:Static core:ShellCopy.StatusIdleIcon}" Size="12"
+                              Ink="{DynamicResource RsFaint}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding StatusTitle}" Margin="5,0,0,0"
+                               FontFamily="{StaticResource RsFace}" FontSize="10.5"
+                               FontWeight="Medium" Foreground="{DynamicResource RsFaint}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                               AutomationProperties.AutomationId="card.status.title" />
+                  </StackPanel>
                 </Border>
-                <TextBlock Text="{Binding StatusTitle}" Style="{StaticResource RsCardTitle}"
-                           Margin="0,10,0,0" TextTrimming="CharacterEllipsis"
-                           AutomationProperties.AutomationId="card.status.title" />
                 <!-- The card's second line follows the document: the invitation while the plane is
                      empty, the replacement prompt once a photo is open (window #6 measured the
                      invitation still reading "Drop a photo here" over an open F01, D10). The name
                      is the live group's handle on the bound sentence; the binding is the fact. -->
                 <TextBlock x:Name="StatusHint" Text="{Binding DropHint}"
-                           Style="{StaticResource RsCardSubtitle}" Margin="0,3,0,0" />
-                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                  <Button Style="{StaticResource RsFilled}" Content="{x:Static core:ShellCopy.Open}"
-                          MinWidth="96" Click="OpenPhoto_Click"
+                           Style="{StaticResource RsCardSubtitle}" Margin="0,11,0,0" />
+                <!-- The reference separates the sentence from the action row with a hairline
+                     (ToolPanel.swift:431). -->
+                <Border Style="{StaticResource RsHairlineRule}" Margin="0,11,0,0" />
+                <!--
+                  Open at the left, Reset at the right, both bare words on the card fill
+                  (ToolPanel.swift:433-460): no filled button, no recessed chip. Reset clears the
+                  sliders, so it is only offered once there is something the host could clear: an
+                  unwired panel has no work to throw away.
+                -->
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <Button Grid.Column="0" Style="{StaticResource RsPlain}"
+                          Content="{x:Static core:ShellCopy.Open}" Click="OpenPhoto_Click"
                           AutomationProperties.AutomationId="card.status.open"
                           AutomationProperties.Name="Open" />
-                  <!-- Reset clears the sliders, so it is only offered once there is something
-                      the host could clear: an unwired panel has no work to throw away. -->
-                  <Button Style="{StaticResource RsSecondary}" Content="{x:Static core:ShellCopy.Reset}"
-                          Margin="8,0,0,0" Click="Reset_Click"
+                  <Button Grid.Column="2" Style="{StaticResource RsPlain}"
+                          Foreground="{DynamicResource RsFaint}" Click="Reset_Click"
                           IsEnabled="{Binding DataContext.HasDocument,
                                       RelativeSource={RelativeSource AncestorType=Window}}"
                           ToolTip="{x:Static core:ShellCopy.ResetHelp}"
                           AutomationProperties.AutomationId="card.status.reset"
-                          AutomationProperties.Name="Reset" />
-                </StackPanel>
+                          AutomationProperties.Name="Reset">
+                    <StackPanel Orientation="Horizontal">
+                      <ui:Glyph Icon="{x:Static core:ShellCopy.ResetIcon}" Size="12"
+                                Ink="{DynamicResource RsFaint}" VerticalAlignment="Center" />
+                      <TextBlock Text="{x:Static core:ShellCopy.Reset}" Margin="4,0,0,0"
+                                 VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </Grid>
               </StackPanel>
             </ui:ExposedBorder>
           </ui:ExposedStack>

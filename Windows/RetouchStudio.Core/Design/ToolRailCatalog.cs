@@ -347,6 +347,8 @@ public static class ShellCopy
     public const string StatusIdleIcon = "photo";
     public const string StatusGoodIcon = "checkmark.circle.fill";
     public const string StatusBadIcon = "exclamationmark.triangle.fill";
+    /// <summary>The shield mark the reference prints beside the AI card's local note.</summary>
+    public const string LockShieldIcon = "lock.shield";
 
     /// <summary>Glyph keys the shell references outside the tool rail and the bullets.</summary>
     public static readonly IReadOnlyList<string> ChromeIconKeys =
@@ -354,7 +356,7 @@ public static class ShellCopy
         {
             ExportIcon, UndoIcon, RedoIcon, HelpIcon, ResetIcon, EmptyStateIcon,
             SmartIcon, AiIcon, StatusIdleIcon, StatusGoodIcon, StatusBadIcon,
-            "chevron.down", "lock.shield",
+            "chevron.down", LockShieldIcon,
         };
 }
 
@@ -370,7 +372,17 @@ public static class GenerativeCards
     public const double AutoRetouchDefault = 70;
     public const double AutoColorDefault = 100;
 
-    public sealed record StrengthRow(string Id, string Title, double Value, string Tint);
+    public sealed record StrengthRow(string Id, string Title, double Value, string Tint)
+    {
+        /// <summary>
+        /// The display form of the title. The reference draws these two labels through
+        /// <c>Text(title.uppercased())</c> (ToolPanel.swift:379, the same voice as
+        /// SectionHeader/GroupLabel in Components.swift:61,480), so the shell shows the
+        /// uppercased form while the id, the automation name and the catalog constant keep
+        /// the reference's own title case.
+        /// </summary>
+        public string UppercaseTitle => Title.ToUpperInvariant();
+    }
 
     /// <summary>Track order and tint, from <c>ToolPanel.swift</c> strengthRow calls.</summary>
     public static readonly IReadOnlyList<StrengthRow> StrengthRows =

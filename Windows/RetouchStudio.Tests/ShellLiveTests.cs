@@ -320,6 +320,22 @@ internal static class ShellLiveTests
         CheckBrush("RsSky", "#FF8FC8F8");
         CheckBrush("RsFaint", "#FF969696");
 
+        // G9: the value read-outs paint in the neutral text ink. The reference renders every
+        // value in Theme.text (ToolPanel.swift:385-386), so the style points at RsText and the
+        // lime variant is gone - an accent-tinted value read-out coming back fails here.
+        var valueStyle = Table["RsValue"] as Style;
+        Check("the value read-out takes its ink from the neutral text token and no accent "
+              + "variant of it exists (G9)",
+              valueStyle is not null
+              && valueStyle.Setters.OfType<Setter>().Any(setter =>
+                     setter.Property == TextBlock.ForegroundProperty
+                     && setter.Value is DynamicResourceExtension { ResourceKey: "RsText" })
+              && !Table.Contains("RsValueLime"),
+              valueStyle is null ? "the RsValue style is missing"
+                  : string.Join(",", valueStyle.Setters.OfType<Setter>()
+                      .Where(setter => setter.Property == TextBlock.ForegroundProperty)
+                      .Select(setter => setter.Value?.GetType().Name ?? "null")));
+
         // A palette brush is painted with on every pass, so it has to be frozen: WPF then shares
         // one instance instead of copying it per render, and the object is safe from the
         // dispatcher threads the shell spans. The design layer is XAML, so the freeze is declared
@@ -1212,6 +1228,95 @@ internal static class ShellLiveTests
         CheckLeftRowFits(window, content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight,
                          scroll: false);
 
+        // The parity bundle (G3, G4, G5, G9) read off the laid-out at-rest tree: these are
+        // shape facts about the mounted window, the same facts the C01 capture measured, so
+        // each one is measured here rather than asserted from the markup text.
+        var all = Descendants(content).ToList();
+
+        // G3: the privacy line sits in the card foot, below the action button - the reference's
+        // own order (ToolPanel.swift:108-112 header subtitle is the Quick Edit name; the note
+        // prints under the controls, ref-left-column.png). Under the header is the defect.
+        var note = all.OfType<TextBlock>().FirstOrDefault(t => t.Text == ShellCopy.AiLocalNote);
+        var removeBtn = all.OfType<FrameworkElement>().FirstOrDefault(e =>
+            AutomationProperties.GetAutomationId(e) == "card.ai.remove");
+        var aiCard = all.OfType<FrameworkElement>().FirstOrDefault(e =>
+            AutomationProperties.GetAutomationId(e) == "card.ai");
+        Check("the privacy line sits below the action button inside the AI card's foot (G3)",
+              note is not null && removeBtn is not null && aiCard is not null
+              && Mounted(note, content) && Ancestor<FrameworkElement>(note) is not null
+              && Tree(aiCard).Contains(note)
+              && all.IndexOf(note) > all.IndexOf(removeBtn),
+              $"note={note?.GetType().Name}, remove={removeBtn?.GetType().Name}, "
+              + $"noteIdx={(note is null ? -1 : all.IndexOf(note))}, "
+              + $"removeIdx={(removeBtn is null ? -1 : all.IndexOf(removeBtn))}");
+
+        // G4: the card shows two rows of three - the preset row (Remove object, Heal, Reimagine)
+        // and the mask row (Point, Brush, Box) below it. A WrapPanel let the long chip titles
+        // push the third chip onto its own line (the capture's 2/1/2); the UniformGrid cells are
+        // the reference's maxWidth:.infinity geometry (Components.swift:445-472), so each grid is
+        // one row of three equal-width cells and the mask grid sits below the chip grid.
+        var grids = all.OfType<UniformGrid>().ToList();
+        var chipRows = grids.Count > 0 ? RowsOf(grids[0]) : new List<List<FrameworkElement>>();
+        var maskRows = grids.Count > 1 ? RowsOf(grids[1]) : new List<List<FrameworkElement>>();
+        Check("the AI card lays its chips out as two equal rows of three (G4)",
+              grids.Count >= 2 && grids[0].Columns == 3 && grids[1].Columns == 3
+              && chipRows.Count == 1 && chipRows[0].Count == 3 && WidthsEqual(chipRows[0])
+              && maskRows.Count == 1 && maskRows[0].Count == 3 && WidthsEqual(maskRows[0])
+              && grids[1].TransformToVisual(grids[0]).Transform(new Point(0, 0)).Y > 0,
+              $"grids={grids.Count}, chipRows=[{string.Join(",", chipRows.Select(r => r.Count.ToString()))}], "
+              + $"maskRows=[{string.Join(",", maskRows.Select(r => r.Count.ToString()))}], "
+              + $"equalWidths=({chipRows.All(WidthsEqual)},{maskRows.All(WidthsEqual)}), "
+              + $"rowsBelow={(grids.Count > 1 ? grids[1].TransformToVisual(grids[0]).Transform(new Point(0, 0)).Y > 0 : false)}");
+
+        // G5: the empty state reads as one recessed capsule holding the words, not a bold
+        // heading, and Open/Reset are bare words on one row - no filled button, no grey chrome
+        // (ToolPanel.swift:407-464, Components.swift:602-628).
+        var statusTitle = all.OfType<TextBlock>().FirstOrDefault(t =>
+            AutomationProperties.GetAutomationId(t) == "card.status.title");
+        var capsule = statusTitle is null ? null : Ancestor<Border>(statusTitle);
+        var openBtn = all.OfType<Button>().FirstOrDefault(e =>
+            AutomationProperties.GetAutomationId(e) == "card.status.open");
+        var resetBtn = all.OfType<Button>().FirstOrDefault(e =>
+            AutomationProperties.GetAutomationId(e) == "card.status.reset");
+        var openTop = openBtn is not null && resetBtn is not null
+            ? resetBtn.TransformToVisual(content).Transform(new Point(0, 0)).Y
+              - openBtn.TransformToVisual(content).Transform(new Point(0, 0)).Y
+            : double.NaN;
+        Check("the empty state is a capsule pill with plain Open and Reset on one row (G5)",
+              statusTitle is not null && capsule is not null
+              && capsule.CornerRadius.TopLeft >= 999
+              && statusTitle.FontWeight <= FontWeights.Medium
+              && openBtn is not null && resetBtn is not null && Math.Abs(openTop) < 0.5
+              && TransparentChrome(openBtn) && TransparentChrome(resetBtn)
+              && !AccentPainted(openBtn) && !AccentPainted(resetBtn),
+              $"capsule={capsule?.CornerRadius.TopLeft}, weight={statusTitle?.FontWeight}, "
+              + $"rowDelta={openTop:0.##}, chrome=({TransparentChrome(openBtn)},{TransparentChrome(resetBtn)}), "
+              + $"openBg={(openBtn?.Background)?.ToString() ?? "null"}");
+
+        // G9: the strength value read-outs paint in the neutral text token, not the accent -
+        // the reference renders every value in Theme.text (ToolPanel.swift:385-386,
+        // Components.swift:362-363), and the probe measured zero accent pixels in the reference
+        // value column against 639 warm pixels in the Windows build before this change.
+        var strengths = all.OfType<FrameworkElement>().FirstOrDefault(e =>
+            AutomationProperties.GetAutomationId(e) == "card.smart.strengths");
+        var values = strengths is null
+            ? new List<TextBlock>()
+            : Tree(strengths).OfType<TextBlock>()
+                .Where(t => t.Text.EndsWith("%", StringComparison.Ordinal)).ToList();
+        var textInk = Table["RsText"] as Brush;
+        Check("the strength value labels paint in the neutral text ink and read uppercased (G9, G2)",
+              values.Count == 2 && textInk is not null
+              && values.All(v => v.Foreground is SolidColorBrush vInk
+                  && Argb(vInk.Color) == Argb(((SolidColorBrush)textInk).Color))
+              && values.Select(v => v.Text).SequenceEqual(new[] { "70%", "100%" },
+                  StringComparer.Ordinal)
+              && Tree(strengths!).OfType<TextBlock>()
+                  .Any(t => t.Text == "AUTO RETOUCH")
+              && Tree(strengths!).OfType<TextBlock>()
+                  .Any(t => t.Text == "AUTO COLOR & LIGHT"),
+              $"values={string.Join("/", values.Select(v => v.Text))}, "
+              + $"ink={string.Join(",", values.Select(v => Argb((v.Foreground as SolidColorBrush)?.Color ?? Colors.Transparent)))}");
+
         var previous = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
         Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
             Path.Combine(root, "shell-live-window-recovery"));
@@ -1605,6 +1710,83 @@ internal static class ShellLiveTests
         }
         return null;
     }
+
+    /// <summary>The nearest visual ancestor of a given type, walking up the tree.</summary>
+    private static T? Ancestor<T>(DependencyObject element) where T : DependencyObject
+    {
+        DependencyObject? current = VisualTreeHelper.GetParent(element);
+        for (var hops = 0; current is not null && hops < 200; hops++)
+        {
+            if (current is T match)
+            {
+                return match;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A grid's realized children grouped into rows by their vertical position: the way the
+    /// reference's HStack rows are read off a capture, and the way the chip layout is checked -
+    /// one row per line, three cells per row, cells of equal width.
+    /// </summary>
+    private static List<List<FrameworkElement>> RowsOf(UniformGrid grid)
+    {
+        var rows = new List<List<FrameworkElement>>();
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(grid); i++)
+        {
+            if (VisualTreeHelper.GetChild(grid, i) is not FrameworkElement child)
+            {
+                continue;
+            }
+            var origin = child.TransformToVisual(grid).Transform(new Point(0, 0));
+            var row = rows.FirstOrDefault(existing =>
+                Math.Abs(existing[0].TransformToVisual(grid).Transform(new Point(0, 0)).Y
+                         - origin.Y) < 0.5);
+            if (row is null)
+            {
+                row = new List<FrameworkElement>();
+                rows.Add(row);
+            }
+            row.Add(child);
+        }
+        return rows;
+    }
+
+    /// <summary>Whether every cell in a row has the same width, within half a pixel.</summary>
+    private static bool WidthsEqual(List<FrameworkElement> row)
+    {
+        if (row.Count < 2)
+        {
+            return true;
+        }
+        var widths = row.Select(cell => cell.ActualWidth).ToArray();
+        return widths.Max() - widths.Min() < 0.5;
+    }
+
+    /// <summary>
+    /// Whether a plain button's template chrome is transparent: the RsPlain template paints a
+    /// Border named Chrome with a transparent fill, so a button that shows no chrome at all is
+    /// one whose only border carries the transparent brush.
+    /// </summary>
+    private static bool TransparentChrome(Button? button) =>
+        button is not null
+        && Descendants(button).OfType<Border>()
+            .Any(border => border.Background is SolidColorBrush fill
+                           && fill.Color == Colors.Transparent);
+
+    /// <summary>
+    /// Whether a button's own background carries the accent - the "filled button" the reference's
+    /// plain action row does not have. The property's theme default (#FFDDDDDD) is never painted
+    /// here because the RsPlain template's transparent Border covers the whole button, so the
+    /// accent comparison is the fact that matters: an accent-filled Open would read as a primary
+    /// action in the capture.
+    /// </summary>
+    private static bool AccentPainted(Button? button) =>
+        button?.Background is SolidColorBrush fill
+        && Table["RsAccent"] is SolidColorBrush accent
+        && fill.Color == accent.Color;
 
     /// <summary>
     /// Whether a built template root put anything on screen: children for a panel, evaluated text

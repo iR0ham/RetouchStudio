@@ -454,6 +454,17 @@ internal static class ShellSurfaceTests
                   && GlyphCatalog.Build(entry.Icon, DesignMetrics.ToolPillIcon) is not null);
         }
 
+        // P2: the three pills whose marks were redrawn against ref-pills-9-11.png keep the
+        // exact macOS key from ToolMode.swift:55-57, and each builds a filled geometry - the
+        // reference draws them as silhouettes, so a stroke-only build would be a regression.
+        Check("the body, background and art pills carry their macOS glyph names and a fill",
+              Pill("body") == "figure.stand"
+              && Pill("background") == "person.and.background.dotted"
+              && Pill("art") == "star.circle"
+              && HasFill("figure.stand") && HasFill("person.and.background.dotted")
+              && HasFill("star.circle"),
+              $"{Pill("body")}, {Pill("background")}, {Pill("art")}");
+
         foreach (var icon in ShellCopy.ChromeIconKeys)
         {
             Check($"the chrome mark {icon} is drawn",
@@ -531,6 +542,14 @@ internal static class ShellSurfaceTests
               && Near(GlyphCatalog.StrokeWeight(40, true), 2.2));
     }
 
+    /// <summary>The glyph key a rail pill carries, straight from the catalog.</summary>
+    private static string Pill(string id) =>
+        ToolRailCatalog.Entries.First(entry => entry.Id == id).Icon;
+
+    /// <summary>Whether a built mark carries a filled geometry, not only a stroke.</summary>
+    private static bool HasFill(string name) =>
+        GlyphCatalog.Build(name, 15) is GlyphArt { Fill: not null };
+
     /// <summary>
     /// A character that would make a mark out of an emoji rather than out of a path. The
     /// pictograph blocks live above the Basic Multilingual Plane, so in UTF-16 they arrive as the
@@ -600,6 +619,19 @@ internal static class ShellSurfaceTests
               && GenerativeCards.StrengthRows[0].Tint == "sky"
               && GenerativeCards.StrengthRows[1].Value == 100
               && GenerativeCards.StrengthRows[1].Tint == "accent");
+        // G2: the reference draws these two labels through Text(title.uppercased())
+        // (ToolPanel.swift:379). The catalog keeps the title in its own case and derives the
+        // display form; the markup binds the derived form, so the card shows AUTO RETOUCH /
+        // AUTO COLOR & LIGHT without ids or automation names changing.
+        Check("the strength labels render uppercased from an unchanged title",
+              GenerativeCards.StrengthRows[0].Title == "Auto Retouch"
+              && GenerativeCards.StrengthRows[0].UppercaseTitle == "AUTO RETOUCH"
+              && GenerativeCards.StrengthRows[1].Title == "Auto Color & Light"
+              && GenerativeCards.StrengthRows[1].UppercaseTitle == "AUTO COLOR & LIGHT"
+              && GenerativeCards.StrengthRows.All(row =>
+                     row.UppercaseTitle == row.Title.ToUpperInvariant())
+              && WindowText.Contains("{Binding UppercaseTitle}", StringComparison.Ordinal),
+              string.Join("/", GenerativeCards.StrengthRows.Select(r => r.UppercaseTitle)));
         Check("the Quick Edit chips are the three the capture shows, with an instruction each",
               GenerativeCards.QuickEditChips.Select(chip => chip.Title).SequenceEqual(
                   new[] { "Remove object", "Heal small area", "Reimagine" }, StringComparer.Ordinal)

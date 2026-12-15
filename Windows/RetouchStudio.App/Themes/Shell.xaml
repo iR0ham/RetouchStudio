@@ -152,20 +152,32 @@
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
 
-  <!-- Tabular figures, so a read-out does not shift the column as it changes. -->
+  <!-- Tabular figures, so a read-out does not shift the column as it changes. The ink is the
+       reference's own: every value read-out on macOS renders in Theme.text
+       (ToolPanel.swift:385-386, Components.swift:362-363), a neutral bone, never a tint - the
+       capture measured zero warm value pixels in the reference's value column against 639 on
+       this host before the fix (evidence-windows/fse-p2-crops/make-p1-probe.log). -->
   <Style x:Key="RsValue" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource RsFace}" />
     <Setter Property="FontSize" Value="11" />
     <Setter Property="FontWeight" Value="Medium" />
-    <Setter Property="Foreground" Value="{DynamicResource RsSky}" />
+    <Setter Property="Foreground" Value="{DynamicResource RsText}" />
     <Setter Property="MinWidth" Value="26" />
     <Setter Property="TextAlignment" Value="Right" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
   </Style>
 
-  <Style x:Key="RsValueLime" TargetType="TextBlock" BasedOn="{StaticResource RsValue}">
-    <Setter Property="Foreground" Value="{DynamicResource RsAccent}" />
+  <!-- The strength-row label on the auto card: the reference uppercases it and sets it in the
+       muted section voice (ToolPanel.swift:379-382, Font.section = 10.5 semibold). WPF has no
+       letter-spacing property on TextBlock, so the reference's 0.6 tracking is the one trait
+       this shell cannot carry; the case, size and ink match. -->
+  <Style x:Key="RsStrengthLabel" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource RsFace}" />
+    <Setter Property="FontSize" Value="10.5" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
 
   <Style x:Key="RsButton" TargetType="TextBlock">
@@ -399,6 +411,36 @@
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.5" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- PlainText button: the status card's Open and Reset are bare words on the card fill in the
+       reference (ToolPanel.swift:433-460), no chrome at all. Muted ink, medium weight, and a
+       faint dim when the row is ruled off - the same reading the reference gives a disabled
+       Reset. -->
+  <Style x:Key="RsPlain" TargetType="Button">
+    <Setter Property="Height" Value="26" />
+    <Setter Property="FontFamily" Value="{StaticResource RsFace}" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Chrome" Background="Transparent" Padding="2,0">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter Property="Foreground" Value="{DynamicResource RsText}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.6" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -735,7 +777,7 @@
             </Button.Template>
           </Button>
           <TextBlock Text="{Binding ValueText}"
-                     Style="{StaticResource RsValueLime}" />
+                     Style="{StaticResource RsValue}" />
         </StackPanel>
       </Grid>
       <Slider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}"

@@ -798,6 +798,17 @@ internal static class WorkspaceTests
               // A row that states a condition is not an action, so it must not look like one.
               nothing.Command is null && string.IsNullOrEmpty(nothing.InputGestureText));
 
+        // P5: the empty-state row carries a stable automation id, so an inspector finds it
+        // by id and the found row says the expected text - both halves, because an id alone
+        // proves nothing about which row it landed on.
+        Check("the empty recent row is findable by id and says No Recent Files",
+              recent.Items.OfType<MenuItem>()
+                  .FirstOrDefault(i => Equals(i.GetValue(AutomationProperties.AutomationIdProperty),
+                                              "menu.recent.empty"))
+                  is { IsEnabled: false } byId &&
+              TextOf(byId) == "No Recent Files" &&
+              EditorCommandCatalog.EmptyRecentsTitle == "No Recent Files");
+
         Check("clearing an empty list is offered but ruled off",
               recent.Items[1] is MenuItem { Command: WorkspaceCommand clear } &&
               !clear.CanExecute(null));
@@ -816,6 +827,14 @@ internal static class WorkspaceTests
               recent.Items.Count == 4 && recent.Items[2] is Separator &&
               recent.Items[3] is MenuItem { Command: WorkspaceCommand nowClear } &&
               nowClear.CanExecute(null));
+
+        // P5: entry rows carry position-based ids distinct from every catalog command id,
+        // stable across a rebuild that re-reads the same store.
+        Check("recent entry rows carry stable menu.recent.n ids",
+              recent.Items[0] is MenuItem firstId &&
+              Equals(firstId.GetValue(AutomationProperties.AutomationIdProperty), "menu.recent.0") &&
+              recent.Items[1] is MenuItem secondId &&
+              Equals(secondId.GetValue(AutomationProperties.AutomationIdProperty), "menu.recent.1"));
 
         Check("a recent row says the name the folder says",
               recent.Items[0] is MenuItem { IsEnabled: true } first &&
@@ -843,6 +862,9 @@ internal static class WorkspaceTests
               recent.Items.Count == 2 &&
               recent.Items[0] is MenuItem { IsEnabled: false } reopened &&
               TextOf(reopened) == EditorCommandCatalog.EmptyRecentsTitle &&
+              // P5: the id survives the rebuild - the reopened empty state is the same id.
+              Equals(reopened.GetValue(AutomationProperties.AutomationIdProperty),
+                     "menu.recent.empty") &&
               recent.Items[1] is MenuItem { Command: WorkspaceCommand offAgain } &&
               !offAgain.CanExecute(null));
 
