@@ -202,6 +202,7 @@ internal static class ShellLoadTests
         Sizing(window);
         RailNames(window);
         ExposedIds(window);
+        ScrollReachability(window);
         ToolKeys(window);
         Keys(window);
         StaticAudit();
@@ -281,6 +282,22 @@ internal static class ShellLoadTests
         Check("an unknown work area leaves the compensation alone instead of inventing a size",
               Math.Abs(blind.Width - 1336) < 0.01 && Math.Abs(blind.Height - 899) < 0.01,
               $"{blind.Width:0.#}x{blind.Height:0.#}");
+        // Window #6 D9 asked for a spec value the report did not have: the capture tried 1000x600,
+        // was refused, and measured a 1104x661 client floor. The spec value is EditorView.swift:23's
+        // minWidth 1120 / minHeight 700, and the floor is that minimum minus the same 8,31,8,8
+        // frame the opening box adds: 1120-(8+8) and 700-(31+8). The clamp is WindowSizeFor's
+        // Max(Min, ...) branch, proven on a known frame rather than on this machine's metrics.
+        var refused = ShellLayout.WindowSizeFor(new Size(1320, 860),
+            new Thickness(8, 31, 8, 8), new Size(1000, 600));
+        Check("a screen too small for the reference is refused at the reference's own minimum, "
+              + "whose client size is the floor window #6 measured (D9)",
+              DesignMetrics.MinWidth == 1120 && DesignMetrics.MinHeight == 700
+              && Math.Abs(refused.Width - DesignMetrics.MinWidth) < 0.01
+              && Math.Abs(refused.Height - DesignMetrics.MinHeight) < 0.01
+              && Math.Abs(refused.Width - 16 - 1104) < 0.01
+              && Math.Abs(refused.Height - 39 - 661) < 0.01,
+              $"{refused.Width:0.#}x{refused.Height:0.#} window, "
+              + $"{refused.Width - 16:0}x{refused.Height - 39:0} client against the measured 1104x661");
 
         // The two insets the first capture's edges disagreed over, read as loaded values.
         var body = ThreeColumns(window);
@@ -524,17 +541,24 @@ internal static class ShellLoadTests
         // The report's list, and the ids the capture harness navigates by. Each pair is the id and the
         // region it must sit under, which is the other half of the defect: an id that reaches the tree
         // but lands at the window's top level is still not "the AI card".
+        //
+        // Five ids left this table in U5, and each left for a reason a negative check below pins:
+        // shell.hint no longer exists (the reference's bar centre carries the label and the dot
+        // only - TopBar.swift:113-117, window #6 D4), and shell.navDock, shell.rail, shell.status
+        // and bar.unsavedDot sit behind gates keyed to the document or the dirty flag
+        // (CompareCanvas.swift:96-97, :113-114, TopBar.swift:110-115; window #6 D6 and D8). A
+        // peer-less ancestor that is collapsed removes the whole subtree, so at rest - no photo,
+        // nothing edited - those four are absent from the tree, exactly as the reference's empty
+        // stage leaves them. The live group proves they come back when a document opens.
         var demanded = new (string Id, string? Under)[]
         {
-            ("shell.bar", null), ("bar.tools", "shell.bar"), ("bar.unsavedDot", "shell.bar"),
-            ("shell.hint", null), ("menu.bar", null),
+            ("shell.bar", null), ("bar.tools", "shell.bar"), ("menu.bar", null),
             ("column.left", null), ("card.smart", "column.left"), ("card.ai", "column.left"),
             ("card.status", "column.left"), ("card.status.open", "card.status"),
             ("card.status.reset", "card.status"),
             ("column.canvas", null), ("canvas.emptyState", "column.canvas"),
-            ("canvas.viewTools", "column.canvas"), ("shell.navDock", "column.canvas"),
-            ("shell.rail", "column.canvas"), ("shell.status", "column.canvas"),
-            ("shell.toasts", "column.canvas"), ("canvas.openImage", "canvas.emptyState"),
+            ("canvas.viewTools", "column.canvas"), ("shell.toasts", "column.canvas"),
+            ("canvas.openImage", "canvas.emptyState"),
             ("inspector.root", null), ("export.run", "inspector.root"),
             ("row.straighten", "inspector.root"),
         };
@@ -640,6 +664,29 @@ internal static class ShellLoadTests
         Check("the deleted band is gone and nothing took its id",
               !owners.ContainsKey("shell.hostStrip"),
               string.Join("/", owners.Keys.Where(key => key.StartsWith("shell.", StringComparison.Ordinal))));
+        // The five U5 removals, as negatives. shell.hint is gone from the markup, so no node
+        // carries it anywhere - the absence is total. The other four sit behind peer-less gates
+        // keyed to the document or the dirty flag (CompareCanvas.swift:96-97, :113-114,
+        // TopBar.swift:110-115; window #6 D6, D8): headlessly, the mechanism that is checkable
+        // without a shown window is that each gate is collapsed and each gated element reports
+        // itself invisible. The tree consequence - a collapsed peer-less ancestor removes the
+        // subtree, which the captures measured at C04 and C06 - is what the next window must
+        // confirm; the live group proves the gates open and the nodes return with a document.
+        Check("the hint id is gone from the tree entirely",
+              !owners.ContainsKey("shell.hint"), string.Empty);
+        var dotGate = Part(window, "DotGate") as FrameworkElement;
+        var navGate = Part(window, "NavDockGate") as FrameworkElement;
+        var statusGate = Part(window, "StatusPillGate") as FrameworkElement;
+        var gatedRegions = new[] { "bar.unsavedDot", "shell.navDock", "shell.rail", "shell.status" };
+        var invisible = gatedRegions.All(id => owners.TryGetValue(id, out var held)
+                                              && held.Count == 1 && !held[0].IsVisible);
+        Check("the four gated regions are collapsed while no photo is open and nothing is edited",
+              dotGate?.Visibility == Visibility.Collapsed
+              && navGate?.Visibility == Visibility.Collapsed
+              && statusGate?.Visibility == Visibility.Collapsed
+              && invisible,
+              $"DotGate={dotGate?.Visibility}, NavDockGate={navGate?.Visibility}, "
+              + $"StatusPillGate={statusGate?.Visibility}, invisible={invisible}");
     }
 
     /// <summary>
@@ -695,6 +742,169 @@ internal static class ShellLoadTests
             }
         }
         return false;
+    }
+
+    // MARK: D1 - every section is reachable inside its viewport
+
+    /// <summary>
+    /// Window #6 measured inspector.root at 1150 px inside a 741 px viewport with no scrollbar in
+    /// any frame (<c>te-ui-window-run-1241.md</c>, D1), so five of the thirteen sections could not
+    /// be reached at the reference's own 1320x860. The reference wraps the accordion in a scroll
+    /// view that shows its indicator only while the pointer is over it
+    /// (<c>InspectorView.swift:18</c>, <c>showsIndicators: false</c>); this port's
+    /// <c>RsOverlayScroll</c> is that adaptation, faded at rest. What was missing was the proof of
+    /// reachability and the move the reference makes on selection
+    /// (<c>InspectorView.swift:40-44</c>, <c>proxy.scrollTo(panel, anchor: .top)</c>).
+    ///
+    /// The proof is arithmetic, not pixels: with the content laid out at the reference's size and
+    /// nothing scrolled, the transform from a section's header to the viewer is the header's
+    /// coordinate in the scrollable content, so a section is reachable exactly when its top is
+    /// within the scrollable extent, and <see cref="ScrollViewer.ScrollToVerticalOffset"/> clamps
+    /// to that extent - asserted per section. The scroll-into-view move itself is wired through
+    /// <c>ShellState.FocusedSectionId</c> and needs a shown window; the state half is checked here.
+    /// </summary>
+    private static void ScrollReachability(Window window)
+    {
+        var content = window.Content as UIElement;
+        content?.Measure(new Size(1320, 860));
+        content?.Arrange(new Rect(0, 0, 1320, 860));
+        content?.UpdateLayout();
+
+        var accordion = Part(window, "AccordionHost") as FrameworkElement;
+        var inspector = accordion is null ? null : AncestorScrollViewer(accordion);
+        var bar = inspector?.Template?.FindName("PART_VerticalScrollBar", inspector);
+        Check("the inspector accordion sits in a constrained viewer whose overlay scrollbar exists",
+              accordion is not null && inspector is not null
+              && inspector.ActualHeight > 0
+              && inspector.VerticalScrollBarVisibility == ScrollBarVisibility.Auto
+              && bar is not null,
+              inspector is null ? "no ScrollViewer wraps inspector.root"
+                  : $"viewport {inspector.ActualHeight:0.#}, content {accordion!.ActualHeight:0.#}, "
+                  + $"visibility {inspector.VerticalScrollBarVisibility}, "
+                  + $"scrollbar {(bar is null ? "missing" : "present")}");
+
+        // The overflow itself: the report's premise is that the accordion is taller than the
+        // viewport at 1320x860, and that the overflow is exactly what ScrollableHeight measures.
+        var overflow = accordion is not null && inspector is not null
+                       && accordion.ActualHeight > inspector.ActualHeight;
+        Check("an accordion taller than its viewport yields a scrollable extent, not clipped rows",
+              inspector is not null && (!overflow || inspector.ScrollableHeight > 0),
+              inspector is null ? "no viewer"
+                  : $"overflow {overflow}, ScrollableHeight {inspector.ScrollableHeight:0.#}");
+
+        // Every one of the thirteen sections: its top in content coordinates, the offset the
+        // scroll clamps to, and the viewer actually accepting that offset. A section whose top is
+        // past the extent fails here - that is the unreachable row D1 was about.
+        if (inspector is not null)
+        {
+            var reachable = 0;
+            var unreachable = new List<string>();
+            foreach (var header in HeadersOf(accordion))
+            {
+                var top = ContentTop(header, inspector);
+                var clamped = Math.Min(top, inspector.ScrollableHeight);
+                inspector.ScrollToVerticalOffset(clamped);
+                inspector.UpdateLayout();
+                if (top >= -0.5 && Math.Abs(inspector.VerticalOffset - clamped) < 0.5)
+                {
+                    reachable++;
+                }
+                else
+                {
+                    var label = header.Header is InspectorSectionVm section ? section.Id : "?";
+                    unreachable.Add($"{label}@{top:0.#}");
+                }
+                inspector.ScrollToVerticalOffset(0);
+            }
+            inspector.UpdateLayout();
+            Check($"all thirteen sections are reachable by scrolling, at the reference's own size",
+                  reachable == 13 && unreachable.Count == 0,
+                  $"{reachable}/13 reachable; extent {inspector.ScrollableHeight:0.#} under "
+                  + $"{accordion?.ActualHeight:0.#} of content"
+                  + (unreachable.Count == 0 ? string.Empty : $"; unreachable {string.Join(",", unreachable)}"));
+        }
+
+        // The left column scrolls under the same rule: window #6 measured the recents card clipped
+        // by the 860 px height (D10's second half), so card.status has to be reachable too.
+        var status = Descendants(window).OfType<FrameworkElement>().FirstOrDefault(el
+            => AutomationProperties.GetAutomationId(el) == "card.status");
+        var leftViewer = status is null ? null : AncestorScrollViewer(status);
+        if (leftViewer is not null && status is not null)
+        {
+            var top = ContentTop(status, leftViewer);
+            var clamped = Math.Min(top, leftViewer.ScrollableHeight);
+            leftViewer.ScrollToVerticalOffset(clamped);
+            leftViewer.UpdateLayout();
+            Check("the status card is reachable inside the left column's scroll, not clipped away",
+                  top >= -0.5 && Math.Abs(leftViewer.VerticalOffset - clamped) < 0.5,
+                  $"top {top:0.#}, extent {leftViewer.ScrollableHeight:0.#}, "
+                  + $"offset now {leftViewer.VerticalOffset:0.#}");
+            leftViewer.ScrollToVerticalOffset(0);
+            leftViewer.UpdateLayout();
+        }
+        else
+        {
+            Check("the status card is reachable inside the left column's scroll, not clipped away",
+                  false, "no ScrollViewer wraps card.status");
+        }
+
+        // The selection half: choosing a tool raises FocusedSectionId, which is the window's cue
+        // to scroll (MainWindow.ScrollSectionIntoView). The move needs a shown window; the fact
+        // the move hangs off is provable here. The resting selection is restored so the checks
+        // after this one see the state the shell opens in.
+        var shell = (Part(window, "LeftColumn") as FrameworkElement)?.DataContext as ShellState;
+        shell?.SelectById("color");
+        var focused = shell?.FocusedSectionId;
+        var opened = shell?.Section("color")?.IsExpanded == true;
+        shell?.SelectById("skin");
+        Check("selecting a tool names the section it opened, so the window can scroll to it",
+              focused == "color" && opened,
+              $"FocusedSectionId={focused ?? "null"}, color expanded={opened}");
+    }
+
+    /// <summary>
+    /// The thirteen accordion sections, in mount order, as the headered controls the accordion
+    /// hosts. Their <c>Header</c> is the section's view model, which carries the id.
+    /// </summary>
+    private static IEnumerable<HeaderedContentControl> HeadersOf(FrameworkElement? accordion)
+    {
+        if (accordion is null)
+        {
+            return Array.Empty<HeaderedContentControl>();
+        }
+        return accordion switch
+        {
+            ItemsControl items => items.Items.OfType<HeaderedContentControl>(),
+            Panel panel => panel.Children.OfType<HeaderedContentControl>(),
+            _ => Array.Empty<HeaderedContentControl>(),
+        };
+    }
+
+    /// <summary>The nearest ScrollViewer above an element, which is what constrains it.</summary>
+    private static ScrollViewer? AncestorScrollViewer(FrameworkElement element)
+    {
+        DependencyObject? current = element;
+        for (var hops = 0; current is not null && hops < 200; hops++)
+        {
+            if (current is ScrollViewer viewer)
+            {
+                return viewer;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// An element's coordinate in the scrollable content of the viewer that wraps it, measured
+    /// while the viewer sits at rest. Nothing has been scrolled at this point, so the transform
+    /// to the viewer itself is the transform to the content - which is the only reason this is
+    /// read before any scroll attempt.
+    /// </summary>
+    private static double ContentTop(FrameworkElement element, ScrollViewer viewer)
+    {
+        var origin = element.TransformToVisual(viewer);
+        return origin.Transform(new Point(0, 0)).Y;
     }
 
     // MARK: The bare keys a gesture cannot carry

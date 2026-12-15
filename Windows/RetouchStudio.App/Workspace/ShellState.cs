@@ -40,9 +40,11 @@ public sealed class ShellState : INotifyPropertyChanged
                 .ToArray();
             var sectionVm = new InspectorSectionVm(section, rows)
             {
-                // The reference opens the section of the tool that is selected, and the
-                // screenshot shows Skin expanded with no photo open.
-                IsExpanded = section.Id is "skin" or "presets",
+                // The reference opens exactly one panel at rest: `open: Set<Panel> = [.skin]`
+                // (InspectorView.swift:13), and window #6 measured the reference's own presets
+                // chevron as shut (te-ui-window-run-1241.md, D2). The presets grid above Skin was
+                // this port's reading of the capture, not the capture's state.
+                IsExpanded = section.Id == "skin",
             };
             _byId[section.Id] = sectionVm;
         }
@@ -50,10 +52,10 @@ public sealed class ShellState : INotifyPropertyChanged
         // The selection is made once the sections exist. Selecting a pill focuses the panel it
         // drives, so doing it above the loop reached a table that was not built yet and threw in
         // the constructor - which is what the headless shell checks found, since nothing else in
-        // this build constructs the state without a window. The capture opens on Skin with the
-        // presets grid above it, so that is the state the shell starts in; setting it here rather
-        // than only marking the section keeps the bar's highlight and the open panel one fact
-        // instead of two that can disagree.
+        // this build constructs the state without a window. The reference opens on Skin with the
+        // presets panel shut (InspectorView.swift:13), so that is the state the shell starts in;
+        // setting it here rather than only marking the section keeps the bar's highlight and the
+        // open panel one fact instead of two that can disagree.
         SelectedTool = Tools.FirstOrDefault(tool => tool.Id == "skin");
 
         SelectCommand = new AccordionCommand<ToolPillVm>(Select);
@@ -74,9 +76,12 @@ public sealed class ShellState : INotifyPropertyChanged
                 or nameof(EditorViewModel.IsDirty))
             {
                 // The name and the unsaved mark come from the session, which this object does
-                // not own, so the labels are re-read rather than copied.
+                // not own, so the labels are re-read rather than copied. The status card's
+                // second line follows HasDocument for the same reason: it describes what the
+                // card does next, and that changes when a photo arrives (window #6, D10).
                 Raise(nameof(DocumentLabel));
                 Raise(nameof(StatusTitle));
+                Raise(nameof(DropHint));
                 Raise(nameof(ShowsUnsavedDot));
                 Raise(nameof(UnsavedDotLabel));
                 Raise(nameof(ShowsEdited));
@@ -153,12 +158,22 @@ public sealed class ShellState : INotifyPropertyChanged
     public string StatusTitle => _vm.HasDocument ? _vm.ImageName : ShellCopy.NoImageSelected;
 
     /// <summary>
+    /// The status card's second line. It says what dropping or clicking does next, so it follows
+    /// the document: the reference's invitation while the plane is empty, the replacement prompt
+    /// once a photo is open. Window #6 measured the invitation still reading "Drop a photo here"
+    /// over an open F01 (te-ui-window-run-1241.md, D10).
+    /// </summary>
+    public string DropHint => _vm.HasDocument ? ShellCopy.DropHintOpen : ShellCopy.DropHint;
+
+    /// <summary>
     /// The dot beside the name, which is the unsaved state rather than an ornament.
     ///
-    /// The reference keeps the circle in the layout always and fades it
-    /// (<c>TopBar.swift:110-113</c>, <c>.opacity(model.hasUnsavedChanges ? 1 : 0)</c>), so the node
-    /// the first window's tree was missing is a stable one here: an inspector can address
-    /// <c>bar.unsavedDot</c> whether or not anything is unsaved, and only its visibility moves.
+    /// The reference keeps the circle in the layout and fades it
+    /// (<c>TopBar.swift:110-113</c>, <c>.opacity(model.hasUnsavedChanges ? 1 : 0)</c>), so it is
+    /// never painted while nothing is unsaved. This host goes one step further and takes the node
+    /// out of the automation tree as well - a peer-less gate keyed to this property - because an
+    /// inspector told to find the unsaved mark should not be answered with an offscreen node
+    /// claiming a state that is not on screen (window #6, D8).
     /// </summary>
     public bool ShowsUnsavedDot => _vm.HasDocument && _vm.IsDirty;
 
@@ -257,21 +272,47 @@ public sealed class ShellState : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Opens the section a tool drives, closing the row-driven sections. The reference keeps
-    /// exactly one accordion section open, so an open section is the selection made visible.
+    /// The section the last selection opened, so the window can scroll it into view the way the
+    /// reference does. Null until a selection has named one.
+    /// </summary>
+    public string? FocusedSectionId { get; private set; }
+
+    /// <summary>
+    /// Opens the section a tool drives and closes the others, including the presets panel: the
+    /// reference opens the selected tool's panel (<c>InspectorView.swift:40-44</c>) and window #6
+    /// measured its presets chevron as shut (<c>te-ui-window-run-1241.md</c>, D2), so a selection
+    /// must not re-open what the reference keeps closed. An open section is the selection made
+    /// visible.
     /// </summary>
     public void FocusForTool(string toolId)
     {
+        InspectorSectionVm? focused = null;
         foreach (var section in _byId.Values)
         {
-            section.IsExpanded = section.Id == "presets"
-                || string.Equals(section.Tool, toolId, StringComparison.Ordinal);
+            var matches = string.Equals(section.Tool, toolId, StringComparison.Ordinal);
+            section.IsExpanded = matches;
+            if (matches)
+            {
+                focused = section;
+            }
         }
+
+        // The reference scrolls the panel it just opened to the top of the inspector
+        // (<c>InspectorView.swift:42-43</c>, <c>proxy.scrollTo(panel, anchor: .top)</c>). The
+        // accordion's content is taller than its viewport at the reference's own 1320x860 -
+        // window #6 measured inspector.root at 1150 px under a 741 px viewport - so a selection
+        // made from the bar can otherwise open a panel below the fold. The window listens for
+        // this property and makes the same move; the state object itself never touches a visual.
+        FocusedSectionId = focused?.Id;
+        Raise(nameof(FocusedSectionId));
     }
 
     /// <summary>
-    /// Accordion behaviour: opening one section closes the editable ones. Presets stays as it
-    /// was, because on the reference it is a grid above the fold rather than a tool panel.
+    /// Accordion behaviour: opening one section closes the other tool panels. The host's own
+    /// bodies (crop, export) are independent of the accordion's one-open rule, and presets is no
+    /// longer exempt: window #6 measured the reference's presets panel as shut
+    /// (<c>te-ui-window-run-1241.md</c>, D2), so the exemption that kept it open through every
+    /// selection was this port's invention, not the reference's.
     /// </summary>
     public void Expand(InspectorSectionVm section)
     {
@@ -283,7 +324,7 @@ public sealed class ShellState : INotifyPropertyChanged
         var opening = !section.IsExpanded;
         foreach (var other in _byId.Values)
         {
-            if (!ReferenceEquals(other, section) && !other.HasHostBody && other.Id != "presets")
+            if (!ReferenceEquals(other, section) && !other.HasHostBody)
             {
                 other.IsExpanded = false;
             }

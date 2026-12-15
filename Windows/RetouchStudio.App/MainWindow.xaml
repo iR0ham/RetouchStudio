@@ -159,37 +159,48 @@
                        AutomationProperties.AutomationId="bar.document" />
             <!--
               The unsaved mark. The reference keeps the circle in the layout and fades it
-              (TopBar.swift:110-113, .opacity(model.hasUnsavedChanges ? 1 : 0)), so this node is
-              always in the tree and only its visibility moves - which is what let the second window
-              find no bar.unsavedDot at all: a collapsed element has no peer, and a toggled one does.
-              The fill is Theme.warning (Theme.swift:64, rgb 0.850/0.680/0.440 = #D9AD70 = RsWarning),
-              not the accent, and the words it carries are the reference's own .help(...) value,
-              empty while nothing is unsaved (TopBar.swift:115).
+              (TopBar.swift:110-113, .opacity(model.hasUnsavedChanges ? 1 : 0)), so it is never
+              painted while nothing is unsaved. This host also takes the node out of the
+              automation tree while it is not painted: the gate below is a plain Grid, which
+              raises no automation peer, and a collapsed peer-less ancestor removes its subtree
+              from the tree the platform builds (measured in window #6's C04: the shut accordion
+              left no row nodes at all). Window #6 found bar.unsavedDot reported with a valid
+              rect over an unedited document (D8) because Opacity alone keeps a node addressable;
+              the gate is what makes the tree agree with the pixels.
+              The fill is Theme.warning (Theme.swift:64, rgb 0.850/0.680/0.440 = #D9AD70 =
+              RsWarning), not the accent, and the words it carries are the reference's own
+              .help(...) value (TopBar.swift:115).
             -->
-            <ui:ExposedDot Width="5" Height="5" Margin="7,0,0,0" VerticalAlignment="Center"
-                           Fill="{DynamicResource RsWarning}"
-                           AutomationProperties.AutomationId="bar.unsavedDot"
-                           AutomationProperties.Name="{Binding UnsavedDotLabel}"
-                           AutomationProperties.HelpText="{Binding UnsavedDotLabel}">
-              <ui:ExposedDot.Style>
-                <Style TargetType="ui:ExposedDot">
-                  <Setter Property="Opacity" Value="0" />
+            <Grid x:Name="DotGate">
+              <Grid.Style>
+                <Style TargetType="Grid">
+                  <Setter Property="Visibility" Value="Collapsed" />
                   <Style.Triggers>
                     <DataTrigger Binding="{Binding ShowsUnsavedDot}" Value="True">
-                      <Setter Property="Opacity" Value="1" />
+                      <Setter Property="Visibility" Value="Visible" />
                     </DataTrigger>
                   </Style.Triggers>
                 </Style>
-              </ui:ExposedDot.Style>
-            </ui:ExposedDot>
+              </Grid.Style>
+              <ui:ExposedDot Width="5" Height="5" Margin="7,0,0,0" VerticalAlignment="Center"
+                             Fill="{DynamicResource RsWarning}"
+                             AutomationProperties.AutomationId="bar.unsavedDot"
+                             AutomationProperties.Name="{Binding UnsavedDotLabel}"
+                             AutomationProperties.HelpText="{Binding UnsavedDotLabel}" />
+            </Grid>
             <TextBlock Text="{x:Static core:ShellCopy.Edited}" Foreground="{DynamicResource RsAccent}"
                        FontSize="10.5" Margin="6,0,0,0" VerticalAlignment="Center"
                        Visibility="{Binding ShowsEdited, Converter={StaticResource RsState},
                                    ConverterParameter='vis'}" />
+            <!--
+              The reference's bar centre carries the document label and the dot, and nothing else
+              (TopBar.swift:113-117); there is no hint label to address, so the id is gone (D4)
+              and the sentence a tool's help used to print here lives in the pill's own help text
+              and tooltip (U3). The element keeps its S1 name as an empty residue of the contract.
+            -->
             <TextBlock x:Name="ModeHint" Foreground="{DynamicResource RsFaint}" FontSize="11"
                        TextTrimming="CharacterEllipsis" MaxWidth="200" Margin="12,0,0,0"
-                       VerticalAlignment="Center"
-                       AutomationProperties.AutomationId="shell.hint" />
+                       VerticalAlignment="Center" />
           </StackPanel>
 
           <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -406,7 +417,11 @@
                 <TextBlock Text="{Binding StatusTitle}" Style="{StaticResource RsCardTitle}"
                            Margin="0,10,0,0" TextTrimming="CharacterEllipsis"
                            AutomationProperties.AutomationId="card.status.title" />
-                <TextBlock Text="{x:Static core:ShellCopy.DropHint}"
+                <!-- The card's second line follows the document: the invitation while the plane is
+                     empty, the replacement prompt once a photo is open (window #6 measured the
+                     invitation still reading "Drop a photo here" over an open F01, D10). The name
+                     is the live group's handle on the bound sentence; the binding is the fact. -->
+                <TextBlock x:Name="StatusHint" Text="{Binding DropHint}"
                            Style="{StaticResource RsCardSubtitle}" Margin="0,3,0,0" />
                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                   <Button Style="{StaticResource RsFilled}" Content="{x:Static core:ShellCopy.Open}"
@@ -477,12 +492,18 @@
                        AutomationProperties.Name="Compare split"
                        DragDelta="CompareThumb_Drag" />
               </Canvas>
-              <!-- The zoom cluster stays where the host put it: bottom-right of the canvas,
-                   visible only while a photo is open, and still driven from code. -->
+              <!-- The zoom cluster stays at the bottom-right of the canvas, visible only while a
+                   photo is open, and still driven from code. It sits above the dock band: window
+                   #6 measured the dock's pill row crossing the cluster and clipping "Fit"
+                   (te-ui-window-run-1241.md, D7) - the dock occupies the bottom 14 px plus its own
+                   height (measured under 48 px at both the reference size and the minimum), so a
+                   62 px bottom margin puts the two bands out of reach of each other. The status
+                   pill shares the 62 px band on the left, and the checks measure both bands at
+                   1320x860 and at the minimum width. -->
               <Border x:Name="ZoomDock" Background="{DynamicResource RsScrim}" CornerRadius="9"
                       BorderBrush="{DynamicResource RsStroke}" BorderThickness="0.75"
                       Padding="2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                      Margin="0,0,14,12">
+                      Margin="0,0,14,62">
                 <Border.Style>
                   <Style TargetType="Border">
                     <Setter Property="Visibility" Value="Collapsed" />
@@ -589,25 +610,31 @@
 
               <!--
                 The empty state (CompareCanvas.swift:690-780): the mark, the invitation, the pill
-                that opens a file, and the five sentences the reference lists under it. It collapses
-                as soon as a photo is in the plane, so the live canvas and the promise about the
-                canvas are never both on screen.
+                that opens a file, and the five sentences the reference lists under it. It leaves
+                the stage as soon as a photo is in the plane, so the live canvas and the promise
+                about the canvas are never both on screen.
+                The gate is the mechanism, and it matters which element carries it: collapsing the
+                ExposedGrid itself left its own peer in the tree as an offscreen stub with an
+                invalid rect - window #6's C06 measured canvas.emptyState at w=-1 h=-1 with
+                offscreen=True while a document was open (D3). A plain Grid raises no automation
+                peer, and collapsing a peer-less ancestor removes the whole subtree (the same rule
+                that makes the shut accordion's rows absent, C04), so the gate collapses with the
+                document and the region truly leaves the tree.
               -->
-              <ui:ExposedGrid x:Name="EmptyStateHost" ExposedAs="Group" Margin="24"
-                    AutomationProperties.AutomationId="canvas.emptyState"
-                    AutomationProperties.Name="No photo open">
-                <ui:ExposedGrid.Style>
-                  <Style TargetType="ui:ExposedGrid">
+              <Grid x:Name="EmptyStateGate" Margin="24">
+                <Grid.Style>
+                  <Style TargetType="Grid">
                     <Setter Property="Visibility" Value="Collapsed" />
                     <Style.Triggers>
-                      <DataTrigger Binding="{Binding DataContext.HasDocument,
-                                            RelativeSource={RelativeSource AncestorType=Window}}"
-                                   Value="False">
+                      <DataTrigger Binding="{Binding HasDocument}" Value="False">
                         <Setter Property="Visibility" Value="Visible" />
                       </DataTrigger>
                     </Style.Triggers>
                   </Style>
-                </ui:ExposedGrid.Style>
+                </Grid.Style>
+                <ui:ExposedGrid x:Name="EmptyStateHost" ExposedAs="Group"
+                      AutomationProperties.AutomationId="canvas.emptyState"
+                      AutomationProperties.Name="No photo open">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="430">
                   <ui:Glyph Icon="{x:Static core:ShellCopy.EmptyStateIcon}"
                             Size="{x:Static core:DesignMetrics.EmptyStateIcon}"
@@ -646,7 +673,8 @@
                     </ui:ExposedItems.ItemTemplate>
                   </ui:ExposedItems>
                 </StackPanel>
-              </ui:ExposedGrid>
+                </ui:ExposedGrid>
+              </Grid>
 
               <!--
                 MARK: (c.1) The workspace dock - the reference's own idiom for canvas chrome.
@@ -655,17 +683,32 @@
                 (canvasDock), and :511-560 builds it as a capsule of small controls with 2 pt
                 spacing over a panel fill with a hairline. The four workspace entries the deleted
                 strip carried move here, horizontally, so the S1 navigation contract keeps its ids
-                (shell.rail, mode.<id>) while the left column gets its height back. They stay
-                addressable whether or not a photo is open, because two of the four (Light & Color,
-                Crop & Orientation) scroll the inspector, which is a thing to look for before a
-                photo arrives; the other two need a document and say so by being switched off.
+                (shell.rail, mode.<id>) while the left column gets its height back.
+                The reference gates the dock on a document (<c>CompareCanvas.swift:113-114</c>,
+                <c>if model.hasImage { canvasDock ... }</c>), and window #6 measured the empty-state
+                footer - status strip, dock and all - as absent from the reference
+                (<c>te-ui-window-run-1241.md</c>, D6). The gate below is a plain Grid, so with no
+                photo open the whole dock leaves the automation tree instead of staying addressable
+                chrome nobody can use; the S1 navigation itself lives on in the menus at every
+                state, and the dock is the addressable surface once a document is open.
               -->
-              <ui:ExposedBorder x:Name="NavDock" ExposedAs="ToolBar"
-                                Style="{StaticResource RsOverlayStrip}"
-                                HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                                Margin="0,0,0,14"
-                                AutomationProperties.AutomationId="shell.navDock"
-                                AutomationProperties.Name="Workspace sections">
+              <Grid x:Name="NavDockGate">
+                <Grid.Style>
+                  <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding HasDocument}" Value="True">
+                        <Setter Property="Visibility" Value="Visible" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Grid.Style>
+                <ui:ExposedBorder x:Name="NavDock" ExposedAs="ToolBar"
+                                  Style="{StaticResource RsOverlayStrip}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                  Margin="0,0,0,14"
+                                  AutomationProperties.AutomationId="shell.navDock"
+                                  AutomationProperties.Name="Workspace sections">
                 <ui:ExposedItems x:Name="ModeRail" ExposedAs="List"
                               ItemTemplate="{StaticResource ModePillTemplate}"
                               ItemsSource="{Binding Modes}"
@@ -693,7 +736,8 @@
                     </Style>
                   </ui:ExposedItems.ItemContainerStyle>
                 </ui:ExposedItems>
-              </ui:ExposedBorder>
+                </ui:ExposedBorder>
+              </Grid>
 
               <!--
                 MARK: (c.2) The status pill, which is where the reference prints its status line:
@@ -701,30 +745,64 @@
                 or spinner, 10.5 pt text, 5/9 padding, a 7 pt radius, 0.5 stroke, panel at 86 %, and
                 it does not take pointer events (:508 .allowsHitTesting(false), so the photo under it
                 still pans). The image dimensions are the pill's second half, exactly as the
-                reference appends imageInfo (:490-496). It is never collapsed: this host's status line
-                always has something to say ("Open a photo to begin."), and the acceptance suite reads
-                shell.status by name after each action, so the node must exist before and after.
+                reference appends imageInfo (:490-496).
+                The reference shows the pill only while there is something to report -
+                <c>CompareCanvas.swift:96-97</c>, <c>if model.hasImage || model.isBusy</c> - and
+                window #6 measured the empty-state status strip as absent from the reference
+                (<c>te-ui-window-run-1241.md</c>, D6). The gate below is a plain Grid keyed to the
+                same condition, so an empty stage carries no status node in the tree; once a photo
+                is open - or an export or a batch is running, the reference's own second half of
+                the condition - the pill is addressable again and still says what it always said.
               -->
-              <ui:ExposedBorder x:Name="StatusPill" ExposedAs="Text"
-                                HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                                Margin="14,0,0,62" IsHitTestVisible="False"
-                                Background="{DynamicResource RsPillFill}"
-                                BorderBrush="{DynamicResource RsStroke}" BorderThickness="0.5"
-                                CornerRadius="7" Padding="9,5" MaxWidth="380"
-                                AutomationProperties.AutomationId="shell.status"
-                                AutomationProperties.Name="{Binding Status}">
-                <StackPanel Orientation="Horizontal">
-                  <TextBlock x:Name="StatusText" Text="{Binding Status}" FontSize="10.5"
-                             Foreground="{DynamicResource RsMuted}" VerticalAlignment="Center"
-                             TextTrimming="CharacterEllipsis" />
-                  <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource RsFaint}"
-                             Margin="6,0,4,0" VerticalAlignment="Center"
-                             Visibility="{Binding HasDimensions, Converter={StaticResource RsState}}" />
-                  <TextBlock Text="{Binding DimensionText}" FontSize="10.5"
-                             Foreground="{DynamicResource RsFaint}" VerticalAlignment="Center"
-                             Visibility="{Binding HasDimensions, Converter={StaticResource RsState}}" />
-                </StackPanel>
-              </ui:ExposedBorder>
+              <Grid x:Name="StatusPillGate">
+                <Grid.Style>
+                  <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding HasDocument}" Value="True">
+                        <Setter Property="Visibility" Value="Visible" />
+                      </DataTrigger>
+                      <DataTrigger Binding="{Binding IsExportRunning}" Value="True">
+                        <Setter Property="Visibility" Value="Visible" />
+                      </DataTrigger>
+                      <DataTrigger Binding="{Binding IsBatchRunning}" Value="True">
+                        <Setter Property="Visibility" Value="Visible" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Grid.Style>
+                <ui:ExposedBorder x:Name="StatusPill" ExposedAs="Text"
+                                  HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                  Margin="14,0,0,62" IsHitTestVisible="False"
+                                  Background="{DynamicResource RsPillFill}"
+                                  BorderBrush="{DynamicResource RsStroke}" BorderThickness="0.5"
+                                  CornerRadius="7" Padding="9,5" MaxWidth="380"
+                                  AutomationProperties.AutomationId="shell.status"
+                                  AutomationProperties.Name="{Binding Status}">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="StatusText" Text="{Binding Status}" FontSize="10.5"
+                               Foreground="{DynamicResource RsMuted}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <!-- The dimensions half is the reference's own crowded-canvas answer: it is
+                         appended only while the stage is wide enough to carry it
+                         (CompareCanvas.swift:490, model.canvasSize.width > 980). At the
+                         reference's content size - and at every size this window can be - the
+                         stage is narrower than that, so the pill is the status sentence alone
+                         and cannot reach the zoom cluster (D7). A wide window brings the
+                         dimensions back exactly when the reference would. -->
+                    <StackPanel Orientation="Horizontal"
+                                Visibility="{Binding ActualWidth, ElementName=PreviewHost,
+                                             Converter={StaticResource RsStageWide}}">
+                      <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource RsFaint}"
+                                 Margin="6,0,4,0" VerticalAlignment="Center"
+                                 Visibility="{Binding HasDimensions, Converter={StaticResource RsState}}" />
+                      <TextBlock Text="{Binding DimensionText}" FontSize="10.5"
+                                 Foreground="{DynamicResource RsFaint}" VerticalAlignment="Center"
+                                 Visibility="{Binding HasDimensions, Converter={StaticResource RsState}}" />
+                    </StackPanel>
+                  </StackPanel>
+                </ui:ExposedBorder>
+              </Grid>
             </Grid>
           </Border>
 

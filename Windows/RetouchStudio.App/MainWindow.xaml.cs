@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Line = System.Windows.Shapes.Line;
 using Microsoft.Win32;
 using RetouchStudio.App.Design;
@@ -102,6 +104,16 @@ public partial class MainWindow : Window, IEditorCommandTarget
         LeftColumn.DataContext = _shell;
         AccordionHost.DataContext = _shell;
         EmptyStateHost.DataContext = _shell;
+        // The state raises FocusedSectionId whenever a selection opens a panel; the window is the
+        // only place that turns that fact into the scroll the reference performs
+        // (InspectorView.swift:42-43). The state object itself never touches a visual (D1).
+        _shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellState.FocusedSectionId))
+            {
+                ScrollSectionIntoView(_shell.FocusedSectionId);
+            }
+        };
         // The pill keys are matched in Window_PreviewKeyDown rather than bound here, because a
         // bare digit is not a gesture WPF will construct. See ToolKeyMap.
         _nav.SetActive(_nav.Modes.FirstOrDefault(mode => mode.TargetSection is not null)?.Id);
@@ -254,8 +266,51 @@ public partial class MainWindow : Window, IEditorCommandTarget
         // The rail scrolls, and the accordion shows one section at a time, so a scroll to a
         // collapsed heading lands on nothing. Opening the section the entry names is what makes
         // the rail and the panel agree - and the tone entry names the reference's Color & Light.
+        // Opening raises FocusedSectionId, which is the window's cue to scroll the panel into
+        // view (ScrollSectionIntoView); the entry's own sentence is not printed on the bar,
+        // because the reference's bar centre carries the label and the dot only
+        // (TopBar.swift:113-117) and the sentence lives in the pill's help (U3, D4).
         _shell.OpenSection(mode.TargetSection);
-        ModeHint.Text = mode.Description;
+    }
+
+    /// <summary>
+    /// Scrolls the section a selection opened to the top of the inspector, the way the reference
+    /// does (<c>InspectorView.swift:42-43</c>, <c>proxy.scrollTo(panel, anchor: .top)</c>). The
+    /// accordion's content is taller than its viewport at the reference's own size - window #6
+    /// measured inspector.root at 1150 px under a 741 px viewport (D1) - so a selection made from
+    /// the bar, a shortcut or the mode rail can otherwise open a panel below the fold, and the
+    /// overlay scrollbar is the only way down. The move waits for the layout pass the expansion
+    /// queued: scrolling from the stale layout would land on whatever was open before.
+    /// </summary>
+    private void ScrollSectionIntoView(string? sectionId)
+    {
+        if (sectionId is null || !IsLoaded)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            foreach (var child in AccordionHost.Children.OfType<HeaderedContentControl>())
+            {
+                if (child.Header is not InspectorSectionVm section
+                    || !string.Equals(section.Id, sectionId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // The header is the part that carries the section's identity; the body is what
+                // grows. Scrolling to the header is what puts the opened panel at the top.
+                var target = child.Template?.FindName("Head", child) as FrameworkElement ?? child;
+                target.BringIntoView();
+                return;
+            }
+        });
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)

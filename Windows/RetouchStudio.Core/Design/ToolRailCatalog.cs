@@ -185,6 +185,13 @@ public static class ShellCopy
     // Status card.
     public const string NoImageSelected = "No image selected";
     public const string DropHint = "Drop a photo here, or click Open.";
+
+    /// <summary>
+    /// The same card's line once a photo is open. The invitation above is stale the moment a
+    /// document loads - window #6 measured it still reading "Drop a photo here" over an open F01 -
+    /// and what the button and the drop target do next is replace the open photo.
+    /// </summary>
+    public const string DropHintOpen = "Drop another photo here, or click Open.";
     public const string Open = "Open";
     public const string Reset = "Reset";
     public const string ResetHelp = "Reset all adjustments (Ctrl+R)";
@@ -194,9 +201,9 @@ public static class ShellCopy
     /// dialog filters on.
     ///
     /// The empty state used to name four formats while the picker offered six, and the second
-    /// window's report counted that as a copy defect. One source makes the sentence and the dialog
-    /// agree by construction, and <c>ShellSurfaceTests.Formats</c> proves neither drifts: the
-    /// patterns concatenated are the filter, and the names are the sentence.
+    /// window's report counted that as a copy defect. This list is the picker's truth - the
+    /// patterns concatenated are the filter - and <see cref="PromiseFormats"/> is the sentence's,
+    /// which must be a subset of it; <c>ShellSurfaceTests.Formats</c> proves both directions.
     ///
     /// HEIC is a measured exception, not an assumption. This machine decodes it
     /// (<c>evidence-windows/u3-harness.txt</c>: "probe HEIC decode: kept (256x256)"), because the
@@ -245,13 +252,40 @@ public static class ShellCopy
     public static readonly IReadOnlyList<string> ExportFormatNames =
         new[] { "JPEG", "PNG", "TIFF" };
 
-    // Empty canvas state. The reference names HEIC and TIFF and no BMP
-    // (<c>Localization.swift:467-468</c>); this build reads the same formats plus BMP and writes
-    // three of them, so the sentence is generated from <see cref="OpenFormats"/> instead of being
-    // retyped, and the export half of the truth lives in <see cref="HostScopeNote"/>.
+    // Empty canvas state. The promise is the reference's own sentence
+    // (<c>Localization.swift:467-468</c>: "Or use the button below — JPEG, PNG, HEIC and TIFF are
+    // supported"), so it is generated from <see cref="PromiseFormats"/> instead of being retyped,
+    // and every promised name must stand behind a pattern the picker really filters on. The picker
+    // keeps BMP - this build opens it through WIC - but does not advertise it, because a sentence
+    // that named five formats would no longer be the reference's; the export half of the truth
+    // lives in <see cref="HostScopeNote"/>.
     public const string DropTitle = "Drop a portrait here";
+
+    /// <summary>
+    /// The formats the empty state promises, in the reference's order
+    /// (<c>Localization.swift:468</c>). Each is genuinely openable here: JPEG, PNG and TIFF through
+    /// WIC's own codecs, HEIC through the measured decode probe
+    /// (<c>evidence-windows/u3-harness.txt</c>: "probe HEIC decode: kept (256x256)"). BMP is also
+    /// openable and deliberately not promised - <see cref="OpenFormats"/> stays the picker's truth.
+    /// </summary>
+    public static readonly IReadOnlyList<string> PromiseFormats =
+        new[] { "JPEG", "PNG", "HEIC", "TIFF" };
+
+    /// <summary>The promised names joined the way the reference joins them.</summary>
+    public static string PromiseFormatNames
+    {
+        get
+        {
+            var names = PromiseFormats;
+            return names.Count < 2
+                ? names[0]
+                : string.Join(", ", names.Take(names.Count - 1)) + " and "
+                    + names[names.Count - 1];
+        }
+    }
+
     public static string DropSubtitle =>
-        $"Or use the button below — {OpenFormatNames} are supported";
+        $"Or use the button below — {PromiseFormatNames} are supported";
     public const string OpenImage = "Open Image";
     public const string FeatureSmooth = "Smooth skin without blurring eyes or lips";
     public const string FeatureBlemish = "Remove blemishes, brighten skin";

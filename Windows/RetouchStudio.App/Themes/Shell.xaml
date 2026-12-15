@@ -24,6 +24,7 @@
 
   <d:SliderGeometryConverter x:Key="RsSliderGeo" />
   <d:ShellStateConverter x:Key="RsState" />
+  <d:CanvasWidthConverter x:Key="RsStageWide" />
 
   <!--
     Palette. Each hex is the transcription DesignColors publishes; ShellTheme builds the

@@ -31,6 +31,37 @@ internal static class UiThread
     });
 
     /// <summary>
+    /// Posts async work to the UI thread and carries its completion back as a task.
+    ///
+    /// <see cref="Run"/> blocks the caller with a synchronous invoke, which an async body cannot
+    /// use: the continuations of an <c>await</c> inside the work would queue on the very dispatcher
+    /// the blocking invoke is holding, and the two would wait on each other until the timeout. The
+    /// work posted here runs with the dispatcher free to pump, so a document open - which awaits
+    /// decodes and resize tasks - progresses on the thread that owns the application's resources.
+    /// Exceptions come back on the task rather than through the caller's stack.
+    /// </summary>
+    internal static Task RunAsync(Func<Task> work)
+    {
+        var dispatcher = Ensure();
+        var completion = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        dispatcher.BeginInvoke(async () =>
+        {
+            try
+            {
+                EnsureApplication();
+                await work();
+                completion.TrySetResult();
+            }
+            catch (Exception error)
+            {
+                completion.TrySetException(error);
+            }
+        }, DispatcherPriority.Normal);
+        return completion.Task;
+    }
+
+    /// <summary>
     /// Runs work on the UI thread and carries the result, and any exception, back to the caller.
     /// <see cref="Dispatcher.Invoke"/> blocks here and pumps there, so a check that hangs is a
     /// timeout rather than a harness that never returns.

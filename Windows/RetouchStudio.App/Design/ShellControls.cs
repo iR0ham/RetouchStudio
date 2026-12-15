@@ -291,6 +291,36 @@ public sealed class ShellStateConverter : IValueConverter
 }
 
 /// <summary>
+/// The stage-width gate on the status pill's second half. The reference appends the image
+/// dimensions only while the stage is wide enough to carry them without crowding the dock
+/// (<c>CompareCanvas.swift:490</c>: <c>model.canvasSize.width &gt; 980</c>), so on a narrow
+/// canvas the pill is the status sentence alone and cannot reach the zoom cluster. Window #6
+/// measured the two overlapping at the minimum client size (D7); this is the reference's own
+/// answer, transcribed: the bound value is the stage's <c>ActualWidth</c>, and the pill's
+/// dimension half shows only above the reference's threshold.
+/// </summary>
+public sealed class CanvasWidthConverter : IValueConverter
+{
+    /// <summary>The reference's threshold, in points (<c>CompareCanvas.swift:490</c>).</summary>
+    public const double MinimumWideStage = 980;
+
+    public object Convert(object value, Type targetType, object parameter,
+        CultureInfo culture)
+    {
+        var width = value is double measured ? measured : 0d;
+        var wide = width > MinimumWideStage;
+        if (targetType == typeof(Visibility))
+        {
+            return wide ? Visibility.Visible : Visibility.Collapsed;
+        }
+        return wide;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter,
+        CultureInfo culture) => throw new NotSupportedException();
+}
+
+/// <summary>
 /// Picks the row template by the row's own kind, so an inspector section is one
 /// <c>ItemsControl</c> rather than four data triggers repeated per section.
 ///

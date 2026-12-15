@@ -191,7 +191,11 @@ internal static class ShellSurfaceTests
         ("RsFeatureBullet", typeof(BulletItem), typeof(ShellState)),
     };
 
-    /// <summary>The x:Names the S1 workspace code-behind needs, and which the mount must keep.</summary>
+    /// <summary>
+    /// The x:Names the S1 workspace code-behind needs, and which the mount must keep. ModeHint is
+    /// the exception D4 made: the name survives as an empty residue, mounted but unaddressed and
+    /// never written - the check below states that separately instead of counting it as reached.
+    /// </summary>
     private static readonly string[] PreservedNames =
     {
         "MainMenu", "ModeRail", "BusyChip", "ModeHint", "ToastHost", "CompareToggle",
@@ -820,8 +824,16 @@ internal static class ShellSurfaceTests
               Named("PreviewImage") is not null && Named("EmptyStateHost") is not null
               && HasAutomationId("column.canvas") && HasAutomationId("canvas.emptyState"));
         var empty = Named("EmptyStateHost")!;
+        // D3 moved the trigger onto the peer-less gate that wraps the host: collapsing the
+        // ExposedGrid itself left its own peer in the tree as an offscreen stub with an invalid
+        // rect (window #6's C06, D3), while a collapsed plain Grid - which raises no peer - takes
+        // its whole subtree out. The check follows the mechanism: the gate holds the trigger, the
+        // host sits inside the gate, and the gate is keyed to HasDocument False.
+        var emptyGate = Named("EmptyStateGate");
         Check("the empty state collapses the moment a photo opens",
-              empty.DescendantsAndSelf().Any(el => el.Name.LocalName == "DataTrigger"
+              emptyGate is not null
+              && emptyGate.DescendantsAndSelf().Contains(empty)
+              && emptyGate.DescendantsAndSelf().Any(el => el.Name.LocalName == "DataTrigger"
                     && (Attr(el, "Binding") ?? string.Empty).Contains("HasDocument",
                            StringComparison.Ordinal)
                     && (Attr(el, "Value") ?? string.Empty) == "False"));
@@ -844,10 +856,26 @@ internal static class ShellSurfaceTests
         Check("the names the S1 code-behind needs survived the mount",
               absent.Length == 0, string.Join("/", absent));
         var unreferenced = PreservedNames
+            .Where(name => name != "ModeHint")
             .Where(name => !CodeBehind.Contains(name, StringComparison.Ordinal))
             .ToArray();
         Check("each preserved name is still something the code-behind reaches",
               unreferenced.Length == 0, string.Join("/", unreferenced));
+        // ModeHint is the one name D4 orphaned on purpose: the reference's bar centre carries the
+        // document label and the dot and nothing else (TopBar.swift:113-117), so the sentence that
+        // used to print here lives in the pill's help text and tooltip (U3). The name stays as an
+        // empty residue of the S1 contract - mounted, unaddressed, and never written by the
+        // code-behind, because a name with no id and no text is what the reference's centre is.
+        var hint = Named("ModeHint");
+        Check("the orphaned hint name stays a residue: mounted, unaddressed, never written",
+              hint is not null
+              && hint.Name.LocalName == "TextBlock"
+              && Attr(hint, "AutomationId", "AutomationProperties") is null
+              && Regex.Matches(WindowText, "ModeHint").Count == 1
+              && !CodeBehind.Contains("ModeHint", StringComparison.Ordinal),
+              $"mounted={hint is not null}, markup mentions="
+              + $"{Regex.Matches(WindowText, "ModeHint").Count}, "
+              + $"written={CodeBehind.Contains("ModeHint", StringComparison.Ordinal)}");
         var ids = Window.Root!.DescendantsAndSelf()
             .Select(el => Attr(el, "AutomationId", "AutomationProperties"))
             .Where(id => id is { Length: > 0 } && !id.StartsWith("{", StringComparison.Ordinal))
@@ -867,9 +895,9 @@ internal static class ShellSurfaceTests
         Check("every id the capture harness addresses by name is set in the markup",
               new[] { "shell.bar", "bar.unsavedDot", "column.left", "card.smart", "card.ai",
                       "card.status", "column.canvas", "canvas.emptyState", "canvas.viewTools",
-                      "shell.navDock", "shell.rail", "shell.status", "shell.toasts", "shell.hint",
+                      "shell.navDock", "shell.rail", "shell.status", "shell.toasts",
                       "inspector.root" }.All(HasAutomationId)
-              && !HasAutomationId("shell.hostStrip"),
+              && !HasAutomationId("shell.hostStrip") && !HasAutomationId("shell.hint"),
               string.Join("/", new[] { "shell.navDock", "shell.status" }
                   .Where(id => !HasAutomationId(id))));
         // The structural rule behind that whole list. An AutomationId is only reachable when the
@@ -1694,34 +1722,40 @@ internal static class ShellSurfaceTests
                   value);
         }
 
-        // The second window read the empty state as a lie: the subtitle named four formats while the
-        // open dialog filtered six. The sentence is now generated from the same list the dialog
-        // builds its filter from, so the check below compares the three surfaces with each other.
-        // Comparing them with a retyped literal is what let them drift in the first place - the
-        // literal stayed green while the list grew.
+        // The second window read the empty state as a lie: the subtitle named BMP, which the
+        // reference does not name, while the reference's own sentence (Localization.swift:468)
+        // reads "Or use the button below — JPEG, PNG, HEIC and TIFF are supported" (window #6,
+        // D5). The sentence is now the reference's, generated from PromiseFormats, and the rule
+        // that ties the two lists together is the subset: every format the sentence promises is
+        // one the dialog really filters on. Comparing with a retyped literal is what let them
+        // drift in the first place - the literal stayed green while the list grew.
         var openNames = ShellCopy.OpenFormats.Select(format => format.Name)
             .Distinct(StringComparer.Ordinal).ToArray();
-        Check("the empty-state sentence is generated from the open-format list",
-              ShellCopy.DropSubtitle ==
-                  $"Or use the button below — {ShellCopy.OpenFormatNames} are supported"
-              && openNames.All(name => ShellCopy.DropSubtitle.Contains(name,
-                     StringComparison.Ordinal))
+        Check("the empty-state sentence is the reference's own wording, generated from its list",
+              ShellCopy.PromiseFormats.SequenceEqual(new[] { "JPEG", "PNG", "HEIC", "TIFF" })
+              && ShellCopy.DropSubtitle ==
+                 "Or use the button below — JPEG, PNG, HEIC and TIFF are supported"
+              && ShellCopy.DropSubtitle ==
+                 $"Or use the button below — {ShellCopy.PromiseFormatNames} are supported"
+              && ShellCopy.PromiseFormats.All(name => openNames.Contains(name,
+                     StringComparer.Ordinal))
               && WindowText.Contains("{x:Static core:ShellCopy.DropSubtitle}",
                      StringComparison.Ordinal)
               && !WindowText.Contains(ShellCopy.DropSubtitle, StringComparison.Ordinal),
               ShellCopy.DropSubtitle);
 
-        // What the picker offers has to be what the sentence promises, in both directions. The filter
-        // is generated, so agreeing with it is one half; the other half is that a human-readable name
-        // still stands behind each pattern, which no derivation can prove and a growing list quietly
-        // breaks. The table below is that contract: a new pattern with no name behind it, or a name
-        // spelled out of existence, fails here and forces the sentence to be read again.
+        // What the picker offers has to cover what the sentence promises, and the picker's own
+        // table has to stay honest: every pattern stands behind a human-readable name. The table
+        // below is that contract: a new pattern with no name behind it, or a name spelled out of
+        // existence, fails here and forces the sentence to be read again. The picker keeps BMP -
+        // this build opens it through WIC - while the promise does not name it, because a sentence
+        // naming five formats would no longer be the reference's.
         var declared = new (string Name, string Ext)[]
         {
             ("JPEG", "jpg"), ("JPEG", "jpeg"), ("PNG", "png"), ("HEIC", "heic"),
             ("TIFF", "tif"), ("TIFF", "tiff"), ("BMP", "bmp"),
         };
-        Check("the open dialog filters on exactly the formats the sentence names",
+        Check("the open dialog filters on exactly its declared table, which covers the promise",
               ShellCopy.OpenFileFilter == "Images|"
                   + string.Join(";", ShellCopy.OpenFormats.Select(format => format.Pattern))
                   + "|All files|*.*"
@@ -1729,10 +1763,8 @@ internal static class ShellSurfaceTests
                      format.Pattern.StartsWith("*.", StringComparison.Ordinal)
                          ? format.Pattern[2..] : format.Pattern))
                   .SequenceEqual(declared)
-              && openNames.All(name => ShellCopy.DropSubtitle.Contains(name,
-                     StringComparison.Ordinal))
-              && ShellCopy.OpenFormatNames ==
-                  string.Join(", ", openNames[..^1]) + " and " + openNames[^1],
+              && ShellCopy.PromiseFormats.All(name => openNames.Contains(name,
+                     StringComparer.Ordinal)),
               ShellCopy.OpenFileFilter);
 
         // HEIC is the honest exception, and the two halves of the truth must stay separate: this
@@ -1791,7 +1823,11 @@ internal static class ShellSurfaceTests
         Check("the empty state titles the canvas the reference's way",
               ShellCopy.DropTitle == "Drop a portrait here" && ShellCopy.OpenImage == "Open Image"
               && ShellCopy.NoImageSelected == "No image selected"
-              && ShellCopy.DropHint == "Drop a photo here, or click Open.");
+              && ShellCopy.DropHint == "Drop a photo here, or click Open."
+              && ShellCopy.DropHintOpen == "Drop another photo here, or click Open."
+              && WindowText.Contains("{Binding DropHint}", StringComparison.Ordinal)
+              && !WindowText.Contains(ShellCopy.DropHint, StringComparison.Ordinal)
+              && !WindowText.Contains(ShellCopy.DropHintOpen, StringComparison.Ordinal));
         // Every channel a limit is explained through: the panel note, the row's own reason, and the
         // pill's reason. Each has to be a sentence, because a fragment on a disabled control reads
         // as a bug. Collecting all three also keeps the count honest: a check over one empty channel

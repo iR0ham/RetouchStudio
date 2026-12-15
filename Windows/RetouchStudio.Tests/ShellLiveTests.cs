@@ -29,9 +29,12 @@ namespace RetouchStudio.Tests;
 /// converter the markup asks the wrong question of, or an accordion header that does not carry its
 /// section's identity to an automation walk are all invisible to a compile. They are also exactly
 /// the failures that turn the next screenshot window into a blank panel, so they are tested here
-/// rather than discovered by eye. No window is created and none is shown: an element is measured
-/// and arranged, which is enough for its template to instantiate, for its bindings to evaluate,
-/// and for an attached property to take the value the markup gave it.
+/// rather than discovered by eye. No window is shown: an element is measured and arranged, which
+/// is enough for its template to instantiate, for its bindings to evaluate, and for an attached
+/// property to take the value the markup gave it. The one group that needs the mounted window -
+/// the document gates, which window #6's D3, D6, D7, D8 and D10 are all about - builds the real
+/// MainWindow on the harness's UI thread, where the application's resources live, and reads it the
+/// same way: measured, arranged, never shown.
 /// </summary>
 internal static class ShellLiveTests
 {
@@ -139,6 +142,14 @@ internal static class ShellLiveTests
         if (File.Exists(fixture))
         {
             await GuardedAsync(async () => await WithDocument(root, fixture));
+            // Window #6's D3, D6, D7, D8 and D10 are all about what the shell looks like once a
+            // photo is open: the gates that key regions to the document, the dot that appears with
+            // the first edit, the bands that must not overlap, the card's own copy. The state half
+            // above proves the facts; this group proves the mount - the real window, built on the
+            // harness's UI thread where the application's resources live, with the fixture open in
+            // its own view model, laid out at the reference's size and at the minimum, and read.
+            await GuardedAsync(async () => await UiThread.RunAsync(
+                () => WindowWithDocument(root, fixture)));
         }
         else
         {
@@ -828,11 +839,10 @@ internal static class ShellLiveTests
     {
         Check("the shell starts where the capture does: the skin pill and its panel open",
               Shell.SelectedTool?.Id == "skin" && Shell.Skin.IsExpanded
-              && Shell.Presets.IsExpanded, Shell.SelectedTool?.Id);
-        Check("exactly one tool panel is open, beside the presets the reference keeps expanded",
-              Shell.Sections.Count(section => section.IsExpanded) == 2,
-              string.Join("/", Shell.Sections.Where(section => section.IsExpanded)
-                  .Select(section => section.Id)));
+              && !Shell.Presets.IsExpanded, Shell.SelectedTool?.Id);
+        Check("exactly one panel is open at rest - the reference's own open set is one panel",
+              Shell.Sections.Count(section => section.IsExpanded) == 1,
+              OpenPanels());
         Check("one pill is highlighted and it is the selected one",
               Shell.Tools.Count(pill => pill.IsSelected) == 1
               && Shell.Tools.Single(pill => pill.IsSelected).Id == "skin");
@@ -840,7 +850,9 @@ internal static class ShellLiveTests
         Shell.SelectById("color");
         Check("choosing the colour pill opens the panel that drives it and closes the last",
               Shell.SelectedTool?.Id == "color" && Shell.Color.IsExpanded
-              && !Shell.Skin.IsExpanded && Shell.Presets.IsExpanded);
+              && !Shell.Skin.IsExpanded && !Shell.Presets.IsExpanded);
+        Check("the selection names the section it opened, which is the scroll cue the window reads",
+              Shell.FocusedSectionId == "color");
         Check("the highlight follows the selection rather than lagging behind it",
               Shell.Tools.Single(pill => pill.IsSelected).Id == "color");
         var makeupPill = Shell.Tools.First(pill => pill.Id == "makeup");
@@ -889,8 +901,8 @@ internal static class ShellLiveTests
         {
             Shell.FocusForTool(entry.Id);
             var expected = InspectorCatalog.ForTool(entry.Id)?.Id;
-            var open = Shell.Sections.Where(section => section.Id != "presets"
-                && section.IsExpanded).Select(section => section.Id).ToArray();
+            var open = Shell.Sections.Where(section => section.IsExpanded)
+                .Select(section => section.Id).ToArray();
             if (open.Length != (expected is null ? 0 : 1)
                 || (expected is not null && open[0] != expected))
             {
@@ -902,18 +914,18 @@ internal static class ShellLiveTests
                 : "every rail entry opens the panel the catalogue maps it to, and only that one — "
                   + "wrong for " + string.Join("/", disagreed),
             disagreed.Count == 0);
-        Check("presets stays open through every selection, as the reference keeps it",
-              Shell.Presets.IsExpanded);
+        Check("presets stays shut through every selection, which is what the reference's chevron measured",
+              !Shell.Presets.IsExpanded);
 
         Shell.FocusForTool("skin");
-        Check("focusing a tool opens its panel and leaves the host's bodies alone",
+        Check("focusing a tool opens its panel and closes every other, the host's bodies included",
               Shell.Skin.IsExpanded && !Shell.Color.IsExpanded && !Shell.Crop.IsExpanded);
         Shell.OpenSection(Shell.Crop.AutomationId);
         // One tool panel is open at a time, so reaching the host's crop body from the rail closes
-        // the retouching panel the rail selection had left open; presets and the other host body
-        // are governed by their own rules and stay as they were.
+        // the retouching panel the rail selection had left open; the other host body stays as it
+        // was, and presets - no longer exempt in U5 - closes with the rest.
         Check("the rail's crop id opens the host's crop body and closes the tool panel it replaces",
-              Shell.Crop.IsExpanded && !Shell.Skin.IsExpanded && Shell.Presets.IsExpanded
+              Shell.Crop.IsExpanded && !Shell.Skin.IsExpanded && !Shell.Presets.IsExpanded
               && !Shell.Export.IsExpanded, OpenPanels());
         Shell.OpenSection(Shell.Export.AutomationId);
         Check("host bodies are independent, so the export panel joins the crop one",
@@ -1092,6 +1104,174 @@ internal static class ShellLiveTests
         }
     }
 
+    // MARK: With a document, in the real window
+
+    /// <summary>
+    /// Window #6 measured the shell at rest and found the mount lying about the state: the
+    /// empty-state canvas still advertised after the photo arrived (D3), the nav strip and status
+    /// pill missing while a document was open (D6), an unsaved dot over an unedited photo (D8),
+    /// the zoom cluster overlapping the pill row (D7), and the recents card still promising a drop
+    /// after the drop had happened (D10). Every one of those is a question about the mounted
+    /// window, which the state group above cannot answer because it never builds one. This group
+    /// does: the real MainWindow on the harness's UI thread - the only thread the application's
+    /// resources exist on - the fixture opened through the window's own view model, then the gates,
+    /// bands and card copy read off the laid-out tree at the reference's content size and at the
+    /// measured minimum client size. Nothing is shown; measure-arrange-update is what makes a
+    /// trigger's target visibility, an ActualWidth and a TransformToVisual position real numbers.
+    /// </summary>
+    private static async Task WindowWithDocument(string root, string fixture)
+    {
+        var window = new MainWindow();
+        var content = window.Content as FrameworkElement;
+        var vm = window.DataContext as EditorViewModel;
+        var shell = (window.FindName("LeftColumn") as FrameworkElement)?.DataContext
+                      as ShellState;
+
+        var emptyGate = window.FindName("EmptyStateGate") as FrameworkElement;
+        var emptyHost = window.FindName("EmptyStateHost") as FrameworkElement;
+        var navGate = window.FindName("NavDockGate") as FrameworkElement;
+        var statusGate = window.FindName("StatusPillGate") as FrameworkElement;
+        var dotGate = window.FindName("DotGate") as FrameworkElement;
+        var navDock = window.FindName("NavDock") as FrameworkElement;
+        var statusPill = window.FindName("StatusPill") as FrameworkElement;
+        var zoomDock = window.FindName("ZoomDock") as FrameworkElement;
+        var previewHost = window.FindName("PreviewHost") as FrameworkElement;
+        var statusHint = window.FindName("StatusHint") as TextBlock;
+
+        var missing = new List<string>();
+        if (content is null) { missing.Add("Content"); }
+        if (vm is null) { missing.Add("DataContext"); }
+        if (shell is null) { missing.Add("ShellState"); }
+        if (emptyGate is null) { missing.Add("EmptyStateGate"); }
+        if (emptyHost is null) { missing.Add("EmptyStateHost"); }
+        if (navGate is null) { missing.Add("NavDockGate"); }
+        if (statusGate is null) { missing.Add("StatusPillGate"); }
+        if (dotGate is null) { missing.Add("DotGate"); }
+        if (navDock is null) { missing.Add("NavDock"); }
+        if (statusPill is null) { missing.Add("StatusPill"); }
+        if (zoomDock is null) { missing.Add("ZoomDock"); }
+        if (previewHost is null) { missing.Add("PreviewHost"); }
+        if (statusHint is null) { missing.Add("StatusHint"); }
+        Check("the window group found every part it is about to measure",
+              missing.Count == 0, string.Join(", ", missing));
+        if (missing.Count > 0 || content is null || vm is null || shell is null
+            || emptyGate is null || emptyHost is null || navGate is null || statusGate is null
+            || dotGate is null || navDock is null || statusPill is null || zoomDock is null
+            || previewHost is null || statusHint is null)
+        {
+            return;
+        }
+
+        Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+        Check("before the photo the empty state owns the canvas and the gated regions sleep",
+              emptyGate.Visibility == Visibility.Visible && Shows(emptyHost)
+              && navGate.Visibility == Visibility.Collapsed
+              && statusGate.Visibility == Visibility.Collapsed
+              && dotGate.Visibility == Visibility.Collapsed,
+              $"empty={emptyGate.Visibility}, nav={navGate.Visibility}, "
+              + $"pill={statusGate.Visibility}, dot={dotGate.Visibility}");
+
+        var previous = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
+        Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
+            Path.Combine(root, "shell-live-window-recovery"));
+        try
+        {
+            // Opened through the window's own view model, on the thread that owns its resources,
+            // awaited natively: the open awaits codec and resize tasks whose continuations post
+            // back to this dispatcher, so a blocking wait here would deadlock the group.
+            await vm.OpenImageAsync(fixture);
+            Check("the window's own view model took the photo", vm.HasDocument, vm.Status);
+            if (!vm.HasDocument)
+            {
+                return;
+            }
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+
+            // D3: the empty state is gone from the layout the moment the document arrives, which
+            // is what takes its invalid-rect peer out of the platform's tree (CompareCanvas.swift
+            // :113-114 gates the whole canvas dock on hasImage).
+            Check("the empty state leaves the canvas once the photo arrives (D3)",
+                  emptyGate.Visibility == Visibility.Collapsed && !Shows(emptyHost),
+                  $"gate={emptyGate.Visibility}, host shown={Shows(emptyHost)}");
+
+            // D6: the nav strip and the status pill own the canvas while a document is open, and
+            // the zoom cluster stays reachable in the same band.
+            Check("the nav strip and the status pill take the canvas once the photo arrives (D6)",
+                  navGate.Visibility == Visibility.Visible && Shows(navDock)
+                  && statusGate.Visibility == Visibility.Visible && Shows(statusPill)
+                  && zoomDock.Visibility == Visibility.Visible,
+                  $"nav={navGate.Visibility}/{Shows(navDock)}, "
+                  + $"pill={statusGate.Visibility}/{Shows(statusPill)}, "
+                  + $"zoom visible={zoomDock.Visibility}");
+
+            // D8, clean: an open photo with no edit keeps the dot asleep (TopBar.swift:110-113
+            // gates it on hasUnsavedChanges), and the gate keeps it out of the tree as well.
+            Check("the unsaved dot sleeps over an open photo with no edit (D8)",
+                  !vm.IsDirty && !shell.ShowsUnsavedDot
+                  && dotGate.Visibility == Visibility.Collapsed,
+                  $"dirty={vm.IsDirty}, shell={shell.ShowsUnsavedDot}, "
+                  + $"gate={dotGate.Visibility}");
+
+            // D8, edited: the first engine write wakes it - the gate flips because ShellState
+            // raises ShowsUnsavedDot when the session reports IsDirty.
+            vm.Adjustments.First(item => item.Key == "exposure").Value = 25;
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+            Check("the first edit wakes the unsaved dot (D8)",
+                  vm.IsDirty && shell.ShowsUnsavedDot && shell.ShowsEdited
+                  && dotGate.Visibility == Visibility.Visible,
+                  $"dirty={vm.IsDirty}, shell={shell.ShowsUnsavedDot}, "
+                  + $"gate={dotGate.Visibility}");
+
+            // D10: the recents card reads the photo that is open, and its second line promises
+            // another drop rather than the first - both from the same state the gate above reads.
+            var card = Descendants(content).OfType<FrameworkElement>().FirstOrDefault(element =>
+                AutomationProperties.GetAutomationId(element) == "card.status");
+            var cardTitle = card is null
+                ? null
+                : Descendants(card).OfType<TextBlock>().FirstOrDefault(text =>
+                    AutomationProperties.GetAutomationId(text) == "card.status.title");
+            Check("the recents card reads the open photo and the open-hint copy (D10)",
+                  cardTitle is not null && cardTitle.Text == vm.ImageName
+                  && statusHint.Text == ShellCopy.DropHintOpen
+                  && shell.DropHint == ShellCopy.DropHintOpen
+                  && shell.StatusTitle == vm.ImageName,
+                  $"card='{cardTitle?.Text}' vs '{vm.ImageName}', "
+                  + $"hint='{statusHint.Text}', shell hint='{shell.DropHint}'");
+
+            // D7: the zoom cluster must not sit on top of the nav strip or the pill at either
+            // size. Position-based, because that is what the screenshot measured: each element's
+            // corner transformed into the canvas host, then compared against its neighbour.
+            foreach (var (width, height) in new[]
+                     {
+                         (DesignMetrics.ContentWidth, DesignMetrics.ContentHeight),
+                         // The measured client floor: the window refused 1000x600 and gave its
+                         // DesignMetrics minimum (1120x700), whose client area measured 1104x661.
+                         (DesignMetrics.MinWidth - 16, DesignMetrics.MinHeight - 39),
+                     })
+            {
+                Layout(content, width, height);
+                var zoomOrigin = zoomDock.TransformToVisual(previewHost)
+                    .Transform(new Point(0, 0));
+                var navOrigin = navDock.TransformToVisual(previewHost)
+                    .Transform(new Point(0, 0));
+                var pillOrigin = statusPill.TransformToVisual(previewHost)
+                    .Transform(new Point(0, 0));
+                var band = zoomOrigin.Y + zoomDock.ActualHeight <= navOrigin.Y + 0.5;
+                var side = pillOrigin.X + statusPill.ActualWidth <= zoomOrigin.X - 0.5;
+                Check($"the zoom cluster clears the nav strip and the pill at {width:0}x{height:0} (D7)",
+                      band && side,
+                      $"band={band} (zoom bottom {zoomOrigin.Y + zoomDock.ActualHeight:0} vs nav "
+                      + $"top {navOrigin.Y:0}), side={side} (pill right "
+                      + $"{pillOrigin.X + statusPill.ActualWidth:0} vs zoom left {zoomOrigin.X:0}); "
+                      + $"host {previewHost.ActualWidth:0}x{previewHost.ActualHeight:0}");
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previous);
+        }
+    }
+
     // MARK: Helpers
 
     /// <summary>
@@ -1109,6 +1289,39 @@ internal static class ShellLiveTests
         element.Arrange(new Rect(0, 0, 300, 400));
         element.UpdateLayout();
         return element;
+    }
+
+    /// <summary>
+    /// Puts the window's content through layout at the given size without showing anything - the
+    /// same pass the load checks run, at the size the checks name. It is what makes a trigger's
+    /// target visibility, an <c>ActualWidth</c> and a <c>TransformToVisual</c> position all real
+    /// numbers rather than defaults.
+    /// </summary>
+    private static void Layout(FrameworkElement content, double width, double height)
+    {
+        content.Measure(new Size(width, height));
+        content.Arrange(new Rect(0, 0, width, height));
+        content.UpdateLayout();
+    }
+
+    /// <summary>
+    /// Whether an element would actually be painted: its own visibility and every ancestor's,
+    /// walked up the visual tree. <c>IsVisible</c> is not this - it answers false for the whole
+    /// tree while the element has no presentation source, which a measured-and-arranged window
+    /// never acquires, so it would make every gate check below pass without proving anything.
+    /// </summary>
+    private static bool Shows(FrameworkElement element)
+    {
+        DependencyObject? current = element;
+        while (current is not null)
+        {
+            if (current is UIElement { Visibility: not Visibility.Visible })
+            {
+                return false;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return true;
     }
 
     /// <summary>
