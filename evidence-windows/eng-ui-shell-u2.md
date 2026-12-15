@@ -26,7 +26,7 @@ one copy of each number exists in the build.
 | --- | --- | --- | --- |
 | `AccentBrush` | `#C8F135` | `#DFF57A` | alias → `RsColorAccent` (`Themes/Shell.xaml`) |
 | `ShellBrush` | `#17191B` | `#1D1D1D` | alias → `RsColorShell` |
-| `PanelBrush` | `#212528` | `#242424` | alias → `RsColorCard` |
+| `PanelBrush` | `#212528` | `#202020` | alias → `RsColorCard` (`Themes/Shell.xaml:81`) |
 | `LineBrush` | `#32383D` | `#3A3A3A` | alias → `RsColorSeparator` |
 | `MutedBrush` | `#98A2AA` | `#A3A3A3` | alias → `RsColorMuted` |
 | `SkyBrush` | `#7FD4F5` | `#8FC8F8` | alias → `RsColorSky` |

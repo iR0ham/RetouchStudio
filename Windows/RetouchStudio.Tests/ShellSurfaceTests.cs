@@ -790,10 +790,22 @@ internal static class ShellSurfaceTests
                       "shell.bar" }.All(HasAutomationId));
 
         Check("the columns take their widths from the metrics rather than typed numbers",
-              WindowText.Contains("core:DesignMetrics.LeftPanel", StringComparison.Ordinal)
-              && WindowText.Contains("core:DesignMetrics.RightPanel", StringComparison.Ordinal)
+              WindowText.Contains("ui:ShellLayout.LeftPanel", StringComparison.Ordinal)
+              && WindowText.Contains("ui:ShellLayout.RightPanel", StringComparison.Ordinal)
               && Near(DesignMetrics.Bar, 52) && Near(DesignMetrics.LeftPanel, 292)
               && Near(DesignMetrics.RightPanel, 318));
+        // The markup must not point a raw double at a length property again. x:Static hands the
+        // value to SetValue without a type converter, so that shape is not untidy - it is the crash
+        // that kept this window from opening at all. A column or row length is the property where
+        // Core's double cannot land, so the tree is walked rather than the text guessed at.
+        var lengths = Window!.Descendants().Where(el => el.Name.LocalName is "ColumnDefinition"
+                                                        or "RowDefinition")
+            .Select(el => Attr(el, "Width") ?? Attr(el, "Height"))
+            .Where(value => value is { Length: > 0 })
+            .ToArray();
+        Check("no column or row length is bound to a Core metric, which is a double",
+              lengths.All(value => !value!.Contains("core:DesignMetrics", StringComparison.Ordinal)),
+              $"{lengths.Length} definition lengths read");
 
         // 4. The centre and the left column.
         Check("the canvas keeps the live plane and the empty state in one card",

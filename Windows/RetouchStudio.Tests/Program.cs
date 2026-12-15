@@ -86,6 +86,10 @@ internal static class Program
             // the glyph registry, the catalogues, the markup and the live state, in that
             // order, so a broken token is reported before a broken binding that would use it.
             ShellSurfaceTests.Run();
+            // The window as the loader sees it: the real markup constructed on the UI thread, the
+            // x:Static sites typed against the properties they land on, and the reverted file shown
+            // to fail. This is the suite that the 03:01 startup crash would have caught.
+            ShellLoadTests.Run();
             ShellLiveTests.Run(root);
         }
         catch (Exception error)

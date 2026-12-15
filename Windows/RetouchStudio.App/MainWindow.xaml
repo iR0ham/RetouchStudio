@@ -222,10 +222,13 @@
       <Grid Grid.Row="1" Margin="14,14,14,10">
         <Grid.ColumnDefinitions>
           <!-- Widths are the reference's own metrics (Theme.Metrics leftPanel / rightPanel), so
-               the window can be measured against the target without scaling. -->
-          <ColumnDefinition Width="{x:Static core:DesignMetrics.LeftPanel}" />
+               the window can be measured against the target without scaling. They come through
+               ShellLayout rather than straight from DesignMetrics because ColumnDefinition.Width
+               is a GridLength and x:Static does not convert: a Double there throws at load, which
+               is the crash that kept this window from opening at all. -->
+          <ColumnDefinition Width="{x:Static ui:ShellLayout.LeftPanel}" />
           <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="{x:Static core:DesignMetrics.RightPanel}" />
+          <ColumnDefinition Width="{x:Static ui:ShellLayout.RightPanel}" />
         </Grid.ColumnDefinitions>
 
         <!-- MARK: (b) Left column - Smart Analyze, AI Edit, status -->

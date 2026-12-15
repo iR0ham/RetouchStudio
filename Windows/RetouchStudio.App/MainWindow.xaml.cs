@@ -91,7 +91,8 @@ public partial class MainWindow : Window, IEditorCommandTarget
         LeftColumn.DataContext = _shell;
         AccordionHost.DataContext = _shell;
         EmptyStateHost.DataContext = _shell;
-        AddToolShortcuts();
+        // The pill keys are matched in Window_PreviewKeyDown rather than bound here, because a
+        // bare digit is not a gesture WPF will construct. See ToolKeyMap.
         _nav.SetActive(_nav.Modes.FirstOrDefault(mode => mode.TargetSection is not null)?.Id);
         // The catalog is the only keyboard map: every gesture it declares becomes a
         // binding here, so the text the menu shows and the key that fires are the
@@ -197,47 +198,6 @@ public partial class MainWindow : Window, IEditorCommandTarget
         BusyChip.Visibility = _vm.IsBatchRunning || _vm.IsExportRunning
             ? Visibility.Visible
             : Visibility.Collapsed;
-    }
-
-    /// <summary>
-    /// The bar's own keys. <c>ToolRailCatalog</c> declares one shortcut per pill as the string
-    /// its tooltip shows; this turns those characters into window bindings, so the key a pill
-    /// advertises is the key that moves the panel, and a pill the catalogue does not list gets
-    /// no binding rather than a leftover one. Bare keys only: every catalog gesture already
-    /// carries Ctrl or Shift, so the two maps cannot disagree about the same press.
-    /// </summary>
-    private void AddToolShortcuts()
-    {
-        foreach (var entry in ToolRailCatalog.Entries)
-        {
-            if (TryShortcutKey(entry.Shortcut, out var key))
-            {
-                var id = entry.Id;
-                InputBindings.Add(new KeyBinding(
-                    new RelayCommand(_ => _shell.SelectById(id)), key, ModifierKeys.None));
-            }
-        }
-    }
-
-    private static bool TryShortcutKey(string shortcut, out Key key)
-    {
-        key = shortcut switch
-        {
-            "1" => Key.D1,
-            "2" => Key.D2,
-            "3" => Key.D3,
-            "4" => Key.D4,
-            "5" => Key.D5,
-            "6" => Key.D6,
-            "7" => Key.D7,
-            "8" => Key.D8,
-            "9" => Key.D9,
-            "0" => Key.D0,
-            "-" => Key.OemMinus,
-            "=" => Key.OemPlus,
-            _ => Key.None,
-        };
-        return key != Key.None;
     }
 
     /// <summary>
@@ -404,25 +364,45 @@ public partial class MainWindow : Window, IEditorCommandTarget
     }
 
     /// <summary>
-    /// The one key the window keeps for itself. Every Ctrl combination the menu
+    /// The keys the window keeps for itself. Every Ctrl combination the menu
     /// offers arrives as an <see cref="InputBinding"/> generated from the catalog, so
     /// this handler no longer carries a second copy of that map - two copies is how a
     /// shortcut and a menu label end up disagreeing.
     ///
-    /// Space is a hold, not a step: it shows the original while pressed and releases
-    /// on key-up, which no menu item can represent. It is marked handled even before
-    /// the original has rendered, so the key cannot fall through and click a focused
-    /// button. The catalog lists it as reserved, and a test fails if a command ever
-    /// claims it.
+    /// Two kinds of press cannot be an <see cref="InputBinding"/>, so they are matched here.
+    /// The bar's pill keys are bare digits, and WPF throws when a <c>KeyGesture</c> is built for
+    /// one; Space is a hold, not a step: it shows the original while pressed and releases on
+    /// key-up, which no menu item can represent. Space is marked handled even before the original
+    /// has rendered, so the key cannot fall through and click a focused button. The catalog lists
+    /// it as reserved, and a test fails if a command ever claims it.
     /// </summary>
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // The pill keys first, and through ToolKeyMap rather than inline: the rule needs the
+        // modifier state and the focus state together, and the headless checks assert that rule
+        // directly instead of pressing keys at a window that cannot be shown.
+        if (ToolKeyMap.TryResolve(e.Key, Keyboard.Modifiers, TextEntryHasFocus(), out var toolId))
+        {
+            _shell.SelectById(toolId);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Space && _vm.HasDocument)
         {
             _vm.IsPeekingOriginal = true;
             e.Handled = true;
         }
     }
+
+    /// <summary>
+    /// Whether the keyboard belongs to a field rather than to the shell. Typing a length into the
+    /// export strip must not select the fifth pill, so a bare-key shortcut is refused while focus is
+    /// on anything that takes text. Focus is read as the element itself, without walking up for a
+    /// container, because the control that edits text is the control that receives focus.
+    /// </summary>
+    private static bool TextEntryHasFocus() =>
+        Keyboard.FocusedElement is TextBoxBase or PasswordBox or ComboBox;
 
     /// <summary>
     /// Releasing the compare key returns to the edit. Doing it on key-up (not

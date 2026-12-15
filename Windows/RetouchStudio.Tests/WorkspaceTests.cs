@@ -745,25 +745,18 @@ internal static class WorkspaceTests
     private static void MenuSurface()
     {
         Exception? failure = null;
-        // WPF wants a message-pumping apartment for these controls, and the suite runs on a
-        // plain thread, so the whole surface is read on its own STA thread and any error,
-        // including a failing check, is carried back and rethrown here.
-        var thread = new Thread(() =>
+        // WPF wants a message-pumping apartment for these controls, and the application object that
+        // owns the four menu templates belongs to the thread that made it, so the surface is read on
+        // the harness's shared UI thread instead of on a thread of its own. Two threads each
+        // building an application is not possible in one process, and it is what kept a window-load
+        // check from existing until now.
+        try
         {
-            try
-            {
-                MenuRows();
-            }
-            catch (Exception error)
-            {
-                failure = error;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        if (!thread.Join(TimeSpan.FromMinutes(1)))
+            UiThread.Run(MenuRows);
+        }
+        catch (Exception error)
         {
-            throw new TimeoutException("the menu surface checks did not finish within a minute");
+            failure = error;
         }
         if (failure is not null)
         {
@@ -776,12 +769,8 @@ internal static class WorkspaceTests
         // The real application object, constructed and never started. App.xaml is what owns
         // the four menu templates, and Populate reads them off Application.Current, so this
         // is the cheapest way to make a key the builder asks for and the markup does not
-        // define fail as a check instead of as a window that cannot open.
-        if (Application.Current is not global::RetouchStudio.App.App)
-        {
-            _ = new global::RetouchStudio.App.App();
-        }
-
+        // define fail as a check instead of as a window that cannot open. UiThread built it
+        // and read App.xaml into it before this method runs.
         var target = new RecordingTarget();
         var flags = EditorFlags.None;
         var menu = new Menu();
