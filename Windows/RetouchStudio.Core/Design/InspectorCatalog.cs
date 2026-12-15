@@ -119,12 +119,16 @@ public static class InspectorCatalog
     public const string ExportSection = "inspector.export";
 
     /// <summary>
-    /// A row that only displays: the engine exists on macOS, not here. Kept as one
+    /// A section or row that only displays: the engine exists on macOS, not here. Kept as one
     /// sentence per section so the shell never shows a control that does nothing.
+    ///
+    /// The sentence is deliberately plain - "the Mac version", not "the macOS host" or a parity row
+    /// - because it is read off the screen by a person deciding what they can do here. The matrix
+    /// citation lives in <c>ToolRailEntry.ParityRow</c> and in the evidence file.
     /// </summary>
     private static string Unavailable(string feature) =>
-        $"{feature} is applied by the macOS host; this Windows build reads the value but "
-        + "cannot change it yet.";
+        $"{feature} happens on the Mac version: this version shows the value, but cannot "
+        + "change it yet.";
 
     private static InspectorRow Slider(string id, string title, double min, double max,
                                       double neutral = 0, string? wired = null,
@@ -197,8 +201,8 @@ public static class InspectorCatalog
                reason: ToolRailCatalog.NoSplitTone),
         Slider("vignette", "Vignette", 0, 100, 0, wired: "vignette"),
         new("histogram", "Histogram", Kind: InspectorRowKind.Readout, WiredKey: "histogram"),
-        new("colorScope", "Curve editor and HSL are part of this panel on macOS and are not "
-            + "in this Windows build.", Kind: InspectorRowKind.Note),
+        new("colorScope", "The curve editor and HSL tools live in this panel on the Mac version "
+            + "and are not in this one yet.", Kind: InspectorRowKind.Note),
     };
 
     private static InspectorRow[] LooksRows =

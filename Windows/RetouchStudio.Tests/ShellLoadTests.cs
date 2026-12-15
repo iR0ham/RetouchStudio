@@ -147,11 +147,14 @@ internal static class ShellLoadTests
             .Select(match => match.Groups[1].Value).Distinct(StringComparer.Ordinal).Count();
         // Only the ids the walk starts from are demanded by name: an id inside a control template
         // belongs to a visual tree that does not exist until the element is measured, and this
-        // window is never measured.
-        var wanted = new[] { "menu.bar", "shell.hostStrip", "column.left" };
+        // window is never measured. shell.hostStrip is gone from this list because the full-width
+        // band it named was deleted; its entries live in the canvas dock (shell.navDock) and the
+        // status pill (shell.status) now, and ShellLiveTests reads those through their peers.
+        var wanted = new[] { "menu.bar", "shell.bar", "column.left", "column.canvas",
+                             "inspector.root", "shell.navDock", "shell.rail", "shell.status" };
         var absent = wanted.Where(id => !liveIds.Contains(id)).ToArray();
         Check("the loaded tree carries the automation ids an inspector walk starts from",
-              absent.Length == 0 && liveIds.Count >= 15,
+              absent.Length == 0 && liveIds.Count >= 15 && !liveIds.Contains("shell.hostStrip"),
               $"{liveIds.Count} live ids against {declaredIds} declared"
               + (absent.Length == 0 ? string.Empty : $", absent {Join(absent)}"));
 
@@ -198,6 +201,7 @@ internal static class ShellLoadTests
 
         Sizing(window);
         RailNames(window);
+        ExposedIds(window);
         ToolKeys(window);
         Keys(window);
         StaticAudit();
@@ -444,6 +448,254 @@ internal static class ShellLoadTests
 
     private static string Trim(string text) =>
         text.Length <= 46 ? text : text[..46] + "…";
+
+    // MARK: The tree an inspector actually reads
+
+    /// <summary>
+    /// The ids this shell is addressed by, proven to exist as nodes rather than as attributes.
+    ///
+    /// An <c>AutomationId</c> written on a <c>Border</c>, <c>Grid</c>, <c>StackPanel</c> or
+    /// <c>ItemsControl</c> is not a node: those types inherit <c>UIElement.OnCreateAutomationPeer</c>,
+    /// which returns null, so WPF raises the container's children into the container's place and the
+    /// id is dropped with the container. The second real-pixel window measured exactly that
+    /// (<c>evidence-windows/te-ui-window-run-0517.md</c>): <c>shell.hostStrip</c>, <c>shell.bar</c>,
+    /// <c>column.left</c>, <c>column.canvas</c>, <c>canvas.emptyState</c>, <c>inspector.root</c>,
+    /// <c>bar.unsavedDot</c>, <c>card.smart</c>, <c>card.ai</c> and <c>card.status</c> were in the
+    /// markup and not in the tree, and the cards' inner buttons appeared at the top level of the
+    /// window - so a driver told to work on the AI card found a window with no AI card.
+    ///
+    /// The markup's answer is the <c>ui:Exposed*</c> containers. Reading the attributes back would not
+    /// prove that (the old check did that, and it passed while the tree was wrong), so this asks the
+    /// platform: lay the content out without showing it, take each element's real automation peer, and
+    /// assert the element makes one, that it answers with the id, that the shell's own containers put
+    /// themselves on the control view, that the node is reachable by descending from its region's node,
+    /// and that it keeps the name the markup gave it.
+    ///
+    /// Two parts of that are deliberately narrower than the sentence above, because this group never
+    /// shows a window. Control view is asked of the <c>Exposed*</c> types only: a framework peer - a
+    /// button, a text block, the menu - gates it on the owner being visible, so asking it headlessly
+    /// measures the harness rather than the markup. And a descent that cannot reach a node is excused
+    /// exactly when the node is invisible, which is a row inside an accordion section that starts shut;
+    /// <c>ShellLiveTests</c> opens those sections through the pattern and reads the rows back. The
+    /// blanket version of the nesting claim - no id anywhere sits on a type that cannot raise a peer -
+    /// is the structural sweep at the end of <c>ShellSurfaceTests.Mount</c>, which needs no window at all.
+    /// </summary>
+    private static void ExposedIds(Window window)
+    {
+        var content = window.Content as UIElement;
+        Exception? layout = null;
+        try
+        {
+            // The templates - and therefore the peer tree - do not exist until layout runs. Measuring
+            // and arranging the content is what a shown window does on its own; nothing is displayed,
+            // and the "loading the window showed nothing" check above still holds afterwards.
+            content?.Measure(new Size(1320, 900));
+            content?.Arrange(new Rect(0, 0, 1320, 900));
+            content?.UpdateLayout();
+        }
+        catch (Exception error)
+        {
+            layout = error;
+        }
+        Check("the harness laid the shell out so its peers could be read, without showing it",
+              content is not null && layout is null && !window.IsVisible,
+              layout is null ? (content is null ? "the window has no content" : "measured 1320x900")
+                             : Describe(layout));
+
+        var owners = new Dictionary<string, List<FrameworkElement>>(StringComparer.Ordinal);
+        foreach (var element in Descendants(window).OfType<FrameworkElement>()
+                     .Concat(Visuals(window).OfType<FrameworkElement>()))
+        {
+            var id = AutomationProperties.GetAutomationId(element);
+            if (id.Length == 0)
+            {
+                continue;
+            }
+            if (!owners.TryGetValue(id, out var held))
+            {
+                owners[id] = held = new List<FrameworkElement>();
+            }
+            if (!held.Contains(element))
+            {
+                held.Add(element);
+            }
+        }
+
+        // The report's list, and the ids the capture harness navigates by. Each pair is the id and the
+        // region it must sit under, which is the other half of the defect: an id that reaches the tree
+        // but lands at the window's top level is still not "the AI card".
+        var demanded = new (string Id, string? Under)[]
+        {
+            ("shell.bar", null), ("bar.tools", "shell.bar"), ("bar.unsavedDot", "shell.bar"),
+            ("shell.hint", null), ("menu.bar", null),
+            ("column.left", null), ("card.smart", "column.left"), ("card.ai", "column.left"),
+            ("card.status", "column.left"), ("card.status.open", "card.status"),
+            ("card.status.reset", "card.status"),
+            ("column.canvas", null), ("canvas.emptyState", "column.canvas"),
+            ("canvas.viewTools", "column.canvas"), ("shell.navDock", "column.canvas"),
+            ("shell.rail", "column.canvas"), ("shell.status", "column.canvas"),
+            ("shell.toasts", "column.canvas"), ("canvas.openImage", "canvas.emptyState"),
+            ("inspector.root", null), ("export.run", "inspector.root"),
+            ("row.straighten", "inspector.root"),
+        };
+        var missing = new List<string>();
+        var noPeer = new List<string>();
+        var offControlView = new List<string>();
+        var detached = new List<string>();
+        var unnamed = new List<string>();
+        var hidden = new List<string>();
+        var walked = 0;
+        foreach (var (id, under) in demanded)
+        {
+            if (!owners.TryGetValue(id, out var holders) || holders.Count != 1)
+            {
+                missing.Add($"{id} ({holders?.Count ?? 0} nodes)");
+                continue;
+            }
+            var holder = holders[0];
+            var peer = UIElementAutomationPeer.CreatePeerForElement(holder);
+            if (peer is null)
+            {
+                noPeer.Add($"{id}: {holder.GetType().Name} still makes no peer");
+                continue;
+            }
+            if (peer.GetAutomationId() != id)
+            {
+                noPeer.Add($"{id}: the node answers '{peer.GetAutomationId()}'");
+            }
+            // Control-view membership is the property the report was about, but a framework peer -
+            // a button, a text block, the menu - gates it on the owner being *visible*, and nothing is
+            // visible in a suite that never shows a window. Asserting it there measures the harness
+            // instead of the markup. What the product does decide is its own containers: the
+            // ui:Exposed* types override the answer outright, so asking them is asking the code.
+            if (IsExposedContainer(holder) && !peer.IsControlElement())
+            {
+                offControlView.Add($"{id}: {holder.GetType().Name}'s peer is off the control view");
+            }
+            if (under is not null)
+            {
+                if (!owners.TryGetValue(under, out var ancestors) || ancestors.Count != 1)
+                {
+                    detached.Add($"{id} has no single {under} to sit under");
+                }
+                else if (!NestedUnder(holder, ancestors[0]))
+                {
+                    detached.Add($"{id} is not under {under} in the tree");
+                }
+                else
+                {
+                    // The same pair, through the peer tree the platform builds - the half that proves
+                    // an exposed container is not merely named in the markup but is a node a client
+                    // descends through.
+                    var region = UIElementAutomationPeer.CreatePeerForElement(ancestors[0]);
+                    if (region?.GetChildren() is { Count: > 0 })
+                    {
+                        if (DescendsTo(region, holder))
+                        {
+                            walked++;
+                        }
+                        else if (!holder.IsVisible)
+                        {
+                            // The row is inside an accordion section that starts shut: the body is
+                            // collapsed, so WPF hands that subtree no peer to walk and a client reaches
+                            // the row only after opening the panel - which is the live group's check,
+                            // pattern by pattern. This is the control working as designed, and the
+                            // opposite of the defect: a node missing because its container raises no
+                            // peer is missing whether or not anything is on screen. Excused only on the
+                            // invisibility, so a genuinely flattened region still fails above.
+                            hidden.Add(id);
+                        }
+                        else
+                        {
+                            detached.Add($"{id} is visible but not under {under} in the peer tree");
+                        }
+                    }
+                }
+            }
+            // A node with an id and nothing else is addressable but unreadable, which is the trap the
+            // rail's container style exists to avoid. Asked of the element rather than of a table, so
+            // the check follows the markup: wherever a region carries a name - literal or bound - the
+            // node has to answer with it.
+            var promised = AutomationProperties.GetName(holder);
+            if (promised.Length > 0 && !string.Equals(peer.GetName(), promised,
+                    StringComparison.Ordinal))
+            {
+                unnamed.Add($"{id}: '{peer.GetName()}' against '{promised}'");
+            }
+        }
+        Check($"the {demanded.Length} ids the capture harness addresses are nodes in the peer tree",
+              missing.Count == 0 && noPeer.Count == 0 && offControlView.Count == 0,
+              string.Join(" | ", missing.Concat(noPeer).Concat(offControlView).Take(6)));
+        // Every nested pair is accounted for: descended the peer tree, or excused as a row in a
+        // section that starts shut. Counting the pairs rather than requiring a bare minimum is what
+        // stops the check going green by silently skipping the table.
+        var nested = demanded.Count(pair => pair.Under is not null);
+        Check("each region's node sits under its container's node, so a driver finds a card and not a flat window",
+              detached.Count == 0 && walked + hidden.Count == nested,
+              $"{walked}/{nested} pairs descended through the peer tree at rest, "
+              + $"{hidden.Count} sit in a section that starts shut [{string.Join(",", hidden)}]; "
+              + string.Join(" | ", detached.Take(6)));
+        Check("the nodes the markup names also answer with that name",
+              unnamed.Count == 0, string.Join("/", unnamed.Take(6)));
+        Check("the deleted band is gone and nothing took its id",
+              !owners.ContainsKey("shell.hostStrip"),
+              string.Join("/", owners.Keys.Where(key => key.StartsWith("shell.", StringComparison.Ordinal))));
+    }
+
+    /// <summary>
+    /// Whether the element is one of the shell's exposed containers - the types whose peer answers
+    /// "control element" without asking whether anything is on screen.
+    /// </summary>
+    private static bool IsExposedContainer(FrameworkElement element) =>
+        element is ExposedBorder or ExposedGrid or ExposedStack or ExposedItems;
+
+    /// <summary>
+    /// Whether climbing from a node reaches the container the markup put it in. Visual parent first,
+    /// because that is the chain a peer walk follows; then the logical parent and the templated parent,
+    /// so content inside a section that starts collapsed is still judged where it was written.
+    /// </summary>
+    private static bool NestedUnder(FrameworkElement node, FrameworkElement container)
+    {
+        DependencyObject? current = node;
+        for (var hops = 0; current is not null && hops < 200; hops++)
+        {
+            if (ReferenceEquals(current, container))
+            {
+                return true;
+            }
+            var parent = current is Visual ? VisualTreeHelper.GetParent(current) : null;
+            current = parent ?? LogicalTreeHelper.GetParent(current)
+                      ?? (current as FrameworkElement)?.TemplatedParent;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether descending a node's real children reaches <paramref name="wanted" />, which is the
+    /// nesting a UIA client walks. Peers are created per call, so the comparison is on the element a
+    /// peer belongs to - <c>FrameworkElementAutomationPeer.Owner</c>, which is the only public route
+    /// to it - rather than on the peer object. Bounded by a step count because a template that yields
+    /// itself must not spin the suite.
+    /// </summary>
+    private static bool DescendsTo(AutomationPeer region, FrameworkElement wanted)
+    {
+        var stack = new Stack<AutomationPeer>();
+        stack.Push(region);
+        for (var steps = 0; stack.Count > 0 && steps < 800; steps++)
+        {
+            var current = stack.Pop();
+            if (current is FrameworkElementAutomationPeer owner
+                && ReferenceEquals(owner.Owner, wanted))
+            {
+                return true;
+            }
+            foreach (var child in current.GetChildren() ?? new List<AutomationPeer>())
+            {
+                stack.Push(child);
+            }
+        }
+        return false;
+    }
 
     // MARK: The bare keys a gesture cannot carry
 

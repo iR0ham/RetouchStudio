@@ -30,6 +30,8 @@ public static class EditorCommandCatalog
     public const string FileSaveProjectAs = "file.save.project.as";
     public const string FileExport = "file.export";
     public const string FileBatchExport = "file.export.batch";
+    public const string FileCancelBatch = "file.cancel.batch";
+    public const string FileCancelExport = "file.cancel.export";
     public const string AppSettings = "app.settings";
     public const string FileExit = "file.exit";
     public const string EditUndo = "edit.undo";
@@ -47,6 +49,12 @@ public static class EditorCommandCatalog
     public const string RetouchReset = "retouch.reset";
     public const string RetouchCompare = "retouch.compare";
     public const string RetouchFaceOverlay = "retouch.face.overlay";
+    /// <summary>
+    /// The model manager. macOS opens it from a bar button and gives it no menu row; this build
+    /// moves the bar's bottom strip into the canvas, so the row is what keeps the action
+    /// discoverable once the button is gone. See the reason in the table below.
+    /// </summary>
+    public const string RetouchModels = "retouch.models";
     public const string WindowMinimize = "window.minimize";
     public const string WindowZoom = "window.zoom";
     public const string HelpAbout = "help.about";
@@ -54,13 +62,17 @@ public static class EditorCommandCatalog
     public const string HelpContents = "help.contents";
 
     /// <summary>
-    /// The reasons an item is disabled. Each one names its parity row, so the
-    /// menu says where the work is tracked instead of looking merely broken.
+    /// The reasons an item is disabled. Each is the plain sentence a person reads as the menu
+    /// tooltip, and each carries its parity row separately in the table below: the second window's
+    /// report found "(parity row M42)" printed in a tooltip, which tells the reader nothing they can
+    /// act on. See <c>ToolRailEntry.ParityRow</c> for the same split on the tool bar.
     /// </summary>
-    public const string ReasonSmartAnalyze = "Smart Analyze is not on Windows yet (parity row M30)";
-    public const string ReasonFaceOverlay = "The face overlay needs the landmark model, which is owner-gated (parity row M53)";
-    public const string ReasonSettings = "Settings are not on Windows yet (parity row M42)";
-    public const string ReasonInfoWindows = "This window is not on Windows yet (parity row M45)";
+    public const string ReasonSmartAnalyze =
+        "Smart Analyze needs the face and skin models, which are not installed in this version.";
+    public const string ReasonFaceOverlay =
+        "The face overlay needs the landmark model, which is not installed in this version.";
+    public const string ReasonSettings = "Settings are not in this version yet.";
+    public const string ReasonInfoWindows = "This window is not in this version yet.";
 
     /// <summary>
     /// What the Open Recent submenu says when there is nothing in it - the macOS
@@ -115,8 +127,20 @@ public static class EditorCommandCatalog
             gesture: Ctrl(CommandKey.E), required: EditorFlags.HasDocument | EditorFlags.IsIdle),
         New(FileBatchExport, CommandSection.File, "Batch Export…",
             gesture: CtrlShift(CommandKey.E), required: EditorFlags.HasDocument | EditorFlags.IsIdle),
+        // Beyond the macOS menu. The reference offers the two cancels as toolbar buttons; this build
+        // had them in a full-width strip under the columns, which the second window measured as
+        // taking the vertical space the left column's three cards needed, and as a pair of buttons
+        // that sat there whether or not anything was running. The strip is gone, so the actions live
+        // here - each one enabled only while the work it stops is running, which is what a menu row
+        // can say and a permanent button cannot. Neither carries a gesture: the reference has none
+        // for them, and the keys this host has left are the tool rail's digits and its own holds.
+        New(FileCancelBatch, CommandSection.File, "Cancel Batch Export",
+            required: EditorFlags.IsBatchRunning),
+        New(FileCancelExport, CommandSection.File, "Cancel Export",
+            required: EditorFlags.IsExportRunning),
         Sep(CommandSection.File, "file.sep.app"),
-        New(AppSettings, CommandSection.File, "Settings…", unavailable: ReasonSettings),
+        New(AppSettings, CommandSection.File, "Settings…",
+            unavailable: ReasonSettings, parity: "M42"),
         // A Windows-idiomatic end of the File menu; macOS quits with ⌘Q in the
         // application menu, which Windows has no equivalent of.
         New(FileExit, CommandSection.File, "Exit"),
@@ -161,7 +185,7 @@ public static class EditorCommandCatalog
         // either host's menu face: a shortcut printed beside a row that cannot run
         // promises a key that will do nothing when it is pressed.
         New(RetouchSmartAnalyze, CommandSection.Retouch, "Smart Analyze",
-            required: EditorFlags.HasDocument, unavailable: ReasonSmartAnalyze),
+            required: EditorFlags.HasDocument, unavailable: ReasonSmartAnalyze, parity: "M30"),
         Sep(CommandSection.Retouch, "retouch.sep.reset"),
         New(RetouchReset, CommandSection.Retouch, "Reset All Adjustments",
             gesture: Ctrl(CommandKey.R),
@@ -172,7 +196,12 @@ public static class EditorCommandCatalog
             required: EditorFlags.HasDocument),
         New(RetouchFaceOverlay, CommandSection.Retouch, "Show Face Overlay",
             kind: CommandKind.Toggle, required: EditorFlags.HasDocument,
-            unavailable: ReasonFaceOverlay),
+            unavailable: ReasonFaceOverlay, parity: "M53"),
+        // Beyond the macOS menu: the reference opens the model manager from a button in the strip
+        // below its columns. This build moves that strip's navigation into the canvas and drops the
+        // rest of its buttons, so the manager keeps a named place to be found - and it is callable
+        // with no document, because installing a model is not an edit to a photo.
+        New(RetouchModels, CommandSection.Retouch, "AI Models…"),
 
         // Windows window management. The macOS Window group is system-supplied.
         New(WindowMinimize, CommandSection.Window, "Minimize"),
@@ -182,11 +211,12 @@ public static class EditorCommandCatalog
         // CommandGroup(replacing: .appInfo) and (.help), minus the Language
         // submenu: a language switch needs the settings window (M42).
         New(HelpAbout, CommandSection.Help, "About Retouch Studio",
-            unavailable: ReasonInfoWindows),
+            unavailable: ReasonInfoWindows, parity: "M45"),
         Sep(CommandSection.Help, "help.sep.tutorial"),
-        New(HelpTutorial, CommandSection.Help, "Tutorial", unavailable: ReasonInfoWindows),
+        New(HelpTutorial, CommandSection.Help, "Tutorial",
+            unavailable: ReasonInfoWindows, parity: "M45"),
         New(HelpContents, CommandSection.Help, "Retouch Studio Help",
-            unavailable: ReasonInfoWindows),
+            unavailable: ReasonInfoWindows, parity: "M45"),
     };
 
     public static IReadOnlyList<EditorCommand> All => Commands;
@@ -280,7 +310,8 @@ public static class EditorCommandCatalog
                                      CommandGesture? gesture = null,
                                      CommandGesture? alternate = null,
                                      EditorFlags? toggle = null,
-                                     string? unavailable = null) =>
+                                     string? unavailable = null,
+                                     string? parity = null) =>
         new()
         {
             Id = id,
@@ -293,6 +324,7 @@ public static class EditorCommandCatalog
             AlternateGesture = alternate,
             ToggleFlag = toggle,
             UnavailableReason = unavailable,
+            ParityRow = parity,
         };
 
     private static EditorCommand Sep(CommandSection section, string id) =>

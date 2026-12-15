@@ -11,6 +11,7 @@ using RetouchStudio.App.Design;
 using RetouchStudio.App.Workspace;
 using RetouchStudio.Core.Design;
 using RetouchStudio.Core.Project;
+using RetouchStudio.Core.Workspace;
 
 namespace RetouchStudio.Tests;
 
@@ -579,11 +580,15 @@ internal static class ShellSurfaceTests
         Check("the bar's centre label is the reference's empty sentence",
               ShellCopy.NoImageOpen == "No image open" && ShellCopy.Edited == "Edited"
               && ShellCopy.Export == "Export");
-        Check("the help mark states there is no tour, and the markup switches it off with it",
-              ShellCopy.HelpDisabled.StartsWith("parity:", StringComparison.Ordinal)
+        Check("the help mark says there is no tour, in words a person reads, and the markup "
+              + "switches it off with it",
+              ShellCopy.HelpDisabled == "This version has no guided tour to show yet."
+              && !Program.UsesInternalJargon(ShellCopy.HelpDisabled)
               && WindowText.Contains("ShellCopy.HelpDisabled", StringComparison.Ordinal));
-        Check("the generative surfaces are owner-gated and say so on the control",
-              GenerativeCards.OwnerGatedReason.Length > 0
+        Check("the generative cards say why they cannot be used, on the control, without the "
+              + "project's own vocabulary",
+              GenerativeCards.AiUnavailableReason.Length > 0
+              && !Program.UsesInternalJargon(GenerativeCards.AiUnavailableReason)
               && WindowText.Contains("GenerativeReason", StringComparison.Ordinal));
         Check("the two strength tracks carry the reference's own defaults",
               GenerativeCards.StrengthRows.Count == 2
@@ -657,6 +662,12 @@ internal static class ShellSurfaceTests
               unknown.Length == 0, string.Join("/", unknown));
         // The explanation a row can be seen through: its own reason, or the note the section prints
         // under its rows. Both reach the screen; a row with neither is a control that looks broken.
+        //
+        // The sentence is checked for what it must not contain as well: the second visual window read
+        // "(parity row M42)" and "owner-gated" on screen, which are this repository's vocabulary about
+        // the port, not information a person can use. The matrix rows are still recorded - on the pill
+        // that opens the panel (<c>ToolRailEntry.ParityRow</c>) and on the disabled menu items
+        // (<c>EditorCommand.ParityRow</c>) - just not in the ink.
         var mute = sections.SelectMany(section => section.Rows.Select(row => (section, row)))
             .Where(pair => !pair.row.IsWired
                            && pair.row.Kind is not (InspectorRowKind.Note
@@ -664,10 +675,7 @@ internal static class ShellSurfaceTests
             .Select(pair => (Section: pair.section.Id, Row: pair.row.Id,
                              Sentence: pair.row.UnavailableReason ?? pair.section.Note))
             .Where(triple => triple.Sentence is not { Length: > 0 }
-                             || !(triple.Sentence.StartsWith("parity", StringComparison.Ordinal)
-                                  || triple.Sentence.StartsWith("owner-gated",
-                                       StringComparison.Ordinal)
-                                  || triple.Sentence.Contains("macOS", StringComparison.Ordinal)))
+                             || Program.UsesInternalJargon(triple.Sentence))
             .Select(triple => $"{triple.Section}/{triple.Row}")
             .ToArray();
         Check("a row with no key behind it is read-only and carries the sentence that says why",
@@ -677,10 +685,11 @@ internal static class ShellSurfaceTests
                   .All(section => section.Rows.Count == 0
                                   && section.Id is "crop" or "export"));
         var presetsFacts = InspectorCatalog.Find("presets");
-        Check("the preset section is the note the parity row states, not an empty grid",
+        Check("the preset section says there is nothing installed, not an empty grid",
               presetsFacts is { HasPresets: true } presets
               && presets.Rows.Count == 0
-              && presets.Note == ToolRailCatalog.NoPresets,
+              && presets.Note == ToolRailCatalog.NoPresets
+              && !Program.UsesInternalJargon(presets.Note),
               presetsFacts is null
                   ? "the catalogue has no presets section"
                   : $"rows={presetsFacts.Rows.Count} reason={presetsFacts.UnavailableReason} "
@@ -692,12 +701,10 @@ internal static class ShellSurfaceTests
         var silent = sections.Where(section => !(section.HasHostBody
                                                  || section.Rows.Any(row => row.IsWired)))
             .Where(section => !(section.Note is { Length: > 0 } note
-                                && (note.StartsWith("parity", StringComparison.Ordinal)
-                                    || note.StartsWith("owner-gated", StringComparison.Ordinal)
-                                    || note.Contains("macOS", StringComparison.Ordinal))))
+                                && !Program.UsesInternalJargon(note)))
             .Select(section => section.Id)
             .ToArray();
-        Check("a panel this host cannot move explains itself in the note the section prints",
+        Check("a panel that changes nothing here explains itself in the note the section prints",
               silent.Length == 0, string.Join("/", silent));
         var printed = Regex.Matches(WindowText, "Text=\"\\{Binding Note\\}\"").Count;
         var explained = sections.Count(section => section.Note is { Length: > 0 });
@@ -850,11 +857,40 @@ internal static class ShellSurfaceTests
             .Select(group => group.Key).ToArray();
         Check("no two elements in the window claim the same automation id",
               doubled.Length == 0, string.Join("/", doubled));
-        Check("the accordion root, the rail, the toasts and the host strip are all addressable",
-              new[] { "inspector.root", "shell.rail", "shell.toasts", "shell.hostStrip",
-                      "shell.hint", "canvas.viewTools" }.All(HasAutomationId));
-        Check("the S1 rail navigation reaches the accordion it must open",
-              CodeBehind.Contains("_shell.OpenSection(mode.TargetSection)",
+        // The second window's report listed the ids that were set in markup yet absent from the
+        // accessibility tree, because the element carrying each one is a Border, Grid, StackPanel or
+        // ItemsControl - types whose OnCreateAutomationPeer returns null, so WPF promotes their
+        // children and the container itself never becomes a node. This list is the report's list; the
+        // markup answer is ui:ExposedBorder / ExposedGrid / ExposedStack / ExposedItems, and
+        // ShellLoadTests.ExposedIds takes each element's real peer and asserts the id is on a node its
+        // container descends through, which is what the report actually needed.
+        Check("every id the capture harness addresses by name is set in the markup",
+              new[] { "shell.bar", "bar.unsavedDot", "column.left", "card.smart", "card.ai",
+                      "card.status", "column.canvas", "canvas.emptyState", "canvas.viewTools",
+                      "shell.navDock", "shell.rail", "shell.status", "shell.toasts", "shell.hint",
+                      "inspector.root" }.All(HasAutomationId)
+              && !HasAutomationId("shell.hostStrip"),
+              string.Join("/", new[] { "shell.navDock", "shell.status" }
+                  .Where(id => !HasAutomationId(id))));
+        // The structural rule behind that whole list. An AutomationId is only reachable when the
+        // element carrying it hands WPF an automation peer: UIElement declares OnCreateAutomationPeer
+        // returning null, and Border, Grid, StackPanel, DockPanel, ContentControl,
+        // HeaderedContentControl and ItemsControl never override it, so an id written on one of those
+        // is dropped at the tree boundary and the region has no node at all - which is why the capture
+        // harness reported ten of them missing while the markup looked correct. Resolving each
+        // id-carrying element to its CLR type covers the entire class of defect, including a
+        // container added later that nobody thought to test, in either of the two files that address
+        // regions by id.
+        var unexposed = Window.Root!.DescendantsAndSelf().Concat(Shell.Root!.DescendantsAndSelf())
+            .Select(el => (el, id: Attr(el, "AutomationId", "AutomationProperties")))
+            .Where(pair => pair.id is { Length: > 0 })
+            .Select(pair => (pair.el, id: pair.id!, type: ClrType(pair.el)))
+            .Where(pair => pair.type is null || !RaisesPeer(pair.type!))
+            .Select(pair => $"{pair.id}:{pair.el.Name.LocalName}@{Line(pair.el)}")
+            .ToArray();
+        Check("no automation id is written on a type that cannot raise an automation peer",
+              unexposed.Length == 0, string.Join(" ", unexposed));
+        Check("the S1 rail navigation reaches the accordion it must open",              CodeBehind.Contains("_shell.OpenSection(mode.TargetSection)",
                                   StringComparison.Ordinal)
               && InspectorCatalog.Sections.All(section => section.AutomationId
                   .StartsWith("inspector.", StringComparison.Ordinal))
@@ -1143,15 +1179,18 @@ internal static class ShellSurfaceTests
             }
         }
 
+        // The item type comes from anything that is an items control, not from the element being
+        // spelled "ItemsControl": the shell's collections are the exposed subclasses, because an
+        // ItemsControl written plainly never raises a peer and the id on it reaches no inspector.
+        // Judging the local name made the walk lose the item context exactly where the rail binds one.
+        var local = element.Name.LocalName;
+        var isItemsHost = ClrType(element) is { } declared && typeof(System.Windows.Controls.ItemsControl).IsAssignableFrom(declared);
         var itemsSource = Attr(element, "ItemsSource");
-        if (itemsSource is not null
-            && (element.Name.LocalName == "ItemsControl"
-                || element.Name.LocalName == "ListBox" || element.Name.LocalName == "ListView"))
+        if (itemsSource is not null && isItemsHost)
         {
             item = ItemType(itemsSource, ctx, owner);
         }
 
-        var local = element.Name.LocalName;
         if (local is "DataTemplate" or "ControlTemplate" or "ItemsPanelTemplate")
         {
             if (local is "ControlTemplate" or "ItemsPanelTemplate")
@@ -1186,7 +1225,7 @@ internal static class ShellSurfaceTests
         // ItemsControl bound, but every setter fires against the item. Judged any other way the walk
         // reads "ShellNavigation.Title does not exist" for a name the container really does carry,
         // and the honest fix is the scope, not the markup.
-        if (local == "ItemsControl.ItemContainerStyle")
+        if (local.EndsWith(".ItemContainerStyle", StringComparison.Ordinal))
         {
             if (item is null)
             {
@@ -1647,8 +1686,6 @@ internal static class ShellSurfaceTests
              "Runs on this PC. Nothing is uploaded."),
             ("the zoom bullet's input deviation", ShellCopy.FeatureZoom,
              "Drag to move the photo, or hold Ctrl and scroll to zoom"),
-            ("the format sentence's scope", ShellCopy.DropSubtitle,
-             "Or use the button below — JPEG, PNG, TIFF and BMP are supported"),
         };
         foreach (var (label, value, expected) in deviations)
         {
@@ -1656,14 +1693,97 @@ internal static class ShellSurfaceTests
                   value == expected && WindowText.Contains(value, StringComparison.Ordinal) == false,
                   value);
         }
+
+        // The second window read the empty state as a lie: the subtitle named four formats while the
+        // open dialog filtered six. The sentence is now generated from the same list the dialog
+        // builds its filter from, so the check below compares the three surfaces with each other.
+        // Comparing them with a retyped literal is what let them drift in the first place - the
+        // literal stayed green while the list grew.
+        var openNames = ShellCopy.OpenFormats.Select(format => format.Name)
+            .Distinct(StringComparer.Ordinal).ToArray();
+        Check("the empty-state sentence is generated from the open-format list",
+              ShellCopy.DropSubtitle ==
+                  $"Or use the button below — {ShellCopy.OpenFormatNames} are supported"
+              && openNames.All(name => ShellCopy.DropSubtitle.Contains(name,
+                     StringComparison.Ordinal))
+              && WindowText.Contains("{x:Static core:ShellCopy.DropSubtitle}",
+                     StringComparison.Ordinal)
+              && !WindowText.Contains(ShellCopy.DropSubtitle, StringComparison.Ordinal),
+              ShellCopy.DropSubtitle);
+
+        // What the picker offers has to be what the sentence promises, in both directions. The filter
+        // is generated, so agreeing with it is one half; the other half is that a human-readable name
+        // still stands behind each pattern, which no derivation can prove and a growing list quietly
+        // breaks. The table below is that contract: a new pattern with no name behind it, or a name
+        // spelled out of existence, fails here and forces the sentence to be read again.
+        var declared = new (string Name, string Ext)[]
+        {
+            ("JPEG", "jpg"), ("JPEG", "jpeg"), ("PNG", "png"), ("HEIC", "heic"),
+            ("TIFF", "tif"), ("TIFF", "tiff"), ("BMP", "bmp"),
+        };
+        Check("the open dialog filters on exactly the formats the sentence names",
+              ShellCopy.OpenFileFilter == "Images|"
+                  + string.Join(";", ShellCopy.OpenFormats.Select(format => format.Pattern))
+                  + "|All files|*.*"
+              && ShellCopy.OpenFormats.Select(format => (format.Name,
+                     format.Pattern.StartsWith("*.", StringComparison.Ordinal)
+                         ? format.Pattern[2..] : format.Pattern))
+                  .SequenceEqual(declared)
+              && openNames.All(name => ShellCopy.DropSubtitle.Contains(name,
+                     StringComparison.Ordinal))
+              && ShellCopy.OpenFormatNames ==
+                  string.Join(", ", openNames[..^1]) + " and " + openNames[^1],
+              ShellCopy.OpenFileFilter);
+
+        // HEIC is the honest exception, and the two halves of the truth must stay separate: this
+        // build decodes it (evidence-windows/u3-harness.txt: "probe HEIC decode: kept (256x256)")
+        // and cannot write it (WindowsImageCodec.cs:295-296, because the HEIF encoder is an optional
+        // system component). A subtitle that promised HEIC out, or an export list that offered it,
+        // would be the same defect with the formats swapped - so the sentence is also required not to
+        // claim anything about saving.
+        var formatBox = Window.Root!.DescendantsAndSelf().FirstOrDefault(el =>
+            string.Equals(Attr(el, "AutomationId", "AutomationProperties"), "export.format",
+                          StringComparison.Ordinal));
+        var pickerFormats = formatBox is null
+            ? Array.Empty<string>()
+            : formatBox.Descendants()
+                .Where(el => el.Name.LocalName == "ComboBoxItem")
+                .Select(el => Attr(el, "Content") ?? string.Empty)
+                .ToArray();
+        Check("HEIC opens, never exports, and the empty state says nothing about saving",
+              openNames.Contains("HEIC")
+              && ShellCopy.ExportFormatNames.SequenceEqual(pickerFormats)
+              && ShellCopy.ExportFormatNames.All(name => !name.Equals("HEIC", StringComparison.Ordinal))
+              && ShellCopy.ExportFormatNames.All(name => openNames.Contains(name))
+              && !ShellCopy.DropSubtitle.Contains("save", StringComparison.OrdinalIgnoreCase)
+              && !ShellCopy.DropSubtitle.Contains("export", StringComparison.OrdinalIgnoreCase),
+              $"open [{string.Join(", ", openNames)}] export [{string.Join(", ", pickerFormats)}]");
+
+        // The scope sentence counts the sliders it says are applied, so the count is a claim the
+        // catalogue can be held to: nine rows in Color & Light carry a real AdjustmentItem key, and
+        // the Skin section's nine rows do not. If a row is unwired, the sentence has to change with
+        // it, which is why the number here is looked up rather than typed twice.
+        var colorWired = InspectorCatalog.Sections
+            .First(section => string.Equals(section.Id, "color", StringComparison.Ordinal))
+            .Rows.Count(row => row.IsWired && row.Kind == InspectorRowKind.Slider);
+        Check("the scope sentence's slider count is the colour section's measured wired rows",
+              colorWired == 9
+              && ShellCopy.HostScopeNote.Contains($"{CountWord(colorWired)} colour and light sliders",
+                     StringComparison.Ordinal)
+              && InspectorCatalog.Sections.First(section =>
+                     string.Equals(section.Id, "skin", StringComparison.Ordinal))
+                 .Rows.Count(row => row.IsWired) == 0,
+              $"{colorWired} wired colour rows");
+
         Check("the accordion footer quotes the host's scope sentence rather than typing it",
               WindowText.Contains("{x:Static core:ShellCopy.HostScopeNote}",
                   StringComparison.Ordinal)
               && !WindowText.Contains(ShellCopy.HostScopeNote, StringComparison.Ordinal)
-              && ShellCopy.HostScopeNote.StartsWith("The Windows host writes JPEG",
+              && ShellCopy.HostScopeNote.StartsWith("This version writes JPEG",
                      StringComparison.Ordinal)
-              && ShellCopy.HostScopeNote.EndsWith("are not part of this host yet.",
-                     StringComparison.Ordinal),
+              && ShellCopy.HostScopeNote.EndsWith("are not in this version yet.",
+                     StringComparison.Ordinal)
+              && !Program.UsesInternalJargon(ShellCopy.HostScopeNote),
               ShellCopy.HostScopeNote);
         Check("the reference's macOS sentence is kept only as a note, never displayed",
               ShellCopy.AppleLocalNote.Contains("Mac", StringComparison.Ordinal)
@@ -1677,17 +1797,145 @@ internal static class ShellSurfaceTests
         // as a bug. Collecting all three also keeps the count honest: a check over one empty channel
         // would pass while the other two went unread.
         var reasons = InspectorCatalog.Sections.Select(section => section.Note)
+            .Concat(InspectorCatalog.Sections.Select(section => section.UnavailableReason))
             .Concat(InspectorCatalog.Sections.SelectMany(section => section.Rows)
                 .Select(row => row.UnavailableReason))
             .Concat(ToolRailCatalog.Entries.Select(entry => entry.UnavailableReason))
+            .Concat(ShellModeCatalog.Modes.Select(mode => mode.UnavailableReason))
             .Where(reason => reason is { Length: > 0 })
             .Select(reason => reason!)
             .ToArray();
-        Check("the read-only sentences are parity sentences, not apologies",
-              reasons.Length >= 20 && reasons.All(reason => reason.Length > 12),
+        Check("the read-only sentences name the feature and what to expect, not the migration",
+              reasons.Length >= 20 && reasons.All(reason => reason.Length > 12)
+              && reasons.All(reason => reason[^1] == '.')
+              && reasons.All(reason => !Program.UsesInternalJargon(reason)),
               $"{reasons.Length} sentences, shortest "
               + $"{(reasons.Length == 0 ? 0 : reasons.Min(reason => reason.Length))}");
+
+        // The whole of the second channel this slice is about: no internal vocabulary reaches the
+        // screen. The report found "parity M30", "owner-gated" and "macOS host" printed in tooltips -
+        // phrases that name the migration rather than the product, and tell a reader nothing they can
+        // act on. Each sentence below is a value some surface displays, collected from the catalogues
+        // the view builds itself from, so the sweep covers what renders without needing a window.
+        //
+        // Sweeping the displayed channels only would be half the fix: the citation each sentence used
+        // to carry is what keeps the claim traceable, so the last check proves every unwired entry
+        // still names its matrix row in the parallel field.
+        var displayed = new List<(string Channel, string Text)>();
+        void Add(string channel, string? text)
+        {
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                displayed.Add((channel, text!));
+            }
+        }
+
+        foreach (var field in typeof(ShellCopy).GetFields(BindingFlags.Public | BindingFlags.Static))
+        {
+            if (field.IsLiteral && field.GetRawConstantValue() is string value
+                && !string.Equals(field.Name, nameof(ShellCopy.AppleLocalNote),
+                                  StringComparison.Ordinal))
+            {
+                // AppleLocalNote is the reference's own sentence, kept only so the check above can
+                // prove the markup never displays it. Everything else here is a string a surface
+                // binds.
+                Add($"ShellCopy.{field.Name}", value);
+            }
+        }
+        foreach (var property in typeof(ShellCopy).GetProperties(
+                     BindingFlags.Public | BindingFlags.Static))
+        {
+            if (property.PropertyType == typeof(string)
+                && property.GetGetMethod() is { IsStatic: true } getter
+                && getter.Invoke(null, null) is string value)
+            {
+                Add($"ShellCopy.{property.Name}", value);
+            }
+        }
+        foreach (var entry in ToolRailCatalog.Entries)
+        {
+            Add($"tool.{entry.Id}.title", entry.Title);
+            Add($"tool.{entry.Id}.subtitle", entry.Subtitle);
+            Add($"tool.{entry.Id}.help", entry.Help);
+            Add($"tool.{entry.Id}.reason", entry.UnavailableReason);
+        }
+        foreach (var (icon, text) in ShellCopy.FeatureBullets)
+        {
+            Add($"bullet.{icon}", text);
+        }
+        foreach (var row in GenerativeCards.StrengthRows)
+        {
+            Add($"card.{row.Id}", row.Title);
+        }
+        foreach (var chip in GenerativeCards.QuickEditChips)
+        {
+            Add($"chip.{chip.Id}.title", chip.Title);
+            Add($"chip.{chip.Id}.instruction", chip.Instruction);
+        }
+        foreach (var tool in GenerativeCards.MaskTools)
+        {
+            Add("card.maskTool", tool);
+        }
+        Add("card.ai.reason", GenerativeCards.AiUnavailableReason);
+        foreach (var section in InspectorCatalog.Sections)
+        {
+            Add($"section.{section.Id}.title", section.Title);
+            Add($"section.{section.Id}.hint", section.Hint);
+            Add($"section.{section.Id}.note", section.Note);
+            Add($"section.{section.Id}.reason", section.UnavailableReason);
+            foreach (var row in section.Rows)
+            {
+                // A Note row's Title is the sentence a person reads, not a label.
+                Add($"row.{section.Id}.{row.Id}", row.Title);
+                Add($"row.{section.Id}.{row.Id}.reason", row.UnavailableReason);
+            }
+        }
+        foreach (var command in EditorCommandCatalog.All)
+        {
+            Add($"menu.{command.Id}.title", command.Title);
+            Add($"menu.{command.Id}.reason", command.UnavailableReason);
+        }
+        foreach (var mode in ShellModeCatalog.Modes)
+        {
+            Add($"rail.{mode.Id}.title", mode.Title);
+            Add($"rail.{mode.Id}.description", mode.Description);
+            Add($"rail.{mode.Id}.reason", mode.UnavailableReason);
+        }
+        var dirty = displayed
+            .Where(pair => Program.UsesInternalJargon(pair.Text))
+            .Select(pair => $"{pair.Channel}=[{pair.Text}]")
+            .ToArray();
+        Check($"the {displayed.Count} displayed sentences carry no internal vocabulary",
+              displayed.Count >= 120 && dirty.Length == 0,
+              dirty.Length == 0 ? null : string.Join(" ; ", dirty));
+        Check("an unwired entry keeps its matrix citation in the parallel field, never in the copy",
+              ToolRailCatalog.Entries.Where(entry => entry.UnavailableReason is { Length: > 0 })
+                  .All(entry => entry.ParityRow is { Length: > 0 })
+              && ShellModeCatalog.DeferredModes().All(mode => mode.ParityRow is { Length: > 0 })
+              && EditorCommandCatalog.All
+                  .Where(command => command.UnavailableReason is { Length: > 0 })
+                  .All(command => command.ParityRow is { Length: > 0 })
+              && displayed.Count(pair => Regex.IsMatch(pair.Text, @"\b[MS]\d{1,2}\b")) == 0,
+              $"{ToolRailCatalog.Entries.Count(entry => entry.UnavailableReason is {Length: > 0})} "
+              + $"unwired pills, {ShellModeCatalog.DeferredModes().Count} deferred rail entries");
     }
+
+    /// <summary>
+    /// A count in the word the copy uses. The scope sentence says "the nine colour and light
+    /// sliders", and the check derives the word from the catalogue's measured row count instead of
+    /// matching a hand-typed number, so a row that loses its engine has to fail here rather than
+    /// leave a true-looking sentence on screen.
+    /// </summary>
+    private static string CountWord(int count) =>
+        count >= 0 && count < Words.Length
+            ? Words[count]
+            : count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static readonly string[] Words =
+    {
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    };
 
     // MARK: Reading helpers
 
@@ -1861,10 +2109,22 @@ internal static class ShellSurfaceTests
     private static readonly Dictionary<string, Type?> TypeCache = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// Whether a type puts itself into the automation tree. <c>UIElement</c> declares
+    /// <c>OnCreateAutomationPeer</c> returning null; a type that still inherits that declaration has
+    /// no peer, and WPF promotes its children instead of giving it a node, so anything addressed by id
+    /// on it cannot be found. The <c>ui:Exposed*</c> containers exist to make that declaration false
+    /// for exactly the regions the shell names.
+    /// </summary>
+    private static bool RaisesPeer(Type type) =>
+        type.GetMethod("OnCreateAutomationPeer",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.DeclaringType
+        is { } owner && owner != typeof(System.Windows.UIElement);
+
+    /// <summary>
     /// The CLR type an element name stands for, resolved through the document's own namespace
-    /// declarations. WPF's own types are looked up by short name across the four namespaces the
-    /// markup actually uses, which is how a mistyped element or a stale prefix is caught here
-    /// rather than at the point a window fails to open.
+    /// declarations. WPF's own types are looked up by short name across the namespaces the markup
+    /// actually uses, which is how a mistyped element or a stale prefix is caught here rather than at
+    /// the point a window fails to open.
     /// </summary>
     private static Type? ClrType(XElement element)
     {

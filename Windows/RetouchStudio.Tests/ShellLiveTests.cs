@@ -844,9 +844,10 @@ internal static class ShellLiveTests
         Check("the highlight follows the selection rather than lagging behind it",
               Shell.Tools.Single(pill => pill.IsSelected).Id == "color");
         var makeupPill = Shell.Tools.First(pill => pill.Id == "makeup");
-        Check("a pill this host cannot run is still selectable and still says why",
+        Check("a pill that cannot run here is still selectable and still says why, in plain words",
               !makeupPill.IsWired
-              && makeupPill.Reason!.StartsWith("parity", StringComparison.Ordinal),
+              && makeupPill.Reason is { Length: > 0 }
+              && !Program.UsesInternalJargon(makeupPill.Reason),
               makeupPill.Reason);
         Shell.SelectById("makeup");
         Check("choosing an unwired tool opens its panel, which is where the reason is read",
@@ -957,9 +958,9 @@ internal static class ShellLiveTests
               Shell.Bullets.Count == 5 && Shell.Bullets.All(bullet =>
                   bullet.Text.Length > 10 && GlyphCatalog.Defines(bullet.Icon)),
               string.Join("/", Shell.Bullets.Select(bullet => bullet.Icon)));
-        Check("the analyse control states why it is switched off",
-              Shell.AnalyzeReason.StartsWith("parity", StringComparison.Ordinal)
-              || Shell.AnalyzeReason.Length > 10, Shell.AnalyzeReason);
+        Check("the analyse control states why it is switched off, without the port's own words",
+              Shell.AnalyzeReason.Length > 10 && !Program.UsesInternalJargon(Shell.AnalyzeReason),
+              Shell.AnalyzeReason);
 
         // The review of the first window (cr-ui-visual-review-0340.md, N-1) found the export pill lit
         // on an empty plane. TopBar.swift:159,164 gates it on hasImage, so the gate is asserted here

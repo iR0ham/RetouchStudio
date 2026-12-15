@@ -347,7 +347,7 @@ internal static class Program
     }
 
     /// <summary>
-    /// Opens a project whose edits this host cannot render and proves Export
+    /// Opens a project whose edits this version cannot show and proves Export
     /// names them before writing anything. "No" must leave the photo unwritten
     /// and the document open, which is the whole point of the guard.
     /// </summary>
@@ -408,14 +408,14 @@ internal static class Program
             ?? throw new InvalidOperationException("the Export click opened no window");
         var prompt = AutomationElement.FromHandle(promptHandle);
         var texts = AllTexts(prompt);
-        if (!texts.Contains("cannot render", StringComparison.Ordinal)
+        if (!texts.Contains("cannot show", StringComparison.Ordinal)
             || !texts.Contains("skin retouching", StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
                 $"the Export click did not raise the unsupported-edit prompt; " +
                 $"'{prompt.Current.Name}' says '{texts}'");
         }
-        Ok("Export named the skin retouching this host cannot render");
+        Ok("Export named the skin retouching this version cannot show");
 
         var no = FindButton(prompt, "No")
             ?? throw new InvalidOperationException("the prompt has no No button");

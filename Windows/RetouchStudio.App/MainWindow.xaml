@@ -67,87 +67,26 @@
           AutomationProperties.AutomationId="menu.bar" />
 
     <!--
-      The host's own strip. The reference has no equivalent, so it is deliberately outside the
-      three columns: the workspace rail (the S1 navigation contract), the file and batch actions
-      that have no menu command, and the status line the checks read by id. These stayed here
-      rather than moving onto the canvas overlay because the centre column is only about 470
-      wide at the minimum window size, and a control that fits only at full width is a control
-      nobody finds.
+      The host's bottom strip is gone, and deliberately so. The second visual window measured it at
+      112 px of vertical rail plus two rows of buttons under a 860 px shell: the left column's three
+      cards needed that space to be reachable without scrolling, and the reference has no equivalent
+      region at all. Where each of its parts went:
+
+        workspace rail (shell.rail)  -> a floating dock at the bottom of the canvas, which is the
+                                        reference's own idiom for canvas chrome
+                                        (CompareCanvas.swift:112-114, canvasDock)
+        status line (shell.status)   -> a floating status pill in the same canvas, which is where the
+                                        reference prints it (CompareCanvas.swift:95-108, :473-509)
+        dimension text               -> the pill's second half, exactly as the reference's pill
+                                        carries imageInfo (CompareCanvas.swift:490-496)
+        Open Project / Save Project / Batch Export… -> File menu rows that already exist and are
+                                        bound to these same window methods (EditorCommandCatalog)
+        Cancel Batch / Cancel Export / AI Models…   -> new File and Retouch menu rows, since the
+                                        buttons they replace are gone
+
+      The pan/zoom sentence is no longer printed: it is the canvas's help text, and its first half is
+      already one of the empty-state bullets. A strip of its own would re-create the band.
     -->
-    <Border DockPanel.Dock="Bottom" Background="{StaticResource RsPanel}"
-            BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0"
-            Padding="10,4,10,5" AutomationProperties.AutomationId="shell.hostStrip">
-      <StackPanel>
-        <DockPanel>
-          <ItemsControl x:Name="ModeRail" DockPanel.Dock="Left"
-                        ItemTemplate="{StaticResource ModePillTemplate}"
-                        ItemsSource="{Binding Modes}" VerticalAlignment="Center"
-                        AutomationProperties.AutomationId="shell.rail">
-            <!--
-              The container is the node a UIA walk reads first, and an unstyled ItemsControl makes it
-              answer with the record's ToString - "ShellMode { Id = tone, Title = Light & Color, ... }"
-              - which is what the first pixel window's tree carried. Only the name and the description
-              go here: the addressable id stays on the Button inside (mode.<id>, from the catalogue),
-              because a list item that answers to an id but supports no pattern is the trap this
-              window is meant to remove, not the one it should install.
-            -->
-            <ItemsControl.ItemContainerStyle>
-              <Style TargetType="ContentPresenter">
-                <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
-                <Setter Property="AutomationProperties.HelpText" Value="{Binding Description}" />
-              </Style>
-            </ItemsControl.ItemContainerStyle>
-          </ItemsControl>
-          <Border DockPanel.Dock="Left" Width="1" Background="{StaticResource LineBrush}"
-                  Margin="10,2" />
-          <Button DockPanel.Dock="Right" Content="AI Models…" Style="{StaticResource ToolButton}"
-                  Click="OpenModels_Click" Margin="6,0,0,0"
-                  ToolTip="Download, verify, switch or remove local AI models" />
-          <Button DockPanel.Dock="Left" Content="Open Project" Style="{StaticResource ToolButton}"
-                  Click="OpenProject_Click" />
-          <Button DockPanel.Dock="Left" Content="Save Project" Style="{StaticResource ToolButton}"
-                  Click="Save_Click" Margin="6,0,0,0" />
-          <Button DockPanel.Dock="Left" Content="Batch Export…" Style="{StaticResource ToolButton}"
-                  Click="BatchExport_Click" Margin="6,0,0,0"
-                  IsEnabled="{Binding CanStartBatch}"
-                  ToolTip="Export every photo in a folder with these settings" />
-          <Button DockPanel.Dock="Left" Content="Cancel Batch" Style="{StaticResource ToolButton}"
-                  Click="CancelBatch_Click" Margin="6,0,0,0"
-                  IsEnabled="{Binding IsBatchRunning}"
-                  ToolTip="Stop the batch before its next photo" />
-          <Button DockPanel.Dock="Left" Content="Cancel Export" Style="{StaticResource ToolButton}"
-                  Click="CancelExport_Click" Margin="6,0,0,0"
-                  IsEnabled="{Binding IsExportRunning}"
-                  ToolTip="Stop the export before it publishes the photo" />
-          <Border />
-        </DockPanel>
-        <DockPanel Margin="0,5,0,0">
-          <TextBlock DockPanel.Dock="Right" Text="{Binding DimensionText}"
-                     Foreground="{StaticResource MutedBrush}" FontSize="11" />
-          <!-- The wheel gesture is the host's, not the reference's: macOS has no Ctrl+wheel
-               binding on this canvas. Recorded as an intentional deviation. -->
-          <TextBlock DockPanel.Dock="Right" Text="·  drag to pan · Ctrl+wheel to zoom · hold Space to compare  ·"
-                     Foreground="{StaticResource MutedBrush}" FontSize="11"
-                     Margin="0,0,10,0">
-            <TextBlock.Style>
-              <Style TargetType="TextBlock">
-                <Setter Property="Visibility" Value="Collapsed" />
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding HasDocument}" Value="True">
-                    <Setter Property="Visibility" Value="Visible" />
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </TextBlock.Style>
-          </TextBlock>
-          <!-- The status line is the Windows spelling of the macOS status pill, so the
-               shell reports a vanished recent file here and a check reads it by id. -->
-          <TextBlock Text="{Binding Status}" Foreground="{StaticResource TextBrush}"
-                     FontSize="11" TextTrimming="CharacterEllipsis"
-                     AutomationProperties.AutomationId="shell.status" />
-        </DockPanel>
-      </StackPanel>
-    </Border>
 
     <Grid>
       <Grid.RowDefinitions>
@@ -164,7 +103,7 @@
         unsaved state rather than an ornament. Undo, redo and Export are real commands; the help
         mark is switched off because this build has no guided tour, and says so.
       -->
-      <Border Grid.Row="0" Style="{StaticResource RsBar}"
+      <ui:ExposedBorder Grid.Row="0" ExposedAs="ToolBar" Style="{StaticResource RsBar}"
               AutomationProperties.AutomationId="shell.bar"
               AutomationProperties.Name="Tool bar">
         <Grid>
@@ -174,24 +113,24 @@
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
 
-          <ItemsControl x:Name="ToolRailHost" Grid.Column="0" Focusable="False"
+          <ui:ExposedItems ExposedAs="List" x:Name="ToolRailHost" Grid.Column="0" Focusable="False"
                         VerticalAlignment="Center" ItemsSource="{Binding Tools}"
                         AutomationProperties.AutomationId="bar.tools"
                         AutomationProperties.Name="Retouch tools">
             <!-- Same rule as the mode rail: the container states who it holds, the button inside
                  carries the id (tool.<catalogue id>) and every pattern a driver can use. -->
-            <ItemsControl.ItemContainerStyle>
+            <ui:ExposedItems.ItemContainerStyle>
               <Style TargetType="ContentPresenter">
                 <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
                 <Setter Property="AutomationProperties.HelpText" Value="{Binding Help}" />
               </Style>
-            </ItemsControl.ItemContainerStyle>
-            <ItemsControl.ItemsPanel>
+            </ui:ExposedItems.ItemContainerStyle>
+            <ui:ExposedItems.ItemsPanel>
               <ItemsPanelTemplate>
                 <StackPanel Orientation="Horizontal" />
               </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
+            </ui:ExposedItems.ItemsPanel>
+            <ui:ExposedItems.ItemTemplate>
               <DataTemplate>
                 <!-- A pill for a tool this host cannot run still selects: the bar is how a
                      person finds out what the panel holds, and the panel carries the reason. -->
@@ -204,8 +143,8 @@
                         AutomationProperties.Name="{Binding Title}"
                         AutomationProperties.HelpText="{Binding Reason}" />
               </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+            </ui:ExposedItems.ItemTemplate>
+          </ui:ExposedItems>
 
           <StackPanel x:Name="BarStatusHost" Grid.Column="1" Orientation="Horizontal"
                       VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -218,11 +157,31 @@
             <TextBlock Text="{Binding DocumentLabel}" FontSize="11.5" MaxWidth="190"
                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                        AutomationProperties.AutomationId="bar.document" />
-            <Ellipse Width="5" Height="5" Margin="7,0,0,0" VerticalAlignment="Center"
-                     Fill="{DynamicResource RsAccent}"
-                     Visibility="{Binding ShowsUnsavedDot, Converter={StaticResource RsState},
-                                 ConverterParameter='vis'}"
-                     AutomationProperties.AutomationId="bar.unsavedDot" />
+            <!--
+              The unsaved mark. The reference keeps the circle in the layout and fades it
+              (TopBar.swift:110-113, .opacity(model.hasUnsavedChanges ? 1 : 0)), so this node is
+              always in the tree and only its visibility moves - which is what let the second window
+              find no bar.unsavedDot at all: a collapsed element has no peer, and a toggled one does.
+              The fill is Theme.warning (Theme.swift:64, rgb 0.850/0.680/0.440 = #D9AD70 = RsWarning),
+              not the accent, and the words it carries are the reference's own .help(...) value,
+              empty while nothing is unsaved (TopBar.swift:115).
+            -->
+            <ui:ExposedDot Width="5" Height="5" Margin="7,0,0,0" VerticalAlignment="Center"
+                           Fill="{DynamicResource RsWarning}"
+                           AutomationProperties.AutomationId="bar.unsavedDot"
+                           AutomationProperties.Name="{Binding UnsavedDotLabel}"
+                           AutomationProperties.HelpText="{Binding UnsavedDotLabel}">
+              <ui:ExposedDot.Style>
+                <Style TargetType="ui:ExposedDot">
+                  <Setter Property="Opacity" Value="0" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding ShowsUnsavedDot}" Value="True">
+                      <Setter Property="Opacity" Value="1" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </ui:ExposedDot.Style>
+            </ui:ExposedDot>
             <TextBlock Text="{x:Static core:ShellCopy.Edited}" Foreground="{DynamicResource RsAccent}"
                        FontSize="10.5" Margin="6,0,0,0" VerticalAlignment="Center"
                        Visibility="{Binding ShowsEdited, Converter={StaticResource RsState},
@@ -257,7 +216,7 @@
                     AutomationProperties.Name="Export" />
           </StackPanel>
         </Grid>
-      </Border>
+      </ui:ExposedBorder>
 
       <!-- MARK: (b), (c), (d) The three columns -->
 
@@ -281,11 +240,17 @@
 
         <!-- MARK: (b) Left column - Smart Analyze, AI Edit, status -->
 
-        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Focusable="False"
-                      Padding="0,0,2,0">
-          <StackPanel x:Name="LeftColumn" Style="{StaticResource RsColumn}"
-                      AutomationProperties.AutomationId="column.left">
-            <Border Style="{StaticResource RsCard}"
+        <ScrollViewer Grid.Column="0" Style="{StaticResource RsOverlayScroll}" Focusable="False">
+          <!--
+            ExposedStack, not StackPanel: a panel hands UIA no peer, so the id and the name the markup
+            sets on it never reach an inspector and its three cards are promoted to the ScrollViewer
+            instead of sitting under the region they belong to. That is what the second window measured
+            in evidence-windows/ui-visual/C01-empty-window.uia.tsv. See Design/ExposedElements.cs.
+          -->
+          <ui:ExposedStack x:Name="LeftColumn" ExposedAs="Group" Style="{StaticResource RsColumn}"
+                      AutomationProperties.AutomationId="column.left"
+                      AutomationProperties.Name="Photo cards">
+            <ui:ExposedBorder ExposedAs="Group" Style="{StaticResource RsCard}"
                     AutomationProperties.AutomationId="card.smart"
                     AutomationProperties.Name="Smart Analyze">
               <StackPanel>
@@ -303,9 +268,9 @@
                                Style="{StaticResource RsCardSubtitle}" Margin="0,2,0,0" />
                   </StackPanel>
                 </DockPanel>
-                <ItemsControl Margin="0,14,0,0" ItemsSource="{Binding StrengthRows}"
+                <ui:ExposedItems ExposedAs="List" Margin="0,14,0,0" ItemsSource="{Binding StrengthRows}"
                               AutomationProperties.AutomationId="card.smart.strengths">
-                  <ItemsControl.ItemTemplate>
+                  <ui:ExposedItems.ItemTemplate>
                     <DataTemplate>
                       <StackPanel Margin="0,0,0,10">
                         <Grid>
@@ -338,19 +303,19 @@
                         </Slider>
                       </StackPanel>
                     </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                  </ui:ExposedItems.ItemTemplate>
+                </ui:ExposedItems>
                 <Button Style="{StaticResource RsFilledSky}" Content="{x:Static core:ShellCopy.Analyze}"
                         Margin="0,4,0,0" IsEnabled="False" ToolTip="{Binding AnalyzeReason}"
                         AutomationProperties.AutomationId="card.smart.analyze"
                         AutomationProperties.Name="Analyze"
                         AutomationProperties.HelpText="{Binding AnalyzeReason}" />
               </StackPanel>
-            </Border>
+            </ui:ExposedBorder>
 
             <Border Style="{StaticResource RsCardGap}" />
 
-            <Border Style="{StaticResource RsCard}"
+            <ui:ExposedBorder ExposedAs="Group" Style="{StaticResource RsCard}"
                     AutomationProperties.AutomationId="card.ai"
                     AutomationProperties.Name="AI Edit">
               <StackPanel>
@@ -380,14 +345,14 @@
                            Style="{StaticResource RsSectionHeader}" />
                 <TextBlock Style="{StaticResource RsCaption}" Margin="0,6,0,10"
                            Text="{Binding QuickEditNote}" />
-                <ItemsControl ItemsSource="{Binding QuickEditChips}"
+                <ui:ExposedItems ExposedAs="List" ItemsSource="{Binding QuickEditChips}"
                               AutomationProperties.AutomationId="card.ai.chips">
-                  <ItemsControl.ItemsPanel>
+                  <ui:ExposedItems.ItemsPanel>
                     <ItemsPanelTemplate>
                       <WrapPanel />
                     </ItemsPanelTemplate>
-                  </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
+                  </ui:ExposedItems.ItemsPanel>
+                  <ui:ExposedItems.ItemTemplate>
                     <DataTemplate>
                       <ToggleButton Style="{StaticResource RsChip}" Content="{Binding Title}"
                                     Margin="0,0,6,6" IsEnabled="False"
@@ -397,16 +362,16 @@
                                     AutomationProperties.Name="{Binding Title}"
                                     AutomationProperties.HelpText="{Binding Instruction}" />
                     </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <ItemsControl ItemsSource="{Binding MaskTools}"
+                  </ui:ExposedItems.ItemTemplate>
+                </ui:ExposedItems>
+                <ui:ExposedItems ExposedAs="List" ItemsSource="{Binding MaskTools}"
                               AutomationProperties.AutomationId="card.ai.masks">
-                  <ItemsControl.ItemsPanel>
+                  <ui:ExposedItems.ItemsPanel>
                     <ItemsPanelTemplate>
                       <WrapPanel />
                     </ItemsPanelTemplate>
-                  </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
+                  </ui:ExposedItems.ItemsPanel>
+                  <ui:ExposedItems.ItemTemplate>
                     <DataTemplate>
                       <ToggleButton Style="{StaticResource RsChip}" Content="{Binding}"
                                     Margin="0,0,6,6" IsEnabled="False"
@@ -414,8 +379,8 @@
                                               RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                     AutomationProperties.Name="{Binding}" />
                     </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                  </ui:ExposedItems.ItemTemplate>
+                </ui:ExposedItems>
                 <Button Style="{StaticResource RsSecondary}" Content="{x:Static core:ShellCopy.AiRemoveObject}"
                         HorizontalAlignment="Left" Margin="0,12,0,0" IsEnabled="False"
                         ToolTip="{Binding GenerativeReason}"
@@ -426,11 +391,11 @@
                 <TextBlock Style="{StaticResource RsSectionNote}" Margin="0,0,0,0"
                            Text="{Binding GenerativeReason}" />
               </StackPanel>
-            </Border>
+            </ui:ExposedBorder>
 
             <Border Style="{StaticResource RsCardGap}" />
 
-            <Border Style="{StaticResource RsCard}"
+            <ui:ExposedBorder ExposedAs="Group" Style="{StaticResource RsCard}"
                     AutomationProperties.AutomationId="card.status"
                     AutomationProperties.Name="Photo status">
               <StackPanel>
@@ -459,14 +424,22 @@
                           AutomationProperties.Name="Reset" />
                 </StackPanel>
               </StackPanel>
-            </Border>
-          </StackPanel>
+            </ui:ExposedBorder>
+          </ui:ExposedStack>
         </ScrollViewer>
 
         <!-- MARK: (c) Centre column - the canvas card and its overlays -->
 
-        <Grid Grid.Column="1" Margin="14,0"
-              AutomationProperties.AutomationId="column.canvas">
+        <!--
+          ExposedGrid, and it carries the pan/zoom sentence the deleted strip used to print: as help
+          text rather than as visible ink, because a reader and an inspector both get it and the
+          canvas keeps its full height. The wheel binding is the host's own - macOS has no Ctrl+wheel
+          zoom here - so the wording is the Windows one, recorded as a deviation.
+        -->
+        <ui:ExposedGrid Grid.Column="1" Margin="14,0" ExposedAs="Group"
+              AutomationProperties.AutomationId="column.canvas"
+              AutomationProperties.Name="Photo canvas"
+              AutomationProperties.HelpText="Drag to move the photo, hold Ctrl and scroll to zoom, hold Space to see the original">
           <Border Style="{StaticResource RsCanvasCard}">
             <Grid x:Name="PreviewHost" ClipToBounds="True" Background="Transparent"
                   AllowDrop="True" DragOver="PreviewHost_DragOver" Drop="PreviewHost_Drop"
@@ -583,10 +556,10 @@
                 photo, and the reference gives them no other home. They appear with a photo,
                 because rotating an empty canvas is not a thing.
               -->
-              <Border x:Name="ViewTools" Margin="14"
+              <ui:ExposedBorder x:Name="ViewTools" ExposedAs="ToolBar" Margin="14"
                       AutomationProperties.AutomationId="canvas.viewTools">
-                <Border.Style>
-                  <Style TargetType="Border" BasedOn="{StaticResource RsOverlayStrip}">
+                <ui:ExposedBorder.Style>
+                  <Style TargetType="ui:ExposedBorder" BasedOn="{StaticResource RsOverlayStrip}">
                     <Setter Property="Visibility" Value="Collapsed" />
                     <Style.Triggers>
                       <DataTrigger Binding="{Binding HasDocument}" Value="True">
@@ -594,7 +567,7 @@
                       </DataTrigger>
                     </Style.Triggers>
                   </Style>
-                </Border.Style>
+                </ui:ExposedBorder.Style>
                 <StackPanel Orientation="Horizontal">
                   <Button Style="{StaticResource RsOverlayAction}" Content="Rotate left"
                           Click="RotateLeft_Click" AutomationProperties.AutomationId="canvas.rotateLeft"
@@ -612,7 +585,7 @@
                                 AutomationProperties.Name="Compare before and after"
                                 ToolTip="Show the untouched photo left of the split" />
                 </StackPanel>
-              </Border>
+              </ui:ExposedBorder>
 
               <!--
                 The empty state (CompareCanvas.swift:690-780): the mark, the invitation, the pill
@@ -620,11 +593,11 @@
                 as soon as a photo is in the plane, so the live canvas and the promise about the
                 canvas are never both on screen.
               -->
-              <Grid x:Name="EmptyStateHost" Margin="24"
+              <ui:ExposedGrid x:Name="EmptyStateHost" ExposedAs="Group" Margin="24"
                     AutomationProperties.AutomationId="canvas.emptyState"
                     AutomationProperties.Name="No photo open">
-                <Grid.Style>
-                  <Style TargetType="Grid">
+                <ui:ExposedGrid.Style>
+                  <Style TargetType="ui:ExposedGrid">
                     <Setter Property="Visibility" Value="Collapsed" />
                     <Style.Triggers>
                       <DataTrigger Binding="{Binding DataContext.HasDocument,
@@ -634,40 +607,124 @@
                       </DataTrigger>
                     </Style.Triggers>
                   </Style>
-                </Grid.Style>
+                </ui:ExposedGrid.Style>
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="430">
                   <ui:Glyph Icon="{x:Static core:ShellCopy.EmptyStateIcon}"
                             Size="{x:Static core:DesignMetrics.EmptyStateIcon}"
                             Ink="{DynamicResource RsFaint}" HorizontalAlignment="Center" />
                   <TextBlock Text="{x:Static core:ShellCopy.DropTitle}"
                              Style="{StaticResource RsEmptyTitle}" Margin="0,16,0,0" />
-                  <!-- The format list is the host's: the reference also reads HEIC and RAW, which
-                       this build does not decode. Recorded as an intentional deviation. -->
+                  <!--
+                    The list is generated from ShellCopy.OpenFormats, the same table that builds the
+                    open dialog's filter, so the sentence on screen and the files the picker accepts
+                    cannot drift apart. HEIC belongs here because this build decodes it
+                    (evidence-windows/u3-harness.txt: "probe HEIC decode: kept (256x256)") and cannot
+                    write it (WindowsImageCodec.cs:295-296); RAW is the reference's extra
+                    (Localization.swift:467-468) and stays out of the promise until it opens here.
+                  -->
                   <TextBlock Text="{x:Static core:ShellCopy.DropSubtitle}"
                              Style="{StaticResource RsEmptySubtitle}" Margin="0,6,0,0" />
                   <Button Style="{StaticResource RsOpenPill}" Content="{x:Static core:ShellCopy.OpenImage}"
                           HorizontalAlignment="Center" Margin="0,18,0,0" Click="OpenPhoto_Click"
                           AutomationProperties.AutomationId="canvas.openImage"
                           AutomationProperties.Name="Open Image" />
-                  <ItemsControl ItemsSource="{Binding Bullets}" Margin="0,22,0,0"
+                  <ui:ExposedItems ExposedAs="List" ItemsSource="{Binding Bullets}" Margin="0,22,0,0"
                                 HorizontalAlignment="Center"
                                 AutomationProperties.AutomationId="canvas.bullets">
-                    <ItemsControl.ItemContainerStyle>
+                    <ui:ExposedItems.ItemContainerStyle>
                       <!-- A bullet is information, not a control, so it gets a name and no id:
                            without this the walk reads "BulletItem { Icon = ..., Text = ... }". -->
                       <Style TargetType="ContentPresenter">
                         <Setter Property="AutomationProperties.Name" Value="{Binding Text}" />
                       </Style>
-                    </ItemsControl.ItemContainerStyle>
-                    <ItemsControl.ItemTemplate>
+                    </ui:ExposedItems.ItemContainerStyle>
+                    <ui:ExposedItems.ItemTemplate>
                       <DataTemplate>
                         <ContentControl Content="{Binding}" Focusable="False" Margin="0,0,0,7"
                                         ContentTemplate="{StaticResource RsFeatureBullet}" />
                       </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
+                    </ui:ExposedItems.ItemTemplate>
+                  </ui:ExposedItems>
                 </StackPanel>
-              </Grid>
+              </ui:ExposedGrid>
+
+              <!--
+                MARK: (c.1) The workspace dock - the reference's own idiom for canvas chrome.
+
+                CompareCanvas.swift:112-114 puts a floating strip at the bottom of the stage
+                (canvasDock), and :511-560 builds it as a capsule of small controls with 2 pt
+                spacing over a panel fill with a hairline. The four workspace entries the deleted
+                strip carried move here, horizontally, so the S1 navigation contract keeps its ids
+                (shell.rail, mode.<id>) while the left column gets its height back. They stay
+                addressable whether or not a photo is open, because two of the four (Light & Color,
+                Crop & Orientation) scroll the inspector, which is a thing to look for before a
+                photo arrives; the other two need a document and say so by being switched off.
+              -->
+              <ui:ExposedBorder x:Name="NavDock" ExposedAs="ToolBar"
+                                Style="{StaticResource RsOverlayStrip}"
+                                HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                Margin="0,0,0,14"
+                                AutomationProperties.AutomationId="shell.navDock"
+                                AutomationProperties.Name="Workspace sections">
+                <ui:ExposedItems x:Name="ModeRail" ExposedAs="List"
+                              ItemTemplate="{StaticResource ModePillTemplate}"
+                              ItemsSource="{Binding Modes}"
+                              AutomationProperties.AutomationId="shell.rail"
+                              AutomationProperties.Name="Workspace sections">
+                  <ui:ExposedItems.ItemsPanel>
+                    <!-- Horizontal, because the dock is wide and short. The strip below the columns
+                         stacked the same four pills vertically, which is where its 112 px went. -->
+                    <ItemsPanelTemplate>
+                      <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                  </ui:ExposedItems.ItemsPanel>
+                  <ui:ExposedItems.ItemContainerStyle>
+                    <!--
+                      The container is the node a UIA walk reads first, and an unstyled ItemsControl
+                      makes it answer with the record's ToString - "ShellMode { Id = tone, ... }" -
+                      which is what the first pixel window's tree carried. Only the name and the
+                      description go here: the addressable id stays on the Button inside
+                      (mode.<id>, from the catalogue), because a list item that answers to an id but
+                      supports no pattern is the trap this window is meant to remove.
+                    -->
+                    <Style TargetType="ContentPresenter">
+                      <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+                      <Setter Property="AutomationProperties.HelpText" Value="{Binding Description}" />
+                    </Style>
+                  </ui:ExposedItems.ItemContainerStyle>
+                </ui:ExposedItems>
+              </ui:ExposedBorder>
+
+              <!--
+                MARK: (c.2) The status pill, which is where the reference prints its status line:
+                CompareCanvas.swift:95-108 floats it over the stage and :473-509 builds it - 5x5 dot
+                or spinner, 10.5 pt text, 5/9 padding, a 7 pt radius, 0.5 stroke, panel at 86 %, and
+                it does not take pointer events (:508 .allowsHitTesting(false), so the photo under it
+                still pans). The image dimensions are the pill's second half, exactly as the
+                reference appends imageInfo (:490-496). It is never collapsed: this host's status line
+                always has something to say ("Open a photo to begin."), and the acceptance suite reads
+                shell.status by name after each action, so the node must exist before and after.
+              -->
+              <ui:ExposedBorder x:Name="StatusPill" ExposedAs="Text"
+                                HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                Margin="14,0,0,62" IsHitTestVisible="False"
+                                Background="{DynamicResource RsPillFill}"
+                                BorderBrush="{DynamicResource RsStroke}" BorderThickness="0.5"
+                                CornerRadius="7" Padding="9,5" MaxWidth="380"
+                                AutomationProperties.AutomationId="shell.status"
+                                AutomationProperties.Name="{Binding Status}">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock x:Name="StatusText" Text="{Binding Status}" FontSize="10.5"
+                             Foreground="{DynamicResource RsMuted}" VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="·" FontSize="10.5" Foreground="{DynamicResource RsFaint}"
+                             Margin="6,0,4,0" VerticalAlignment="Center"
+                             Visibility="{Binding HasDimensions, Converter={StaticResource RsState}}" />
+                  <TextBlock Text="{Binding DimensionText}" FontSize="10.5"
+                             Foreground="{DynamicResource RsFaint}" VerticalAlignment="Center"
+                             Visibility="{Binding HasDimensions, Converter={StaticResource RsState}}" />
+                </StackPanel>
+              </ui:ExposedBorder>
             </Grid>
           </Border>
 
@@ -678,11 +735,11 @@
             answer before the window is usable again. An information card leaves on its
             own; an error stays until it is dismissed.
           -->
-          <ItemsControl x:Name="ToastHost" ItemTemplate="{StaticResource ToastCard}"
+          <ui:ExposedItems ExposedAs="List" x:Name="ToastHost" ItemTemplate="{StaticResource ToastCard}"
                         ItemsSource="{Binding Items}" Panel.ZIndex="5" Focusable="False"
                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,18,0,0"
                         AutomationProperties.AutomationId="shell.toasts" />
-        </Grid>
+        </ui:ExposedGrid>
 
         <!-- MARK: (d) Right column - the inspector accordion -->
 
@@ -696,9 +753,11 @@
           template reaches the section's reset command through the ItemsControl, and prints the
           section's note once, under its rows: the sentence that says what this host cannot do.
         -->
-        <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" Focusable="False"
-                      Padding="0,0,4,0">
-          <StackPanel x:Name="AccordionHost" AutomationProperties.AutomationId="inspector.root">
+        <ScrollViewer Grid.Column="2" Style="{StaticResource RsOverlayScroll}" Focusable="False"
+                      Padding="0,0,6,0">
+          <ui:ExposedStack x:Name="AccordionHost" ExposedAs="Group"
+                           AutomationProperties.AutomationId="inspector.root"
+                           AutomationProperties.Name="Inspector sections">
             <HeaderedContentControl Style="{StaticResource RsAccordion}" Header="{Binding Presets}">
               <StackPanel DataContext="{Binding Presets}">
                 <TextBlock Style="{StaticResource RsSectionNote}" Text="{Binding Note}" />
@@ -887,7 +946,7 @@
             <TextBlock Text="{x:Static core:ShellCopy.HostScopeNote}"
                        TextWrapping="Wrap" Foreground="{DynamicResource RsFaint}"
                        FontSize="10.5" Margin="0,16,0,0" LineHeight="15" />
-          </StackPanel>
+          </ui:ExposedStack>
         </ScrollViewer>
       </Grid>
     </Grid>

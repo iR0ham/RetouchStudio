@@ -156,6 +156,17 @@ public partial class MainWindow : Window, IEditorCommandTarget
         {
             flags |= EditorFlags.IsIdle;
         }
+        // The two cancel rows. IsIdle is already false while a run is in flight, and a requirement in
+        // this table means "the bit is set", so the running states are named directly - which is also
+        // what makes a row appear exactly when pressing it would stop something.
+        if (_vm.IsBatchRunning)
+        {
+            flags |= EditorFlags.IsBatchRunning;
+        }
+        if (_vm.IsExportRunning)
+        {
+            flags |= EditorFlags.IsExportRunning;
+        }
         if (_vm.CanUndo)
         {
             flags |= EditorFlags.CanUndo;
@@ -732,7 +743,13 @@ public partial class MainWindow : Window, IEditorCommandTarget
         }
     }
 
-    private void OpenModels_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Retouch &#8594; AI Models…. The reference opens the manager from a button in the strip below its
+    /// columns (<c>TopBar.swift</c>); this build moved that strip's navigation into the canvas and dropped
+    /// the rest of its buttons, so the row is what keeps the manager findable. It runs with no document,
+    /// because installing a model is not an edit to a photo.
+    /// </summary>
+    public void ShowModelManager()
     {
         new ModelManagerWindow { Owner = this }.ShowDialog();
     }
@@ -751,7 +768,10 @@ public partial class MainWindow : Window, IEditorCommandTarget
         var dialog = new OpenFileDialog
         {
             Title = "Open Photo",
-            Filter = "Images|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp|All files|*.*",
+            // The one table of openable formats (ShellCopy.OpenFormats), so the picker accepts
+            // exactly the list the empty state promises. HEIC is in it because this build decodes
+            // HEIC; it is absent from the export formats because the host cannot write it.
+            Filter = ShellCopy.OpenFileFilter,
         };
         if (dialog.ShowDialog(this) != true)
         {
@@ -781,8 +801,6 @@ public partial class MainWindow : Window, IEditorCommandTarget
         }
         _ = OpenPathAsync(dialog.FileName);
     }
-
-    private void OpenProject_Click(object sender, RoutedEventArgs e) => OpenProject();
 
     public IReadOnlyList<RecentEntry> RecentEntries() => _recents.Entries;
 
@@ -847,8 +865,6 @@ public partial class MainWindow : Window, IEditorCommandTarget
             SaveTo(path);
         }
     }
-
-    private void Save_Click(object sender, RoutedEventArgs e) => SaveProject();
 
     /// <summary>
     /// File - Save Project As… (macOS ⇧⌘S). Always asks, and never changes the
@@ -955,7 +971,10 @@ public partial class MainWindow : Window, IEditorCommandTarget
         var photos = new OpenFileDialog
         {
             Title = "Batch Export",
-            Filter = "Images|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp|All files|*.*",
+            // The one table of openable formats (ShellCopy.OpenFormats), so the picker accepts
+            // exactly the list the empty state promises. HEIC is in it because this build decodes
+            // HEIC; it is absent from the export formats because the host cannot write it.
+            Filter = ShellCopy.OpenFileFilter,
             Multiselect = true,
             CheckFileExists = true,
         };
@@ -1001,11 +1020,17 @@ public partial class MainWindow : Window, IEditorCommandTarget
         }
     }
 
-    private void BatchExport_Click(object sender, RoutedEventArgs e) => BatchExport();
+    /// <summary>
+    /// Stop the running folder batch. The band's Cancel button is gone (it sat there whether or not
+    /// anything ran, which is the third item the second window measured), so this is the action's only
+    /// remaining home: File &#8594; Cancel Batch Export, enabled by <c>EditorFlags.IsBatchRunning</c>.
+    /// The view model keeps the same <c>CancelBatch()</c> the button called, so the stopping behaviour
+    /// is unchanged and only the address moved.
+    /// </summary>
+    public void CancelBatchExport() => _vm.CancelBatch();
 
-    private void CancelBatch_Click(object sender, RoutedEventArgs e) => _vm.CancelBatch();
-
-    private void CancelExport_Click(object sender, RoutedEventArgs e) => _vm.CancelExport();
+    /// <summary>Stop the running single-photo export. See <see cref="CancelBatchExport"/>.</summary>
+    public void CancelExport() => _vm.CancelExport();
 
     public void Undo() => _vm.Undo();
 
@@ -1263,7 +1288,7 @@ public partial class MainWindow : Window, IEditorCommandTarget
             return true;
         }
         var answer = MessageBox.Show(this,
-            $"This project carries edits this host cannot render: {string.Join(", ", edits)}.\n\n" +
+            $"This project carries edits this version cannot show: {string.Join(", ", edits)}.\n\n" +
             $"They stay in the project file, but {action} will not include them. Continue?",
             "Retouch Studio", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         return answer == MessageBoxResult.Yes;

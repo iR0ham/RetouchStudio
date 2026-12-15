@@ -282,8 +282,28 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     public string DimensionText
     {
         get => _dimensionText;
-        private set => Set(ref _dimensionText, value);
+        private set
+        {
+            if (_dimensionText == value)
+            {
+                return;
+            }
+
+            _dimensionText = value;
+            Raise(nameof(DimensionText));
+            Raise(nameof(HasDimensions));
+        }
     }
+
+    /// <summary>
+    /// Whether the canvas has a real size to show, which is what the status pill's dimension half
+    /// answers. The pill is the reference's <c>ZoomStatusPill</c> (<c>CompareCanvas.swift:490-496</c>),
+    /// where the secondary line is an <c>if let</c> over the dimensions rather than an always-present
+    /// label, so an empty state shows only the word and not a stray separator. The host's converter
+    /// reads a boolean (<c>Design/ShellControls.cs</c>, <c>ShellStateConverter</c>) and a string cannot
+    /// drive it, so the emptiness is decided here where the value is written.
+    /// </summary>
+    public bool HasDimensions => _dimensionText.Length > 0;
 
     public bool CanUndo
     {
@@ -524,7 +544,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         var unrendered = session.Document.UnsupportedEdits;
         Status = unrendered.Count == 0
             ? $"{Path.GetFileName(projectPath)} opened."
-            : $"{Path.GetFileName(projectPath)} opened; this host cannot render " +
+            : $"{Path.GetFileName(projectPath)} opened; this version cannot show " +
               $"{string.Join(", ", unrendered)}.";
     }
 

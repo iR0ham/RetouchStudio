@@ -78,6 +78,7 @@ public sealed class ShellState : INotifyPropertyChanged
                 Raise(nameof(DocumentLabel));
                 Raise(nameof(StatusTitle));
                 Raise(nameof(ShowsUnsavedDot));
+                Raise(nameof(UnsavedDotLabel));
                 Raise(nameof(ShowsEdited));
             }
         };
@@ -151,14 +152,28 @@ public sealed class ShellState : INotifyPropertyChanged
     /// <summary>The status card's headline, which is the reference's empty state until a photo opens.</summary>
     public string StatusTitle => _vm.HasDocument ? _vm.ImageName : ShellCopy.NoImageSelected;
 
-    /// <summary>The dot beside the name, which is the unsaved state rather than an ornament.</summary>
+    /// <summary>
+    /// The dot beside the name, which is the unsaved state rather than an ornament.
+    ///
+    /// The reference keeps the circle in the layout always and fades it
+    /// (<c>TopBar.swift:110-113</c>, <c>.opacity(model.hasUnsavedChanges ? 1 : 0)</c>), so the node
+    /// the first window's tree was missing is a stable one here: an inspector can address
+    /// <c>bar.unsavedDot</c> whether or not anything is unsaved, and only its visibility moves.
+    /// </summary>
     public bool ShowsUnsavedDot => _vm.HasDocument && _vm.IsDirty;
+
+    /// <summary>
+    /// What the dot says about itself. The reference's <c>.help(...)</c> is empty while there is
+    /// nothing unsaved (<c>TopBar.swift:115</c>), so the name follows the state instead of claiming
+    /// the photo is edited while it is not.
+    /// </summary>
+    public string UnsavedDotLabel => ShowsUnsavedDot ? ShellCopy.Edited : "";
 
     /// <summary>The word the reference puts beside an edited document.</summary>
     public bool ShowsEdited => ShowsUnsavedDot;
 
     /// <summary>Why the generative surfaces are switched off, in their own words.</summary>
-    public string GenerativeReason => GenerativeCards.OwnerGatedReason;
+    public string GenerativeReason => GenerativeCards.AiUnavailableReason;
 
     /// <summary>Why the Analyze button is switched off.</summary>
     public string AnalyzeReason => ShellCopy.SmartDisabled;

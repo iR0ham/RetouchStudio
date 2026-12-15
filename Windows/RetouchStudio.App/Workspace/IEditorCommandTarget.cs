@@ -34,6 +34,23 @@ public interface IEditorCommandTarget
     void SaveProjectAs();
     void Export();
     void BatchExport();
+
+    /// <summary>
+    /// Stop the folder batch. The band's always-visible Cancel button is gone, so the menu row is the
+    /// action's only address; it is enabled by <c>EditorFlags.IsBatchRunning</c>, which is the state the
+    /// button could not express.
+    /// </summary>
+    void CancelBatchExport();
+
+    /// <summary>Stop the single-photo export in flight. See <see cref="CancelBatchExport"/>.</summary>
+    void CancelExport();
+
+    /// <summary>
+    /// The model manager. The reference reaches it from a bar button below its columns; this build keeps
+    /// the action reachable from the Retouch menu instead.
+    /// </summary>
+    void ShowModelManager();
+
     void Exit();
 
     void Undo();

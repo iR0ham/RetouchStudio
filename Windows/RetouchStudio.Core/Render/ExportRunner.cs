@@ -109,7 +109,7 @@ public static class ExportRunner
             // The planner can only ask for an upscale when aiUpscale is true,
             // and this host never asks. A true here means the contract changed
             // under the host, so refuse instead of ignoring it.
-            throw new NotSupportedException("this host has no AI upscaler");
+            throw new NotSupportedException("AI upscaling is not available in this version");
         }
 
         // The plan says whether this export is a photograph. The metadata is

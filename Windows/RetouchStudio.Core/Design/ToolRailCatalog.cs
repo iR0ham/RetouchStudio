@@ -14,6 +14,15 @@ namespace RetouchStudio.Core.Design;
 /// Non-null when this host has no engine behind the tool. The pill still renders - the
 /// bar is the map of the product, and hiding six of twelve tools would make the Windows
 /// shell look like a different app - but the pill says why its panel is read-only.
+/// The text is the sentence a person reads, so it names the feature and no internal id;
+/// the citation belongs in <paramref name="ParityRow"/>.
+/// </param>
+/// <param name="ParityRow">
+/// The row of the macOS-to-Windows parity matrix that tracks this engine, or null when the
+/// tool needs no engine. Kept out of the displayed reason on purpose: the second window's
+/// report (<c>evidence-windows/te-ui-window-run-0517.md</c>) found "parity M30" printed in
+/// the UI, where a reader can do nothing with it. The evidence file and the checks cite this
+/// field instead, so the traceability survives without the jargon reaching the screen.
 /// </param>
 public sealed record ToolRailEntry(
     string Id,
@@ -23,7 +32,8 @@ public sealed record ToolRailEntry(
     string Shortcut,
     string? Panel,
     bool ShowsPresets,
-    string? UnavailableReason = null)
+    string? UnavailableReason = null,
+    string? ParityRow = null)
 {
     public bool IsWiredOnWindows => UnavailableReason is null;
 
@@ -43,39 +53,64 @@ public sealed record ToolRailEntry(
 /// </summary>
 public static class ToolRailCatalog
 {
-    /// <summary>Parity rows for the tools whose engine is not on this host.</summary>
-    public const string NoSkin = "parity M21: the skin pipeline is not on Windows yet";
-    public const string NoHeal = "parity M22: healing is not on Windows yet";
-    public const string NoReshape = "parity M23: reshaping is not on Windows yet";
-    public const string NoDetail = "parity M24: the detail pipeline is not on Windows yet";
-    public const string NoMakeup = "parity M25: makeup is not on Windows yet";
-    public const string NoLooks = "parity M26: looks are not on Windows yet";
-    public const string NoBody = "parity M27: body reshaping is not on Windows yet";
-    public const string NoBackground = "parity M28: background tools are not on Windows yet";
-    public const string NoArt = "parity M29: stickers are not on Windows yet";
-    public const string NoAnalysis = "parity M31/M32: face analysis is not on Windows yet";
-    public const string NoSplitTone = "parity M18: split toning is not applied by this host";
-    public const string NoPresets = "parity M30: no look presets are installed on this host";
-    public const string AiOwnerGated =
-        "owner-gated: the local AI helper is not enabled for this build, so the "
-        + "surface is shown read-only and no weights are fetched";
+    /// <summary>
+    /// What each unwired tool says on the pill, and the parity row that tracks its engine.
+    /// Two fields, because the pill is read by a person and the row is read by the evidence
+    /// file: putting "parity M21" in the sentence made the panel unreadable, and dropping the
+    /// citation would have made the claim untraceable.
+    /// </summary>
+    public const string NoSkin = "Skin smoothing is not available in this version yet.";
+    public const string NoSkinRow = "M21";
+    public const string NoHeal = "Healing is not available in this version yet.";
+    public const string NoHealRow = "M22";
+    public const string NoReshape = "Reshaping is not available in this version yet.";
+    public const string NoReshapeRow = "M23";
+    public const string NoDetail = "Eye and teeth work is not available in this version yet.";
+    public const string NoDetailRow = "M24";
+    public const string NoMakeup = "Makeup is not available in this version yet.";
+    public const string NoMakeupRow = "M25";
+    public const string NoLooks = "Saved looks are not available in this version yet.";
+    public const string NoLooksRow = "M26";
+    public const string NoBody = "Body tools are not available in this version yet.";
+    public const string NoBodyRow = "M27";
+    public const string NoBackground = "Background tools are not available in this version yet.";
+    public const string NoBackgroundRow = "M28";
+    public const string NoArt = "Stickers are not available in this version yet.";
+    public const string NoArtRow = "M29";
+    public const string NoAnalysis = "Face analysis is not available in this version yet.";
+    public const string NoAnalysisRow = "M31/M32";
+    public const string NoSplitTone = "Split toning is not applied to the exported photo yet.";
+    public const string NoSplitToneRow = "M18";
+    public const string NoPresets = "No look presets are installed.";
+    public const string NoPresetsRow = "M30";
+    public const string AiUnavailable =
+        "AI editing needs the local AI models, which are not enabled in this version.";
+    public const string AiUnavailableRow = "S6";
 
     private static readonly ToolRailEntry[] All =
     {
-        new("skin", "Skin", "Texture, tone and blemishes", "sparkles", "1", "skin", true, NoSkin),
-        new("heal", "Healing", "Stamp out blemishes by hand", "bandage", "2", null, true, NoHeal),
-        new("reshape", "Reshape", "Shape facial features", "face.smiling", "3", "shape", true, NoReshape),
-        new("detail", "Eyes & Teeth", "Whiten teeth and brighten eyes", "eye", "4", "eyes", true, NoDetail),
-        new("makeup", "Makeup", "Lips, cheeks and brows", "paintpalette", "5", "makeup", false, NoMakeup),
+        new("skin", "Skin", "Texture, tone and blemishes", "sparkles", "1", "skin", true,
+            NoSkin, NoSkinRow),
+        new("heal", "Healing", "Stamp out blemishes by hand", "bandage", "2", null, true,
+            NoHeal, NoHealRow),
+        new("reshape", "Reshape", "Shape facial features", "face.smiling", "3", "shape", true,
+            NoReshape, NoReshapeRow),
+        new("detail", "Eyes & Teeth", "Whiten teeth and brighten eyes", "eye", "4", "eyes", true,
+            NoDetail, NoDetailRow),
+        new("makeup", "Makeup", "Lips, cheeks and brows", "paintpalette", "5", "makeup", false,
+            NoMakeup, NoMakeupRow),
         new("color", "Color & Light", "Exposure, color and light", "camera.filters", "6", "color", true),
-        new("look", "Looks", "Film grades and grain", "film", "7", "looks", false, NoLooks),
+        new("look", "Looks", "Film grades and grain", "film", "7", "looks", false,
+            NoLooks, NoLooksRow),
         new("crop", "Crop", "Reframe the photo", "crop", "8", "crop", false),
-        new("body", "Body", "Smooth, tone and slim the figure", "figure.stand", "9", "body", false, NoBody),
+        new("body", "Body", "Smooth, tone and slim the figure", "figure.stand", "9", "body", false,
+            NoBody, NoBodyRow),
         new("background", "Background", "Blur and grade what is behind the subject",
-            "person.and.background.dotted", "0", "background", false, NoBackground),
-        new("art", "Stickers", "Place stickers and art on the photo", "star.circle", "-", "art", false, NoArt),
+            "person.and.background.dotted", "0", "background", false, NoBackground, NoBackgroundRow),
+        new("art", "Stickers", "Place stickers and art on the photo", "star.circle", "-", "art", false,
+            NoArt, NoArtRow),
         new("analysis", "Face Analysis", "Landmarks, shapes and leader lines — no text",
-            "viewfinder", "=", "analysis", false, NoAnalysis),
+            "viewfinder", "=", "analysis", false, NoAnalysis, NoAnalysisRow),
     };
 
     /// <summary>All twelve, in the order the bar draws them.</summary>
@@ -114,9 +149,9 @@ public static class ShellCopy
 
     /// <summary>
     /// Why the bar's help mark is switched off. The reference tours the panels on first launch;
-    /// this host has no tour, so the button states that plainly instead of opening nothing.
+    /// this build has no tour, so the button states that plainly instead of opening nothing.
     /// </summary>
-    public const string HelpDisabled = "parity: this build has no guided tour to show";
+    public const string HelpDisabled = "This version has no guided tour to show yet.";
     public const string Edited = "Edited";
 
     // Smart Analyze card.
@@ -125,8 +160,13 @@ public static class ShellCopy
     public const string AutoRetouch = "Auto Retouch";
     public const string AutoColorLight = "Auto Color & Light";
     public const string Analyze = "Analyze";
+    /// <summary>
+    /// What the Smart Analyze card says while its button cannot act. The two strength rows on the
+    /// card are the reference's own defaults, so the card reads as a proposal the user can see;
+    /// only the analysis step is missing, and this line is where that is stated.
+    /// </summary>
     public const string SmartDisabled =
-        "Smart Analyze needs the face and skin models, which this build does not run.";
+        "Smart Analyze needs the face and skin models, which are not installed in this version.";
 
     // AI Edit card.
     public const string AiSection = "AI Edit";
@@ -149,11 +189,69 @@ public static class ShellCopy
     public const string Reset = "Reset";
     public const string ResetHelp = "Reset all adjustments (Ctrl+R)";
 
-    // Empty canvas state. The reference lists HEIC; this host opens JPEG, PNG, TIFF
-    // and BMP, so the sentence says what is true here.
+    /// <summary>
+    /// The formats this build reads, as one list: the name the copy uses, the extension the open
+    /// dialog filters on.
+    ///
+    /// The empty state used to name four formats while the picker offered six, and the second
+    /// window's report counted that as a copy defect. One source makes the sentence and the dialog
+    /// agree by construction, and <c>ShellSurfaceTests.Formats</c> proves neither drifts: the
+    /// patterns concatenated are the filter, and the names are the sentence.
+    ///
+    /// HEIC is a measured exception, not an assumption. This machine decodes it
+    /// (<c>evidence-windows/u3-harness.txt</c>: "probe HEIC decode: kept (256x256)"), because the
+    /// HEIF component is installed; the <c>windows-2025</c> CI runner has no decoder and fails the
+    /// same probe with <c>0x88982F8B</c> (<c>Windows/README.md:226-229</c>). Offering it is
+    /// therefore honest about the common case and, when the component is absent, produces the
+    /// plain "the photo could not be opened" report rather than a silent no-op.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Name, string Pattern)> OpenFormats =
+        new (string, string)[]
+        {
+            ("JPEG", "*.jpg"),
+            ("JPEG", "*.jpeg"),
+            ("PNG", "*.png"),
+            ("HEIC", "*.heic"),
+            ("TIFF", "*.tif"),
+            ("TIFF", "*.tiff"),
+            ("BMP", "*.bmp"),
+        };
+
+    /// <summary>The distinct display names, in list order, for a sentence.</summary>
+    public static string OpenFormatNames
+    {
+        get
+        {
+            var names = OpenFormats.Select(format => format.Name)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            return names.Length < 2
+                ? names[0]
+                : string.Join(", ", names[..^1]) + " and " + names[^1];
+        }
+    }
+
+    /// <summary>The open-dialog filter built from <see cref="OpenFormats"/>.</summary>
+    public static string OpenFileFilter =>
+        "Images|" + string.Join(";", OpenFormats.Select(f => f.Pattern)) + "|All files|*.*";
+
+    /// <summary>
+    /// The formats this build writes. The export panel's own choices
+    /// (<c>MainWindow.xaml</c>, <c>export.format</c>) and
+    /// <c>WindowsImageCodec</c>'s encoder switch agree with this list, and it deliberately excludes
+    /// HEIC: <c>WindowsImageCodec.cs:295-296</c> throws for it, because the HEIF codec is an
+    /// optional system component. So HEIC opens here and is never an export format - which is why
+    /// the two sentences name different sets.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ExportFormatNames =
+        new[] { "JPEG", "PNG", "TIFF" };
+
+    // Empty canvas state. The reference names HEIC and TIFF and no BMP
+    // (<c>Localization.swift:467-468</c>); this build reads the same formats plus BMP and writes
+    // three of them, so the sentence is generated from <see cref="OpenFormats"/> instead of being
+    // retyped, and the export half of the truth lives in <see cref="HostScopeNote"/>.
     public const string DropTitle = "Drop a portrait here";
-    public const string DropSubtitle =
-        "Or use the button below — JPEG, PNG, TIFF and BMP are supported";
+    public static string DropSubtitle =>
+        $"Or use the button below — {OpenFormatNames} are supported";
     public const string OpenImage = "Open Image";
     public const string FeatureSmooth = "Smooth skin without blurring eyes or lips";
     public const string FeatureBlemish = "Remove blemishes, brighten skin";
@@ -178,15 +276,26 @@ public static class ShellCopy
         };
 
     /// <summary>
-    /// The host's own scope sentence, which the accordion prints under its sections. It states what
-    /// this build writes and what it cannot do; it is catalogued with the shell's other words so
-    /// the markup quotes a constant instead of carrying a sentence nobody can check.
+    /// The shell's own scope sentence, which the accordion prints under its sections: what this
+    /// version writes, what it carries over from a Mac project, and what it cannot do. It is
+    /// catalogued with the shell's other words so the markup quotes a constant instead of carrying
+    /// a sentence nobody can check.
+    ///
+    /// The measured facts behind it, none of them invented: the export format list is the panel's
+    /// own three choices (<see cref="ExportFormatNames"/>); the nine sliders it names are the nine
+    /// rows in Color &amp; Light that carry a real <c>AdjustmentItem</c> key
+    /// (<c>InspectorCatalog.cs</c>, proven by <c>ShellLiveTests</c>), which is a different nine from
+    /// the nine rows in the Skin section - those are read-only and each says so; a Mac project opens
+    /// and its unwritable edits survive in the file (<c>EditorViewModel.cs:308-314</c>,
+    /// <c>MainWindow.xaml.cs:1253-1269</c>); camera metadata is opt-in because the kept tags carry
+    /// the camera model and ISO (<c>Windows/README.md:220-225</c>).
     /// </summary>
     public const string HostScopeNote =
-        "The Windows host writes JPEG, and 16-bit PNG and TIFF, applies the nine global sliders, "
-        + "crop and orientation, and keeps the project file format shared with macOS. Exports keep "
-        + "only the resolution unless you choose to keep camera metadata, which carries the camera "
-        + "model and ISO. AI tools, healing and stickers are not part of this host yet.";
+        "This version writes JPEG, PNG and TIFF, applies the nine colour and light sliders, and "
+        + "the crop and orientation you set. A project saved on the Mac opens here, and edits this "
+        + "version cannot show stay in the project file. Exported photos keep their resolution; "
+        + "camera metadata, which carries the camera model and ISO, is dropped unless you choose "
+        + "to keep it. AI tools, healing and stickers are not in this version yet.";
 
     /// <summary>Bar chrome that has no macOS glyph of its own.</summary>
     public const string ExportIcon = "arrow.down.to.line.compact";
@@ -254,6 +363,12 @@ public static class GenerativeCards
     public static readonly IReadOnlyList<string> MaskTools =
         new[] { ShellCopy.AiMaskPoint, ShellCopy.AiMaskBrush, ShellCopy.AiMaskBox };
 
-    /// <summary>What the surfaces say while they are switched off.</summary>
-    public const string OwnerGatedReason = ToolRailCatalog.AiOwnerGated;
+    /// <summary>
+    /// What the two generative surfaces say while they are switched off. The name says what the
+    /// text does - it is the reason shown on the control - and the reason itself is an owner
+    /// decision about this build's AI models, recorded in
+    /// <c>evidence-windows/WINDOWS_MACOS_PRODUCT_PARITY.md</c>, not something the copy may claim
+    /// has been finished.
+    /// </summary>
+    public const string AiUnavailableReason = ToolRailCatalog.AiUnavailable;
 }

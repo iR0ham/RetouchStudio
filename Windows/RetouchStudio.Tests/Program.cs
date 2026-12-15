@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using RetouchStudio.App;
 using RetouchStudio.Core.Imaging;
 using RetouchStudio.Core.Interop;
@@ -4501,6 +4502,41 @@ internal static class Program
         {
             Fail(name, "condition was false");
         }
+    }
+
+    /// <summary>
+    /// Words that belong in a matrix or a commit note and not on the screen.
+    ///
+    /// The second visual window read a tooltip that said <c>(parity row M42)</c> and a card that said
+    /// <c>owner-gated</c> (<c>evidence-windows/te-ui-window-run-0517.md</c>). Neither tells a person
+    /// what they can do, and both are internal vocabulary: the parity matrix is a document this
+    /// repository keeps, and the gate is the owner's decision, not the user's state. This helper is the
+    /// shared rule so the three shell check files cannot each invent a different list of words.
+    ///
+    /// It is deliberately narrow. "the Mac version" is honest language for a difference a person can
+    /// verify by opening the other app, so it is not jargon; "this host", "ABI" and a bare row id are.
+    /// </summary>
+    internal static bool UsesInternalJargon(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        foreach (var marker in new[]
+                 {
+                     "parity", "owner-gated", "owner gated", "this host", "the host",
+                     "macOS host", "not on Windows", "ABI", "catalogue", "view model",
+                 })
+        {
+            if (text!.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        // A matrix citation, in any of the spellings the notes use: M42, M31/M32, S6.
+        return Regex.IsMatch(text, @"\b[MS]\d{1,2}\b");
     }
 
     /// <summary>

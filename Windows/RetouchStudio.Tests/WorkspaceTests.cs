@@ -85,15 +85,18 @@ internal static class WorkspaceTests
 
         // The reason text is what a person reads in the tooltip, so it is part of the
         // tree: a disabled item without a traceable reason is the dead button the
-        // acceptance rule forbids.
-        Check("every disabled item names the parity row that tracks it",
+        // acceptance rule forbids. The matrix row is the developer's half of the same
+        // fact and travels in its own field - the second visual window found
+        // "(parity row M42)" printed where a reason should have been.
+        Check("every disabled item gives a plain reason and carries the parity row that tracks it",
               EditorCommandCatalog.Callable()
                   .Where(command => !command.IsAvailableOnWindows)
-                  .All(command => command.UnavailableReason is { Length: > 0 } reason &&
-                                  reason.Contains("parity row M") &&
-                                  reason.Any(char.IsDigit)));
+                  .All(command => command.UnavailableReason is { Length: > 0 } reason
+                                  && !Program.UsesInternalJargon(reason)
+                                  && command.ParityRow is { Length: > 0 } row
+                                  && System.Text.RegularExpressions.Regex.IsMatch(row, @"^[MS]\d{1,2}")));
 
-        Check("the disabled items are exactly the macOS features this host lacks",
+        Check("the disabled items are exactly the features this version does not have",
               string.Join(",", EditorCommandCatalog.Callable()
                   .Where(command => !command.IsAvailableOnWindows)
                   .Select(command => command.Id)) ==
@@ -188,9 +191,16 @@ internal static class WorkspaceTests
 
         // Each arm of the resolver is checked by what arrives at the target, so a
         // copy-paste that pointed two ids at one method shows up as a name mismatch.
+        //
+        // The running bits are switched on together with the idle bit on purpose. The cancel rows
+        // require IsBatchRunning / IsExportRunning, so a state that leaves them out never reaches their
+        // handler and the route stays unproved; a requirement is only ever "these bits are set", never
+        // "this bit is clear", so adding them enables the two rows and changes nothing else. This is
+        // coverage of the map, not a claim that the editor is idle and exporting at once.
         flags = EditorFlags.HasDocument | EditorFlags.IsIdle | EditorFlags.CanUndo |
                 EditorFlags.CanRedo | EditorFlags.IsCropping | EditorFlags.IsDirty |
-                EditorFlags.CanZoomIn | EditorFlags.CanZoomOut | EditorFlags.HasRecents;
+                EditorFlags.CanZoomIn | EditorFlags.CanZoomOut | EditorFlags.HasRecents |
+                EditorFlags.IsBatchRunning | EditorFlags.IsExportRunning;
         target.Calls.Clear();
         foreach (var command in available)
         {
@@ -621,11 +631,12 @@ internal static class WorkspaceTests
               ShellModeCatalog.SectionCrop == "inspector.crop" &&
               ShellModeCatalog.SectionExport == "inspector.export");
 
-        Check("the deferred macOS modes stay off the rail, each with a reason",
+        Check("the deferred modes stay off the rail, each with a plain reason and a row",
               ShellModeCatalog.DeferredModes().Count == 10 &&
               ShellModeCatalog.DeferredModes().All(mode =>
                   mode.UnavailableReason is { Length: > 0 } reason &&
-                  reason.Contains("parity row M") && reason.Any(char.IsDigit)) &&
+                  !Program.UsesInternalJargon(reason) &&
+                  mode.ParityRow is { Length: > 0 }) &&
               ShellModeCatalog.Modes.Count ==
               visible.Count + ShellModeCatalog.DeferredModes().Count);
 
@@ -942,6 +953,9 @@ internal static class WorkspaceTests
         public void SaveProjectAs() => Note(EditorCommandCatalog.FileSaveProjectAs);
         public void Export() => Note(EditorCommandCatalog.FileExport);
         public void BatchExport() => Note(EditorCommandCatalog.FileBatchExport);
+        public void CancelBatchExport() => Note(EditorCommandCatalog.FileCancelBatch);
+        public void CancelExport() => Note(EditorCommandCatalog.FileCancelExport);
+        public void ShowModelManager() => Note(EditorCommandCatalog.RetouchModels);
         public void Exit() => Note(EditorCommandCatalog.FileExit);
         public void Undo() => Note(EditorCommandCatalog.EditUndo);
         public void Redo() => Note(EditorCommandCatalog.EditRedo);
