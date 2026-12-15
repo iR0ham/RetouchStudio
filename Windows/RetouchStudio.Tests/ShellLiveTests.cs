@@ -1127,11 +1127,11 @@ internal static class ShellLiveTests
         var shell = (window.FindName("LeftColumn") as FrameworkElement)?.DataContext
                       as ShellState;
 
-        var emptyGate = window.FindName("EmptyStateGate") as FrameworkElement;
+        var emptySlot = window.FindName("EmptyStateSlot") as ContentControl;
         var emptyHost = window.FindName("EmptyStateHost") as FrameworkElement;
-        var navGate = window.FindName("NavDockGate") as FrameworkElement;
-        var statusGate = window.FindName("StatusPillGate") as FrameworkElement;
-        var dotGate = window.FindName("DotGate") as FrameworkElement;
+        var navSlot = window.FindName("NavDockSlot") as ContentControl;
+        var statusSlot = window.FindName("StatusPillSlot") as ContentControl;
+        var dotSlot = window.FindName("DotSlot") as ContentControl;
         var navDock = window.FindName("NavDock") as FrameworkElement;
         var statusPill = window.FindName("StatusPill") as FrameworkElement;
         var zoomDock = window.FindName("ZoomDock") as FrameworkElement;
@@ -1142,11 +1142,11 @@ internal static class ShellLiveTests
         if (content is null) { missing.Add("Content"); }
         if (vm is null) { missing.Add("DataContext"); }
         if (shell is null) { missing.Add("ShellState"); }
-        if (emptyGate is null) { missing.Add("EmptyStateGate"); }
+        if (emptySlot is null) { missing.Add("EmptyStateSlot"); }
         if (emptyHost is null) { missing.Add("EmptyStateHost"); }
-        if (navGate is null) { missing.Add("NavDockGate"); }
-        if (statusGate is null) { missing.Add("StatusPillGate"); }
-        if (dotGate is null) { missing.Add("DotGate"); }
+        if (navSlot is null) { missing.Add("NavDockSlot"); }
+        if (statusSlot is null) { missing.Add("StatusPillSlot"); }
+        if (dotSlot is null) { missing.Add("DotSlot"); }
         if (navDock is null) { missing.Add("NavDock"); }
         if (statusPill is null) { missing.Add("StatusPill"); }
         if (zoomDock is null) { missing.Add("ZoomDock"); }
@@ -1155,21 +1155,31 @@ internal static class ShellLiveTests
         Check("the window group found every part it is about to measure",
               missing.Count == 0, string.Join(", ", missing));
         if (missing.Count > 0 || content is null || vm is null || shell is null
-            || emptyGate is null || emptyHost is null || navGate is null || statusGate is null
-            || dotGate is null || navDock is null || statusPill is null || zoomDock is null
+            || emptySlot is null || emptyHost is null || navSlot is null || statusSlot is null
+            || dotSlot is null || navDock is null || statusPill is null || zoomDock is null
             || previewHost is null || statusHint is null)
         {
             return;
         }
 
         Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+        var gated = new[] { "bar.unsavedDot", "shell.navDock", "shell.rail", "shell.status" };
         Check("before the photo the empty state owns the canvas and the gated regions sleep",
-              emptyGate.Visibility == Visibility.Visible && Shows(emptyHost)
-              && navGate.Visibility == Visibility.Collapsed
-              && statusGate.Visibility == Visibility.Collapsed
-              && dotGate.Visibility == Visibility.Collapsed,
-              $"empty={emptyGate.Visibility}, nav={navGate.Visibility}, "
-              + $"pill={statusGate.Visibility}, dot={dotGate.Visibility}");
+              emptySlot.Content is not null && Mounted(emptyHost, content)
+              && navSlot.Content is null && statusSlot.Content is null && dotSlot.Content is null,
+              $"empty={emptySlot.Content?.GetType().Name}, nav={navSlot.Content?.GetType().Name}, "
+              + $"pill={statusSlot.Content?.GetType().Name}, dot={dotSlot.Content?.GetType().Name}");
+        var restPeers = PeerIds(content);
+        Check("at rest the platform's tree carries the empty state and none of the gated ids (P1)",
+              restPeers.Contains("canvas.emptyState")
+              && gated.All(id => !restPeers.Contains(id)),
+              $"empty={restPeers.Contains("canvas.emptyState")}, "
+              + $"leaked [{string.Join(",", gated.Where(restPeers.Contains))}]");
+
+        // P2, at the reference's content size: the status card's action row sits inside the
+        // left column's viewport, not below its fold - window #7 measured it cut at C01.
+        CheckLeftRowFits(window, content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight,
+                         scroll: false);
 
         var previous = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
         Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
@@ -1187,40 +1197,55 @@ internal static class ShellLiveTests
             }
             Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
 
-            // D3: the empty state is gone from the layout the moment the document arrives, which
-            // is what takes its invalid-rect peer out of the platform's tree (CompareCanvas.swift
-            // :113-114 gates the whole canvas dock on hasImage).
-            Check("the empty state leaves the canvas once the photo arrives (D3)",
-                  emptyGate.Visibility == Visibility.Collapsed && !Shows(emptyHost),
-                  $"gate={emptyGate.Visibility}, host shown={Shows(emptyHost)}");
+            // D3 + P1: the empty state leaves the visual tree the moment the document arrives, so
+            // the platform builds no peer for it (CompareCanvas.swift:113-114 gates the whole
+            // canvas dock on hasImage; window #7 measured it still laid out behind the photo).
+            Check("the empty state leaves the canvas once the photo arrives (D3, P1)",
+                  emptySlot.Content is null && !Mounted(emptyHost, content),
+                  $"slot={emptySlot.Content?.GetType().Name}, mounted={Mounted(emptyHost, content)}");
 
-            // D6: the nav strip and the status pill own the canvas while a document is open, and
-            // the zoom cluster stays reachable in the same band.
+            // D6 + P1: the nav strip and the status pill own the canvas while a document is open,
+            // the zoom cluster stays reachable in the same band, and the tree now carries them.
             Check("the nav strip and the status pill take the canvas once the photo arrives (D6)",
-                  navGate.Visibility == Visibility.Visible && Shows(navDock)
-                  && statusGate.Visibility == Visibility.Visible && Shows(statusPill)
+                  navSlot.Content == navDock && Mounted(navDock, content)
+                  && statusSlot.Content == statusPill && Mounted(statusPill, content)
                   && zoomDock.Visibility == Visibility.Visible,
-                  $"nav={navGate.Visibility}/{Shows(navDock)}, "
-                  + $"pill={statusGate.Visibility}/{Shows(statusPill)}, "
+                  $"nav={navSlot.Content?.GetType().Name}/{Mounted(navDock, content)}, "
+                  + $"pill={statusSlot.Content?.GetType().Name}/{Mounted(statusPill, content)}, "
                   + $"zoom visible={zoomDock.Visibility}");
+            var openPeers = PeerIds(content);
+            var missingOpen = new[] { "shell.navDock", "shell.rail", "shell.status" }
+                .Where(id => !openPeers.Contains(id)).ToArray();
+            Check("with a photo open the tree carries the dock, the rail and the pill, and drops "
+                  + "the empty state and the sleeping dot (P1)",
+                  openPeers.Contains("shell.navDock") && openPeers.Contains("shell.rail")
+                  && openPeers.Contains("shell.status") && !openPeers.Contains("canvas.emptyState")
+                  && !openPeers.Contains("bar.unsavedDot"),
+                  $"missing [{string.Join(",", missingOpen)}], "
+                  + $"empty={openPeers.Contains("canvas.emptyState")}, "
+                  + $"dot={openPeers.Contains("bar.unsavedDot")}");
 
-            // D8, clean: an open photo with no edit keeps the dot asleep (TopBar.swift:110-113
-            // gates it on hasUnsavedChanges), and the gate keeps it out of the tree as well.
-            Check("the unsaved dot sleeps over an open photo with no edit (D8)",
-                  !vm.IsDirty && !shell.ShowsUnsavedDot
-                  && dotGate.Visibility == Visibility.Collapsed,
+            // D8 + P1, clean: an open photo with no edit keeps the dot asleep, and the slot keeps
+            // it out of the tree as well (TopBar.swift:110-113 gates it on hasUnsavedChanges).
+            Check("the unsaved dot sleeps over an open photo with no edit (D8, P1)",
+                  !vm.IsDirty && !shell.ShowsUnsavedDot && dotSlot.Content is null,
                   $"dirty={vm.IsDirty}, shell={shell.ShowsUnsavedDot}, "
-                  + $"gate={dotGate.Visibility}");
+                  + $"slot={dotSlot.Content?.GetType().Name}");
 
-            // D8, edited: the first engine write wakes it - the gate flips because ShellState
-            // raises ShowsUnsavedDot when the session reports IsDirty.
+            // D8 + P1, edited: the first engine write wakes it and the slot puts it back in the
+            // tree - ShellState raises ShowsUnsavedDot when the session reports IsDirty.
             vm.Adjustments.First(item => item.Key == "exposure").Value = 25;
             Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
-            Check("the first edit wakes the unsaved dot (D8)",
+            var dot = dotSlot.Content as FrameworkElement;
+            var dotMounted = dot is not null && Mounted(dot, content);
+            Check("the first edit wakes the unsaved dot and returns it to the tree (D8, P1)",
                   vm.IsDirty && shell.ShowsUnsavedDot && shell.ShowsEdited
-                  && dotGate.Visibility == Visibility.Visible,
+                  && dot is not null && dotMounted,
                   $"dirty={vm.IsDirty}, shell={shell.ShowsUnsavedDot}, "
-                  + $"gate={dotGate.Visibility}");
+                  + $"slot={dotSlot.Content?.GetType().Name}, mounted={dotMounted}");
+            var editedPeers = PeerIds(content);
+            Check("the edited tree carries the dot (P1)",
+                  editedPeers.Contains("bar.unsavedDot"), string.Empty);
 
             // D10: the recents card reads the photo that is open, and its second line promises
             // another drop rather than the first - both from the same state the gate above reads.
@@ -1264,6 +1289,12 @@ internal static class ShellLiveTests
                       + $"top {navOrigin.Y:0}), side={side} (pill right "
                       + $"{pillOrigin.X + statusPill.ActualWidth:0} vs zoom left {zoomOrigin.X:0}); "
                       + $"host {previewHost.ActualWidth:0}x{previewHost.ActualHeight:0}");
+
+                // P2 at the same two sizes: the action row must sit whole inside the viewport at
+                // the content size, and the column's scroll must reach it whole at the client
+                // floor, where the reference's own column also scrolls (ToolPanel.swift:11-27).
+                CheckLeftRowFits(window, content, width, height,
+                                 scroll: height < DesignMetrics.ContentHeight);
             }
         }
         finally
@@ -1305,23 +1336,127 @@ internal static class ShellLiveTests
     }
 
     /// <summary>
-    /// Whether an element would actually be painted: its own visibility and every ancestor's,
-    /// walked up the visual tree. <c>IsVisible</c> is not this - it answers false for the whole
-    /// tree while the element has no presentation source, which a measured-and-arranged window
-    /// never acquires, so it would make every gate check below pass without proving anything.
+    /// Whether the element still climbs to the mount, walking the visual tree. The harness lays the
+    /// window's content out but never the window itself, so the chain ends at the content root with
+    /// a null parent - reaching that root is the same fact as reaching the window: the subtree is
+    /// still connected. A subtree whose content was taken out of a slot answers false at the first
+    /// hop, which is the fact window #7's P1 turned into a check: <c>IsVisible</c> and
+    /// <c>Visibility</c> cannot tell a collapsed gate from a removed one, because a collapsed
+    /// element stays in the visual tree.
     /// </summary>
-    private static bool Shows(FrameworkElement element)
+    internal static bool Mounted(FrameworkElement element, FrameworkElement root)
     {
         DependencyObject? current = element;
-        while (current is not null)
+        for (var hops = 0; current is not null && hops < 200; hops++)
         {
-            if (current is UIElement { Visibility: not Visibility.Visible })
+            if (current is Window || ReferenceEquals(current, root))
             {
-                return false;
+                return true;
             }
             current = VisualTreeHelper.GetParent(current);
         }
-        return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The automation ids the tree carries, headlessly: walk the visual tree from the mount and ask
+    /// every element for the peer the platform would build for it. This is what window #7's captures
+    /// measured - an id is present if and only if its element is still in the visual tree - and a
+    /// subtree that left a slot contributes nothing, because there is nothing to walk. Asking the
+    /// root for one peer instead would answer null for a plain panel: only element types that
+    /// override the peer factory raise one, which is why every id here sits on an Exposed container
+    /// or a control.
+    /// </summary>
+    internal static HashSet<string> PeerIds(UIElement root)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void Walk(DependencyObject current)
+        {
+            if (UIElementAutomationPeer.CreatePeerForElement(current as UIElement) is { } peer)
+            {
+                var id = peer.GetAutomationId();
+                if (!string.IsNullOrEmpty(id))
+                {
+                    seen.Add(id);
+                }
+            }
+            var children = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = 0; i < children; i++)
+            {
+                Walk(VisualTreeHelper.GetChild(current, i));
+            }
+        }
+        Walk(root);
+        return seen;
+    }
+
+    /// <summary>
+    /// P2: the status card's action row, measured in the left column's viewport at the size named.
+    /// At the reference's content size the column holds all three cards, so the row's rect lies
+    /// inside the viewport with no scroll - window #7 measured it cut mid-height at 1320x860 (C01
+    /// and C06). At the client floor the column cannot hold all three cards, exactly as the
+    /// reference's own column cannot at its minimum (ToolPanel.swift:11-27 scrolls the same three
+    /// cards), so the row must still lie whole inside its card and the column's scroll must bring
+    /// it wholly into the viewport.
+    /// </summary>
+    private static void CheckLeftRowFits(Window window, FrameworkElement content,
+        double width, double height, bool scroll)
+    {
+        Layout(content, width, height);
+        var open = Descendants(content).OfType<FrameworkElement>().FirstOrDefault(element =>
+            AutomationProperties.GetAutomationId(element) == "card.status.open");
+        var card = Descendants(content).OfType<FrameworkElement>().FirstOrDefault(element =>
+            AutomationProperties.GetAutomationId(element) == "card.status");
+        var viewer = card is null ? null : ScrollParent(card);
+        if (open is null || card is null || viewer is null)
+        {
+            Check($"the left action row is measured at {width:0}x{height:0} (P2)", false,
+                  $"open={open?.GetType().Name}, card={card?.GetType().Name}, "
+                  + $"viewer={viewer?.GetType().Name}");
+            return;
+        }
+        var viewport = new Rect(0, 0, viewer.ActualWidth, viewer.ActualHeight);
+        Rect Row()
+        {
+            var origin = open.TransformToVisual(viewer).Transform(new Point(0, 0));
+            return new Rect(origin, new Size(open.ActualWidth, open.ActualHeight));
+        }
+        var cardOrigin = card.TransformToVisual(viewer).Transform(new Point(0, 0));
+        var cardRect = new Rect(cardOrigin, new Size(card.ActualWidth, card.ActualHeight));
+        var insideCard = cardRect.Contains(Row());
+        if (scroll)
+        {
+            viewer.ScrollToEnd();
+            viewer.UpdateLayout();
+            var scrolled = Row();
+            Check($"at the client floor the action row stays whole inside its card and the column's "
+                  + $"scroll brings it into the viewport at {width:0}x{height:0} (P2)",
+                  insideCard && viewport.Contains(scrolled),
+                  $"row={scrolled}, viewport={viewport}, card={cardRect}");
+        }
+        else
+        {
+            var row = Row();
+            Check($"the left column's action row sits whole inside the viewport at "
+                  + $"{width:0}x{height:0} (P2)",
+                  insideCard && viewport.Contains(row),
+                  $"row={row}, viewport={viewport}, card={cardRect}");
+        }
+    }
+
+    /// <summary>The scroll viewer whose viewport a card lives in, walking up the visual tree.</summary>
+    private static ScrollViewer? ScrollParent(FrameworkElement element)
+    {
+        DependencyObject? current = element;
+        for (var hops = 0; current is not null && hops < 200; hops++)
+        {
+            if (current is ScrollViewer viewer)
+            {
+                return viewer;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
     }
 
     /// <summary>

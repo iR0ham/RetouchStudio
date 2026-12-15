@@ -148,10 +148,13 @@ internal static class ShellLoadTests
         // Only the ids the walk starts from are demanded by name: an id inside a control template
         // belongs to a visual tree that does not exist until the element is measured, and this
         // window is never measured. shell.hostStrip is gone from this list because the full-width
-        // band it named was deleted; its entries live in the canvas dock (shell.navDock) and the
-        // status pill (shell.status) now, and ShellLiveTests reads those through their peers.
+        // band it named was deleted; shell.navDock, shell.rail and shell.status left it in U6 for
+        // the same reason window #7 measured: at rest their ContentControl slots hold nothing, so
+        // the elements are detached and no walk - visual, logical or peer - reaches them. The
+        // negative check below pins that absence, and ShellLiveTests reads the ids through their
+        // peers once a document opens.
         var wanted = new[] { "menu.bar", "shell.bar", "column.left", "column.canvas",
-                             "inspector.root", "shell.navDock", "shell.rail", "shell.status" };
+                             "inspector.root" };
         var absent = wanted.Where(id => !liveIds.Contains(id)).ToArray();
         Check("the loaded tree carries the automation ids an inspector walk starts from",
               absent.Length == 0 && liveIds.Count >= 15 && !liveIds.Contains("shell.hostStrip"),
@@ -546,10 +549,13 @@ internal static class ShellLoadTests
         // shell.hint no longer exists (the reference's bar centre carries the label and the dot
         // only - TopBar.swift:113-117, window #6 D4), and shell.navDock, shell.rail, shell.status
         // and bar.unsavedDot sit behind gates keyed to the document or the dirty flag
-        // (CompareCanvas.swift:96-97, :113-114, TopBar.swift:110-115; window #6 D6 and D8). A
-        // peer-less ancestor that is collapsed removes the whole subtree, so at rest - no photo,
-        // nothing edited - those four are absent from the tree, exactly as the reference's empty
-        // stage leaves them. The live group proves they come back when a document opens.
+        // (CompareCanvas.swift:96-97, :113-114, TopBar.swift:110-115; window #6 D6 and D8).
+        // Window #7 measured that a collapsed peer-less gate does NOT remove the subtree - WPF
+        // still builds automation peers for the collapsed elements, with invalid rects - so U6
+        // made the gates real slots: a ContentControl whose Content is taken out of the tree when
+        // the phase closes. A detached subtree raises no peer at all, so at rest - no photo,
+        // nothing edited - those four are absent from every walk, exactly as the reference's
+        // empty stage leaves them. The live group proves they come back when a document opens.
         var demanded = new (string Id, string? Under)[]
         {
             ("shell.bar", null), ("bar.tools", "shell.bar"), ("menu.bar", null),
@@ -665,28 +671,36 @@ internal static class ShellLoadTests
               !owners.ContainsKey("shell.hostStrip"),
               string.Join("/", owners.Keys.Where(key => key.StartsWith("shell.", StringComparison.Ordinal))));
         // The five U5 removals, as negatives. shell.hint is gone from the markup, so no node
-        // carries it anywhere - the absence is total. The other four sit behind peer-less gates
+        // carries it anywhere - the absence is total. The other four sit behind the slot gates
         // keyed to the document or the dirty flag (CompareCanvas.swift:96-97, :113-114,
-        // TopBar.swift:110-115; window #6 D6, D8): headlessly, the mechanism that is checkable
-        // without a shown window is that each gate is collapsed and each gated element reports
-        // itself invisible. The tree consequence - a collapsed peer-less ancestor removes the
-        // subtree, which the captures measured at C04 and C06 - is what the next window must
-        // confirm; the live group proves the gates open and the nodes return with a document.
+        // TopBar.swift:110-115; window #6 D6, D8). Window #7's captures measured that a collapsed
+        // gate still leaves unrendered peers in the tree, so U6 replaced the gates with ContentControl
+        // slots: closed phases hold no content at all, which removes the subtree from the visual,
+        // logical and automation trees together. That is checkable headlessly three ways - the slot
+        // is empty, the owners are unreachable by any walk, and the peer tree carries none of the
+        // four ids while it does carry the empty state. The live group proves the slots refill when
+        // a document opens.
         Check("the hint id is gone from the tree entirely",
               !owners.ContainsKey("shell.hint"), string.Empty);
-        var dotGate = Part(window, "DotGate") as FrameworkElement;
-        var navGate = Part(window, "NavDockGate") as FrameworkElement;
-        var statusGate = Part(window, "StatusPillGate") as FrameworkElement;
+        var dotSlot = Part(window, "DotSlot") as ContentControl;
+        var emptySlot = Part(window, "EmptyStateSlot") as ContentControl;
+        var navSlot = Part(window, "NavDockSlot") as ContentControl;
+        var pillSlot = Part(window, "StatusPillSlot") as ContentControl;
         var gatedRegions = new[] { "bar.unsavedDot", "shell.navDock", "shell.rail", "shell.status" };
-        var invisible = gatedRegions.All(id => owners.TryGetValue(id, out var held)
-                                              && held.Count == 1 && !held[0].IsVisible);
-        Check("the four gated regions are collapsed while no photo is open and nothing is edited",
-              dotGate?.Visibility == Visibility.Collapsed
-              && navGate?.Visibility == Visibility.Collapsed
-              && statusGate?.Visibility == Visibility.Collapsed
-              && invisible,
-              $"DotGate={dotGate?.Visibility}, NavDockGate={navGate?.Visibility}, "
-              + $"StatusPillGate={statusGate?.Visibility}, invisible={invisible}");
+        var gatedDetached = gatedRegions.All(id => !owners.ContainsKey(id));
+        var restPeers = content is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : ShellLiveTests.PeerIds(content);
+        Check("the four gated regions left the tree while no photo is open and nothing is edited (P1)",
+              dotSlot?.Content is null && navSlot?.Content is null && pillSlot?.Content is null
+              && emptySlot?.Content is not null && gatedDetached
+              && restPeers.Contains("canvas.emptyState")
+              && gatedRegions.All(id => !restPeers.Contains(id)),
+              $"dot={dotSlot?.Content?.GetType().Name ?? "null"}, "
+              + $"nav={navSlot?.Content?.GetType().Name ?? "null"}, "
+              + $"pill={pillSlot?.Content?.GetType().Name ?? "null"}, "
+              + $"empty={emptySlot?.Content?.GetType().Name ?? "null"}, "
+              + $"detached={gatedDetached}, leaked [{string.Join(",", gatedRegions.Where(restPeers.Contains))}]");
     }
 
     /// <summary>

@@ -160,34 +160,27 @@
             <!--
               The unsaved mark. The reference keeps the circle in the layout and fades it
               (TopBar.swift:110-113, .opacity(model.hasUnsavedChanges ? 1 : 0)), so it is never
-              painted while nothing is unsaved. This host also takes the node out of the
-              automation tree while it is not painted: the gate below is a plain Grid, which
-              raises no automation peer, and a collapsed peer-less ancestor removes its subtree
-              from the tree the platform builds (measured in window #6's C04: the shut accordion
-              left no row nodes at all). Window #6 found bar.unsavedDot reported with a valid
-              rect over an unedited document (D8) because Opacity alone keeps a node addressable;
-              the gate is what makes the tree agree with the pixels.
+              painted while nothing is unsaved. Window #6 found bar.unsavedDot reported with a
+              valid rect over an unedited document (D8) because Opacity alone keeps a node
+              addressable, and window #7 then measured the first answer - a collapsed peer-less
+              Grid - still enumerating the subtree in the platform's automation tree as an
+              unrendered peer (P1): a collapsed element stays in the visual tree, so WPF still
+              builds a peer for it. The slot below is the second answer: a ContentControl raises
+              no automation peer of its own, and with its Content set to null the subtree leaves
+              the visual tree altogether, so no peer can be built for it in any phase.
+              MainWindow.RefreshSlotPhases is what moves the content in and out, keyed to the
+              reference's own condition (HasDocument && IsDirty).
               The fill is Theme.warning (Theme.swift:64, rgb 0.850/0.680/0.440 = #D9AD70 =
               RsWarning), not the accent, and the words it carries are the reference's own
               .help(...) value (TopBar.swift:115).
             -->
-            <Grid x:Name="DotGate">
-              <Grid.Style>
-                <Style TargetType="Grid">
-                  <Setter Property="Visibility" Value="Collapsed" />
-                  <Style.Triggers>
-                    <DataTrigger Binding="{Binding ShowsUnsavedDot}" Value="True">
-                      <Setter Property="Visibility" Value="Visible" />
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </Grid.Style>
+            <ContentControl x:Name="DotSlot" Focusable="False" IsTabStop="False">
               <ui:ExposedDot Width="5" Height="5" Margin="7,0,0,0" VerticalAlignment="Center"
                              Fill="{DynamicResource RsWarning}"
                              AutomationProperties.AutomationId="bar.unsavedDot"
                              AutomationProperties.Name="{Binding UnsavedDotLabel}"
                              AutomationProperties.HelpText="{Binding UnsavedDotLabel}" />
-            </Grid>
+            </ContentControl>
             <TextBlock Text="{x:Static core:ShellCopy.Edited}" Foreground="{DynamicResource RsAccent}"
                        FontSize="10.5" Margin="6,0,0,0" VerticalAlignment="Center"
                        Visibility="{Binding ShowsEdited, Converter={StaticResource RsState},
@@ -398,9 +391,13 @@
                         AutomationProperties.AutomationId="card.ai.remove"
                         AutomationProperties.Name="Remove object"
                         AutomationProperties.HelpText="{Binding GenerativeReason}" />
-                <Border Style="{StaticResource RsHairlineRule}" />
-                <TextBlock Style="{StaticResource RsSectionNote}" Margin="0,0,0,0"
-                           Text="{Binding GenerativeReason}" />
+                <!--
+                  Window #7 (P3) measured a second line under the remove button - the scope reason
+                  as a printed card foot. The reference's card ends at its controls plus the local
+                  note in the header (ToolPanel.swift:108-172), so the reason lives on the controls
+                  only: the tooltip and help text above carry it to a person who asks, and no line
+                  the reference does not have is printed in the card.
+                -->
               </StackPanel>
             </ui:ExposedBorder>
 
@@ -454,7 +451,7 @@
         <ui:ExposedGrid Grid.Column="1" Margin="14,0" ExposedAs="Group"
               AutomationProperties.AutomationId="column.canvas"
               AutomationProperties.Name="Photo canvas"
-              AutomationProperties.HelpText="Drag to move the photo, hold Ctrl and scroll to zoom, hold Space to see the original">
+              AutomationProperties.HelpText="Drag to move the photo, Ctrl-scroll to zoom, hold Space to see the original">
           <Border Style="{StaticResource RsCanvasCard}">
             <Grid x:Name="PreviewHost" ClipToBounds="True" Background="Transparent"
                   AllowDrop="True" DragOver="PreviewHost_DragOver" Drop="PreviewHost_Drop"
@@ -613,25 +610,17 @@
                 that opens a file, and the five sentences the reference lists under it. It leaves
                 the stage as soon as a photo is in the plane, so the live canvas and the promise
                 about the canvas are never both on screen.
-                The gate is the mechanism, and it matters which element carries it: collapsing the
-                ExposedGrid itself left its own peer in the tree as an offscreen stub with an
-                invalid rect - window #6's C06 measured canvas.emptyState at w=-1 h=-1 with
-                offscreen=True while a document was open (D3). A plain Grid raises no automation
-                peer, and collapsing a peer-less ancestor removes the whole subtree (the same rule
-                that makes the shut accordion's rows absent, C04), so the gate collapses with the
-                document and the region truly leaves the tree.
+                The slot is the mechanism, and window #7 (P1) is what made it exact: collapsing the
+                ExposedGrid itself left its own peer in the tree (window #6's C06, D3), and the
+                first answer - a collapsed plain Grid - still left the whole subtree enumerable as
+                unrendered peers (window #7 measured canvas.emptyState with a real 604x691 rect
+                behind an open photo). A ContentControl raises no automation peer, and with its
+                Content nulled the host leaves the visual tree, so the platform builds no peer for
+                any of it. MainWindow.RefreshSlotPhases moves the host in and out on HasDocument.
               -->
-              <Grid x:Name="EmptyStateGate" Margin="24">
-                <Grid.Style>
-                  <Style TargetType="Grid">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding HasDocument}" Value="False">
-                        <Setter Property="Visibility" Value="Visible" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Grid.Style>
+              <ContentControl x:Name="EmptyStateSlot" Margin="24" Focusable="False"
+                              HorizontalContentAlignment="Stretch"
+                              VerticalContentAlignment="Stretch">
                 <ui:ExposedGrid x:Name="EmptyStateHost" ExposedAs="Group"
                       AutomationProperties.AutomationId="canvas.emptyState"
                       AutomationProperties.Name="No photo open">
@@ -674,7 +663,7 @@
                   </ui:ExposedItems>
                 </StackPanel>
                 </ui:ExposedGrid>
-              </Grid>
+              </ContentControl>
 
               <!--
                 MARK: (c.1) The workspace dock - the reference's own idiom for canvas chrome.
@@ -687,22 +676,17 @@
                 The reference gates the dock on a document (<c>CompareCanvas.swift:113-114</c>,
                 <c>if model.hasImage { canvasDock ... }</c>), and window #6 measured the empty-state
                 footer - status strip, dock and all - as absent from the reference
-                (<c>te-ui-window-run-1241.md</c>, D6). The gate below is a plain Grid, so with no
-                photo open the whole dock leaves the automation tree instead of staying addressable
-                chrome nobody can use; the S1 navigation itself lives on in the menus at every
-                state, and the dock is the addressable surface once a document is open.
+                (<c>te-ui-window-run-1241.md</c>, D6). Window #7 (P1) then measured that the first
+                gate - a collapsed plain Grid - still left shell.navDock, shell.rail and shell.status
+                enumerable as unrendered peers at rest. The slot below is the answer that leaves no
+                trace: a peer-less ContentControl with its content nulled removes the whole subtree
+                from the visual tree, so no peer exists to enumerate; the S1 navigation itself lives
+                on in the menus at every state, and the dock is the addressable surface once a
+                document is open (MainWindow.RefreshSlotPhases).
               -->
-              <Grid x:Name="NavDockGate">
-                <Grid.Style>
-                  <Style TargetType="Grid">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding HasDocument}" Value="True">
-                        <Setter Property="Visibility" Value="Visible" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Grid.Style>
+              <ContentControl x:Name="NavDockSlot" Focusable="False" IsTabStop="False"
+                              HorizontalContentAlignment="Stretch"
+                              VerticalContentAlignment="Stretch">
                 <ui:ExposedBorder x:Name="NavDock" ExposedAs="ToolBar"
                                   Style="{StaticResource RsOverlayStrip}"
                                   HorizontalAlignment="Center" VerticalAlignment="Bottom"
@@ -737,7 +721,7 @@
                   </ui:ExposedItems.ItemContainerStyle>
                 </ui:ExposedItems>
                 </ui:ExposedBorder>
-              </Grid>
+              </ContentControl>
 
               <!--
                 MARK: (c.2) The status pill, which is where the reference prints its status line:
@@ -749,28 +733,18 @@
                 The reference shows the pill only while there is something to report -
                 <c>CompareCanvas.swift:96-97</c>, <c>if model.hasImage || model.isBusy</c> - and
                 window #6 measured the empty-state status strip as absent from the reference
-                (<c>te-ui-window-run-1241.md</c>, D6). The gate below is a plain Grid keyed to the
-                same condition, so an empty stage carries no status node in the tree; once a photo
-                is open - or an export or a batch is running, the reference's own second half of
-                the condition - the pill is addressable again and still says what it always said.
+                (<c>te-ui-window-run-1241.md</c>, D6). Window #7 (P1) then measured that the first
+                gate - a collapsed plain Grid - still left shell.status enumerable as an unrendered
+                peer at rest. The slot below is the answer that leaves no trace: a peer-less
+                ContentControl with its content nulled removes the pill from the visual tree, so no
+                peer exists to enumerate; once a photo is open - or an export or a batch is running,
+                the reference's own second half of
+                the condition - the pill is addressable again and still says what it always said
+                (MainWindow.RefreshSlotPhases).
               -->
-              <Grid x:Name="StatusPillGate">
-                <Grid.Style>
-                  <Style TargetType="Grid">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding HasDocument}" Value="True">
-                        <Setter Property="Visibility" Value="Visible" />
-                      </DataTrigger>
-                      <DataTrigger Binding="{Binding IsExportRunning}" Value="True">
-                        <Setter Property="Visibility" Value="Visible" />
-                      </DataTrigger>
-                      <DataTrigger Binding="{Binding IsBatchRunning}" Value="True">
-                        <Setter Property="Visibility" Value="Visible" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Grid.Style>
+              <ContentControl x:Name="StatusPillSlot" Focusable="False" IsTabStop="False"
+                              HorizontalContentAlignment="Stretch"
+                              VerticalContentAlignment="Stretch">
                 <ui:ExposedBorder x:Name="StatusPill" ExposedAs="Text"
                                   HorizontalAlignment="Left" VerticalAlignment="Bottom"
                                   Margin="14,0,0,62" IsHitTestVisible="False"
@@ -802,7 +776,7 @@
                     </StackPanel>
                   </StackPanel>
                 </ui:ExposedBorder>
-              </Grid>
+              </ContentControl>
             </Grid>
           </Border>
 

@@ -67,6 +67,14 @@ public partial class MainWindow : Window, IEditorCommandTarget
     // Canvas zoom and pan. The arithmetic lives in CanvasView so the headless
     // checks can pin it; this window only feeds it sizes and pointer points.
     private readonly CanvasView _view = new();
+
+    // Window #7 (P1): a collapsed subtree has to leave the visual tree, not just the paint, or
+    // the platform still enumerates its peers. Each gated region lives in a peer-less
+    // ContentControl whose content RefreshSlotPhases moves in and out.
+    private UIElement? _heldEmptyState;
+    private UIElement? _heldNavDock;
+    private UIElement? _heldStatusPill;
+    private UIElement? _heldDot;
     private Point? _panPoint;
 
     // Before/after split: the untouched photo on the left of the divider, the
@@ -145,11 +153,13 @@ public partial class MainWindow : Window, IEditorCommandTarget
                 UpdateCompareOverlay();
             }
             RefreshWorkspace();
+            RefreshSlotPhases();
         };
         StateChanged += (_, _) => RefreshWorkspace();
         PreviewHost.SizeChanged += PreviewHost_SizeChanged;
         ApplyView();
         RefreshWorkspace();
+        RefreshSlotPhases();
     }
 
     /// <summary>
@@ -223,6 +233,43 @@ public partial class MainWindow : Window, IEditorCommandTarget
     /// enough to call on every view-model change, which is what keeps a disabled
     /// item from staying enabled after the document closes.
     /// </summary>
+    /// <summary>
+    /// Moves each gated region in and out of the visual tree. Window #7 (P1) measured that a
+    /// collapsed element - even one under a peer-less gate - stays in the visual tree, so WPF
+    /// still builds an automation peer for it and the platform enumerates an unrendered node:
+    /// at rest shell.status, shell.navDock, shell.rail and bar.unsavedDot were all still in the
+    /// tree, and canvas.emptyState stayed laid out behind an open photo. A ContentControl raises
+    /// no peer of its own, and with its Content nulled the subtree leaves the visual tree, so no
+    /// peer can be built for it in any phase. The conditions are the reference's own: the empty
+    /// state while there is no photo (CompareCanvas.swift:690-780), the dock and the pill while a
+    /// document or a job is live (:96-97, :113-114), the dot while the photo is dirty
+    /// (TopBar.swift:110-115).
+    /// </summary>
+    private void RefreshSlotPhases()
+    {
+        var chrome = _vm.HasDocument || _vm.IsExportRunning || _vm.IsBatchRunning;
+        SetSlot(EmptyStateSlot, ref _heldEmptyState, !_vm.HasDocument);
+        SetSlot(NavDockSlot, ref _heldNavDock, chrome);
+        SetSlot(StatusPillSlot, ref _heldStatusPill, chrome);
+        SetSlot(DotSlot, ref _heldDot, _vm.HasDocument && _vm.IsDirty);
+    }
+
+    private static void SetSlot(ContentControl slot, ref UIElement? held, bool show)
+    {
+        if (show)
+        {
+            if (slot.Content is null)
+            {
+                slot.Content = held;
+            }
+        }
+        else if (slot.Content is not null)
+        {
+            held = slot.Content as UIElement;
+            slot.Content = null;
+        }
+    }
+
     private void RefreshWorkspace()
     {
         var flags = ComputeFlags();

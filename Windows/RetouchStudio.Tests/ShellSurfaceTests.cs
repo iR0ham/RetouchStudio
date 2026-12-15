@@ -824,19 +824,18 @@ internal static class ShellSurfaceTests
               Named("PreviewImage") is not null && Named("EmptyStateHost") is not null
               && HasAutomationId("column.canvas") && HasAutomationId("canvas.emptyState"));
         var empty = Named("EmptyStateHost")!;
-        // D3 moved the trigger onto the peer-less gate that wraps the host: collapsing the
-        // ExposedGrid itself left its own peer in the tree as an offscreen stub with an invalid
-        // rect (window #6's C06, D3), while a collapsed plain Grid - which raises no peer - takes
-        // its whole subtree out. The check follows the mechanism: the gate holds the trigger, the
-        // host sits inside the gate, and the gate is keyed to HasDocument False.
-        var emptyGate = Named("EmptyStateGate");
-        Check("the empty state collapses the moment a photo opens",
-              emptyGate is not null
-              && emptyGate.DescendantsAndSelf().Contains(empty)
-              && emptyGate.DescendantsAndSelf().Any(el => el.Name.LocalName == "DataTrigger"
-                    && (Attr(el, "Binding") ?? string.Empty).Contains("HasDocument",
-                           StringComparison.Ordinal)
-                    && (Attr(el, "Value") ?? string.Empty) == "False"));
+        // D3 moved onto a slot in U6. Window #7 measured that the collapsed peer-less gate still
+        // leaves the host in the tree - after a load the same canvas.emptyState node answered with
+        // a real 604x691 rect laid out behind the photo - so a Visibility trigger cannot take the
+        // subtree out. The gate is now a ContentControl whose content the code-behind detaches: the
+        // slot holds the host, and RefreshSlotPhases keys the slot to HasDocument. The check follows
+        // that mechanism - the slot wraps the host, and the code-behind reaches both names.
+        var emptySlot = Named("EmptyStateSlot");
+        Check("the empty state leaves the tree the moment a photo opens",
+              emptySlot is not null
+              && emptySlot.DescendantsAndSelf().Contains(empty)
+              && CodeBehind.Contains("EmptyStateSlot", StringComparison.Ordinal)
+              && CodeBehind.Contains("HasDocument", StringComparison.Ordinal));
         Check("the empty state offers the reference's pill and the five bullet sentences",
               HasAutomationId("canvas.openImage") && HasAutomationId("canvas.bullets")
               && Window.Descendants().Any(el =>
@@ -1713,7 +1712,7 @@ internal static class ShellSurfaceTests
             ("the AI card's local-note deviation", ShellCopy.AiLocalNote,
              "Runs on this PC. Nothing is uploaded."),
             ("the zoom bullet's input deviation", ShellCopy.FeatureZoom,
-             "Drag to move the photo, or hold Ctrl and scroll to zoom"),
+             "Drag to move the photo, or Ctrl-scroll to zoom"),
         };
         foreach (var (label, value, expected) in deviations)
         {
@@ -1721,6 +1720,22 @@ internal static class ShellSurfaceTests
                   value == expected && WindowText.Contains(value, StringComparison.Ordinal) == false,
                   value);
         }
+
+        // The foot line the reference's AI card does not print (window #7 P3): the reason a
+        // generative control cannot act belongs on the control - tooltip and help - not on a
+        // third sentence under the card. The markup must therefore carry no printed binding of
+        // GenerativeReason while the tooltip and help bindings survive. The lookbehind matters:
+        // "HelpText=" contains "Text=", so a bare substring read would flag the help binding
+        // as a printed line - measured in this very check's first run.
+        Check("the AI card prints no reason line, while the controls still carry it",
+              !Regex.IsMatch(WindowText,
+                     @"(?<!Help)Text=""\{Binding[^}""]*GenerativeReason")
+              && WindowText.Contains(@"ToolTip=""{Binding GenerativeReason}""",
+                     StringComparison.Ordinal)
+              && WindowText.Contains(
+                     @"AutomationProperties.HelpText=""{Binding GenerativeReason}""",
+                     StringComparison.Ordinal),
+              "tooltip and help bind GenerativeReason; no printed text does");
 
         // The second window read the empty state as a lie: the subtitle named BMP, which the
         // reference does not name, while the reference's own sentence (Localization.swift:468)

@@ -293,10 +293,14 @@ public static class ShellCopy
     public const string FeatureColor = "Full control of color, light, clarity and vignette";
 
     /// <summary>
-    /// The reference says "pinch or ⌘-scroll". This host pans by drag and zooms with
-    /// the control wheel, which is what its own status line already promises.
+    /// The reference says "Drag to move the photo, pinch or ⌘-scroll to zoom"
+    /// (Localization.swift:475). This host pans by drag and zooms with the control wheel
+    /// (MainWindow.PreviewHost_MouseWheel), and its canvas offers no pinch gesture, so the
+    /// sentence keeps the reference's shape - drag, then the zoom gesture - with the two
+    /// substitutions window #7's P3 records as irreducible on this platform: ⌘ becomes Ctrl,
+    /// and the pinch half is dropped rather than promised.
     /// </summary>
-    public const string FeatureZoom = "Drag to move the photo, or hold Ctrl and scroll to zoom";
+    public const string FeatureZoom = "Drag to move the photo, or Ctrl-scroll to zoom";
 
     /// <summary>Bullet lines in canvas order, with the glyph each one carries.</summary>
     public static readonly IReadOnlyList<(string Icon, string Text)> FeatureBullets =
