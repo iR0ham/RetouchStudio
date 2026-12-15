@@ -143,6 +143,16 @@ public static class DesignMetrics
     public const double LeftPanel = 292;
     public const double RightPanel = 318;
 
+    /// <summary>
+    /// The size the reference window opens at - its <em>content</em> box, from
+    /// <c>App.swift:207</c> (<c>.defaultSize(width: 1320, height: 860)</c>) on a scene styled
+    /// <c>.windowStyle(.hiddenTitleBar)</c> with <c>.fullSizeContentView</c>
+    /// (<c>App.swift:153-156, 205</c>), so the content fills the whole window and 1320x860 is both
+    /// the content size and the captured image size (2658x1732 at 2.003 px/pt).
+    /// </summary>
+    public const double ContentWidth = 1320;
+    public const double ContentHeight = 860;
+
     /// <summary>Inside padding of a card (<c>headerPadding</c>).</summary>
     public const double HeaderPadding = 16;
 

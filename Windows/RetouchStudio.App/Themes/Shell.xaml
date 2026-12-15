@@ -556,42 +556,64 @@
 
   <!-- MARK: Accordion -->
 
+  <!--
+    One line, which is the reference's header grammar (InspectorView.swift:1105-1152): the title, a
+    spacer, then a chevron. The hint sentence is not printed here. The reference hands it to .help() at
+    InspectorView.swift:1143, which makes it a tooltip and an accessibility string and never a second
+    line, and the target's own
+    right column (evidence-windows/ui-visual/reference/ref-right_col.png) shows one line per header -
+    "Presets" and "Skin" with nothing under either. Printing it put thirteen phantom rows into the
+    inspector, which is the largest single reason the captured column's edges disagreed with the
+    target. The sentence stays reachable the way the reference reaches it: a ToolTip, and
+    AutomationProperties.HelpText on the header, both set in the accordion template below.
+  -->
   <DataTemplate x:Key="RsSectionHeaderTemplate">
     <Grid>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="14" />
       </Grid.ColumnDefinitions>
-      <StackPanel Grid.Column="0">
-        <TextBlock Text="{Binding Title}" Style="{StaticResource RsSectionHeader}" />
-        <TextBlock Text="{Binding Hint}" FontSize="10.5" Margin="0,2,0,0"
-                   Foreground="{DynamicResource RsFaint}" Opacity="0.75"
-                   TextTrimming="CharacterEllipsis" />
-      </StackPanel>
-      <d:Glyph Grid.Column="2" Icon="chevron.down" Size="12" VerticalAlignment="Center"
+      <TextBlock Grid.Column="0" Text="{Binding Title}" Style="{StaticResource RsSectionHeader}"
+                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      <!--
+        Size 13.5 and the down/shut, up/open pair are InspectorView.swift:1133-1139: the same
+        chevron.down glyph rotated 180 degrees by the open state, in the accent when open and faint
+        when shut. The markup used to point a shut panel's chevron sideways, which is the Windows
+        convention rather than this app's, and left it faint in both states.
+      -->
+      <d:Glyph Grid.Column="1" Icon="chevron.down" Size="13.5" VerticalAlignment="Center"
                Ink="{DynamicResource RsFaint}" x:Name="Chevron" />
     </Grid>
     <DataTemplate.Triggers>
-      <DataTrigger Binding="{Binding IsExpanded}" Value="False">
+      <DataTrigger Binding="{Binding IsExpanded}" Value="True">
         <Setter TargetName="Chevron" Property="RenderTransform">
           <Setter.Value>
-            <RotateTransform Angle="-90" />
+            <RotateTransform Angle="180" />
           </Setter.Value>
         </Setter>
         <Setter TargetName="Chevron" Property="RenderTransformOrigin" Value="0.5,0.5" />
+        <Setter TargetName="Chevron" Property="Ink" Value="{DynamicResource RsAccent}" />
       </DataTrigger>
     </DataTemplate.Triggers>
   </DataTemplate>
 
   <Style x:Key="RsSectionToggle" TargetType="ToggleButton">
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    <Setter Property="Focusable" Value="False" />
+    <!--
+      Focusable, unlike the rest of the shell's chrome: a section header is the only way into the
+      panel, so a person at the keyboard has to be able to reach it. The reference gets this from
+      SwiftUI, where a DisclosureGroup header is a button in the focus loop. The cue is the accent
+      hairline below, which is the shell's own focus colour and appears only under keyboard focus,
+      so nothing changes in a still capture.
+    -->
+    <Setter Property="Focusable" Value="True" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
     <Setter Property="ContentTemplate" Value="{StaticResource RsSectionHeaderTemplate}" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ToggleButton">
           <Border x:Name="Chrome" Background="Transparent" Padding="0,7" CornerRadius="7"
+                  BorderBrush="{DynamicResource RsAccent}" BorderThickness="0"
                   SnapsToDevicePixels="True">
             <ContentPresenter />
           </Border>
@@ -599,6 +621,9 @@
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Chrome" Property="Background"
                       Value="{DynamicResource RsHairline}" />
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Chrome" Property="BorderThickness" Value="1" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -615,18 +640,31 @@
       <Setter.Value>
         <ControlTemplate TargetType="HeaderedContentControl">
           <StackPanel>
-            <ToggleButton x:Name="Head" Style="{StaticResource RsSectionToggle}"
-                          Content="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
-                          IsChecked="{Binding Header.IsExpanded,
-                                    RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
-                          Command="{Binding DataContext.ExpandCommand,
-                                    RelativeSource={RelativeSource TemplatedParent}}"
-                          CommandParameter="{Binding Header,
-                                    RelativeSource={RelativeSource TemplatedParent}}"
-                          AutomationProperties.AutomationId="{Binding Header.AutomationId,
-                                    RelativeSource={RelativeSource TemplatedParent}}"
-                          AutomationProperties.Name="{Binding Header.Title,
-                                    RelativeSource={RelativeSource TemplatedParent}}" />
+            <!--
+              d:AccordionHeader, not a plain ToggleButton. The first real-pixel window found that all
+              thirteen headers answered "Unsupported Pattern" to ExpandCollapse, which is what a
+              framework toggle does - it exposes Toggle and nothing else - and that the same headers
+              could not be opened by a click either, because a ToggleButton writes IsChecked before
+              its command runs and ShellState.Expand then inverted the state it had just been handed.
+              The subclass keeps the same visuals and the same two-way binding, suppresses that
+              self-write, and answers ExpandCollapse, Invoke and Toggle as one press.
+            -->
+            <d:AccordionHeader x:Name="Head" Style="{StaticResource RsSectionToggle}"
+                               Content="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                               IsChecked="{Binding Header.IsExpanded,
+                                         RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                               Command="{Binding DataContext.ExpandCommand,
+                                         RelativeSource={RelativeSource TemplatedParent}}"
+                               CommandParameter="{Binding Header,
+                                         RelativeSource={RelativeSource TemplatedParent}}"
+                               AutomationProperties.AutomationId="{Binding Header.AutomationId,
+                                         RelativeSource={RelativeSource TemplatedParent}}"
+                               AutomationProperties.Name="{Binding Header.Title,
+                                         RelativeSource={RelativeSource TemplatedParent}}"
+                               AutomationProperties.HelpText="{Binding Header.Hint,
+                                         RelativeSource={RelativeSource TemplatedParent}}"
+                               ToolTip="{Binding Header.Hint,
+                                         RelativeSource={RelativeSource TemplatedParent}}" />
             <ContentPresenter x:Name="Body" Margin="0,6,0,4" Visibility="Collapsed" />
             <Border x:Name="Rule" Height="1" Background="{DynamicResource RsHairline}"
                     Margin="0,6,0,0" />
@@ -757,12 +795,21 @@
 
   <!-- MARK: Mounted shell -->
 
-  <!-- The floating bar: one rounded card, 52 tall, in the gutter rhythm. -->
+  <!--
+    The floating bar: one rounded card, 52 tall, in the gutter rhythm.
+
+    Two numbers here are read off the sources rather than guessed. The inset is the parent's padding in
+    the reference (EditorView.swift:11-21: the VStack runs on Theme.Metrics.gutter spacing, the shell is
+    padded gutter at the sides and topGutter above), so the bar sits 14/8/14 with nothing below - the
+    gap to the columns is the body grid's own top inset, not this margin's. And the inside padding is
+    TopBar.swift:37's .padding(.horizontal, 8); it was written as 10 here, which pushed every pill and
+    the document name 2 px further from the card edge than the reference has them.
+  -->
   <Style x:Key="RsBar" TargetType="Border" BasedOn="{StaticResource RsCard}">
     <Setter Property="Height" Value="52" />
     <Setter Property="Background" Value="{DynamicResource RsBarSurface}" />
-    <Setter Property="Padding" Value="10,0" />
-    <Setter Property="Margin" Value="14,8,14,0" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="Margin" Value="{x:Static d:ShellLayout.BarInset}" />
   </Style>
 
   <!-- The canvas card: the reference's canvas radius, and the surface it samples to. -->

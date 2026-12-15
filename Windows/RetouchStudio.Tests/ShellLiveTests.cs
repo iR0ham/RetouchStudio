@@ -3,6 +3,8 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
@@ -133,6 +135,7 @@ internal static class ShellLiveTests
         Guard("row template", Templates);
         Guard("accordion", Accordion);
         Guard("selection", Selection);
+        Guard("accordion automation", AccordionPeers);
         if (File.Exists(fixture))
         {
             await GuardedAsync(async () => await WithDocument(root, fixture));
@@ -607,6 +610,210 @@ internal static class ShellLiveTests
         return control;
     }
 
+    // MARK: What a UIA client sees of the accordion
+
+    /// <summary>
+    /// The patterns an inspector walk asks an accordion header for, and whether using one moves the
+    /// section.
+    ///
+    /// The first real-pixel window recorded that the headers it reached answered
+    /// <c>Unsupported Pattern.</c> to ExpandCollapse (<c>te-ui-window-run-0340.md</c> §5.1). The review
+    /// of that run (<c>cr-ui-visual-review-0340.md</c> §1a) is right that a plain
+    /// <see cref="ToggleButton" /> exposes a Toggle pattern rather than nothing, and so graded the
+    /// finding LOW - but it then accepted the sections as "toggleable via TogglePattern", and they were
+    /// not toggleable by anything. <c>IsChecked</c> is bound two-way to the section's own
+    /// <c>IsExpanded</c>, and the header's command is <c>ShellState.Expand</c>, which computes the new
+    /// state from the current one: the framework's own self-write moved the state first, the command
+    /// inverted what it found, and every press - pointer, Toggle, Invoke - left the panel shut. The
+    /// last check here reproduces that sequence on the live state, so the fix is guarded against a
+    /// defect that is demonstrated rather than asserted.
+    /// </summary>
+    private static void AccordionPeers()
+    {
+        var style = Table["RsAccordion"] as Style;
+        Check("the automation checks had the mounted accordion style to build headers from",
+              style is not null);
+        if (style is null)
+        {
+            return;
+        }
+
+        // Where the shell started, so the checks below - which open and shut panels on purpose - hand
+        // the groups that run after them the state they assume.
+        var startOpen = Shell.Sections.Where(section => section.IsExpanded)
+            .Select(section => section.Id).ToArray();
+
+        var mounted = ShellState.MountMap.Select(pair => Shell.Section(pair.Id)).ToArray();
+        var peers = new Dictionary<string, AutomationPeer>(StringComparer.Ordinal);
+        var patternless = new List<string>();
+        var misnamed = new List<string>();
+        var misstate = new List<string>();
+        var undescribed = new List<string>();
+        foreach (var section in mounted)
+        {
+            var head = HeadOf(BuildSection(style, section));
+            if (head is null)
+            {
+                patternless.Add($"{section.Id}: no header part was realized");
+                continue;
+            }
+            var peer = UIElementAutomationPeer.CreatePeerForElement(head);
+            if (peer is null)
+            {
+                patternless.Add($"{section.Id}: the element made no automation peer");
+                continue;
+            }
+            peers[section.Id] = peer;
+
+            var expand = peer.GetPattern(PatternInterface.ExpandCollapse);
+            var invoke = peer.GetPattern(PatternInterface.Invoke);
+            var toggle = peer.GetPattern(PatternInterface.Toggle);
+            if (expand is not IExpandCollapseProvider || invoke is not IInvokeProvider
+                || toggle is not IToggleProvider)
+            {
+                patternless.Add($"{section.Id}: expand={expand?.GetType().Name ?? "null"}, "
+                                + $"invoke={invoke?.GetType().Name ?? "null"}, "
+                                + $"toggle={toggle?.GetType().Name ?? "null"}");
+            }
+
+            if (expand is IExpandCollapseProvider state)
+            {
+                var wanted = section.IsExpanded
+                    ? ExpandCollapseState.Expanded : ExpandCollapseState.Collapsed;
+                if (state.ExpandCollapseState != wanted)
+                {
+                    misstate.Add($"{section.Id} reads {state.ExpandCollapseState}, the state is {wanted}");
+                }
+            }
+
+            if (!string.Equals(peer.GetName(), section.Title, StringComparison.Ordinal))
+            {
+                misnamed.Add($"{section.Id}: '{peer.GetName()}' against '{section.Title}'");
+            }
+
+            // The hint sentence no longer occupies a line of its own under the title, because neither
+            // the reference's source nor its screenshot has one there. That is only honest if the
+            // sentence still reaches the two audiences the reference served: a pointer, through the
+            // tooltip .help() installs, and a screen reader, through the help text. Both are read here
+            // as realised values, so a rewrite that drops the line and the sentence together fails.
+            var described = string.IsNullOrWhiteSpace(section.Hint)
+                || (string.Equals(peer.GetHelpText(), section.Hint, StringComparison.Ordinal)
+                    && string.Equals(head.ToolTip as string, section.Hint, StringComparison.Ordinal));
+            if (!described)
+            {
+                undescribed.Add($"{section.Id}: help='{peer.GetHelpText()}', "
+                                + $"tooltip='{head.ToolTip as string}', hint='{section.Hint}'");
+            }
+        }
+
+        Check("each of the thirteen section headers answers ExpandCollapse, Invoke and Toggle to a "
+              + "UIA client, which is what the first window could not do",
+              patternless.Count == 0 && peers.Count == mounted.Length,
+              patternless.Count == 0
+                  ? $"{peers.Count}/{mounted.Length} headers carry all three patterns"
+                  : string.Join(" | ", patternless.Take(4)));
+        Check("the pattern's state is the section's state, so a reader names the panel that is open",
+              misstate.Count == 0,
+              misstate.Count == 0 ? "all thirteen agree" : string.Join(" | ", misstate.Take(4)));
+        Check("a header says its section's title to the automation tree, not its type name",
+              misnamed.Count == 0,
+              misnamed.Count == 0 ? "all thirteen named" : string.Join(" | ", misnamed.Take(4)));
+        Check("the sentence that used to sit under the title is still where the reference puts it - "
+              + "a tooltip for a pointer and help text for a reader",
+              undescribed.Count == 0,
+              undescribed.Count == 0 ? "all thirteen carry their hint twice over"
+                                     : string.Join(" | ", undescribed.Take(3)));
+
+        // The pattern calls have to do the work, not merely exist. The restoring block below is a
+        // finally rather than a last statement because a group that throws halfway through must not
+        // leave the accordion open in a state the later document checks do not expect.
+        try
+        {
+            var shut = Shell.Section("makeup");
+            var open = Shell.Section("skin");
+            open.IsExpanded = true;
+            shut.IsExpanded = false;
+            var shutPeer = peers["makeup"];
+            ExpandCollapse(shutPeer).Expand();
+            Check("a UIA Expand opens that panel and closes the one that was open, so the accordion's "
+                  + "one-open rule holds for a pattern client",
+                  shut.IsExpanded && !open.IsExpanded
+                  && ExpandCollapse(shutPeer).ExpandCollapseState == ExpandCollapseState.Expanded,
+                  $"makeup={shut.IsExpanded}, skin={open.IsExpanded}");
+            ExpandCollapse(shutPeer).Collapse();
+            Check("a UIA Collapse shuts it again and the pattern reads the state back",
+                  !shut.IsExpanded
+                  && ExpandCollapse(shutPeer).ExpandCollapseState == ExpandCollapseState.Collapsed,
+                  $"makeup={shut.IsExpanded}");
+
+            var body = Shell.Section("body");
+            open.IsExpanded = true;
+            body.IsExpanded = false;
+            Invoke(peers["body"]).Invoke();
+            Check("the invoke a pointer's press takes opens the panel - the click path, not just the state",
+                  body.IsExpanded && !open.IsExpanded, $"body={body.IsExpanded}, skin={open.IsExpanded}");
+
+            var looks = Shell.Section("looks");
+            open.IsExpanded = true;
+            looks.IsExpanded = false;
+            Toggle(peers["looks"]).Toggle();
+            Check("the toggle pattern opens a shut panel as well, so all three routes mean one press",
+                  looks.IsExpanded && !open.IsExpanded, $"looks={looks.IsExpanded}");
+
+            var plain = new ToggleButton();
+            var plainPeer = FrameworkElementAutomationPeer.CreatePeerForElement(plain);
+            Check("a bare ToggleButton - what the header used to be - still answers no ExpandCollapse, "
+                  + "so the pattern is this subclass's work and not a framework default",
+                  plainPeer?.GetPattern(PatternInterface.ExpandCollapse) is null,
+                  plainPeer?.GetPattern(PatternInterface.ExpandCollapse)?.GetType().Name ?? "null");
+
+            var victim = Shell.Section("eyes");
+            victim.IsExpanded = false;
+            victim.IsExpanded = true;
+            Shell.Expand(victim);
+            Check("write-the-bound-state-then-run-the-command leaves the panel shut, which is the "
+                  + "inversion the suppressed self-write removes",
+                  !victim.IsExpanded, $"eyes={victim.IsExpanded}");
+            victim.IsExpanded = false;
+            Shell.Expand(victim);
+            Check("the same command on its own opens it, so the state was never the problem",
+                  victim.IsExpanded, $"eyes={victim.IsExpanded}");
+        }
+        finally
+        {
+            foreach (var section in Shell.Sections)
+            {
+                section.IsExpanded = startOpen.Contains(section.Id, StringComparer.Ordinal);
+            }
+        }
+        Check("the accordion's own state came back where the capture starts it",
+              Shell.Sections.Where(section => section.IsExpanded)
+                  .Select(section => section.Id).SequenceEqual(startOpen),
+              string.Join("/", Shell.Sections.Where(section => section.IsExpanded)
+                  .Select(section => section.Id)));
+    }
+
+    /// <summary>
+    /// The three pattern providers a header answers, taken from a peer. Each throws with the peer's
+    /// own identity in the message rather than the bare null-reference the cast would give, so a
+    /// header that lost one pattern says which one instead of failing the group on a cast.
+    /// </summary>
+    private static IExpandCollapseProvider ExpandCollapse(AutomationPeer peer) =>
+        peer.GetPattern(PatternInterface.ExpandCollapse) as IExpandCollapseProvider
+        ?? throw new InvalidOperationException($"{peer.GetName()}: no ExpandCollapse provider");
+
+    private static IInvokeProvider Invoke(AutomationPeer peer) =>
+        peer.GetPattern(PatternInterface.Invoke) as IInvokeProvider
+        ?? throw new InvalidOperationException($"{peer.GetName()}: no Invoke provider");
+
+    private static IToggleProvider Toggle(AutomationPeer peer) =>
+        peer.GetPattern(PatternInterface.Toggle) as IToggleProvider
+        ?? throw new InvalidOperationException($"{peer.GetName()}: no Toggle provider");
+
+    /// <summary>The template's header part, which is the node a UIA walk of a section reaches.</summary>
+    private static AccordionHeader? HeadOf(HeaderedContentControl control) =>
+        Descendants(control).OfType<AccordionHeader>().FirstOrDefault(head => head.Name == "Head");
+
     // MARK: Selection and focus
 
     /// <summary>
@@ -753,6 +960,16 @@ internal static class ShellLiveTests
         Check("the analyse control states why it is switched off",
               Shell.AnalyzeReason.StartsWith("parity", StringComparison.Ordinal)
               || Shell.AnalyzeReason.Length > 10, Shell.AnalyzeReason);
+
+        // The review of the first window (cr-ui-visual-review-0340.md, N-1) found the export pill lit
+        // on an empty plane. TopBar.swift:159,164 gates it on hasImage, so the gate is asserted here
+        // on both sides of a document open rather than only where it already held.
+        Check("with no photo the export gate is shut, as the reference gates its pill",
+              !Model.HasDocument && !Model.CanStartExport,
+              $"document={Model.HasDocument}, export={Model.CanStartExport}");
+        Check("batch stays offered without a photo but not while an operation runs",
+              Model.CanStartBatch && !Model.IsBatchRunning && !Model.IsExportRunning,
+              $"batch={Model.CanStartBatch}");
     }
 
     // MARK: With a document
@@ -769,12 +986,31 @@ internal static class ShellLiveTests
             Path.Combine(root, "shell-live-recovery"));
         try
         {
-            await Model.OpenImageAsync(fixture);
+            // The pill is only dim or lit if the view model says so at the moment the document
+            // arrives, so the notification is captured across the open rather than the value being
+            // read afterwards: a gate that flips without a PropertyChanged leaves a live predicate
+            // bound to a dead button until something else refreshes the tree.
+            var raised = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            System.ComponentModel.PropertyChangedEventHandler watch =
+                (_, args) => raised.Enqueue(args.PropertyName ?? string.Empty);
+            Model.PropertyChanged += watch;
+            try
+            {
+                await Model.OpenImageAsync(fixture);
+            }
+            finally
+            {
+                Model.PropertyChanged -= watch;
+            }
             Check("the live checks could run against an open document", Model.HasDocument);
             if (!Model.HasDocument)
             {
                 return;
             }
+            Check("opening the photo lights the export gate and tells the binding it did",
+                  Model.CanStartExport
+                  && raised.Contains(nameof(EditorViewModel.CanStartExport)),
+                  $"export={Model.CanStartExport}, notified={raised.Contains(nameof(EditorViewModel.CanStartExport))}");
 
             // The same state object the window holds: opening a photo has to move what is mounted,
             // not merely what a fresh object would report.

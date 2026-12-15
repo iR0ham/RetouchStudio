@@ -5,16 +5,19 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Markup;
+using System.Windows.Media;
 using System.Xml;
 using System.Xml.Linq;
 using RetouchStudio.App;
 using RetouchStudio.App.Design;
 using RetouchStudio.App.Workspace;
 using RetouchStudio.Core.Design;
+using RetouchStudio.Core.Workspace;
 
 namespace RetouchStudio.Tests;
 
@@ -193,11 +196,254 @@ internal static class ShellLoadTests
               Part(window, "MainMenu") is Menu withItems
                   ? $"{withItems.Items.Count} top-level menus" : "no menu part");
 
+        Sizing(window);
+        RailNames(window);
         ToolKeys(window);
         Keys(window);
         StaticAudit();
         NegativeControls();
     }
+
+    // MARK: The box the shell is drawn in
+
+    /// <summary>
+    /// The window's own geometry, read off the loaded object.
+    ///
+    /// The first real-pixel window recorded a surface that opened 1280x840 and "refused a resize"
+    /// (<c>te-ui-window-run-0340.md</c> §5.3), against a reference that opens 1320x860
+    /// (<c>App.swift:207</c>). Two separate facts were folded into that one complaint. The resize half
+    /// was the modal file picker switching its owner off, not <c>ResizeMode</c>, which the markup
+    /// already set to <c>CanResize</c>; the size half was a literal the sources do not contain. This
+    /// method pins both halves as loaded values - the property, the arithmetic that compensates the
+    /// non-client frame, and the fallback that keeps the window usable on a screen smaller than the
+    /// reference - because a capture pass cannot tell a deliberate 1320 from an unexamined 1280.
+    /// </summary>
+    private static void Sizing(Window window)
+    {
+        var frame = SystemParameters.WindowNonClientFrameThickness;
+        var work = new Size(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height);
+        var wanted = ShellLayout.WindowSizeFor(ShellLayout.ReferenceContent, frame, work);
+        Check("the window's opening box is the reference's content plus this machine's non-client "
+              + "frame, which is what leaves the shell 1320x860 as the target has it",
+              Math.Abs(window.Width - wanted.Width) < 0.01
+              && Math.Abs(window.Height - wanted.Height) < 0.01,
+              $"{window.Width:0.#}x{window.Height:0.#} against {wanted.Width:0.#}x{wanted.Height:0.#}"
+              + $" (content {DesignMetrics.ContentWidth:0}x{DesignMetrics.ContentHeight:0}, frame "
+              + $"{frame.Left:0.#},{frame.Top:0.#},{frame.Right:0.#},{frame.Bottom:0.#}, work area "
+              + $"{work.Width:0}x{work.Height:0})");
+        Check("the frame metric is a real window's frame: equal sides, a caption taller than the "
+              + "border, and the overhead the first capture measured reported alongside",
+              Math.Abs(frame.Left - frame.Right) < 0.01 && frame.Top > frame.Bottom
+              && frame.Bottom > 0,
+              $"{frame.Left:0.#},{frame.Top:0.#},{frame.Right:0.#},{frame.Bottom:0.#} against the "
+              + $"16x39 of V01's tree");
+        Check("the window is resizable, sizes to itself, and centres, so a capture pass can give it "
+              + "the target's frame and find the shell inside it",
+              window.ResizeMode == ResizeMode.CanResize
+              && window.SizeToContent == SizeToContent.Manual
+              && window.WindowStartupLocation == WindowStartupLocation.CenterScreen,
+              $"{window.ResizeMode} / {window.SizeToContent} / {window.WindowStartupLocation}");
+        // Judged on code and not on prose. The file explains the numbers it replaced - "the markup
+        // had 14,14,14,10 there" is a comment, not a value WPF will read - so a check that searches
+        // the raw text reports its own documentation as a violation, and a check that fails for the
+        // wrong reason teaches nobody anything. XML comments come out first, and the attribute
+        // pattern is anchored on the left so MaxWidth="190" stops standing in for a window size.
+        var code = Regex.Replace(_windowRaw, @"(?s)<!--.*?-->", string.Empty);
+        Check("the markup names the reference's own numbers and carries neither the invented size "
+              + "nor the invented bottom inset",
+              code.Contains("core:DesignMetrics.ContentWidth", StringComparison.Ordinal)
+              && code.Contains("core:DesignMetrics.ContentHeight", StringComparison.Ordinal)
+              && !Regex.IsMatch(code, @"(?<![A-Za-z])(Width|Height)=""(?:1280|840)""")
+              && !code.Contains("14,14,14,10", StringComparison.Ordinal),
+              "the code still says " + (Regex.Matches(code, @"(?<![A-Za-z])(Width|Height)=""\d{3,4}""")
+                  .Select(match => match.Value).FirstOrDefault() ?? "no literal size")
+              + ", " + (Regex.Match(code, @"Margin=""(\d+,\d+,\d+,\d+)""").Groups[1].Value));
+
+        // The arithmetic, proven on a frame of known size rather than on the host's, which varies.
+        var measured = ShellLayout.WindowSizeFor(new Size(1320, 860),
+            new Thickness(8, 31, 8, 8), new Size(1920, 1080));
+        Check("on a screen with room, a frame of 8,31,8,8 around 1320x860 gives 1336x899",
+              Math.Abs(measured.Width - 1336) < 0.01 && Math.Abs(measured.Height - 899) < 0.01,
+              $"{measured.Width:0.#}x{measured.Height:0.#}");
+        var cramped = ShellLayout.WindowSizeFor(new Size(1320, 860),
+            new Thickness(8, 31, 8, 8), new Size(1000, 900));
+        Check("when the compensated box would not fit, the width falls back to the reference "
+              + "minimum instead of growing past the screen",
+              Math.Abs(cramped.Width - DesignMetrics.MinWidth) < 0.01
+              && Math.Abs(cramped.Height - 899) < 0.01,
+              $"{cramped.Width:0.#}x{cramped.Height:0.#}");
+        var blind = ShellLayout.WindowSizeFor(new Size(1320, 860),
+            new Thickness(8, 31, 8, 8), new Size(0, 0));
+        Check("an unknown work area leaves the compensation alone instead of inventing a size",
+              Math.Abs(blind.Width - 1336) < 0.01 && Math.Abs(blind.Height - 899) < 0.01,
+              $"{blind.Width:0.#}x{blind.Height:0.#}");
+
+        // The two insets the first capture's edges disagreed over, read as loaded values.
+        var body = ThreeColumns(window);
+        Check("the three columns take the reference's equal gutter, which is one token and not four numbers",
+              body is not null && body.Margin == ShellLayout.BodyInset
+              && body.Margin == new Thickness(DesignMetrics.Gutter),
+              body?.Margin.ToString() ?? "no three-column grid was found");
+        var bar = Descendants(window).OfType<Border>()
+            .FirstOrDefault(el => AutomationProperties.GetAutomationId(el) == "shell.bar");
+        Check("the bar sits at the top gutter with no bottom inset of its own, and pads its pills by 8",
+              bar is not null && bar.Margin == ShellLayout.BarInset
+              && bar.Padding == new Thickness(8, 0, 8, 0)
+              && Math.Abs(bar.Height - DesignMetrics.Bar) < 0.01,
+              bar is null ? "no shell.bar was found"
+                  : $"{bar.Margin} / {bar.Padding} / {bar.Height}");
+    }
+
+    // MARK: What the generated lists say about themselves
+
+    /// <summary>
+    /// The three lists the window generates rather than writes out: the workspace rail, the tool
+    /// pills, and the empty-state sentences.
+    ///
+    /// The first capture's tree named these items <c>ShellMode { Id = tone, Title = Light &amp; Color,
+    /// ... }</c> and <c>BulletItem { Icon = ..., Text = ... }</c> - a plain <see cref="ItemsControl" />
+    /// hands its container to UIA, and the container's name is the record's <c>ToString()</c>. That is
+    /// why the window's own report could not find the rail items it was told to look for. The markup now
+    /// sets a name on each container, so this walks the same nodes an inspector does: the container peer,
+    /// and the id-bearing control inside it, which is where the addressable name belongs.
+    /// </summary>
+    private static void RailNames(Window window)
+    {
+        var bullets = Descendants(window).OfType<ItemsControl>()
+            .FirstOrDefault(el => AutomationProperties.GetAutomationId(el) == "canvas.bullets");
+        var modeRail = Part(window, "ModeRail") as ItemsControl;
+        var toolRail = Part(window, "ToolRailHost") as ItemsControl;
+        Check("the loaded window has the three generated lists to read names from",
+              modeRail is not null && toolRail is not null && bullets is not null,
+              $"modes {modeRail is not null}, tools {toolRail is not null}, "
+              + $"bullets {bullets is not null}");
+        if (modeRail is null || toolRail is null || bullets is null)
+        {
+            return;
+        }
+
+        var modeIds = ShellModeCatalog.VisibleModes().Select(mode => mode.Id).ToArray();
+        var toolIds = ToolRailCatalog.Entries.Select(entry => entry.Id).ToArray();
+        var toolWanted = toolIds.Select(id => "tool." + id).ToArray();
+        var modeWanted = modeIds.Select(id => "mode." + id).ToArray();
+        var toolSeen = Sequence(toolRail);
+        var modeSeen = Sequence(modeRail);
+        Check("the tool pills are the catalogue's twelve, in order, so an id a driver builds from the "
+              + "catalogue is an id the tree answers",
+              toolSeen.SequenceEqual(toolWanted, StringComparer.Ordinal),
+              string.Join("/", toolSeen));
+        Check("the workspace rail addresses its modes mode.<id>, for the same reason",
+              modeSeen.SequenceEqual(modeWanted, StringComparer.Ordinal),
+              string.Join("/", modeSeen));
+
+        // The name of an item is what the first capture could not read: an unstyled container answers
+        // with the record's ToString(). Each list is asked twice, once through the container the
+        // markup styles and once through the automation peer that wraps it, so the check fails if
+        // either route is the one that regressed, and reports which.
+        var expected = new (string Label, ItemsControl Rail, string[] Names)[]
+        {
+            ("modes", modeRail, ShellModeCatalog.VisibleModes().Select(mode => mode.Title).ToArray()),
+            ("tools", toolRail, ToolRailCatalog.Entries.Select(entry => entry.Title).ToArray()),
+            ("bullets", bullets, ShellCopy.FeatureBullets.Select(bullet => bullet.Text).ToArray()),
+        };
+        var wrong = new List<string>();
+        var peerRoute = "no";
+        foreach (var (label, rail, names) in expected)
+        {
+            var items = Realized(rail);
+            if (items.Count != names.Length)
+            {
+                wrong.Add($"{label}: {items.Count} containers for {names.Length} catalogue entries");
+                continue;
+            }
+            for (var index = 0; index < items.Count; index++)
+            {
+                var presenter = rail.ItemContainerGenerator
+                    .ContainerFromIndex(index) as ContentPresenter;
+                var held = presenter is null ? null : AutomationProperties.GetName(presenter);
+                if (string.IsNullOrEmpty(held) || held!.Contains('{', StringComparison.Ordinal))
+                {
+                    wrong.Add($"{label}[{index}]: the container says '{Trim(held ?? string.Empty)}'");
+                }
+            }
+            var peers = UIElementAutomationPeer.CreatePeerForElement(rail)?.GetChildren()
+                ?? new List<AutomationPeer>();
+            if (peers.Count == names.Length)
+            {
+                peerRoute = peers.Count.ToString();
+                var misnamed = peers.Select((peer, index) => (peer.GetName(), index))
+                    .Where(entry => !string.Equals(entry.Item1, names[entry.index],
+                        StringComparison.Ordinal))
+                    .Select(entry => $"{entry.index}:'{Trim(entry.Item1)}'")
+                    .ToArray();
+                if (misnamed.Length > 0)
+                {
+                    wrong.Add($"{label}: the item peers answer {string.Join(",", misnamed)} "
+                              + "against the catalogue's titles");
+                }
+            }
+        }
+        Check("no generated item introduces itself as a record: the containers and the item peers "
+              + "both say the catalogue's own words",
+              wrong.Count == 0, wrong.Count == 0
+                  ? $"peer route read on {peerRoute} nodes"
+                  : string.Join(" | ", wrong.Take(4)));
+    }
+
+    /// <summary>
+    /// The ids the realized containers hand to a walk, in list order. A missing container or an
+    /// id-less item is reported as the placeholder it produced rather than skipped, because a silently
+    /// short list is the failure mode this whole method exists to catch.
+    /// </summary>
+    private static string[] Sequence(ItemsControl rail)
+    {
+        var items = Realized(rail);
+        return Enumerable.Range(0, items.Count)
+            .Select(index => IdOf(rail, index)).ToArray();
+    }
+
+    /// <summary>
+    /// The items of a generated list, with their containers built. The window is never measured, so
+    /// an <see cref="ItemsControl" />'s containers do not exist until it is put through layout - the
+    /// same step the accordion checks take for a template. Nothing is shown.
+    /// </summary>
+    private static List<object> Realized(ItemsControl rail)
+    {
+        rail.Measure(new Size(960, 200));
+        rail.Arrange(new Rect(0, 0, 960, 200));
+        rail.UpdateLayout();
+        return rail.Items.Cast<object>().ToList();
+    }
+
+    /// <summary>The addressable id of the control a realized item holds.</summary>
+    private static string IdOf(ItemsControl rail, int index)
+    {
+        var container = rail.ItemContainerGenerator.ContainerFromIndex(index) as DependencyObject;
+        if (container is null)
+        {
+            return "<no container>";
+        }
+        var target = Visuals(container).OfType<FrameworkElement>()
+            .FirstOrDefault(el => AutomationProperties.GetAutomationId(el).Length > 0);
+        return target is null ? "<no id>" : AutomationProperties.GetAutomationId(target);
+    }
+
+    private static IEnumerable<DependencyObject> Visuals(DependencyObject root)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var inner in Visuals(child))
+            {
+                yield return inner;
+            }
+        }
+    }
+
+    private static string Trim(string text) =>
+        text.Length <= 46 ? text : text[..46] + "…";
 
     // MARK: The bare keys a gesture cannot carry
 

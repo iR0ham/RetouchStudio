@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Line = System.Windows.Shapes.Line;
 using Microsoft.Win32;
+using RetouchStudio.App.Design;
 using RetouchStudio.App.Workspace;
 using RetouchStudio.Core.Design;
 using RetouchStudio.Core.Project;
@@ -74,6 +75,16 @@ public partial class MainWindow : Window, IEditorCommandTarget
     public MainWindow()
     {
         InitializeComponent();
+        // The markup declares the reference's own opening box, 1320x860. On macOS that box is the
+        // content - the scene is .windowStyle(.hiddenTitleBar) with .fullSizeContentView, so the
+        // capture and the content are the same rectangle (App.swift:153-156,205-207). A standard
+        // Windows window spends part of its Width and Height on the caption and the border, so the
+        // declared number is grown by exactly that frame here and the shell gets the same 1320x860 of
+        // content the reference has. The measurement it replaces was in the first pixel window's tree:
+        // a window declared 1280 wide gave its content 1264, 31 px down from the top of the frame.
+        var opening = ShellLayout.WindowSize();
+        Width = opening.Width;
+        Height = opening.Height;
         DataContext = _vm;
         _commands = new WorkspaceCommandMap(this, ComputeFlags);
         _menu = MenuBarBuilder.Populate(MainMenu, _commands, this);

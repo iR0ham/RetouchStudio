@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Xml;
 using System.Xml.Linq;
@@ -995,11 +996,15 @@ internal static class ShellSurfaceTests
         // item, so its four reachability facts are asserted as rules instead of as a walk.
         var accordion = Shell.Root!.DescendantsAndSelf()
             .First(el => (Attr(el, "Key", XamlNs) ?? string.Empty) == "RsAccordion");
-        var head = accordion.Descendants().FirstOrDefault(el => el.Name.LocalName == "ToggleButton");
+        var head = accordion.Descendants().FirstOrDefault(el =>
+            el.Name.LocalName == "AccordionHeader" || el.Name.LocalName == "ToggleButton");
         var headBindings = head is null
             ? Array.Empty<string>()
             : head.Attributes().Select(attribute => attribute.Value).ToArray();
-        var wanted = new[] { "DataContext.ExpandCommand", "Header.AutomationId", "Header.Title" };
+        var wanted = new[]
+        {
+            "DataContext.ExpandCommand", "Header.AutomationId", "Header.Title", "Header.Hint",
+        };
         Check("the section header toggles the section it is drawn for, and announces itself",
               head is not null
               && wanted.All(word => headBindings.Any(value =>
@@ -1009,6 +1014,84 @@ internal static class ShellSurfaceTests
                   is not null
               && typeof(InspectorSectionVm).GetProperty("IsExpanded") is not null,
               head is null ? "the accordion template has no header toggle" : string.Join("/", wanted));
+        // The pattern the first window found missing comes from the header's own class, so the
+        // markup naming it is part of the contract, not an implementation detail a rewrite may drop.
+        // The overrides are protected members, and Type.GetMethod(string) only surfaces public ones,
+        // so asking it by name alone returns null and reports a class that does override as one that
+        // does not - the flags have to be stated.
+        const BindingFlags overrides = BindingFlags.Instance | BindingFlags.NonPublic
+                                      | BindingFlags.Public;
+        Check("the header the markup mounts is the automation subclass, and its peer is its own",
+              head?.Name.LocalName == "AccordionHeader"
+              && typeof(AccordionHeader).IsSubclassOf(typeof(ToggleButton))
+              && typeof(AccordionHeader).GetMethod("OnCreateAutomationPeer", overrides)?.DeclaringType
+                  == typeof(AccordionHeader)
+              && typeof(AccordionHeader).GetMethod("OnToggle", overrides)?.DeclaringType
+                  == typeof(AccordionHeader),
+              head is null ? "no header element" : $"the markup says {head.Name.LocalName}");
+        // The header's own drawing, asserted as markup because it is the deviation the target's
+        // screenshot settles: ref-right_col.png shows one line per header - "Presets" and "Skin" with
+        // nothing beneath either - and InspectorView.swift:1143 puts the hint sentence in .help(),
+        // which is a tooltip, not a second row. The template used to print it, which added thirteen
+        // lines to the inspector column and was the largest single reason the captured edges of that
+        // column disagreed with the target. The chevron turns in place from down to up and takes the
+        // accent when open; it used to point sideways when shut, which is a Windows convention rather
+        // than this app's.
+        var headTemplate = Shell.Root!.DescendantsAndSelf().FirstOrDefault(el =>
+            (Attr(el, "Key", XamlNs) ?? string.Empty) == "RsSectionHeaderTemplate");
+        var headLines = headTemplate?.Descendants()
+            .Where(el => el.Name.LocalName == "TextBlock").ToArray() ?? Array.Empty<XElement>();
+        var headChevron = headTemplate?.Descendants()
+            .FirstOrDefault(el => el.Name.LocalName == "Glyph");
+        var openTurn = headTemplate?.Descendants()
+            .FirstOrDefault(el => el.Name.LocalName == "DataTrigger");
+        var turnSetters = openTurn?.Descendants()
+            .Where(el => el.Name.LocalName == "Setter").ToArray() ?? Array.Empty<XElement>();
+        var turnAngle = openTurn?.Descendants()
+            .FirstOrDefault(el => el.Name.LocalName == "RotateTransform");
+        // Read as strings, because Attr takes a non-null element and a template that has lost its
+        // trigger must report "no angle" rather than throw on the way to saying so.
+        var chevronIcon = headChevron is null ? string.Empty : Attr(headChevron, "Icon") ?? string.Empty;
+        var chevronSize = headChevron is null ? string.Empty : Attr(headChevron, "Size") ?? string.Empty;
+        var titleBinding = headLines.Length == 1
+            ? Attr(headLines[0], "Text") ?? string.Empty : string.Empty;
+        var turnBinding = openTurn is null ? string.Empty : Attr(openTurn, "Binding") ?? string.Empty;
+        var turnValue = openTurn is null ? string.Empty : Attr(openTurn, "Value") ?? string.Empty;
+        var angleValue = turnAngle is null ? string.Empty : Attr(turnAngle, "Angle") ?? string.Empty;
+        Check("a section header draws one line and turns one chevron in place, as the reference "
+              + "header does - the hint belongs to the tooltip, not to the column",
+              headTemplate is not null
+              && headLines.Length == 1
+              && titleBinding.Contains("Title", StringComparison.Ordinal)
+              && headChevron is not null
+              && chevronIcon == "chevron.down"
+              && chevronSize == "13.5"
+              && openTurn is not null
+              && turnBinding.Contains("IsExpanded", StringComparison.Ordinal)
+              && turnValue == "True"
+              && angleValue == "180"
+              && turnSetters.Any(el => (Attr(el, "Property") ?? string.Empty) == "Ink"
+                  && (Attr(el, "Value") ?? string.Empty).Contains("RsAccent", StringComparison.Ordinal))
+              && !headTemplate.Descendants().Any(el =>
+                  (Attr(el, "Text") ?? string.Empty).Contains("Hint", StringComparison.Ordinal)),
+              headTemplate is null ? "no header template" : $"lines={headLines.Length}, "
+              + $"chevron={chevronIcon}/{chevronSize}, open={turnValue}, angle={angleValue}, "
+              + $"setters={turnSetters.Length}");
+        // The state also moves without a press - a rail entry opens a section, a shortcut focuses one -
+        // and a reader that was already looking at the header has to hear about it. WPF swallows peer
+        // events while no UIA client is attached, so the only headless proof is that the source raises
+        // the notification from the property change rather than from the pattern call.
+        var headerPath = Path.Combine(Program.RepoRoot(), "Windows", "RetouchStudio.App",
+            "Design", "AccordionHeader.cs");
+        var headerSource = File.Exists(headerPath) ? File.ReadAllText(headerPath) : string.Empty;
+        Check("the header raises an ExpandCollapse property change when its state moves, so a client "
+              + "that is watching hears the panel open without a press",
+              headerSource.Contains("RaiseExpandCollapse", StringComparison.Ordinal)
+              && headerSource.Contains("ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty",
+                    StringComparison.Ordinal)
+              && headerSource.Contains("OnPropertyChanged", StringComparison.Ordinal)
+              && headerSource.Contains("IsCheckedProperty", StringComparison.Ordinal),
+              "the notification is not raised from the property change");
         var chevron = Shell.Descendants().FirstOrDefault(el =>
             el.Name.LocalName == "Glyph" && (Attr(el, "Icon") ?? string.Empty) == "chevron.down");
         Check("a collapsed section still shows the mark that opens it",
@@ -1016,6 +1099,15 @@ internal static class ShellSurfaceTests
               && Shell.Descendants().Any(el => el.Name.LocalName == "DataTrigger"
                   && (Attr(el, "Binding") ?? string.Empty).Contains("IsExpanded",
                         StringComparison.Ordinal)));
+
+        // The first capture's tree read the chips above the sentence that explains the selected one.
+        // ToolPanel.swift:108-137 is header, instruction, preset row, so the two offsets in the file
+        // are the whole claim, and they are cheap to keep.
+        var noteAt = WindowText.IndexOf("Text=\"{Binding QuickEditNote}\"", StringComparison.Ordinal);
+        var chipsAt = WindowText.IndexOf("card.ai.chips", StringComparison.Ordinal);
+        Check("the AI card states the selected action before it offers the chips, as the reference orders them",
+              noteAt >= 0 && chipsAt >= 0 && noteAt < chipsAt,
+              $"note at {noteAt}, chips at {chipsAt}");
     }
 
     private sealed record Scope(Type Ctx, Type? Item, Type Owner, string Trail);
@@ -1084,6 +1176,24 @@ internal static class ShellSurfaceTests
             // written in, which is exactly the object its ItemsControl bound.
             scope = new Scope(item ?? ctx, null, keyed ? owner : ctx,
                               scope.Trail + "/" + local);
+            ctx = scope.Ctx;
+            owner = scope.Owner;
+        }
+
+        // A container style is applied to the wrapper the ItemsControl generates around each item, and
+        // that wrapper's DataContext is the item. It is the same re-contexting an inline DataTemplate
+        // performs, reached from the other side: the collection's own object owns the properties the
+        // ItemsControl bound, but every setter fires against the item. Judged any other way the walk
+        // reads "ShellNavigation.Title does not exist" for a name the container really does carry,
+        // and the honest fix is the scope, not the markup.
+        if (local == "ItemsControl.ItemContainerStyle")
+        {
+            if (item is null)
+            {
+                problems.Add($"{file}: {scope.Trail}: a container style with no item context");
+                return;
+            }
+            scope = new Scope(item, null, ctx, scope.Trail + "/" + local);
             ctx = scope.Ctx;
             owner = scope.Owner;
         }

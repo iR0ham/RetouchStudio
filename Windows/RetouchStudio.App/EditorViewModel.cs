@@ -266,8 +266,16 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     /// <summary>
     /// An export and a batch never overlap, so each start button is enabled
     /// only while neither is running.
+    ///
+    /// Export additionally needs a photo. <c>TopBar.swift:164</c> carries
+    /// <c>.disabled(!model.hasImage || model.isOperationBlocking)</c>, and the same line's fill
+    /// (<c>:159</c>, accent only while <c>hasImage</c>) is the reason the reference's pill is dimmed
+    /// in an empty window - which our <c>RsExportPill</c> template already reproduces through its
+    /// <c>IsEnabled=False</c> trigger. Without this term the pill stood bright and clickable with
+    /// nothing open, the one control in the empty shell that promised an action it did not have.
+    /// Batch keeps no such term on purpose: it walks a folder, so it needs no open photo.
     /// </summary>
-    public bool CanStartExport => !_isExportRunning && !_isBatchRunning;
+    public bool CanStartExport => HasDocument && !_isExportRunning && !_isBatchRunning;
 
     public bool CanStartBatch => !_isExportRunning && !_isBatchRunning;
 
@@ -868,6 +876,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged
             Raise(nameof(LongEdgeIndex));
             CropLabel = session.Document.Crop is null ? "Original" : "Custom";
             Raise(nameof(HasDocument));
+            // The export pill reads a photo's presence through CanStartExport, so the two are raised
+            // together; one without the other leaves a live predicate showing a dead button.
+            Raise(nameof(CanStartExport));
             Raise(nameof(Title));
         }
         finally
@@ -904,6 +915,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         SetHistogram(HistogramBins.Empty);
         DimensionText = "";
         Raise(nameof(HasDocument));
+        Raise(nameof(CanStartExport));
         Raise(nameof(Title));
     }
 
