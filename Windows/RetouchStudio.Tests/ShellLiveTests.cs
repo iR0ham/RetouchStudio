@@ -1592,6 +1592,58 @@ internal static class ShellLiveTests
                                  scroll: height < DesignMetrics.ContentHeight);
             }
 
+            // C1-C3 (TE cycle 2 §2.3): commit 69d5fd9's harness fixes rest on exactly this
+            // realization contract — the crop chip and the format box join the built tree only
+            // once their host body is open, and an open-again call cannot close it. Measured
+            // headless on the live window: nothing is shown, and the section state is restored
+            // to both-bodies-closed before C52 below measures its export-alone phase, so every
+            // later group sees what it saw before this block existed.
+            Button? HoldChip() => Descendants(content).OfType<Button>().FirstOrDefault(e =>
+                AutomationProperties.GetName(e) == "Enter a custom crop ratio");
+            ComboBox? HoldFormatBox() => Descendants(content).OfType<ComboBox>().FirstOrDefault(e =>
+                AutomationProperties.GetAutomationId(e) == "export.format");
+            Check("with both host bodies closed neither the crop chip nor the export.format "
+                  + "box is in the built tree — the collapsed rest state CI's crop failure "
+                  + "measured (C1)",
+                  HoldChip() is null && HoldFormatBox() is null,
+                  $"chip={HoldChip() is not null}, box={HoldFormatBox() is not null}");
+            shell.OpenSection("inspector.crop");
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+            var holdChip = HoldChip();
+            Check("OpenSection(inspector.crop) realizes the chip RunCrop looks up, with the "
+                  + "content the markup gives it (C1)",
+                  holdChip is not null && (holdChip.Content as string) == "Custom…",
+                  holdChip is null ? "no chip after the open" : holdChip.Content as string);
+            shell.OpenSection("inspector.crop");
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+            Check("OpenSection on the already-open host body stays idempotent, so RunCrop's "
+                  + "post-apply re-open cannot double-toggle the caption shut (C3)",
+                  shell.Crop.IsExpanded && HoldChip() is not null,
+                  $"crop={shell.Crop.IsExpanded}");
+            shell.OpenSection("inspector.export");
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+            var holdBox = HoldFormatBox();
+            var holdInitial = holdBox is null ? null : vm.ExportFormat;
+            string? holdPicked = null;
+            string? holdEngine = null;
+            if (holdBox is not null)
+            {
+                holdBox.SelectedValue = "png";
+                holdPicked = (holdBox.SelectedItem as ComboBoxItem)?.Content as string;
+                holdEngine = vm.ExportFormat;
+                holdBox.SelectedValue = holdInitial;
+            }
+            Check("OpenSection(inspector.export) realizes the export.format box and a Tag-driven "
+                  + "selection reads back through the box and the view model — SelectFormat's "
+                  + "interaction minus the UIA client — with the default restored (C2)",
+                  holdPicked == "PNG" && holdEngine == "png" && vm.ExportFormat == holdInitial,
+                  $"box={holdBox is not null}, picked={holdPicked}, engine={holdEngine}, "
+                  + $"initial={holdInitial}, restored={vm.ExportFormat}");
+            // Hand C52 the same rest state it assumed before this block existed.
+            shell.Crop.IsExpanded = false;
+            shell.Export.IsExpanded = false;
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+
             // C52: the Export panel is this host's own addition to the inspector column ("the crop
             // and export panels this host has and macOS does not", MainWindow.xaml:844-846), and
             // the macOS export UI scrolls by design: the sheet's own comment says "the shell

@@ -232,6 +232,7 @@ internal static class ShellSurfaceTests
         Mount();
         Bindings();
         Copy();
+        HostBodies();
     }
 
     // MARK: Palette
@@ -2033,6 +2034,54 @@ internal static class ShellSurfaceTests
     };
 
     // MARK: Reading helpers
+
+    /// <summary>
+    /// TE cycle 2 option B: the two host bodies the harness fix in commit 69d5fd9
+    /// depends on — CropSection and ExportSection — must still contain the controls
+    /// the harness looks up after expanding the accordion. The chip is searched by
+    /// AutomationProperties.Name, the caption by its CropLabel binding, and the format
+    /// box by the explicit id the markup stamps (the x:Name fallback is dead, so the
+    /// stamp is the only resolvable form). Containment is the premise of the open: a
+    /// move or a rename would leave CI's crop leg and the export HOLD legs hunting in
+    /// a body that no longer holds the control. This is the markup side; the realized
+    /// join-and-leave behaviour is the live shell file's.
+    /// </summary>
+    private static void HostBodies()
+    {
+        var chips = Window.Root!.DescendantsAndSelf()
+            .Where(el => string.Equals(Attr(el, "Name", "AutomationProperties"),
+                                       "Enter a custom crop ratio", StringComparison.Ordinal))
+            .ToList();
+        var chip = chips.Count == 1 ? chips[0] : null;
+        Check("the custom-ratio chip is one, named as RunCrop searches it, and kept "
+              + "inside the crop body",
+              chip is not null
+              && string.Equals(Attr(chip, "Content"), "Custom…", StringComparison.Ordinal)
+              && AncestorNamed(chip, "CropSection") is not null,
+              $"{chips.Count} chips");
+        var cropBody = Named("CropSection");
+        var caption = cropBody?.Descendants().FirstOrDefault(el =>
+            string.Equals(Attr(el, "Text"), "{Binding CropLabel}", StringComparison.Ordinal));
+        Check("the caption RunCrop waits for after applying is a TextBlock in the same body",
+              caption is not null && caption.Name.LocalName == "TextBlock",
+              Line(caption ?? cropBody ?? Window.Root!));
+        var boxes = Window.Root!.DescendantsAndSelf()
+            .Where(el => string.Equals(Attr(el, "AutomationId", "AutomationProperties"),
+                                       "export.format", StringComparison.Ordinal))
+            .ToList();
+        var box = boxes.Count == 1 ? boxes[0] : null;
+        Check("the export.format box is one ComboBox, explicitly named, and kept "
+              + "inside the export body",
+              box is not null
+              && box.Name.LocalName == "ComboBox"
+              && string.Equals(Attr(box, "Name", "AutomationProperties"), "Export format",
+                               StringComparison.Ordinal)
+              && AncestorNamed(box, "ExportSection") is not null,
+              $"{boxes.Count} boxes");
+        Check("no element stamps the dead FormatBox x:Name fallback as its AutomationId",
+              !HasAutomationId("FormatBox"),
+              "the id-first lookup only resolves the explicit stamp");
+    }
 
     private static void Check(string name, bool condition, string? detail = null)
     {

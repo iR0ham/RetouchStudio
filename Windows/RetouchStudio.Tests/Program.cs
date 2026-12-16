@@ -98,6 +98,12 @@ internal static class Program
             // guard reads the harness source; it launches nothing and runs last, so its
             // report sits after the live shell checks it mirrors.
             UiHarnessVerdictPrints();
+            // Cycle 2: the HOLD-mode prevention contract (the script's opt-in regions,
+            // the harness refusal, the workflows that never opt in) and the source
+            // guards over commit 69d5fd9's realization fixes. Both read the checkout;
+            // like the verdict-print guard above, neither launches anything.
+            UiHoldModePrevention();
+            UiCropFormatGuards();
         }
         catch (Exception error)
         {
@@ -4449,6 +4455,329 @@ internal static class Program
     }
 
     /// <summary>
+    /// Cycle 2 (owner order 2026-12-16): the nine export-touching UI smoke modes
+    /// (golden, project, batch, crop, batchcancel, errors, drop, exportcancel,
+    /// exportclose) are HELD, and the prevention lives in files the workflows cannot
+    /// quietly undo. This guard reads Tools/build-windows.ps1, the GUI harness and the
+    /// two workflow entry points from the checkout and pins the whole contract: the
+    /// script invokes every HOLD mode and assigns the RETOUCHSTUDIO_UI_ALLOW_HOLD
+    /// token only inside `if ($AllowUiHoldModes)` regions, names its six-mode default
+    /// and announces the withhold in its output; the harness refuses a direct HOLD
+    /// call on the same token after the mode is resolved and before the app starts;
+    /// and neither ci.yml nor release.yml ever names the switch or the token, so CI
+    /// runs the six-mode default. Like the verdict-print guard it launches nothing,
+    /// and it fails loudly if any side of the contract is renamed. Static only: no
+    /// HOLD mode is exercised here, and none may be.
+    /// </summary>
+    private static void UiHoldModePrevention()
+    {
+        var root = RepoRoot();
+        var scriptPath = Path.Combine(root, "Tools", "build-windows.ps1");
+        var harnessPath = Path.Combine(
+            root, "Windows", "RetouchStudio.UiTests", "Program.cs");
+        var ciPath = Path.Combine(root, ".github", "workflows", "ci.yml");
+        var releasePath = Path.Combine(root, ".github", "workflows", "release.yml");
+        if (!File.Exists(scriptPath) || !File.Exists(harnessPath)
+            || !File.Exists(ciPath) || !File.Exists(releasePath))
+        {
+            Fail("the four files that carry the HOLD-mode contract are in the checkout",
+                 $"script={File.Exists(scriptPath)}, harness={File.Exists(harnessPath)}, "
+                 + $"ci={File.Exists(ciPath)}, release={File.Exists(releasePath)}");
+            return;
+        }
+        var script = File.ReadAllLines(scriptPath);
+        var harness = File.ReadAllLines(harnessPath);
+        var hold = new[] { "golden", "project", "batch", "crop", "batchcancel",
+                           "errors", "drop", "exportcancel", "exportclose" };
+        var authorized = new[] { "recovery", "recoveryno", "guard", "compare",
+                                 "zoom", "workspace" };
+        const string token = "RETOUCHSTUDIO_UI_ALLOW_HOLD";
+        const string switchName = "AllowUiHoldModes";
+        static bool Has(string[] lines, string needle)
+        {
+            foreach (var line in lines)
+            {
+                if (line.Contains(needle, StringComparison.Ordinal)) { return true; }
+            }
+            return false;
+        }
+
+        // An opt-in region is every line strictly inside one `if ($AllowUiHoldModes)`
+        // block. The script's blocks carry no braces inside their strings, so walking
+        // characters and stopping at the depth that returns to zero marks the closing
+        // line (`} else {`) without dragging the else-branch announcements in.
+        var gated = new bool[script.Length];
+        var regions = 0;
+        for (var i = 0; i < script.Length; i++)
+        {
+            if (script[i].Trim() != "if ($" + switchName + ") {") { continue; }
+            regions++;
+            var depth = 0;
+            var closed = false;
+            for (var j = i; j < script.Length && !closed; j++)
+            {
+                foreach (var c in script[j])
+                {
+                    if (c == '{') { depth++; }
+                    else if (c == '}')
+                    {
+                        depth--;
+                        if (depth == 0) { closed = true; break; }
+                    }
+                }
+                if (j > i) { gated[j] = true; }
+            }
+        }
+        Check("the script gates ten opt-in regions: the token once and nine HOLD runners",
+              regions == 10, regions.ToString());
+
+        // Drive lines are the ones that hand the harness its three paths plus an
+        // optional mode word; no word is the harness default, golden.
+        var callRx = new Regex(@"\$uiApp \$uiPhoto \$\w+(?: (\w+))?\s*$");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var ungatedHold = new List<string>();
+        var gatedAuthorized = new List<string>();
+        var unknown = new List<string>();
+        for (var i = 0; i < script.Length; i++)
+        {
+            var m = callRx.Match(script[i]);
+            if (!m.Success) { continue; }
+            var mode = m.Groups[1].Success ? m.Groups[1].Value : "golden";
+            seen.Add(mode);
+            var isHold = Array.IndexOf(hold, mode) >= 0;
+            var isAuthorized = Array.IndexOf(authorized, mode) >= 0;
+            if (!isHold && !isAuthorized) { unknown.Add($"{i + 1}:{mode}"); }
+            if (isHold && !gated[i]) { ungatedHold.Add($"{i + 1}:{mode}"); }
+            if (isAuthorized && gated[i]) { gatedAuthorized.Add($"{i + 1}:{mode}"); }
+        }
+        Check("the UI smoke step still drives exactly the fifteen named modes",
+              seen.Count == 15 && unknown.Count == 0,
+              unknown.Count == 0 ? $"{seen.Count} modes" : string.Join(",", unknown));
+        Check("no HOLD mode is invoked outside an opt-in region",
+              ungatedHold.Count == 0, string.Join(",", ungatedHold));
+        Check("the six authorized modes run ungated, in their order and labels",
+              gatedAuthorized.Count == 0, string.Join(",", gatedAuthorized));
+        Check("the script names both mode sets and announces the withhold",
+              Has(script, "$uiAuthorizedModes = @('recovery', 'recoveryno', 'guard', "
+                          + "'compare', 'zoom', 'workspace')")
+              && Has(script, "$uiHoldModes = @('golden', 'project', 'batch', 'crop', "
+                             + "'batchcancel', 'errors', 'drop', 'exportcancel', 'exportclose')")
+              && Has(script, "$uiHoldModes -join")
+              && Has(script, "$uiAuthorizedModes -join"));
+        Check("the script declares the opt-in as a [switch] parameter",
+              Has(script, "[switch]$" + switchName + ","));
+        var tokenSets = 0;
+        var tokenUngated = 0;
+        for (var i = 0; i < script.Length; i++)
+        {
+            if (!script[i].Contains("$env:" + token + " = ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            tokenSets++;
+            if (!gated[i]) { tokenUngated++; }
+        }
+        Check("the opt-in token is assigned once and only inside an opt-in region",
+              tokenSets == 1 && tokenUngated == 0, $"sets={tokenSets}, ungated={tokenUngated}");
+
+        // The harness side: the refusal must exist, name exactly the nine HOLD modes,
+        // key on the same token, and sit after the mode is resolved but before the
+        // product process starts — otherwise it could no longer promise "no export".
+        var envAt = -1;
+        var modeAt = -1;
+        var refusedAt = -1;
+        var startAt = -1;
+        for (var i = 0; i < harness.Length; i++)
+        {
+            if (envAt < 0 && harness[i].Contains(
+                    "Environment.GetEnvironmentVariable(\"" + token + "\")",
+                    StringComparison.Ordinal)) { envAt = i; }
+            if (modeAt < 0 && harness[i].Contains(
+                    "var mode = args.Length == 4", StringComparison.Ordinal)) { modeAt = i; }
+            if (refusedAt < 0 && harness[i].Contains(
+                    "UI HOLD MODE REFUSED", StringComparison.Ordinal)) { refusedAt = i; }
+            if (startAt < 0 && harness[i].Contains(
+                    "new ProcessStartInfo(app)", StringComparison.Ordinal)) { startAt = i; }
+        }
+        var gateNames = new HashSet<string>(StringComparer.Ordinal);
+        if (envAt >= 0)
+        {
+            var g = envAt;
+            while (g >= 0
+                   && !harness[g].TrimStart().StartsWith("if (", StringComparison.Ordinal))
+            {
+                g--;
+            }
+            var e = envAt;
+            while (e < harness.Length && harness[e].Trim() != "}") { e++; }
+            if (g >= 0)
+            {
+                foreach (Match m in Regex.Matches(
+                    string.Join("\n", harness[g..e]), "\"([a-z]+)\""))
+                {
+                    gateNames.Add(m.Groups[1].Value);
+                }
+            }
+        }
+        Check("the harness gate names exactly the nine HOLD modes",
+              gateNames.Count == hold.Length && Array.TrueForAll(hold, gateNames.Contains),
+              string.Join(",", gateNames));
+        Check("the harness refuses after the mode resolves and before the app starts",
+              envAt >= 0 && modeAt >= 0 && modeAt < envAt && envAt < refusedAt
+              && refusedAt < startAt,
+              $"mode@{modeAt + 1}, env@{envAt + 1}, refused@{refusedAt + 1}, "
+              + $"start@{startAt + 1}");
+
+        // The entry points: both CI jobs funnel through the script with -RequireMsi,
+        // and neither may carry the opt-in — the prevention holds as long as these
+        // two files do not name it. (Commit C only adds a base-branch filter; this
+        // check stays true after it lands.)
+        var ci = File.ReadAllText(ciPath);
+        var release = File.ReadAllText(releasePath);
+        Check("ci.yml drives the script and never names the switch or the token",
+              ci.Contains("build-windows.ps1 -RequireMsi", StringComparison.Ordinal)
+              && !ci.Contains(switchName, StringComparison.Ordinal)
+              && !ci.Contains(token, StringComparison.Ordinal));
+        Check("release.yml drives the script and never names the switch or token either",
+              release.Contains("build-windows.ps1 -RequireMsi", StringComparison.Ordinal)
+              && !release.Contains(switchName, StringComparison.Ordinal)
+              && !release.Contains(token, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// TE cycle 2 option A: source guards over the two harness fixes commit 69d5fd9
+    /// carries. RunCrop must search the custom-ratio chip directly first (an
+    /// already-open section behaves exactly as before the fix), open
+    /// InspectorCatalog.CropSection by its header on a miss, poll a bounded
+    /// realization, re-open idempotently before requiring the Custom caption, and
+    /// keep its strengthened failure texts. SelectFormat must look the box up by the
+    /// explicit export.format id the markup stamps — the dead "FormatBox" id-first
+    /// search may never return — open ExportSection the same way and poll a bounded
+    /// realization. The guard also requires that the post-apply label failure still
+    /// names the drawn frame. Like the verdict-print guard it reads the checkout and
+    /// launches nothing: crop, exportcancel and exportclose stay HOLD and unexercised,
+    /// so live realization remains CI's (once the trigger fix lands) and the owner's
+    /// to observe; these checks pin the committed shape, not a run.
+    /// </summary>
+    private static void UiCropFormatGuards()
+    {
+        var path = Path.Combine(
+            RepoRoot(), "Windows", "RetouchStudio.UiTests", "Program.cs");
+        if (!File.Exists(path))
+        {
+            Fail("the crop and format guards find the harness source", path);
+            return;
+        }
+        var lines = File.ReadAllLines(path);
+        var source = File.ReadAllText(path);
+        static int Declared(string[] all, string signature)
+        {
+            for (var i = 0; i < all.Length; i++)
+            {
+                if (all[i].Contains(signature, StringComparison.Ordinal)) { return i; }
+            }
+            return -1;
+        }
+        static int Closed(string[] all, int declaredAt)
+        {
+            for (var i = declaredAt + 1; i < all.Length; i++)
+            {
+                if (all[i] == "    }") { return i; }
+            }
+            return all.Length;
+        }
+        static int FirstWith(string[] all, int from, int to, string needle)
+        {
+            for (var i = from; i < to; i++)
+            {
+                if (all[i].Contains(needle, StringComparison.Ordinal)) { return i; }
+            }
+            return -1;
+        }
+        static int CountWith(string[] all, int from, int to, string needle)
+        {
+            var n = 0;
+            for (var i = from; i < to; i++)
+            {
+                if (all[i].Contains(needle, StringComparison.Ordinal)) { n++; }
+            }
+            return n;
+        }
+        var cropDecl = Declared(lines, "private static void RunCrop(");
+        var selectDecl = Declared(lines, "private static void SelectFormat(");
+        if (cropDecl < 0 || selectDecl < 0)
+        {
+            Fail("the crop and format guards find both runner bodies",
+                 $"RunCrop@{cropDecl + 1}, SelectFormat@{selectDecl + 1}");
+            return;
+        }
+        var cropClose = Closed(lines, cropDecl);
+        var selectClose = Closed(lines, selectDecl);
+        Check("RunCrop and SelectFormat are intact column-4 bodies",
+              cropClose > cropDecl && selectClose > selectDecl,
+              $"crop {cropDecl + 1}-{cropClose}, format {selectDecl + 1}-{selectClose}");
+
+        // A1: the dead lookup. WPF gives the explicit AutomationId precedence over the
+        // x:Name, so the old "FormatBox" search could never resolve; only the id the
+        // markup declares may be looked up.
+        Check("no harness lookup asks UIA for the dead FormatBox automation id",
+              !source.Contains("AutomationIdProperty, \"FormatBox\"",
+                               StringComparison.Ordinal)
+              && CountWith(lines, selectDecl, selectClose,
+                           "AutomationIdProperty, \"export.format\"") >= 1);
+
+        // A2/A3: the crop chip is searched directly before any open; the open names
+        // the header; the wait is a bounded poll; the caption guard re-opens first and
+        // still throws on a missing label.
+        var chipFind = FirstWith(lines, cropDecl, cropClose,
+                                 "var custom = FindButton(window, \"Enter a custom crop ratio\");");
+        var cropOpenFirst = FirstWith(lines, cropDecl, cropClose,
+                                      "InspectorCatalog.CropSection,");
+        var cropOpenSecond = FirstWith(lines, cropOpenFirst + 1, cropClose,
+                                       "InspectorCatalog.CropSection,");
+        var chipPoll = FirstWith(lines, cropDecl, cropClose,
+                                 "realizedChip = FindButton(window, \"Enter a custom crop ratio\");");
+        var boundedPoll = FirstWith(lines, cropOpenFirst, cropOpenSecond,
+                                    "TimeSpan.FromSeconds(30)");
+        var captionWait = FirstWith(lines, cropDecl, cropClose,
+                                    "FindText(window, \"Custom\")");
+        var labelThrow = FirstWith(lines, cropDecl, cropClose,
+                                   "the crop label never named the drawn frame");
+        Check("RunCrop tries the direct chip walk before opening Crop & Orientation",
+              chipFind >= 0 && cropOpenFirst > chipFind && chipPoll > cropOpenFirst,
+              $"find@{chipFind + 1}, open@{cropOpenFirst + 1}, poll-retry@{chipPoll + 1}");
+        Check("RunCrop's realization is a bounded poll, not a fixed sleep",
+              boundedPoll > cropOpenFirst && boundedPoll < cropOpenSecond);
+        Check("RunCrop re-opens the section before the caption wait and still "
+              + "hard-throws on a missing label",
+              CountWith(lines, cropDecl, cropClose, "InspectorCatalog.CropSection,") == 2
+              && cropOpenSecond > 0 && captionWait > cropOpenSecond && labelThrow > captionWait,
+              $"open2@{cropOpenSecond + 1}, wait@{captionWait + 1}, throw@{labelThrow + 1}");
+
+        // A4: the format box is looked up by its stamped id, the Export body is opened
+        // by its header name, and the realization poll is bounded.
+        var formatId = FirstWith(lines, selectDecl, selectClose,
+                                 "AutomationIdProperty, \"export.format\"");
+        var exportOpen = FirstWith(lines, selectDecl, selectClose,
+                                   "InspectorCatalog.ExportSection,");
+        var exportHeader = FirstWith(lines, selectDecl, selectClose, "\"Export & Batch\"");
+        var formatPoll = FirstWith(lines, exportOpen, selectClose, "TimeSpan.FromSeconds(30)");
+        Check("SelectFormat looks the box up by export.format, opens Export & Batch, "
+              + "and polls a bounded realization",
+              formatId >= 0 && exportOpen > formatId && exportHeader > formatId
+              && formatPoll > exportOpen,
+              $"id@{formatId + 1}, open@{exportOpen + 1}, poll@{formatPoll + 1}");
+
+        // A5: both strengthened failure texts still name the control and the expanded
+        // section, so a future miss is explained instead of silently retried.
+        Check("both failure texts still name the control and the expanded section",
+              source.Contains("even with the Crop & Orientation section expanded",
+                              StringComparison.Ordinal)
+              && source.Contains("even with the Export & Batch section expanded",
+                                 StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// The checkout that holds the shared fixtures. `build-windows.ps1` runs the
     /// tests from the repository root; the upward search keeps a direct
     /// `dotnet run` from the test project working too.
@@ -4637,6 +4966,23 @@ internal static class Program
         else
         {
             Fail(name, "condition was false");
+        }
+    }
+
+    /// <summary>
+    /// The same verdict as the two-argument Check, carrying the last measured value so a
+    /// failure explains itself without a rerun of the reader. Cycle 2's source guards use
+    /// it because their line numbers and literal sets are the diagnosis.
+    /// </summary>
+    internal static void Check(string name, bool condition, string detail)
+    {
+        if (condition)
+        {
+            Pass(name);
+        }
+        else
+        {
+            Fail(name, detail);
         }
     }
 
