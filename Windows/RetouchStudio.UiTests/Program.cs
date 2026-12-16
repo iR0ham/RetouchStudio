@@ -2118,10 +2118,34 @@ internal static class Program
 
         // The chip's Content is "Custom…" but its explicit AutomationProperties.Name
         // (MainWindow.xaml, crop chip) overrides the UIA name; FindButton matches Name.
-        var custom = FindButton(window, "Enter a custom crop ratio")
-            ?? throw new InvalidOperationException(
+        // The chip lives inside the "Crop & Orientation" accordion, and a shut
+        // RsAccordion keeps its body Visibility="Collapsed" (Themes/Shell.xaml), so
+        // the chip is not in the UIA tree until the header is expanded — the same
+        // realization the tone sliders needed, and exactly what CI run 49880914298
+        // measured here: the pre-open lookup failed on the reworked shell. Try the
+        // direct walk first, so a section that is already open behaves exactly as
+        // before; otherwise open the section and poll for realization rather than
+        // sleep a fixed time (FindInspectorSlider's proven shape).
+        var custom = FindButton(window, "Enter a custom crop ratio");
+        if (custom is null)
+        {
+            OpenInspectorSection(window, RetouchStudio.Core.Design.InspectorCatalog.CropSection,
+                                 "Crop & Orientation");
+            AutomationElement? realizedChip = null;
+            WaitFor(() =>
+            {
+                realizedChip = FindButton(window, "Enter a custom crop ratio");
+                return realizedChip is not null;
+            }, TimeSpan.FromSeconds(30));
+            custom = realizedChip;
+        }
+        if (custom is null)
+        {
+            throw new InvalidOperationException(
                 "the custom crop ratio button is missing " +
-                "(Name 'Enter a custom crop ratio', Content 'Custom…', no AutomationId)");
+                "(Name 'Enter a custom crop ratio', Content 'Custom…', no AutomationId) " +
+                "even with the Crop & Orientation section expanded");
+        }
         Invoke(custom);
         var handles = WaitForHandles(window, "Crop corner handle", 4, TimeSpan.FromSeconds(15));
         if (handles is null)
@@ -2186,6 +2210,15 @@ internal static class Program
         var apply = FindButton(window, "Apply crop")
             ?? throw new InvalidOperationException("the Apply crop button is missing");
         Invoke(apply);
+        // The "Custom" caption is the CropLabel inside the same accordion body the
+        // chip lived in, so it is only in the tree while the section is open. The
+        // crop flow selects no different tool, and ShellState re-focuses sections
+        // only on SelectedTool changes, so the section is still open here; this
+        // idempotent re-open (the helper presses only a header that is not
+        // Expanded) is a harness-side guarantee, not a relaxation — the assertion
+        // below still requires the caption to appear.
+        OpenInspectorSection(window, RetouchStudio.Core.Design.InspectorCatalog.CropSection,
+                             "Crop & Orientation");
         if (!WaitFor(() => FindText(window, "Custom") is not null, TimeSpan.FromSeconds(10)))
         {
             throw new InvalidOperationException(
@@ -3060,17 +3093,40 @@ internal static class Program
     }
 
     /// <summary>
-    /// The format is a bound ComboBox with no automation name; its AutomationId
-    /// is the x:Name the XAML declares. Arrow keys change the selection of a
-    /// closed WPF ComboBox and raise the same change the mouse would, and the
-    /// selection pattern reads back what the app now holds.
+    /// The format control is the ComboBox inside the "Export & Batch" accordion
+    /// (MainWindow.xaml, ExportSection): a shut RsAccordion keeps its body
+    /// Collapsed, so the box is not in the UIA tree until the header is expanded —
+    /// the same realization the tone sliders and the crop chip needed. The product
+    /// stamps the explicit AutomationId export.format, which takes precedence over
+    /// the x:Name FormatBox, so an id lookup resolves it AutomationId-first. Arrow
+    /// keys change the selection of a closed WPF ComboBox and raise the same change
+    /// the mouse would, and the selection pattern reads back what the app now holds.
     /// </summary>
     private static void SelectFormat(AutomationElement window, string name, IntPtr mainHandle)
     {
-        var box = window.FindFirst(
-            TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.AutomationIdProperty, "FormatBox"))
-            ?? throw new InvalidOperationException("the Format box is missing");
+        static AutomationElement? FindFormatBox(AutomationElement scope) =>
+            scope.FindFirst(
+                TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "export.format"));
+        var box = FindFormatBox(window);
+        if (box is null)
+        {
+            OpenInspectorSection(window, RetouchStudio.Core.Design.InspectorCatalog.ExportSection,
+                                 "Export & Batch");
+            AutomationElement? realizedBox = null;
+            WaitFor(() =>
+            {
+                realizedBox = FindFormatBox(window);
+                return realizedBox is not null;
+            }, TimeSpan.FromSeconds(30));
+            box = realizedBox;
+        }
+        if (box is null)
+        {
+            throw new InvalidOperationException(
+                "the Format box is missing (AutomationId export.format, Name 'Export format') " +
+                "even with the Export & Batch section expanded");
+        }
         SetForegroundWindow(mainHandle);
         box.SetFocus();
         for (var attempt = 0; attempt < 4 && SelectedFormat(box) != name; attempt++)
