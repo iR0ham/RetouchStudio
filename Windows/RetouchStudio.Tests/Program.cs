@@ -92,6 +92,12 @@ internal static class Program
             // to fail. This is the suite that the 03:01 startup crash would have caught.
             ShellLoadTests.Run();
             ShellLiveTests.Run(root);
+            // CR follow-up F3: the GUI harness signals a passing mode through stdout, so
+            // a runner that forgets its verdict print passes invisibly (window 21: all 17
+            // workspace checks passed, the gate recorded FAIL for want of the line). This
+            // guard reads the harness source; it launches nothing and runs last, so its
+            // report sits after the live shell checks it mirrors.
+            UiHarnessVerdictPrints();
         }
         catch (Exception error)
         {
@@ -4311,6 +4317,136 @@ internal static class Program
 
     private static bool Near(double value, double expected) =>
         Math.Abs(value - expected) < 1e-9;
+
+    /// <summary>
+    /// CR follow-up F3: the static guard over the GUI harness source. The harness
+    /// (Windows/RetouchStudio.UiTests/Program.cs) has one runner per mode and each
+    /// runner must end on the terminal verdict print 'UI HOST TESTS: PASS'; the
+    /// exit code alone is not the gate because the dispatcher returns 0 after any
+    /// runner that did not throw. The guard asserts: fifteen runners declared, the
+    /// mode chain dispatching exactly those fifteen, one verdict print per runner
+    /// and none elsewhere, and each runner's body closing on that print. Class
+    /// members close at column four and bodies indent deeper (no block comments or
+    /// multi-line raw strings in that file), so the first '    }' after a
+    /// declaration is its close. Add or rename a runner and the set check fails
+    /// until this guard is updated with the dispatcher — which is the point.
+    /// </summary>
+    private static void UiHarnessVerdictPrints()
+    {
+        var path = Path.Combine(RepoRoot(), "Windows/RetouchStudio.UiTests/Program.cs");
+        if (!File.Exists(path))
+        {
+            Fail("the UI harness source is in the checkout", "missing " + path);
+            return;
+        }
+        var lines = File.ReadAllLines(path);
+        var source = File.ReadAllText(path);
+        const string Verdict = "Console.WriteLine(\"UI HOST TESTS: PASS\");";
+        const string DeclPrefix = "    private static void Run";
+
+        var runners = new List<string>();
+        var declaredAt = new List<int>();
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (!lines[i].StartsWith(DeclPrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var rest = lines[i].Substring("    private static void ".Length);
+            var paren = rest.IndexOf('(');
+            if (paren <= 0)
+            {
+                continue;
+            }
+            runners.Add(rest.Substring(0, paren));
+            declaredAt.Add(i);
+        }
+        Check("the UI harness declares its fifteen GUI runners", runners.Count == 15);
+
+        // Call sites pass the launched Process as a parameter literally named
+        // process; helpers outside the mode chain (PrepareBusyExport, Dump,
+        // AppDirectory) take it too, so the dispatch set is the Run-named ones —
+        // exactly what the chain calls, and every future Run…(process…) dispatch
+        // must name a declared runner or this check fails.
+        var dispatched = new HashSet<string>(StringComparer.Ordinal);
+        var at = 0;
+        while ((at = source.IndexOf("(process", at, StringComparison.Ordinal)) >= 0)
+        {
+            var nameStart = at;
+            while (nameStart > 0
+                   && (char.IsLetterOrDigit(source[nameStart - 1])
+                       || source[nameStart - 1] == '_'))
+            {
+                nameStart--;
+            }
+            var after = at + "(process".Length;
+            if (nameStart >= at || after >= source.Length
+                || (source[after] != ',' && source[after] != ')'))
+            {
+                at = after;
+                continue;
+            }
+            var name = source.Substring(nameStart, at - nameStart);
+            if (name.StartsWith("Run", StringComparison.Ordinal))
+            {
+                dispatched.Add(name);
+            }
+            at = after;
+        }
+        var declaredSet = new HashSet<string>(runners, StringComparer.Ordinal);
+        Check("the mode chain dispatches exactly the declared runners",
+              dispatched.SetEquals(declaredSet));
+
+        var prints = 0;
+        foreach (var line in lines)
+        {
+            if (line.Trim() == Verdict)
+            {
+                prints++;
+            }
+        }
+        Check("the harness prints the terminal verdict once per runner",
+              prints == runners.Count);
+
+        for (var r = 0; r < runners.Count; r++)
+        {
+            var close = -1;
+            for (var i = declaredAt[r] + 1; i < lines.Length; i++)
+            {
+                if (lines[i] == "    }")
+                {
+                    close = i;
+                    break;
+                }
+            }
+            if (close < 0)
+            {
+                Fail($"{runners[r]} closes its body in the harness",
+                     "no column-four closing brace after the declaration");
+                continue;
+            }
+            var verdictAt = -1;
+            var seen = 0;
+            for (var i = declaredAt[r] + 1; i < close; i++)
+            {
+                if (lines[i].Trim() == Verdict)
+                {
+                    seen++;
+                    verdictAt = i;
+                }
+            }
+            var terminal = verdictAt > declaredAt[r] && verdictAt < close;
+            for (var i = verdictAt + 1; i < close && terminal; i++)
+            {
+                var text = lines[i].Trim();
+                if (text.Length != 0 && !text.StartsWith("//", StringComparison.Ordinal))
+                {
+                    terminal = false;
+                }
+            }
+            Check($"{runners[r]} ends on the terminal verdict print", seen == 1 && terminal);
+        }
+    }
 
     /// <summary>
     /// The checkout that holds the shared fixtures. `build-windows.ps1` runs the

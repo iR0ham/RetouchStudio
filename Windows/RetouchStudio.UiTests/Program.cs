@@ -1175,10 +1175,15 @@ internal static class Program
     /// search made right after an expand sometimes found nothing at all. Reopening is what
     /// a person does when a menu will not stay open.
     /// </summary>
-    private static void ExpandMenu(int processId, IntPtr mainHandle, string headerId)
+    private static void ExpandMenu(int processId, IntPtr mainHandle, string headerId,
+                                   DateTime? hardStop = null)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
+            if (hardStop is { } stop && DateTime.UtcNow >= stop)
+            {
+                break;
+            }
             var header = Only(FindByIds(processId, headerId), headerId);
             Expand(header);
             if (header.Current.BoundingRectangle.IsEmpty)
@@ -1189,6 +1194,12 @@ internal static class Program
                     AutomationElement.ControlTypeProperty, ControlType.MenuItem)).Count > 0)
             {
                 return;
+            }
+            if (hardStop is { } halt
+                && DateTime.UtcNow + TimeSpan.FromMilliseconds(400) >= halt)
+            {
+                // CR F1: no point backing off for a retry the deadline forbids.
+                break;
             }
             Thread.Sleep(400);
         }
@@ -1318,16 +1329,17 @@ internal static class Program
     /// a retitled row is still the same command, and because the check would otherwise
     /// pass while pointing at a row nobody wired. The brief wait is for the popup: a
     /// submenu is a window of its own, and its rows only exist once WPF has realized
-    /// them, which is a moment after the parent row is asked to expand.
+    /// them, which is a moment after the parent row is asked to expand. hardStop
+    /// (CR F1) caps that brief wait when the caller already runs on a deadline.
     /// </summary>
-    private static AutomationElement MenuRow(int processId, string id)
+    private static AutomationElement MenuRow(int processId, string id, DateTime? hardStop = null)
     {
         var rows = new List<AutomationElement>();
         WaitFor(() =>
         {
             rows = FindByIds(processId, "menu." + id);
             return rows.Count > 0;
-        }, TimeSpan.FromSeconds(10));
+        }, TimeSpan.FromSeconds(10), hardStop);
         return Only(rows, $"the menu row for {id}");
     }
 
@@ -1339,23 +1351,50 @@ internal static class Program
     /// earlier read cannot answer a later question (the running-batch polls in
     /// RunBatchCancel, the post-cancel poll). Each read walks the proven path
     /// again: expand, find, read, collapse, leaving no menu standing over the app
-    /// between reads.
+    /// between reads. hardStop (CR F1) is the deadline of the poll this read serves:
+    /// without it the four retries — each with ExpandMenu's own retries and
+    /// MenuRow's ten-second wait — could run some forty seconds inside a poll that
+    /// promised fifteen. With it every nested wait is capped at the same instant,
+    /// so one read overshoots the shared deadline by at most the in-flight expand
+    /// and collapse sleeps, not by a full retry budget. When the deadline is already
+    /// spent the read fails with the last real error rather than reporting a false
+    /// enabled-state answer, and the surrounding poll ends on its own message.
+    /// CR N5: a read that failed with the popup open used to leave the menu
+    /// standing over the app for the next attempt; the failure path collapses it
+    /// now (Collapse is state-aware and cannot close what the failure already lost).
     /// </summary>
-    private static bool MenuRowEnabled(int processId, IntPtr mainHandle, string commandId)
+    private static bool MenuRowEnabled(int processId, IntPtr mainHandle, string commandId,
+                                       DateTime? hardStop = null)
     {
         InvalidOperationException? last = null;
         for (var attempt = 0; attempt < 4; attempt++)
         {
+            if (attempt > 0 && hardStop is { } stop && DateTime.UtcNow >= stop)
+            {
+                break;
+            }
             try
             {
-                ExpandMenu(processId, mainHandle, "menu.file");
-                var enabled = MenuRow(processId, commandId).Current.IsEnabled;
+                ExpandMenu(processId, mainHandle, "menu.file", hardStop);
+                var enabled = MenuRow(processId, commandId, hardStop).Current.IsEnabled;
                 Collapse(processId, "menu.file");
                 return enabled;
             }
             catch (InvalidOperationException closed)
             {
                 last = closed;
+                try
+                {
+                    Collapse(processId, "menu.file");
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                if (hardStop is { } halt
+                    && DateTime.UtcNow + TimeSpan.FromMilliseconds(500) >= halt)
+                {
+                    break;
+                }
                 Thread.Sleep(500);
             }
         }
@@ -1375,12 +1414,13 @@ internal static class Program
     /// realizing the popup. The enabled check is discovery robustness, not a new
     /// assertion: every command invoked here is one the caller's state is supposed
     /// to enable, and a disabled row would otherwise fail opaquely inside Invoke.
-    /// Invoking a row runs its command and the popup closes with it, so the
-    /// returned reference is a snapshot, not a handle to re-invoke later: a site
-    /// that needs the command again calls this helper again.
+    /// Invoking a row runs its
+    /// command and the popup closes with it, so a site that needs the command
+    /// again calls this helper again; nothing downstream could reuse the row
+    /// reference, and CR N1 made that explicit by returning void.
     /// </summary>
-    private static AutomationElement InvokeMenuCommand(int processId, IntPtr mainHandle,
-                                                       string commandId, string title)
+    private static void InvokeMenuCommand(int processId, IntPtr mainHandle,
+                                          string commandId, string title)
     {
         ExpandMenu(processId, mainHandle, "menu.file");
         var row = MenuRow(processId, commandId);
@@ -1391,7 +1431,6 @@ internal static class Program
                 "point is supposed to enable it");
         }
         Invoke(row);
-        return row;
     }
 
     /// <summary>
@@ -1644,12 +1683,9 @@ internal static class Program
         var mainHandle = (IntPtr)window.Current.NativeWindowHandle;
 
         // Fresh launch, empty state: the canvas pill first, the status card second
-        // (both route to the same "Open Photo" dialog). The site keeps its own inline
-        // flow; only the button discovery changes.
-        var open = FindCanvasOpenImageButton(window) ?? FindStatusCardOpenButton(window)
-            ?? throw new InvalidOperationException(
-                "the Open button is missing; neither canvas.openImage ('Open Image') " +
-                "nor card.status.open ('Open') resolved");
+        // (both route to the same "Open Photo" dialog); the discovery is shared
+        // through FreshOpenButton (CR N3) and each site keeps its own inline flow.
+        var open = FreshOpenButton(window);
         Invoke(open);
         var openDialog = WaitWindow(process.Id, "Open Photo", TimeSpan.FromSeconds(90))
             ?? throw new InvalidOperationException("the Open dialog never appeared");
@@ -1849,12 +1885,9 @@ internal static class Program
         var mainHandle = (IntPtr)window.Current.NativeWindowHandle;
 
         // Fresh launch, empty state: the canvas pill first, the status card second
-        // (both route to the same "Open Photo" dialog). The site keeps its own inline
-        // flow; only the button discovery changes.
-        var open = FindCanvasOpenImageButton(window) ?? FindStatusCardOpenButton(window)
-            ?? throw new InvalidOperationException(
-                "the Open button is missing; neither canvas.openImage ('Open Image') " +
-                "nor card.status.open ('Open') resolved");
+        // (both route to the same "Open Photo" dialog); the discovery is shared
+        // through FreshOpenButton (CR N3) and each site keeps its own inline flow.
+        var open = FreshOpenButton(window);
         Invoke(open);
         var openDialog = WaitWindow(process.Id, "Open Photo", TimeSpan.FromSeconds(90))
             ?? throw new InvalidOperationException("the Open dialog never appeared");
@@ -2899,10 +2932,13 @@ internal static class Program
             }
             Ok($"the folder picker took '{folder}'");
 
+            // CR F1: the read and this poll share one deadline, so a wedged popup
+            // cannot stretch the wait past its patience plus one in-flight read.
+            var runningBy = DateTime.UtcNow + TimeSpan.FromSeconds(15);
             var running = WaitFor(
                 () => MenuRowEnabled(process.Id, mainHandle,
-                                     EditorCommandCatalog.FileCancelBatch),
-                TimeSpan.FromSeconds(15));
+                                     EditorCommandCatalog.FileCancelBatch, runningBy),
+                TimeSpan.FromSeconds(15), runningBy);
             if (!running)
             {
                 throw new InvalidOperationException(
@@ -2955,10 +2991,13 @@ internal static class Program
                 throw new InvalidOperationException(
                     $"the cancel verdict reads '{verdict}', not a partial of {count}");
             }
+            // CR F1: shared deadline for the read and the poll (see runningBy).
+            var cancelOffBy = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             if (!WaitFor(
                     () => !MenuRowEnabled(process.Id, mainHandle,
-                                          EditorCommandCatalog.FileCancelBatch),
-                    TimeSpan.FromSeconds(30)))
+                                          EditorCommandCatalog.FileCancelBatch,
+                                          cancelOffBy),
+                    TimeSpan.FromSeconds(30), cancelOffBy))
             {
                 throw new InvalidOperationException(
                     "Cancel Batch stayed enabled after the batch stopped");
@@ -3083,10 +3122,13 @@ internal static class Program
             SelectFormat(window, "PNG", mainHandle);
             Ok("the export format is PNG, so the export takes the 16-bit path");
             DriveExportDialog(window, process, mainHandle, destination);
+            // CR F1: shared deadline for the read and the poll (see runningBy).
+            var exportOnBy = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             if (!WaitFor(
                     () => MenuRowEnabled(process.Id, mainHandle,
-                                         EditorCommandCatalog.FileCancelExport),
-                    TimeSpan.FromSeconds(30)))
+                                         EditorCommandCatalog.FileCancelExport,
+                                         exportOnBy),
+                    TimeSpan.FromSeconds(30), exportOnBy))
             {
                 throw new InvalidOperationException(
                     "the export never showed itself as running; the status says " +
@@ -3118,10 +3160,13 @@ internal static class Program
                     RecentFiles(Path.GetDirectoryName(destination)!));
             }
             Ok("Cancel Export stopped the export");
+            // CR F1: shared deadline for the read and the poll (see runningBy).
+            var exportOffBy = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             if (!WaitFor(
                     () => !MenuRowEnabled(process.Id, mainHandle,
-                                          EditorCommandCatalog.FileCancelExport),
-                    TimeSpan.FromSeconds(30)))
+                                          EditorCommandCatalog.FileCancelExport,
+                                          exportOffBy),
+                    TimeSpan.FromSeconds(30), exportOffBy))
             {
                 throw new InvalidOperationException(
                     "Cancel Export stayed enabled after the export stopped");
@@ -3174,10 +3219,13 @@ internal static class Program
             // expand-read-collapse path instead of keeping a reference.
             SelectFormat(window, "PNG", mainHandle);
             DriveExportDialog(window, process, mainHandle, destination);
+            // CR F1: shared deadline for the read and the poll (see runningBy).
+            var closeExportOnBy = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             if (!WaitFor(
                     () => MenuRowEnabled(process.Id, mainHandle,
-                                         EditorCommandCatalog.FileCancelExport),
-                    TimeSpan.FromSeconds(30)))
+                                         EditorCommandCatalog.FileCancelExport,
+                                         closeExportOnBy),
+                    TimeSpan.FromSeconds(30), closeExportOnBy))
             {
                 throw new InvalidOperationException(
                     "the export never showed itself as running; the status says " +
@@ -3544,11 +3592,31 @@ internal static class Program
                 new PropertyCondition(AutomationElement.ControlTypeProperty, type),
                 new PropertyCondition(AutomationElement.AutomationIdProperty, automationId))
             : new PropertyCondition(AutomationElement.AutomationIdProperty, automationId);
-        foreach (AutomationElement candidate in scope.FindAll(TreeScope.Descendants, condition))
+        // FindFirst is the single-match form of the same descendants walk and
+        // returns the first match in tree order, which is what the loop returned
+        // (CR N2); null when nothing matches, as before.
+        return scope.FindFirst(TreeScope.Descendants, condition);
+    }
+
+    /// <summary>
+    /// Whether the control is still there and would take a click (CR F2). A stale
+    /// or greyed element answers false instead of throwing, so the open resolvers
+    /// can prefer a live candidate over a dead id match.
+    /// </summary>
+    private static bool IsInteractive(AutomationElement? element)
+    {
+        if (element is null)
         {
-            return candidate;
+            return false;
         }
-        return null;
+        try
+        {
+            return element.Current.IsEnabled;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -3556,11 +3624,24 @@ internal static class Program
     /// "Open Image" (MainWindow.xaml, ShellCopy.OpenImage; Click OpenPhoto_Click).
     /// Present only while no document is loaded — RefreshSlotPhases moves the
     /// empty-state host out of the visual tree the moment a photo opens. The
-    /// exact-Name FindButton search stays as the fallback.
+    /// exact-Name FindButton search stays as the fallback. CR F2: when the id
+    /// resolves to a disabled control (a pill the shell greyed but has not yet
+    /// removed) an enabled Name match is preferred, because invoking a dead id
+    /// match fails inside Invoke while the same ink under its Name is clickable.
+    /// On every live-verified path the id match was enabled — those modes passed
+    /// by invoking it — so the verified flows take exactly this first branch and
+    /// return the same element, at the cost of one cached property read.
     /// </summary>
-    private static AutomationElement? FindCanvasOpenImageButton(AutomationElement window) =>
-        FindByAutomationId(window, "canvas.openImage", ControlType.Button)
-        ?? FindButton(window, "Open Image");
+    private static AutomationElement? FindCanvasOpenImageButton(AutomationElement window)
+    {
+        var byId = FindByAutomationId(window, "canvas.openImage", ControlType.Button);
+        if (IsInteractive(byId))
+        {
+            return byId;
+        }
+        var byName = FindButton(window, "Open Image");
+        return IsInteractive(byName) ? byName : byId ?? byName;
+    }
 
     /// <summary>
     /// The status card's Open: AutomationId card.status.open, accessible Name "Open"
@@ -3568,11 +3649,38 @@ internal static class Program
     /// empty and the populated state, and it is the only open control once a document
     /// is loaded. "Open Photo" is kept as a last-resort Name fallback: it was the
     /// pre-rework toolbar button's accessible name, so an older build still resolves.
+    /// CR F2: an enabled candidate wins over a disabled earlier one, but a disabled
+    /// first-found control is still returned when nothing is enabled, so the failure
+    /// reads downstream as "found but disabled" inside Invoke rather than a
+    /// misleading "the Open button is missing" while the shell visibly has one.
     /// </summary>
-    private static AutomationElement? FindStatusCardOpenButton(AutomationElement window) =>
-        FindByAutomationId(window, "card.status.open", ControlType.Button)
-        ?? FindButton(window, "Open")
-        ?? FindButton(window, "Open Photo");
+    private static AutomationElement? FindStatusCardOpenButton(AutomationElement window)
+    {
+        var byId = FindByAutomationId(window, "card.status.open", ControlType.Button);
+        if (IsInteractive(byId))
+        {
+            return byId;
+        }
+        var byName = FindButton(window, "Open");
+        if (IsInteractive(byName))
+        {
+            return byName;
+        }
+        var legacy = FindButton(window, "Open Photo");
+        return IsInteractive(legacy) ? legacy : byId ?? byName ?? legacy;
+    }
+
+    /// <summary>
+    /// The open control of a freshly launched empty-state window: the canvas pill
+    /// first, the status card second, with one shared failure naming both ids.
+    /// CR N3: RunProject and RunBatch inlined this identical walk. OpenPhoto keeps
+    /// its own form because its failure text names which control it sought.
+    /// </summary>
+    private static AutomationElement FreshOpenButton(AutomationElement window) =>
+        FindCanvasOpenImageButton(window) ?? FindStatusCardOpenButton(window)
+        ?? throw new InvalidOperationException(
+            "the Open button is missing; neither canvas.openImage ('Open Image') " +
+            "nor card.status.open ('Open') resolved");
 
     /// <summary>
     /// The one dialog flow every open helper performs, unchanged from the old
@@ -3924,9 +4032,21 @@ internal static class Program
         return string.Join(", ", described);
     }
 
-    private static bool WaitFor(Func<bool> probe, TimeSpan patience)
+    /// <summary>
+    /// Polls until the probe is true or the patience runs out. hardStop (CR F1) is
+    /// a deadline shared with the probe's own helpers: a probe that walks a bounded
+    /// path (a menu popup read) can be handed the same instant, which caps its
+    /// nested waits too, so a single probe can never stretch the wall time past the
+    /// outer patience plus one in-flight read. Callers that do not share a deadline
+    /// are unchanged.
+    /// </summary>
+    private static bool WaitFor(Func<bool> probe, TimeSpan patience, DateTime? hardStop = null)
     {
         var deadline = DateTime.UtcNow + patience;
+        if (hardStop is { } stop && stop < deadline)
+        {
+            deadline = stop;
+        }
         while (DateTime.UtcNow < deadline)
         {
             try
@@ -4349,7 +4469,10 @@ internal static class Program
     /// invoke route when it offers InvokePattern and falls back to the injected
     /// click for the shapes that do not. The failure text and the name
     /// arguments are unchanged, so every caller (Open and Save dialogs alike)
-    /// behaves as before when the classic Button id "1" exists.
+    /// behaves as before when the classic Button id "1" exists. The id search
+    /// also accepts MenuItem — with the dialog as the root, id "1" is the unambiguous
+    /// IDOK stamp — while the name fallback deliberately omits MenuItem, because
+    /// any menu item can carry the same ink as the commit button (CR N4).
     /// </summary>
     private static void PressDefaultButton(AutomationElement dialog, params string[] names)
     {

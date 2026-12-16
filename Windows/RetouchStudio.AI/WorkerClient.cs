@@ -13,7 +13,14 @@ public sealed class AIWorkerException : Exception
 {
     public int Code { get; }
     public string TypedCode { get; }
-    public JsonObject? Data { get; }
+
+    /// <summary>
+    /// The RPC error's data object (reason, model, ...). Declared with `new`
+    /// because Exception.Data is virtual and this member shadows it with a
+    /// different type: every reader in the solution catches AIWorkerException and
+    /// wants this JSON payload, never the base IDictionary (CS0114).
+    /// </summary>
+    public new JsonObject? Data { get; }
 
     public AIWorkerException(string typedCode, string message, int code = -32000,
         JsonObject? data = null) : base(message)
