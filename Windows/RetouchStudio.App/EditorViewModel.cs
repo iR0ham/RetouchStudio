@@ -116,6 +116,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     private double _exportQuality = 0.92;
     private int _exportLongEdge;
     private bool _keepSourceMetadata;
+    private bool _aiUpscaleRequested;
+    private AiRuntimeService? _aiRuntime;
+    private string? _aiUpscaleActivity;
     private string _cropLabel = "Original";
     private bool _isCropping;
     private CancellationTokenSource? _batchCancellation;
@@ -469,6 +472,98 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// The export panel's AI upscale request. Constructing the runtime service
+    /// starts nothing; ticking the box is the AI action that first asks it for
+    /// a live capability answer (worker start happens inside the service only
+    /// once the model config verifies).
+    /// </summary>
+    public bool AiUpscaleRequested
+    {
+        get => _aiUpscaleRequested;
+        set
+        {
+            if (_aiUpscaleRequested == value)
+            {
+                return;
+            }
+            _aiUpscaleRequested = value;
+            Raise(nameof(AiUpscaleRequested));
+            if (value)
+            {
+                _ = RefreshAiUpscaleAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// True only while the live capability report says upscale.4x is supported
+    /// against a verified local model — the same source of truth as the status
+    /// text, never a separate static table.
+    /// </summary>
+    public bool CanUseAiUpscale => AiRuntime.IsAvailable;
+
+    /// <summary>
+    /// One honest sentence about the AI upscale: the capability report's own
+    /// reason when it cannot run, the model id when it can, and the live tile
+    /// count while a pass runs. The ModelDownloading wording can never appear
+    /// because the service has no download path and never enters that state.
+    /// </summary>
+    public string AiUpscaleStatus
+    {
+        get
+        {
+            if (_aiUpscaleActivity is not null)
+            {
+                return _aiUpscaleActivity;
+            }
+            var runtime = AiRuntime;
+            var reason = runtime.StateReason;
+            return runtime.State switch
+            {
+                AiRuntimeState.Available =>
+                    "AI upscale 4× is ready" +
+                    (runtime.UpscaleRecord?.ModelId is { } model
+                        ? $" ({model}, {runtime.UpscaleRecord.ModelVersion})."
+                        : "."),
+                AiRuntimeState.ProviderMissing =>
+                    $"This machine cannot run the local AI provider: {reason}",
+                AiRuntimeState.RuntimeUnavailable =>
+                    $"The local AI runtime is unavailable: {reason}",
+                _ =>
+                    $"AI upscale 4× is not available: {reason
+                        ?? "the model is not installed."}",
+            };
+        }
+    }
+
+    private AiRuntimeService AiRuntime => _aiRuntime ??= new AiRuntimeService();
+
+    /// <summary>
+    /// Asks the runtime service for its current answer and republishes the
+    /// panel state. Exceptions stay inside the service state machine: refresh
+    /// itself never faults the UI.
+    /// </summary>
+    public async Task RefreshAiUpscaleAsync()
+    {
+        try
+        {
+            await AiRuntime.RefreshAsync();
+        }
+        catch (Exception)
+        {
+            // The service recorded the failure in State/StateReason already.
+        }
+        Raise(nameof(CanUseAiUpscale));
+        Raise(nameof(AiUpscaleStatus));
+    }
+
+    private void SetAiUpscaleActivity(string? text)
+    {
+        _aiUpscaleActivity = text;
+        Raise(nameof(AiUpscaleStatus));
+    }
+
     public string CropLabel
     {
         get => _cropLabel;
@@ -622,20 +717,56 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         using var cancellation = new CancellationTokenSource();
         _exportCancellation = cancellation;
         IsExportRunning = true;
+        var aiRequested = _aiUpscaleRequested;
         try
         {
+            if (aiRequested && !AiRuntime.IsAvailable)
+            {
+                // One refresh attempt so the refusal reason is current, not a
+                // stale cached answer, before the export says no.
+                await RefreshAiUpscaleAsync();
+            }
+            var progress = aiRequested
+                ? new Progress<AiUpscaleProgress>(p => SetAiUpscaleActivity(
+                    $"AI upscaling 4×: tile {p.Done} of {p.Tiles}."))
+                : null;
             var plan = await ExportRunner.ExportAsync(_session, _codec, destination,
                                                      _exportFormat, _exportQuality,
                                                      _exportLongEdge,
                                                      stripPrivacyMetadata: !_keepSourceMetadata,
+                                                     aiUpscale: aiRequested,
+                                                     upscaler: aiRequested
+                                                         ? AiRuntime : null,
+                                                     upscaleProgress: progress,
                                                      cancellationToken: cancellation.Token);
             Status = $"Exported {Path.GetFileName(destination)} " +
-                     $"({plan.Format}, {plan.BitsPerChannel}-bit).";
+                     $"({plan.Format}, {plan.BitsPerChannel}-bit)" +
+                     (aiRequested
+                         ? plan.Upscales ? " with a 4× AI upscale."
+                             : "; the 4× AI pass does not apply at this size."
+                         : ".");
+            if (aiRequested)
+            {
+                SetAiUpscaleActivity(null);
+            }
             return destination;
         }
         catch (OperationCanceledException)
         {
             Status = "Export cancelled.";
+            if (aiRequested)
+            {
+                SetAiUpscaleActivity("AI upscaling 4× was cancelled.");
+            }
+            throw;
+        }
+        catch (AiUpscaleUnavailableException error)
+        {
+            Status = $"Export stopped: {error.Message}";
+            if (aiRequested)
+            {
+                SetAiUpscaleActivity(null);
+            }
             throw;
         }
         finally

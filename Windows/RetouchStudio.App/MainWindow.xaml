@@ -1063,6 +1063,18 @@
                 <CheckBox Content="Keep camera metadata (camera model, ISO)" Margin="0,4,0,0"
                           FontSize="12" Foreground="{DynamicResource RsMuted}"
                           IsChecked="{Binding KeepSourceMetadata, Mode=TwoWay}" />
+                <!-- The AI upscale row lives inside the host's own Export section; its
+                     enablement and status are one live capability answer, never a
+                     second static table. -->
+                <CheckBox Content="AI upscale 4×" Margin="0,8,0,0" FontSize="12"
+                          Foreground="{DynamicResource RsMuted}"
+                          IsChecked="{Binding AiUpscaleRequested, Mode=TwoWay}"
+                          IsEnabled="{Binding CanUseAiUpscale}"
+                          AutomationProperties.AutomationId="export.aiUpscale"
+                          AutomationProperties.Name="AI upscale 4x" />
+                <TextBlock Text="{Binding AiUpscaleStatus}" TextWrapping="Wrap"
+                           Style="{StaticResource RsCaption}" Margin="0,4,0,0"
+                           AutomationProperties.AutomationId="export.aiUpscaleStatus" />
                 <Button Style="{StaticResource RsFilled}" Content="{x:Static core:ShellCopy.Export}"
                         Margin="0,12,0,0" Click="Export_Click"
                         IsEnabled="{Binding CanStartExport}"

@@ -104,6 +104,13 @@ internal static class Program
             // like the verdict-print guard above, neither launches anything.
             UiHoldModePrevention();
             UiCropFormatGuards();
+            // Cycle 3 stage B2: the application path — the App's AiRuntimeService
+            // starting the real contained worker, the live capability report, and
+            // a full AI export through ExportRunner. Opt-in: without a verified
+            // local model named in the environment the section prints its skip
+            // lines and performs zero checks, so the default verdict keeps its
+            // exact count.
+            AiAppIntegration(root);
         }
         catch (Exception error)
         {
@@ -5048,6 +5055,359 @@ internal static class Program
                 expected.OrderBy(edit => edit, StringComparer.Ordinal));
             Fail(name, $"named [{named}], expected [{wanted}]");
         }
+    }
+
+    /// <summary>
+    /// A progress sink that records synchronously. The real <c>Progress&lt;T&gt;</c>
+    /// marshals reports to the captured context, which in a console run means the
+    /// thread pool; observing the last tile after the export returned would then be
+    /// a race. The service calls <c>Report</c> inline on its poll loop, so this sink
+    /// sees every tick before the job can finish.
+    /// </summary>
+    private sealed class TileRecorder : IProgress<AiUpscaleProgress>
+    {
+        public int Reports;
+        public int MaxTile;
+        public Action<AiUpscaleProgress>? OnReport;
+        public void Report(AiUpscaleProgress value)
+        {
+            Reports++;
+            MaxTile = Math.Max(MaxTile, value.Done);
+            OnReport?.Invoke(value);
+        }
+    }
+
+    /// <summary>
+    /// Cycle 3 stage B2: the whole application path, headless. The App assembly's
+    /// <see cref="AiRuntimeService"/> resolves the configuration, starts the real
+    /// <c>RetouchStudio.AI.Worker.exe</c> as a contained child, reads the live
+    /// capability report and then drives <c>ExportRunner</c> end to end on the
+    /// F01 fixture: an AI export at the planned size, a repeat run, a 16-bit
+    /// destination, a cancellation, and disposal.
+    ///
+    /// Opt-in gate: <c>RETOUCH_AI_UPSCALE_MODEL</c> and
+    /// <c>RETOUCH_AI_UPSCALE_MODEL_SHA256</c> must name a verified local artifact;
+    /// the worker override reuses the suite's existing <c>RETOUCH_AI_WORKER</c>
+    /// name (the dev layout has no <c>AI/</c> beside the test binary; the shipped
+    /// app does). The flag names follow the worker's own parser
+    /// (<c>--upscale-model</c> / <c>--upscale-model-sha256</c> / <c>--scratch-root</c>).
+    /// Unset, this prints two skip lines and adds no checks — a live run costs
+    /// minutes and needs bytes that never enter the repository.
+    /// </summary>
+    private static void AiAppIntegration(string root)
+    {
+        var model = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL");
+        var sha = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256");
+        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(sha))
+        {
+            Console.WriteLine("  skip [ai-app]: app-path integration is opt-in; set "
+                + "RETOUCH_AI_UPSCALE_MODEL and RETOUCH_AI_UPSCALE_MODEL_SHA256 "
+                + "(worker override: RETOUCH_AI_WORKER)");
+            Console.WriteLine("  skip [ai-app]: the live path runs three 4x jobs "
+                + "through the real worker, a few minutes; the default run adds no checks");
+            return;
+        }
+        Console.WriteLine($"[ai-app] app path: AiRuntimeService → contained worker → "
+            + $"ExportRunner (model {model})");
+        var run = Path.Combine(root, "ai-app");
+        Directory.CreateDirectory(run);
+        var source = Path.Combine(RepoRoot(), "Tests/Corpus/Fixtures",
+                                  "F01_portrait_srgb_8.png");
+        var codec = new WindowsImageCodec();
+        // The model cache must stay untouched: the app path installs nothing.
+        var cacheSnapshot = AiModelCacheCount();
+
+        // ---- offline states: nothing may launch a worker here ----------------
+        var unconfigured = new AiRuntimeService(new AiRuntimeService.Options());
+        unconfigured.RefreshAsync().GetAwaiter().GetResult();
+        Check("an unconfigured app service says not installed, never a download",
+              unconfigured.State == AiRuntimeState.NotInstalled && !unconfigured.IsAvailable
+              && unconfigured.StateReason is { Length: > 0 } reason
+              && !reason.Contains("download", StringComparison.OrdinalIgnoreCase),
+              $"state {unconfigured.State}: {unconfigured.StateReason}");
+        Check("the unconfigured state started no worker",
+              unconfigured.WorkerProcessId is null);
+
+        var wrongSha = new AiRuntimeService(new AiRuntimeService.Options(
+            model, new string('0', 64)));
+        wrongSha.RefreshAsync().GetAwaiter().GetResult();
+        Check("a model whose bytes fail the recorded hash stays blocked before launch",
+              wrongSha.State == AiRuntimeState.NotInstalled
+              && wrongSha.StateReason!.Contains("SHA-256", StringComparison.Ordinal)
+              && wrongSha.WorkerProcessId is null,
+              wrongSha.StateReason ?? "no reason");
+
+        var refusal = Path.Combine(run, "refuse.jpg");
+        Exception? refusalError;
+        using (var session = ProjectSession.Create(source))
+        {
+            refusalError = ErrorOf(() => ExportRunner.ExportAsync(
+                session, codec, refusal, "jpeg", 0.92, 2048,
+                aiUpscale: true, upscaler: unconfigured).GetAwaiter().GetResult());
+        }
+        Check("an export asking for AI against an unavailable service refuses by type",
+              refusalError is AiUpscaleUnavailableException,
+              refusalError?.GetType().Name ?? "no error");
+        Check("the refusal publishes no destination file", !File.Exists(refusal));
+
+        Exception? unwiredError;
+        using (var session = ProjectSession.Create(source))
+        {
+            unwiredError = ErrorOf(() => ExportRunner.ExportAsync(
+                session, codec, Path.Combine(run, "unwired.jpg"), "jpeg", 0.92, 2048,
+                aiUpscale: true).GetAwaiter().GetResult());
+        }
+        Check("asking for AI with no runtime wired refuses the same way",
+              unwiredError is AiUpscaleUnavailableException
+              && unwiredError!.Message.Contains("no AI runtime", StringComparison.Ordinal),
+              unwiredError?.Message ?? "no error");
+
+        Check("the shared size rules keep the pass for a below-target source",
+              AiUpscaleRules.Available(512, 512, 2048)
+              && !AiUpscaleRules.Available(512, 512, 512)
+              && !AiUpscaleRules.Available(512, 512, 0));
+        Check("the shared ceiling rules reject a 4x pass beyond forty megapixels",
+              AiUpscaleRules.CanHandle(1400, 1400) && !AiUpscaleRules.CanHandle(1600, 1600));
+
+        var appSource = File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.App/AiRuntimeService.cs"))
+            + File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.Core/Render/IAiUpscaler.cs"))
+            + File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.Core/Render/ExportRunner.cs"));
+        Check("the app AI path names no HTTP client of any kind",
+              !appSource.Contains("HttpClient", StringComparison.Ordinal)
+              && !appSource.Contains("WebClient", StringComparison.Ordinal)
+              && !appSource.Contains("DownloadFile", StringComparison.Ordinal),
+              "the only model source is verified local bytes");
+        // The enum member exists so a future download path has a name to use, but
+        // no assignment may set it: the state machine must never promise progress
+        // the app cannot deliver.
+        Check("the downloading state is declared but never assigned",
+              !appSource.Contains("AiRuntimeState.ModelDownloading",
+                                  StringComparison.Ordinal),
+              "no path may enter the state the app cannot complete");
+
+        // ---- live path --------------------------------------------------------
+        var workerPath = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
+        if (string.IsNullOrWhiteSpace(workerPath))
+        {
+            workerPath = Path.Combine(RepoRoot(), "Windows/RetouchStudio.AI.Worker",
+                "bin/Debug/net10.0/RetouchStudio.AI.Worker.exe");
+            if (!File.Exists(workerPath)) workerPath = null;
+        }
+        var service = new AiRuntimeService(new AiRuntimeService.Options(
+            model, sha, WorkerPath: workerPath));
+        try
+        {
+            var refresh = Stopwatch.StartNew();
+            service.RefreshAsync().GetAwaiter().GetResult();
+            refresh.Stop();
+            Check("the app service reaches Available through the real worker handshake",
+                  service.IsAvailable,
+                  $"state {service.State}: {service.StateReason} "
+                  + $"({refresh.Elapsed.TotalSeconds:F1} s)");
+            var record = service.UpscaleRecord;
+            Check("the live capability record names the adopted model and evidence",
+                  record is not null
+                  && record.State == RetouchStudio.AI.Capabilities.Supported
+                  && record.ModelId == RetouchStudio.AI.UpscaleModel.ModelId
+                  && record.ModelVersion == RetouchStudio.AI.UpscaleModel.ModelVersion
+                  && !string.IsNullOrEmpty(record.Evidence),
+                  record is null ? "no record" : $"{record.State}/{record.ModelId}");
+            var workerPid = service.WorkerProcessId;
+            Check("the worker runs as a contained child process",
+                  workerPid is > 0, $"pid {workerPid}");
+            var scratch = service.ScratchPath;
+            Check("the per-session scratch sits under the temp root with the worker log",
+                  scratch is not null
+                  && Path.GetFullPath(scratch)
+                       .StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase)
+                  && File.Exists(Path.Combine(scratch, "worker.log")),
+                  scratch ?? "no scratch");
+            var second = Stopwatch.StartNew();
+            service.RefreshAsync().GetAwaiter().GetResult();
+            second.Stop();
+            Check("a refresh while the worker is alive is a cheap no-op",
+                  second.Elapsed.TotalSeconds < 5
+                  && service.WorkerProcessId == workerPid,
+                  $"{second.Elapsed.TotalSeconds:F1} s");
+
+            // The first full export through the production path.
+            var sawRunning = false;
+            var tiles = new TileRecorder
+            {
+                OnReport = _ => sawRunning |= service.Phase == AiJobPhase.Running,
+            };
+            var destOne = Path.Combine(run, "ai-4x.jpg");
+            var exportWatch = Stopwatch.StartNew();
+            using (var session = ProjectSession.Create(source))
+            {
+                var plan = ExportRunner.ExportAsync(session, codec, destOne,
+                        "jpeg", 0.92, 2048, aiUpscale: true, upscaler: service,
+                        upscaleProgress: tiles).GetAwaiter().GetResult();
+                Check("the plan runs the upscale at the requested edge",
+                      plan.Upscales && plan.Width == 2048 && plan.Height == 2048
+                      && plan.BitsPerChannel == 8,
+                      $"{plan.Format} {plan.Width}x{plan.Height} "
+                      + $"{plan.BitsPerChannel}-bit upscales={plan.Upscales}");
+            }
+            exportWatch.Stop();
+            var written = codec.ReadSizeAsync(destOne).GetAwaiter().GetResult();
+            Check("the AI export writes a 2048x2048 destination",
+                  File.Exists(destOne) && written.Width == 2048
+                  && written.Height == 2048,
+                  $"{written.Width}x{written.Height}");
+            Check("tile progress reached the caller while the job ran",
+                  tiles.Reports > 0 && tiles.MaxTile >= 1 && sawRunning,
+                  $"{tiles.Reports} reports, last tile {tiles.MaxTile}, "
+                  + $"running phase observed {sawRunning}");
+            Check("a finished job leaves the phase Completed",
+                  service.Phase == AiJobPhase.Completed, service.Phase.ToString());
+            var firstHash = Sha256(destOne);
+            Console.WriteLine($"  [ai-app] export 1: {exportWatch.Elapsed.TotalSeconds:F1} s, "
+                + $"output sha256 {firstHash}");
+
+            // A mid-run failure must be visible as a phase, not a hang: a missing
+            // input fails fast before any job reaches the worker.
+            var missingInput = ErrorOf(() => service.UpscaleAsync(
+                Path.Combine(run, "does-not-exist.png"),
+                Path.Combine(run, "never.png")).GetAwaiter().GetResult());
+            Check("a failed upscale lands the phase Failed and writes nothing",
+                  missingInput is FileNotFoundException && service.Phase == AiJobPhase.Failed
+                  && !File.Exists(Path.Combine(run, "never.png")),
+                  missingInput?.GetType().Name ?? "no error");
+
+            // Repeatability: the same document through the same service.
+            var destTwo = Path.Combine(run, "ai-4x-repeat.jpg");
+            using (var session = ProjectSession.Create(source))
+            {
+                ExportRunner.ExportAsync(session, codec, destTwo, "jpeg", 0.92, 2048,
+                    aiUpscale: true, upscaler: service).GetAwaiter().GetResult();
+            }
+            Check("a repeat AI export of the same document is byte-identical",
+                  Sha256(destTwo) == firstHash,
+                  $"{Sha256(destTwo)} != {firstHash}");
+
+            // The 16-bit container keeps its depth through the 8-bit model pass.
+            var destPng = Path.Combine(run, "ai-4x.png");
+            using (var session = ProjectSession.Create(source))
+            {
+                var pngPlan = ExportRunner.ExportAsync(session, codec, destPng,
+                        "png", 1.0, 2048, aiUpscale: true, upscaler: service)
+                    .GetAwaiter().GetResult();
+                Check("the AI pass keeps the 16-bit container the plan asked for",
+                      pngPlan.BitsPerChannel == 16 && pngPlan.Upscales,
+                      $"{pngPlan.BitsPerChannel}-bit upscales={pngPlan.Upscales}");
+            }
+            var pngDepth = codec.ReadBitDepthAsync(destPng).GetAwaiter().GetResult();
+            var wide = codec.Decode16Async(destPng).GetAwaiter().GetResult();
+            Check("the AI destination decodes as 16-bit at the planned size",
+                  pngDepth == 16 && wide.Width == 2048 && wide.Height == 2048,
+                  $"{pngDepth}-bit {wide.Width}x{wide.Height}");
+
+            // Cancellation: stop at the next tile boundary, publish nothing.
+            var fired = false;
+            using var cancellation = new CancellationTokenSource();
+            var cancelTiles = new TileRecorder { OnReport = p =>
+            {
+                if (!fired && p.Done >= 1)
+                {
+                    fired = true;
+                    cancellation.Cancel();
+                }
+            } };
+            var destCancel = Path.Combine(run, "ai-cancel.jpg");
+            Exception? cancelError;
+            using (var session = ProjectSession.Create(source))
+            {
+                cancelError = ErrorOf(() => ExportRunner.ExportAsync(session, codec,
+                    destCancel, "jpeg", 0.92, 2048, aiUpscale: true, upscaler: service,
+                    upscaleProgress: cancelTiles, cancellationToken: cancellation.Token)
+                    .GetAwaiter().GetResult());
+            }
+            Check("a cancelled AI export surfaces the cancellation by type",
+                  cancelError is OperationCanceledException,
+                  cancelError?.GetType().Name ?? "no error");
+            Check("the cancelled export publishes nothing", !File.Exists(destCancel));
+            var leftovers = Directory.GetFiles(run).Where(path =>
+                Path.GetFileName(path).StartsWith('.')
+                || path.Contains(".ai-in.", StringComparison.Ordinal)
+                || path.Contains(".ai-out.", StringComparison.Ordinal)).ToArray();
+            Check("the cancelled export leaves no temp or AI intermediates",
+                  leftovers.Length == 0,
+                  string.Join(", ", leftovers.Select(Path.GetFileName)));
+            Check("a cancelled job lands the phase Cancelled and keeps the service usable",
+                  service.Phase == AiJobPhase.Cancelled && service.IsAvailable,
+                  $"{service.Phase}, available {service.IsAvailable}");
+
+            // Disposal: the worker is the service's child and dies with it.
+            if (workerPid is null)
+            {
+                Fail("disposing the service stops the worker process",
+                     "the service never reported a worker pid to stop");
+            }
+            else
+            {
+                // Dispose first, then ask the OS whether the pid still lives:
+                // waiting before disposal would only watch a running worker.
+                service.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                var stopped = false;
+                try
+                {
+                    var process = Process.GetProcessById(workerPid.Value);
+                    process.WaitForExit(5000);
+                    stopped = process.HasExited;
+                }
+                catch (ArgumentException)
+                {
+                    stopped = true; // the pid no longer names a process
+                }
+                Check("disposing the service stops the worker process", stopped,
+                      $"pid {workerPid}");
+            }
+            Check("disposing the service removes the scratch it created",
+                  scratch is null || !Directory.Exists(scratch), scratch ?? "no scratch");
+            Exception? disposedError;
+            using (var session = ProjectSession.Create(source))
+            {
+                disposedError = ErrorOf(() => ExportRunner.ExportAsync(session, codec,
+                    Path.Combine(run, "after-dispose.jpg"), "jpeg", 0.92, 2048,
+                    aiUpscale: true, upscaler: service).GetAwaiter().GetResult());
+            }
+            Check("a disposed service refuses a further AI export by type",
+                  disposedError is AiUpscaleUnavailableException,
+                  disposedError?.GetType().Name ?? "no error");
+        }
+        finally
+        {
+            try
+            {
+                service.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            catch (Exception)
+            {
+            }
+        }
+        Check("the app path never wrote to the model download cache",
+              AiModelCacheCount() == cacheSnapshot,
+              $"{cacheSnapshot} → {AiModelCacheCount()} files");
+        Console.WriteLine("[ai-app] app-path integration finished");
+    }
+
+    /// <summary>
+    /// Files under the model cache directory, or -1 when it does not exist. The
+    /// app AI path must leave this count alone: it reads verified local bytes and
+    /// installs nothing.
+    /// </summary>
+    private static int AiModelCacheCount()
+    {
+        var cache = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Retouch Studio", "AI", "models");
+        return Directory.Exists(cache)
+            ? Directory.GetFiles(cache, "*", SearchOption.AllDirectories).Length
+            : -1;
     }
 
     private static void Pass(string name)
