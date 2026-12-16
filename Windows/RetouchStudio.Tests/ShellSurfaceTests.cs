@@ -632,6 +632,18 @@ internal static class ShellSurfaceTests
                      row.UppercaseTitle == row.Title.ToUpperInvariant())
               && WindowText.Contains("{Binding UppercaseTitle}", StringComparison.Ordinal),
               string.Join("/", GenerativeCards.StrengthRows.Select(r => r.UppercaseTitle)));
+        // C-1/C-2: the empty-state dimming belongs on both column containers in the markup, so a
+        // window that never mounts still proves it: two ScrollViewer styles based on the overlay
+        // scroll style, each with a DataTrigger keyed on HasDocument=False setting Opacity 0.5 -
+        // the port of InspectorView.swift:47 / ToolPanel.swift:32. The live checks in
+        // ShellLiveTests prove the trigger fires, covers the cards and un-fires on open.
+        var dimMarkup = Regex.Matches(
+            StripXmlComments(WindowText),
+            "<Style TargetType=\"ScrollViewer\" BasedOn=\"\\{StaticResource RsOverlayScroll\\}\">\\s*"
+            + "<Style\\.Triggers>\\s*<DataTrigger Binding=\"\\{Binding HasDocument\\}\" Value=\"False\">\\s*"
+            + "<Setter Property=\"Opacity\" Value=\"0\\.5\"");
+        Check("both side columns carry the empty-state dimming trigger in the markup (C-1, C-2)",
+              dimMarkup.Count == 2, $"matches={dimMarkup.Count} (want the left and the right column)");
         Check("the Quick Edit chips are the three the capture shows, with an instruction each",
               GenerativeCards.QuickEditChips.Select(chip => chip.Title).SequenceEqual(
                   new[] { "Remove object", "Heal small area", "Reimagine" }, StringComparer.Ordinal)

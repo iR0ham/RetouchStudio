@@ -1291,7 +1291,7 @@ internal static class ShellLiveTests
               && !AccentPainted(openBtn) && !AccentPainted(resetBtn),
               $"capsule={capsule?.CornerRadius.TopLeft}, weight={statusTitle?.FontWeight}, "
               + $"rowDelta={openTop:0.##}, chrome=({TransparentChrome(openBtn)},{TransparentChrome(resetBtn)}), "
-              + $"openBg={(openBtn?.Background)?.ToString() ?? "null"}");
+              + $"accentPainted=({AccentPainted(openBtn)},{AccentPainted(resetBtn)})");
 
         // G9: the strength value read-outs paint in the neutral text token, not the accent -
         // the reference renders every value in Theme.text (ToolPanel.swift:385-386,
@@ -1317,6 +1317,83 @@ internal static class ShellLiveTests
               $"values={string.Join("/", values.Select(v => v.Text))}, "
               + $"ink={string.Join(",", values.Select(v => Argb((v.Foreground as SolidColorBrush)?.Color ?? Colors.Transparent)))}");
 
+        // CR F4: the header ink follows the section's state. The reference splits it (shut panels
+        // read Theme.muted, the open one Theme.text - InspectorView.swift:1114-1116), and the
+        // captured bands confirm the split once the empty state's 0.5 column opacity
+        // (InspectorView.swift:47) is accounted for: shut max=98 against open skin max=137
+        // (make-crops.log). Windows used to paint every header in the one faint ink. Skin is the
+        // launch-expanded section and Presets a shut one, so this reads both states off the
+        // mounted tree without changing any state.
+        FrameworkElement? HeaderById(string sectionId) =>
+            all.OfType<FrameworkElement>().FirstOrDefault(e =>
+                AutomationProperties.GetAutomationId(e) == sectionId);
+        var shutHead = HeaderById("inspector.presets");
+        var openHead = HeaderById("inspector.skin");
+        var shutTitle = shutHead is null ? null : Descendants(shutHead).OfType<TextBlock>().FirstOrDefault();
+        var openTitle = openHead is null ? null : Descendants(openHead).OfType<TextBlock>().FirstOrDefault();
+        var mutedInk = Table["RsMuted"] as SolidColorBrush;
+        var openTextInk = Table["RsText"] as SolidColorBrush;
+        Check("section header ink follows the section state - a shut header reads muted and the "
+              + "open one reads text (CR F4)",
+              shutTitle is not null && openTitle is not null
+              && mutedInk is not null && openTextInk is not null
+              && shutTitle.Foreground is SolidColorBrush shutFill
+              && Argb(shutFill.Color) == Argb(mutedInk.Color)
+              && openTitle.Foreground is SolidColorBrush openFill
+              && Argb(openFill.Color) == Argb(openTextInk.Color),
+              $"shut={Argb((shutTitle?.Foreground as SolidColorBrush)?.Color ?? Colors.Transparent):X8} "
+              + $"vs muted={Argb(mutedInk?.Color ?? Colors.Transparent):X8}, "
+              + $"open={Argb((openTitle?.Foreground as SolidColorBrush)?.Color ?? Colors.Transparent):X8} "
+              + $"vs text={Argb(openTextInk?.Color ?? Colors.Transparent):X8}");
+
+        // C-1/C-2: the empty-state column dimming. The reference dims BOTH side columns to 0.5
+        // until a photo opens (InspectorView.swift:47, ToolPanel.swift:32 - applied on the column
+        // frame, so the card fill, hairlines, headers and sliders dim together; the reference's
+        // 98/137 header bands are exactly these inks composited at 0.5 over the card). The
+        // trigger must sit on the column ScrollViewer, not the inner stack: the stacks are
+        // re-handed ShellState in the constructor (MainWindow.xaml.cs:112-113), where HasDocument
+        // does not exist. Reading the live style and DataContext off the mounted element is the
+        // non-vacuous half: a dead path never fires the trigger, and a trigger bound to the wrong
+        // object never un-fires when the photo arrives (checked below, after the open).
+        var leftStack = window.FindName("LeftColumn") as FrameworkElement;
+        var rightStack = window.FindName("AccordionHost") as FrameworkElement;
+        var leftViewer = leftStack is null ? null : ScrollParent(leftStack);
+        var rightViewer = rightStack is null ? null : ScrollParent(rightStack);
+        bool DimTriggered(Style? style) =>
+            style is not null && style.Triggers.OfType<DataTrigger>().Any(t =>
+                (t.Binding as Binding)?.Path?.Path == "HasDocument"
+                && t.Value?.ToString() == "False"
+                && t.Setters.OfType<Setter>().Any(s =>
+                    s.Property == UIElement.OpacityProperty
+                    && s.Value is double opacity && Math.Abs(opacity - 0.5) < 0.001));
+        var dimCards = new[] { "card.smart", "card.ai", "card.status" };
+        var leftCovered = leftViewer is null
+            ? Array.Empty<string>()
+            : dimCards.Where(id => Tree(leftViewer).OfType<FrameworkElement>().Any(e =>
+                AutomationProperties.GetAutomationId(e) == id)).ToArray();
+        Check("both side columns dim to the reference's empty-state half-opacity, covering the "
+              + "cards and the accordion rather than only the headers (C-1, C-2)",
+              leftViewer is not null && rightViewer is not null
+              && Mounted(leftViewer, content) && Mounted(rightViewer, content)
+              && Math.Abs(leftViewer.Opacity - 0.5) < 0.001
+              && Math.Abs(rightViewer.Opacity - 0.5) < 0.001
+              && DimTriggered(leftViewer.Style) && DimTriggered(rightViewer.Style)
+              && leftCovered.Length == dimCards.Length
+              && rightStack is not null && Tree(rightViewer).Contains(rightStack),
+              $"opacity=({leftViewer?.Opacity},{rightViewer?.Opacity}), "
+              + $"triggered=({DimTriggered(leftViewer?.Style)},{DimTriggered(rightViewer?.Style)}), "
+              + $"left covers [{string.Join(",", leftCovered)} of {dimCards.Length}], "
+              + $"right covers accordion={(rightViewer is not null && rightStack is not null && Tree(rightViewer).Contains(rightStack))}");
+        Check("the dimming trigger binds the live view-model's HasDocument on both columns, not a "
+              + "dead path (C-1, C-2)",
+              leftViewer is not null && rightViewer is not null
+              && ReferenceEquals(leftViewer.DataContext, vm)
+              && ReferenceEquals(rightViewer.DataContext, vm) && !vm.HasDocument,
+              $"left={leftViewer?.DataContext?.GetType().Name}, "
+              + $"right={rightViewer?.DataContext?.GetType().Name}, "
+              + $"sameInstance=({ReferenceEquals(leftViewer?.DataContext, vm)},"
+              + $"{ReferenceEquals(rightViewer?.DataContext, vm)}), hasDocument={vm.HasDocument}");
+
         var previous = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
         Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
             Path.Combine(root, "shell-live-window-recovery"));
@@ -1339,6 +1416,16 @@ internal static class ShellLiveTests
             Check("the empty state leaves the canvas once the photo arrives (D3, P1)",
                   emptySlot.Content is null && !Mounted(emptyHost, content),
                   $"slot={emptySlot.Content?.GetType().Name}, mounted={Mounted(emptyHost, content)}");
+
+            // C-1/C-2, the runtime half: the arriving photo un-fires the trigger through the real
+            // property change (EditorViewModel raises HasDocument on open at :898 and on close at
+            // :937), returning both columns to full opacity - the populated state where the
+            // reference's headers read 163/242 at 1.0, not the dimmed 98/137.
+            Check("both side columns return to full opacity once the photo is open (C-1, C-2)",
+                  leftViewer is not null && rightViewer is not null
+                  && Math.Abs(leftViewer.Opacity - 1.0) < 0.001
+                  && Math.Abs(rightViewer.Opacity - 1.0) < 0.001,
+                  $"left={leftViewer?.Opacity:0.###}, right={rightViewer?.Opacity:0.###}");
 
             // D6 + P1: the nav strip and the status pill own the canvas while a document is open,
             // the zoom cluster stays reachable in the same band, and the tree now carries them.
@@ -1504,6 +1591,119 @@ internal static class ShellLiveTests
                 CheckLeftRowFits(window, content, width, height,
                                  scroll: height < DesignMetrics.ContentHeight);
             }
+
+            // C52: the Export panel is this host's own addition to the inspector column ("the crop
+            // and export panels this host has and macOS does not", MainWindow.xaml:844-846), and
+            // the macOS export UI scrolls by design: the sheet's own comment says "the shell
+            // scrolls instead of pushing Save past the bottom of the sheet" (EditorView.swift:
+            // 130-131), its content sits in a ScrollView capped at 520 (:132, :227), and the
+            // inspector column is a ScrollView too (InspectorView.swift:19). Window #11 measured
+            // row.exportQuality cut 10 px at the 1320x860 fold (te-ui-window-run-2006.md section
+            // 10). The recorded decision is NOT to force-fit: the Windows export spacing already
+            // matches the sheet's group rhythm (8/8/2 against the sheet's 18/8/2), and tightening
+            // it below the reference would trade one parity for another, so the fact that must
+            // hold headlessly is reachability - the column's own scroll brings every export
+            // control wholly into the viewport. The numbers print as a measure line so the log
+            // carries the bounds, not just a verdict.
+            //
+            // The dump explains the clip's cause. Window #11's C52 capture had Crop AND Export
+            // open together (C52-export-expanded-inspector.uia.tsv, archive-w11-5bacd1d: crop
+            // header 589-619 with its body running down to export's header at 820-853, export
+            // slider 949-971 under the 961 fold, inspector.root 178-1193 at scroll offset 0).
+            // Both are host-body sections exempt from the accordion's one-open rule (ShellState.cs:
+            // 327 closes only sections without a host body, InspectorCatalog.cs:285,291 mark crop
+            // and export), so the pair is a legitimate product state rather than a defect - and
+            // macOS has no equivalent state to match because its export lives in a scrolling sheet
+            // outside the inspector entirely. Both states are therefore measured: export alone,
+            // and the crop+export pair window #11 captured.
+            shell.OpenSection("inspector.export");
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+            var exportSlider = SliderById(content, "row.exportQuality");
+            var exportRun = Descendants(content).OfType<FrameworkElement>().FirstOrDefault(e =>
+                AutomationProperties.GetAutomationId(e) == "export.run");
+            var metadataBox = Descendants(content).OfType<CheckBox>().FirstOrDefault(c =>
+                (c.Content as string)?.StartsWith("Keep camera metadata",
+                    StringComparison.Ordinal) == true);
+            var exportViewer = exportSlider is null ? null : ScrollParent(exportSlider);
+            if (exportSlider is null || exportRun is null || metadataBox is null
+                || exportViewer is null)
+            {
+                Check("the export section's controls are measured at 1320x860 (C52)", false,
+                      $"slider={exportSlider?.GetType().Name}, run={exportRun?.GetType().Name}, "
+                      + $"checkbox={metadataBox?.GetType().Name}, "
+                      + $"viewer={exportViewer?.GetType().Name}");
+                return;
+            }
+            var exportViewport = new Rect(0, 0, exportViewer.ActualWidth, exportViewer.ActualHeight);
+            Rect ExportRect(FrameworkElement element)
+            {
+                var origin = element.TransformToVisual(exportViewer).Transform(new Point(0, 0));
+                return new Rect(origin, new Size(element.ActualWidth, element.ActualHeight));
+            }
+            var sliderAtRest = ExportRect(exportSlider);
+            var boxAtRest = ExportRect(metadataBox);
+            var runAtRest = ExportRect(exportRun);
+            exportViewer.ScrollToEnd();
+            exportViewer.UpdateLayout();
+            var sliderScrolled = ExportRect(exportSlider);
+            var boxScrolled = ExportRect(metadataBox);
+            var runScrolled = ExportRect(exportRun);
+            Console.WriteLine($"  C52 measure at {DesignMetrics.ContentWidth:0}x"
+                              + $"{DesignMetrics.ContentHeight:0}: viewport="
+                              + $"{exportViewport.Width:0}x{exportViewport.Height:0}, "
+                              + $"extent={exportViewer.ExtentHeight:0}, "
+                              + $"scrollable={exportViewer.ScrollableHeight:0}; "
+                              + $"slider rest={sliderAtRest} scrolled={sliderScrolled}; "
+                              + $"checkbox rest={boxAtRest} scrolled={boxScrolled}; "
+                              + $"run rest={runAtRest} scrolled={runScrolled}; "
+                              + $"fold={exportViewport.Bottom:0}, sliderBottomRest="
+                              + $"{sliderAtRest.Bottom:0}");
+            Check("the export section's controls sit past the fold at 1320x860 by design and the "
+                  + "column's scroll brings them wholly into the viewport (C52)",
+                  Mounted(exportSlider, content)
+                  && exportViewport.Contains(sliderScrolled)
+                  && exportViewport.Contains(boxScrolled)
+                  && exportViewport.Contains(runScrolled),
+                  $"slider rest={sliderAtRest}, scrolled={sliderScrolled}, "
+                  + $"checkbox scrolled={boxScrolled}, run scrolled={runScrolled}, "
+                  + $"viewport={exportViewport}, scrollable={exportViewer.ScrollableHeight:0}");
+
+            // Phase 2: the state window #11 actually measured - crop and export open together.
+            // Scroll is pinned to the top before the rest measurements so the bounds are
+            // comparable with the dump's (its inspector.root sat at the viewport top, offset 0).
+            shell.OpenSection("inspector.crop");
+            Layout(content, DesignMetrics.ContentWidth, DesignMetrics.ContentHeight);
+            exportViewer.ScrollToTop();
+            exportViewer.UpdateLayout();
+            var bothViewport = new Rect(0, 0, exportViewer.ActualWidth, exportViewer.ActualHeight);
+            var sliderBothRest = ExportRect(exportSlider);
+            var boxBothRest = ExportRect(metadataBox);
+            var runBothRest = ExportRect(exportRun);
+            exportViewer.ScrollToEnd();
+            exportViewer.UpdateLayout();
+            var sliderBothScrolled = ExportRect(exportSlider);
+            var boxBothScrolled = ExportRect(metadataBox);
+            var runBothScrolled = ExportRect(exportRun);
+            Console.WriteLine($"  C52 measure (crop+export both open) at "
+                              + $"{DesignMetrics.ContentWidth:0}x{DesignMetrics.ContentHeight:0}: "
+                              + $"viewport={bothViewport.Width:0}x{bothViewport.Height:0}, "
+                              + $"extent={exportViewer.ExtentHeight:0}, "
+                              + $"scrollable={exportViewer.ScrollableHeight:0}; "
+                              + $"slider rest={sliderBothRest} scrolled={sliderBothScrolled}; "
+                              + $"checkbox rest={boxBothRest} scrolled={boxBothScrolled}; "
+                              + $"run rest={runBothRest} scrolled={runBothScrolled}; "
+                              + $"fold={bothViewport.Bottom:0}, sliderBottomRest="
+                              + $"{sliderBothRest.Bottom:0}");
+            Check("with crop and export open together - the state window #11 measured - the "
+                  + "export controls sit past the fold and the column's scroll still brings them "
+                  + "wholly into the viewport (C52)",
+                  Mounted(exportSlider, content)
+                  && bothViewport.Contains(sliderBothScrolled)
+                  && bothViewport.Contains(boxBothScrolled)
+                  && bothViewport.Contains(runBothScrolled),
+                  $"slider rest={sliderBothRest}, scrolled={sliderBothScrolled}, "
+                  + $"checkbox scrolled={boxBothScrolled}, run scrolled={runBothScrolled}, "
+                  + $"viewport={bothViewport}, scrollable={exportViewer.ScrollableHeight:0}");
         }
         finally
         {
@@ -1777,16 +1977,23 @@ internal static class ShellLiveTests
                            && fill.Color == Colors.Transparent);
 
     /// <summary>
-    /// Whether a button's own background carries the accent - the "filled button" the reference's
-    /// plain action row does not have. The property's theme default (#FFDDDDDD) is never painted
-    /// here because the RsPlain template's transparent Border covers the whole button, so the
-    /// accent comparison is the fact that matters: an accent-filled Open would read as a primary
-    /// action in the capture.
+    /// Whether a button paints the accent in its visible chrome. The probe reads the borders the
+    /// button's own template actually paints, not Button.Background: the RsFilled template leaves
+    /// the button background alone and paints the accent through the Chrome Border's
+    /// {TemplateBinding Tag} (Tag carries {DynamicResource RsAccent}), so a reverted RsFilled Open
+    /// would be invisible to a Button.Background compare (CR F2). A disabled RsFilled repaints the
+    /// chrome to RsInset, which correctly does not count as accent-painted.
     /// </summary>
-    private static bool AccentPainted(Button? button) =>
-        button?.Background is SolidColorBrush fill
-        && Table["RsAccent"] is SolidColorBrush accent
-        && fill.Color == accent.Color;
+    private static bool AccentPainted(Button? button)
+    {
+        if (button is null || Table["RsAccent"] is not SolidColorBrush accent)
+        {
+            return false;
+        }
+        return Descendants(button).OfType<Border>()
+            .Any(border => border.Background is SolidColorBrush fill
+                           && fill.Color == accent.Color);
+    }
 
     /// <summary>
     /// Whether a built template root put anything on screen: children for a panel, evaluated text

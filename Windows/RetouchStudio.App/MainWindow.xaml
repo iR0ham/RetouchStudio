@@ -244,7 +244,25 @@
 
         <!-- MARK: (b) Left column - Smart Analyze, AI Edit, status -->
 
-        <ScrollViewer Grid.Column="0" Style="{StaticResource RsOverlayScroll}" Focusable="False">
+        <!--
+          Empty-state dimming, mirroring ToolPanel.swift:32 ".opacity(model.hasImage ? 1 : 0.5)":
+          the reference dims the whole column - card fills, hairlines and controls together - until
+          a photo opens. The trigger sits on the ScrollViewer because the view-model is still the
+          DataContext here; the inner LeftColumn stack is re-handed the shell state in the
+          constructor (MainWindow.xaml.cs:112), where HasDocument does not exist. Opacity only:
+          macOS also disables the column (:33), but the harness addressability chain needs the
+          subtree live, so the interaction lock stays a separate decision.
+        -->
+        <ScrollViewer Grid.Column="0" Focusable="False">
+          <ScrollViewer.Style>
+            <Style TargetType="ScrollViewer" BasedOn="{StaticResource RsOverlayScroll}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding HasDocument}" Value="False">
+                  <Setter Property="Opacity" Value="0.5" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </ScrollViewer.Style>
           <!--
             ExposedStack, not StackPanel: a panel hands UIA no peer, so the id and the name the markup
             sets on it never reach an inspector and its three cards are promoted to the ScrollViewer
@@ -851,8 +869,23 @@
           template reaches the section's reset command through the ItemsControl, and prints the
           section's note once, under its rows: the sentence that says what this host cannot do.
         -->
-        <ScrollViewer Grid.Column="2" Style="{StaticResource RsOverlayScroll}" Focusable="False"
-                      Padding="0,0,6,0">
+        <!--
+          The same empty-state dimming as the left column, mirroring InspectorView.swift:47
+          ".opacity(model.hasImage ? 1 : 0.5)" - applied after the column frame there, so the card
+          background and every header, hairline and slider in the column dim together. The
+          reference's collapsed/expanded header bands (98 / 137) are exactly these inks at 0.5 over
+          the card, which is why the column and not the headers carry it.
+        -->
+        <ScrollViewer Grid.Column="2" Focusable="False" Padding="0,0,6,0">
+          <ScrollViewer.Style>
+            <Style TargetType="ScrollViewer" BasedOn="{StaticResource RsOverlayScroll}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding HasDocument}" Value="False">
+                  <Setter Property="Opacity" Value="0.5" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </ScrollViewer.Style>
           <ui:ExposedStack x:Name="AccordionHost" ExposedAs="Group"
                            AutomationProperties.AutomationId="inspector.root"
                            AutomationProperties.Name="Inspector sections">

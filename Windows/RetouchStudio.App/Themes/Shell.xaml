@@ -636,7 +636,17 @@
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="14" />
       </Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="0" Text="{Binding Title}" Style="{StaticResource RsSectionHeader}"
+      <!--
+        CR F4: the title's ink follows the section's state, the reference's own split
+        (InspectorView.swift:1114-1116): a shut panel reads Theme.muted, the open one Theme.text.
+        The local Foreground overrides the shared RsSectionHeader style so the readout row's header
+        (RsReadoutRow) keeps its single faint ink; only the accordion headers differentiate. The
+        reference's captured bands (make-crops.log: shut max=98 against open skin max=137) are these
+        two inks composited through the empty state's 0.5 column opacity (InspectorView.swift:47),
+        which is why both read darker here than their hex values.
+      -->
+      <TextBlock Grid.Column="0" x:Name="Title" Text="{Binding Title}"
+                 Style="{StaticResource RsSectionHeader}" Foreground="{DynamicResource RsMuted}"
                  VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
       <!--
         Size 13.5 and the down/shut, up/open pair are InspectorView.swift:1133-1139: the same
@@ -656,6 +666,11 @@
         </Setter>
         <Setter TargetName="Chevron" Property="RenderTransformOrigin" Value="0.5,0.5" />
         <Setter TargetName="Chevron" Property="Ink" Value="{DynamicResource RsAccent}" />
+      </DataTrigger>
+      <!-- Second trigger, kept after the chevron's so the static header check still reads the
+           chevron turn as the template's first open-state trigger (CR F4: title ink). -->
+      <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+        <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource RsText}" />
       </DataTrigger>
     </DataTemplate.Triggers>
   </DataTemplate>

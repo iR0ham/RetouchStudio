@@ -84,8 +84,12 @@ Verification: build clean (0 warnings, 0 errors); full headless suite **PASS 933
 
 ### G9 — inspector/strength value labels neutral: FIXED
 - `Themes/Shell.xaml:160-169` — `RsValue` Foreground changed from `RsSky` to
-  `{DynamicResource RsText}`; the `RsValueLime` style was deleted and the inspector value
-  labels repointed to `RsValue` (`MainWindow.xaml:960,1023`).
+  `{DynamicResource RsText}`; the `RsValueLime` style was deleted and its only consumer — the
+  `RsSliderRow` ValueText presenter in `Shell.xaml` — repointed to `RsValue`.
+  *(Correction 2026-12-15, CR F1: this bullet originally claimed the inspector value labels were
+  repointed at `MainWindow.xaml:960,1023`. Those two inspector value sites already used `RsValue`
+  at `ca89df6` (pre-edit :914/:977; this change only shifted them down ~46 lines) and were not
+  edited. The real RsValueLime-consumer edit is the Shell.xaml `RsSliderRow` template.)*
 - Reference basis: `ToolPanel.swift:385-386` / `Components.swift:362-363` render every value
   in `Theme.text`. Probe evidence (`fse-p2-crops/make-p1-probe.log`): `REF warm-value-pixels 0`
   vs `WIN warm-value-pixels 639` before the change.
@@ -142,7 +146,7 @@ Verification: build clean (0 warnings, 0 errors); full headless suite **PASS 933
 |---|---|
 | `Windows/RetouchStudio.Core/Design/ToolRailCatalog.cs` | `UppercaseTitle` (:375-385), `LockShieldIcon` const (:351) + `ChromeIconKeys` wiring (:359) |
 | `Windows/RetouchStudio.App/Themes/Shell.xaml` | `RsValue` → RsText (:160-169), `RsValueLime` deleted, `RsStrengthLabel` (:175-181), `RsPlain` (:425-449) |
-| `Windows/RetouchStudio.App/MainWindow.xaml` | strength label (:281-284), AI header subtitle (:337-342), UniformGrid chip panels (:361-396), card foot note (:403-416), status card rebuild (:422-485), inspector values → RsValue (:960, :1023) |
+| `Windows/RetouchStudio.App/MainWindow.xaml` | strength label (:281-284), AI header subtitle (:337-342), UniformGrid chip panels (:361-396), card foot note (:403-416), status card rebuild (:422-485). *(Correction 2026-12-15, CR F1: this row originally ended with "inspector values → RsValue (:960, :1023)" — those two inspector value sites were already `RsValue` before the change and were not edited; they only shifted lines.)* |
 | `Windows/RetouchStudio.App/Design/GlyphCatalog.cs` | three glyphs redrawn fill-first (:434-468) |
 | `Windows/RetouchStudio.App/Workspace/MenuBarBuilder.cs` | recents row AutomationIds (:127, :154-155) |
 | `Windows/RetouchStudio.Tests/WorkspaceTests.cs` | P5 asserts (:804, :833, :865-867) |

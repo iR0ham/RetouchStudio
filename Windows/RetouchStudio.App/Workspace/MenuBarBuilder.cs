@@ -147,14 +147,12 @@ public sealed class MenuBarBuilder
                     Template = _leafTemplate,
                     ToolTip = captured.Path,
                 };
-                // A recent row is data, not a catalog command: its action is to
-                // open that one path, so it is bound here rather than in the map. The id is
-                // the row's position in the list, which is stable across a rebuild that
+                // A recent row is data, not a catalog command: its action is to open that one
+                // path, so its click handler is bound here rather than in the command map. Its
+                // id is the row's position in the list, which is stable across a rebuild that
                 // re-reads the same store, and distinct from every catalog command id.
                 item.SetValue(AutomationProperties.AutomationIdProperty,
                     "menu.recent." + index.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                // A recent row is data rather than a catalog command, so it is bound here
-                // rather than in the map.
                 item.Click += (_, _) => Target.OpenRecent(captured);
                 _recentItem.Items.Add(item);
             }
