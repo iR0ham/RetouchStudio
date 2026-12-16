@@ -59,6 +59,25 @@ internal static class Program
             Console.Error.WriteLine($"UI CHECK FAILED: unknown mode '{mode}'");
             return 2;
         }
+        // Cycle 2 (owner order 2026-12-16): the nine export-touching modes are HELD.
+        // They run only with the explicit opt-in token, which this repo sets in
+        // exactly one place — Tools/build-windows.ps1, inside its
+        // if ($AllowUiHoldModes) region — and which no CI workflow sets. Refusing
+        // here, after the mode is resolved but before any path is normalised, any
+        // output is deleted or the app is started, means a direct HOLD invocation
+        // cannot launch the product or write an export either; the six authorized
+        // modes are untouched by this gate. The guard in RetouchStudio.Tests pins
+        // the token name and this position on both sides.
+        if ((mode is "golden" or "project" or "batch" or "crop" or "batchcancel"
+                 or "errors" or "drop" or "exportcancel" or "exportclose")
+            && Environment.GetEnvironmentVariable("RETOUCHSTUDIO_UI_ALLOW_HOLD") != "1")
+        {
+            Console.Error.WriteLine(
+                "UI HOLD MODE REFUSED: '" + mode + "' is on the export-touching HOLD " +
+                "list. Set RETOUCHSTUDIO_UI_ALLOW_HOLD=1 — which Tools/build-windows.ps1 " +
+                "does only when passed -AllowUiHoldModes — to opt in explicitly.");
+            return 2;
+        }
         var app = Path.GetFullPath(args[0]);
         var photo = Path.GetFullPath(args[1]);
         var output = Path.GetFullPath(args[2]);
