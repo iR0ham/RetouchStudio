@@ -4876,7 +4876,7 @@ because they are two attempts of one PR, and the earlier one is the only record 
 | figure | value | source class | exact source |
 |---|---|---|---|
 | Windows host checks | **405** | runner log | `WINDOWS HOST TESTS: PASS (405 checks)` in jobs `140792279297`, `140790230646`, `140699497444`, `140614231722` and `137454625859` (run `45101960656`) |
-| UI-automation passes | **14** | runner log | 14 `UI HOST TESTS: PASS` lines per `Windows App` job, all five runs above; true of those runs — the harness gained its 15th verdict print in commit `ba5f638`, and since 2026-12-17 the script's default CI set is the six authorized modes unless `-AllowUiHoldModes` opts in |
+| UI-automation passes | **14** | runner log | 14 `UI HOST TESTS: PASS` lines per `Windows App` job, all five runs above; true of those runs — the harness gained its 15th verdict print in commit `9354714` (still 14 at `2ccfd15`; `ba5f638` guarded the print sites without changing their number), and since 2026-12-17 the script's default CI set is the six authorized modes unless `-AllowUiHoldModes` opts in |
 | Windows `StudioCore` checks | **288** | runner log | `StudioCore: 288 checks passed` in jobs `140792279286`, `140790230793`, `140699497164`, `140614231918` |
 | ABI checks | **104** | runner log | `ABI TESTS: PASS (104 checks)`, same four jobs |
 | UPDATE NETWORK checks | **413** | pinned literal + local execution | `.github/workflows/ci.yml:294` needle and this sweep's own run: `UPDATE NETWORK TESTS: PASS (413 checks)`, `UNIT_RC=0` |
