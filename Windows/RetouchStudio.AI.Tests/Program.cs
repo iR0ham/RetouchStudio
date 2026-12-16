@@ -354,6 +354,325 @@ Console.WriteLine("[H] the catalog defect is not an install");
 
 ModelStoreChecks.Run((condition, label, detail) => Check(condition, label, detail));
 
+Console.WriteLine("[I] the real inference path (opt-in)");
+var inferModel = Environment.GetEnvironmentVariable("RETOUCH_AI_INFERENCE_MODEL");
+var inferSha = Environment.GetEnvironmentVariable("RETOUCH_AI_INFERENCE_MODEL_SHA256");
+var inferInput = Environment.GetEnvironmentVariable("RETOUCH_AI_INFERENCE_INPUT");
+var inferOutput = Environment.GetEnvironmentVariable("RETOUCH_AI_INFERENCE_OUTPUT");
+if (string.IsNullOrWhiteSpace(inferModel) || string.IsNullOrWhiteSpace(inferInput))
+{
+    // Opt-in only: nothing here runs, nothing is asserted, and the verdict
+    // and check counts of the default environment stay exactly as before.
+    Console.WriteLine("  SKIP [I] real inference is opt-in: set "
+        + "RETOUCH_AI_INFERENCE_MODEL and RETOUCH_AI_INFERENCE_INPUT to run it");
+    Console.WriteLine("  SKIP [I] optional: RETOUCH_AI_INFERENCE_MODEL_SHA256 "
+        + "(expected artifact digest), RETOUCH_AI_INFERENCE_OUTPUT (PNG destination)");
+}
+else
+{
+    var modelPath = Path.GetFullPath(inferModel!);
+    Check(File.Exists(modelPath), "[I] the model artifact exists", modelPath);
+    Check(!string.IsNullOrWhiteSpace(inferSha),
+        "[I] the opt-in run names the expected model SHA-256");
+    var expectedSha = UpscaleModel.NormaliseSha(inferSha);
+    Check(expectedSha is not null, "[I] the expected digest is 64 hex characters",
+        inferSha);
+    string? inputPath = Path.IsPathRooted(inferInput!) ? inferInput
+        : FindRepoFile(inferInput!) ?? Path.GetFullPath(inferInput!);
+    Check(inputPath is not null && File.Exists(inputPath),
+        "[I] the input image is readable", inputPath);
+    if (File.Exists(modelPath) && expectedSha is not null &&
+        inputPath is not null && File.Exists(inputPath))
+    {
+        var actualSha = UpscaleModel.Sha256File(modelPath);
+        Check(actualSha == expectedSha,
+            "[I] the artifact bytes match the expected digest", actualSha);
+        Console.WriteLine($"  [I] artifact {new FileInfo(modelPath).Length} B " +
+            $"sha256 {actualSha}");
+
+        var sourceImage = PngCodec.DecodeFile(inputPath!);
+        Console.WriteLine($"  [I] input {sourceImage.Width}x{sourceImage.Height} " +
+            $"-> expected output {sourceImage.Width * 4}x{sourceImage.Height * 4}");
+
+        var runDirectory = Path.Combine(Path.GetTempPath(),
+            "rsai-inference-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(runDirectory);
+        var firstPath = Path.Combine(runDirectory, "run1.png");
+        var secondPath = Path.Combine(runDirectory, "run2.png");
+        var peakBefore = Process.GetCurrentProcess().PeakWorkingSet64;
+        var peakBeforeCurrent = Environment.WorkingSet;
+
+        try
+        {
+            var first = UpscaleExecutor.Run(modelPath, expectedSha, inputPath!,
+                firstPath, onTileProgress: (done, tiles) =>
+                {
+                    if (done % 3 == 0 || done == tiles)
+                        Console.WriteLine($"  [I] in-process tile {done}/{tiles}");
+                });
+            Check(first.OutputWidth == sourceImage.Width * 4 &&
+                  first.OutputHeight == sourceImage.Height * 4 && first.Scale == 4,
+                "[I] the executor produced a 4x output",
+                $"{first.OutputWidth}x{first.OutputHeight}");
+            Check(first.Tiles >= 1 && first.Tile is >= 64 and <= 512 &&
+                  first.Overlap >= 8, "[I] the tile plan is inside the contract",
+                $"tiles={first.Tiles} tile={first.Tile} overlap={first.Overlap}");
+            var firstImage = PngCodec.DecodeFile(firstPath);
+            Check(firstImage.Width == first.OutputWidth &&
+                  firstImage.Height == first.OutputHeight,
+                "[I] the published PNG matches the reported size");
+            Check(firstImage.Rgb.LongLength ==
+                  (long)first.OutputWidth * first.OutputHeight * 3L,
+                "[I] the output PNG is RGB with no alpha plane");
+            byte minimum = 255, maximum = 0;
+            foreach (var value in firstImage.Rgb)
+            {
+                if (value < minimum) minimum = value;
+                if (value > maximum) maximum = value;
+            }
+            Check(maximum > minimum, "[I] the output carries real structure",
+                $"min={minimum} max={maximum}");
+            var psnr = NnUpscalePsnr(sourceImage, firstImage);
+            Check(psnr > 15.0,
+                "[I] the output stays close to the input's own colors",
+                $"PSNR vs the 4x-nearest input upscale: {psnr:F2} dB");
+            Console.WriteLine($"  [I] PSNR vs 4x-nearest upscale: {psnr:F2} dB");
+            Console.WriteLine($"  [I] timing init={first.InitSeconds:F3}s " +
+                $"inference={first.InferenceSeconds:F3}s total={first.TotalSeconds:F3}s " +
+                $"per-tile={first.InferenceSeconds / first.Tiles:F3}s " +
+                $"threads={first.IntraOpNumThreads} provider={first.ProviderId}");
+            Check(first.ProviderId == Providers.Id &&
+                  first.ModelSha256 == expectedSha,
+                "[I] the result names the CPU provider and the verified bytes");
+
+            var second = UpscaleExecutor.Run(modelPath, expectedSha, inputPath!,
+                secondPath);
+            var hash1 = UpscaleModel.Sha256File(firstPath);
+            var hash2 = UpscaleModel.Sha256File(secondPath);
+            Console.WriteLine($"  [I] run1 sha256 {hash1}");
+            Console.WriteLine($"  [I] run2 sha256 {hash2}");
+            Check(hash1 == hash2, "[I] repeat runs are byte-identical");
+
+            if (!string.IsNullOrWhiteSpace(inferOutput))
+            {
+                var destination = Path.GetFullPath(inferOutput!);
+                Directory.CreateDirectory(
+                    Path.GetDirectoryName(destination)!);
+                File.Copy(firstPath, destination, overwrite: true);
+                Check(File.Exists(destination) &&
+                      new FileInfo(destination).Length == new FileInfo(firstPath).Length,
+                    "[I] the requested output copy was written", destination);
+            }
+
+            var peakAfter = Process.GetCurrentProcess().PeakWorkingSet64;
+            Console.WriteLine($"  [I] process peak working set {peakAfter / 1048576.0:F1}" +
+                $" MiB (before the runs: {peakBefore / 1048576.0:F1} MiB, current " +
+                $"{Environment.WorkingSet / 1048576.0:F1} MiB)");
+
+            // Typed refusals on the production path, no inference involved.
+            var mismatch = false;
+            try
+            {
+                UpscaleExecutor.Run(modelPath, new string('0', 64), inputPath!,
+                    Path.Combine(runDirectory, "never.png"));
+            }
+            catch (UpscaleJobException error)
+            {
+                mismatch = error.Code == -32019 &&
+                    !File.Exists(Path.Combine(runDirectory, "never.png"));
+            }
+            Check(mismatch, "[I] a wrong digest is refused before the model loads");
+            var budget = false;
+            try
+            {
+                var bigSource = new byte[3200L * 3200 * 3];
+                var big = Path.Combine(runDirectory, "big.png");
+                PngCodec.EncodeRgbFile(big, 3200, 3200, bigSource);
+                UpscaleExecutor.Run(modelPath, expectedSha, big,
+                    Path.Combine(runDirectory, "never2.png"));
+            }
+            catch (UpscaleJobException error)
+            {
+                budget = error.Code == -32602 &&
+                    error.Data?["pixels"] is not null &&
+                    !File.Exists(Path.Combine(runDirectory, "never2.png"));
+            }
+            Check(budget, "[I] the 40M-pixel output budget is enforced");
+
+            Console.WriteLine("[I] the worker runs the job over its pipe");
+            var workerScratch = Path.Combine(runDirectory, "scratch");
+            Directory.CreateDirectory(workerScratch);
+            File.Copy(inputPath!, Path.Combine(workerScratch, "in.png"));
+            var workerDirectory = Path.Combine(runDirectory, "worker");
+            Directory.CreateDirectory(workerDirectory);
+            var workerPipe = $"retouch-ai-{Guid.NewGuid():N}";
+            using var modelWorker = ContainedWorker.Start(worker, new[]
+            {
+                "--pipe", workerPipe,
+                "--protocol-version", "2",
+                "--registry", Path.Combine(workerDirectory, WorkerRegistry.FileName),
+                "--upscale-model", modelPath,
+                "--upscale-model-sha256", expectedSha,
+                "--scratch-root", workerScratch,
+            }, workerDirectory, Path.Combine(workerDirectory, "worker.log"));
+            var report = await CapabilityAdapter.FetchAsync(workerPipe,
+                TimeSpan.FromSeconds(60));
+            var upscaleRecord = report.Find("upscale.4x");
+            Check(upscaleRecord?.State == Capabilities.Supported,
+                "[I] a verified model flips upscale.4x to supported",
+                upscaleRecord?.State);
+            Check(upscaleRecord?.ModelId == UpscaleModel.ModelId &&
+                  upscaleRecord?.ModelVersion == UpscaleModel.ModelVersion,
+                "[I] the supported record names the model identity");
+            var ledgerFile = FindRepoFile(
+                "Windows/RetouchStudio.AI/capability-evidence.windows.json");
+            var ledger = ledgerFile is null ? null
+                : JsonNode.Parse(File.ReadAllText(ledgerFile))?.AsObject()
+                    ?["entries"]?.AsArray()?.FirstOrDefault()?
+                    .AsObject()?["evidence"]?.GetValue<string>();
+            Check(!string.IsNullOrWhiteSpace(upscaleRecord?.Evidence) &&
+                  upscaleRecord?.Evidence == ledger,
+                "[I] the evidence equals the windows ledger entry", ledgerFile);
+            Check(report.Find("upscale.2x")?.State == Capabilities.Unsupported &&
+                  report.Find("face.analysis")?.State == Capabilities.Blocked,
+                "[I] every other capability kept its fixed answer");
+
+            using var jobClient = new PipeClient(workerPipe);
+            jobClient.Connect(TimeSpan.FromSeconds(30));
+            var submitted = jobClient.Call("job.submit", null, new JsonObject
+            {
+                ["capabilityId"] = "upscale.4x",
+                ["image"] = "in.png",
+                ["output"] = "out.png",
+            });
+            var jobId = submitted?["result"]?["job_id"]?.GetValue<string>();
+            Check(jobId is not null, "[I] the worker accepts the named job",
+                submitted?.ToJsonString());
+            var sawProgress = false;
+            string jobState = "queued";
+            JsonObject? lastStatus = null;
+            var pollUntil = DateTime.UtcNow + TimeSpan.FromSeconds(900);
+            while (DateTime.UtcNow < pollUntil)
+            {
+                lastStatus = jobClient.Call("job.status", null,
+                    new JsonObject { ["job_id"] = jobId });
+                jobState = lastStatus?["result"]?["state"]?.GetValue<string>() ?? "?";
+                var tile = lastStatus?["result"]?["progress"]?["tile"]
+                    ?.GetValue<int>() ?? 0;
+                if (tile >= 1) sawProgress = true;
+                if (jobState is "succeeded" or "failed" or "cancelled") break;
+                Thread.Sleep(500);
+            }
+            Check(sawProgress, "[I] the job reported tile progress",
+                lastStatus?.ToJsonString());
+            Check(jobState == "succeeded", "[I] the job reached the succeeded state",
+                jobState);
+            var resultReply = jobClient.Call("job.result", null,
+                new JsonObject { ["job_id"] = jobId });
+            var resultRecord = resultReply?["result"]?["result"];
+            var workerOutput = resultRecord?["output"]?.GetValue<string>();
+            Check(workerOutput is not null && File.Exists(workerOutput),
+                "[I] the result names the published artifact", workerOutput);
+            PngCodec.RgbImage? workerImage = null;
+            if (workerOutput is not null && File.Exists(workerOutput))
+                workerImage = PngCodec.DecodeFile(workerOutput);
+            Check(workerImage?.Width == sourceImage.Width * 4 &&
+                  workerImage?.Height == sourceImage.Height * 4,
+                "[I] the artifact has the 4x dimensions");
+            if (workerOutput is not null && File.Exists(workerOutput))
+            {
+                var workerHash = UpscaleModel.Sha256File(workerOutput);
+                Console.WriteLine($"  [I] worker job output sha256 {workerHash}");
+                Check(workerHash == hash1,
+                    "[I] the worker job is byte-identical to the in-process run");
+            }
+            var modelSeconds = resultRecord?["seconds"];
+            Check(modelSeconds?["init"]?.GetValue<double>() > 0 &&
+                  modelSeconds?["inference"]?.GetValue<double>() > 0,
+                "[I] the result carries init and inference durations");
+
+            var outside = jobClient.Call("job.submit", null, new JsonObject
+            {
+                ["capabilityId"] = "upscale.4x",
+                ["image"] = Path.Combine(workerDirectory, "..", "..", "escape.png"),
+                ["output"] = "out-escape.png",
+            });
+            Check(outside?["error"]?["code"]?.GetValue<int>() == -32015,
+                "[I] a path outside the scratch root is refused",
+                outside?.ToJsonString());
+
+            var cancelledSubmission = jobClient.Call("job.submit", null,
+                new JsonObject
+                {
+                    ["capabilityId"] = "upscale.4x",
+                    ["image"] = "in.png",
+                    ["output"] = "out2.png",
+                });
+            var cancelId = cancelledSubmission?["result"]?["job_id"]
+                ?.GetValue<string>();
+            Check(cancelId is not null, "[I] the cancel-target job was accepted");
+            string cancelState = "queued";
+            var cancelPoll = DateTime.UtcNow + TimeSpan.FromSeconds(120);
+            while (DateTime.UtcNow < cancelPoll)
+            {
+                var status = jobClient.Call("job.status", null,
+                    new JsonObject { ["job_id"] = cancelId });
+                cancelState = status?["result"]?["state"]?.GetValue<string>() ?? "?";
+                if (cancelState is "running" or "cancelling" or "succeeded") break;
+                Thread.Sleep(200);
+            }
+            var ackWatch = Stopwatch.StartNew();
+            var acknowledged = jobClient.Call("job.cancel", null,
+                new JsonObject { ["job_id"] = cancelId });
+            ackWatch.Stop();
+            Check(acknowledged?["result"]?["cancel_requested"]?.GetValue<bool>()
+                    == true && ackWatch.Elapsed < TimeSpan.FromSeconds(2),
+                "[I] the cancel is acknowledged immediately",
+                acknowledged?.ToJsonString());
+            var settled = DateTime.UtcNow + TimeSpan.FromSeconds(300);
+            while (DateTime.UtcNow < settled)
+            {
+                var status = jobClient.Call("job.status", null,
+                    new JsonObject { ["job_id"] = cancelId });
+                cancelState = status?["result"]?["state"]?.GetValue<string>() ?? "?";
+                if (cancelState is "succeeded" or "failed" or "cancelled") break;
+                Thread.Sleep(250);
+            }
+            Check(cancelState == "cancelled",
+                "[I] the cancel lands at a tile boundary", cancelState);
+            var cancelledResult = jobClient.Call("job.result", null,
+                new JsonObject { ["job_id"] = cancelId });
+            Check(cancelledResult?["result"]?["error"]?["code"]
+                    ?.GetValue<int>() == -32014,
+                "[I] the cancelled job carries the typed cancellation error");
+            Check(!File.Exists(Path.Combine(workerScratch, "out2.png")),
+                "[I] a cancelled job leaves no artifact");
+
+            var stopping = jobClient.Call("shutdown");
+            Check(stopping?["result"]?["stopping"]?.GetValue<bool>() == true,
+                "[I] the model worker answers shutdown");
+            Check(modelWorker.WaitForExit(TimeSpan.FromSeconds(15)),
+                "[I] the model worker exits",
+                ReadTail(Path.Combine(workerDirectory, "worker.log")));
+        }
+        catch (Exception error)
+        {
+            Check(false, "[I] the real inference run completed", error.ToString());
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(runDirectory, recursive: true);
+            }
+            catch (Exception)
+            {
+                Console.WriteLine($"  [I] scratch left for inspection: {runDirectory}");
+            }
+        }
+    }
+}
+
 Console.WriteLine();
 if (failures.Count == 0)
 {
@@ -416,6 +735,48 @@ static string ReadTail(string path)
     {
         return "(no log)";
     }
+}
+
+static string? FindRepoFile(string relative)
+{
+    var directory = new DirectoryInfo(AppContext.BaseDirectory);
+    while (directory is not null)
+    {
+        var candidate = Path.Combine(directory.FullName, relative);
+        if (File.Exists(candidate)) return candidate;
+        directory = directory.Parent;
+    }
+    return null;
+}
+
+/// <summary>
+/// PSNR of the produced PNG against the input nearest-neighbour-upscaled to
+/// the same size: a cheap sanity metric — a real super-resolution output must
+/// hover near its own blurred upscaled (typically 18-26 dB), while noise, a
+/// wrong channel order or an inverted scale falls far below 15 dB.
+/// </summary>
+static double NnUpscalePsnr(PngCodec.RgbImage source, PngCodec.RgbImage output)
+{
+    double squared = 0;
+    var pixels = (long)output.Width * output.Height;
+    for (var y = 0; y < output.Height; y++)
+    {
+        var sy = (int)((long)y * source.Height / output.Height);
+        for (var x = 0; x < output.Width; x++)
+        {
+            var sx = (int)((long)x * source.Width / output.Width);
+            var from = ((long)sy * source.Width + sx) * 3;
+            var to = ((long)y * output.Width + x) * 3;
+            for (var channel = 0; channel < 3; channel++)
+            {
+                var difference = output.Rgb[to + channel] - source.Rgb[from + channel];
+                squared += difference * difference;
+            }
+        }
+    }
+    var mse = squared / (pixels * 3.0);
+    if (mse <= 0) return double.PositiveInfinity;
+    return 10.0 * Math.Log10(255.0 * 255.0 / mse);
 }
 
 sealed class PipeClient : IDisposable

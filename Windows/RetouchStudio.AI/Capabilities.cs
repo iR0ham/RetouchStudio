@@ -115,11 +115,15 @@ public static class Capabilities
 
     /// <summary>
     /// One record per frozen capability. A provider that did not initialise
-    /// blocks every capability before any other reason is considered.
+    /// blocks every capability before any other reason is considered. Only
+    /// `upscale.4x` can become `supported`, and only while the launch
+    /// configuration names a model whose bytes verify against the recorded
+    /// SHA-256; every other id keeps its fixed answer.
     /// </summary>
     public static IReadOnlyList<CapabilityRecord> Report()
     {
         var (provider, available, error) = ProviderState();
+        var model = UpscaleModel.Probe();
         return VocabularyIds.Select(id =>
         {
             var (state, reason) = Fixed[id];
@@ -127,6 +131,12 @@ public static class Capabilities
             {
                 return new CapabilityRecord(id, Blocked, provider, null, null, null,
                     $"the {Providers.Id} provider did not initialise: {error}");
+            }
+            if (id == UpscaleModel.CapabilityId && model.Verified)
+            {
+                return new CapabilityRecord(id, Supported, provider,
+                    UpscaleModel.ModelId, UpscaleModel.ModelVersion,
+                    UpscaleModel.Evidence, null);
             }
             return new CapabilityRecord(id, state, provider, null, null, null, reason);
         }).ToArray();
