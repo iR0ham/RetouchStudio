@@ -118,6 +118,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     private bool _keepSourceMetadata;
     private bool _aiUpscaleRequested;
     private AiRuntimeService? _aiRuntime;
+    private readonly object _aiRuntimeGate = new();
     private bool _aiRuntimeDisposed;
     private string? _aiUpscaleActivity;
     private string _cropLabel = "Original";
@@ -539,7 +540,26 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         }
     }
 
-    private AiRuntimeService AiRuntime => _aiRuntime ??= new AiRuntimeService();
+    private AiRuntimeService AiRuntime
+    {
+        get
+        {
+            var existing = Volatile.Read(ref _aiRuntime);
+            if (existing is not null)
+            {
+                return existing;
+            }
+            // R4: ownership is race-free - the lock guarantees at most one
+            // instance is ever created, and DisposeAiAsync parks the same
+            // disposed sentinel under the same lock, so neither this getter
+            // nor an interleaved dispose can create an instance that no one
+            // would reclaim.
+            lock (_aiRuntimeGate)
+            {
+                return _aiRuntime ??= new AiRuntimeService();
+            }
+        }
+    }
 
     /// <summary>
     /// Asks the runtime service for its current answer and republishes the
@@ -573,16 +593,21 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     /// </summary>
     public async ValueTask DisposeAiAsync()
     {
-        if (_aiRuntimeDisposed)
+        if (Volatile.Read(ref _aiRuntimeDisposed))
         {
             return;
         }
-        _aiRuntimeDisposed = true;
+        Volatile.Write(ref _aiRuntimeDisposed, true);
         // The sentinel: when no instance exists yet, construct-then-dispose one
         // so the lazy getter below has a disposed instance to hand out for the
         // rest of the process's life. Construction starts nothing, so disposing
-        // a never-started service is only a state reset.
-        var runtime = _aiRuntime ??= new AiRuntimeService();
+        // a never-started service is only a state reset. The same lock as the
+        // getter serialises the two, so exactly one instance exists either way.
+        AiRuntimeService runtime;
+        lock (_aiRuntimeGate)
+        {
+            runtime = _aiRuntime ??= new AiRuntimeService();
+        }
         // ConfigureAwait(false) is required here, not just inside the service:
         // MainWindow.OnClosed joins this task with a blocking Wait on the UI
         // thread, so a caller-frame continuation posted back to the WPF

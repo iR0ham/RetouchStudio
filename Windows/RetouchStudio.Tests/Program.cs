@@ -5457,6 +5457,11 @@ internal static class Program
         try
         {
             AiAppUiOnSta(root);
+            // Cycle 4 R4: the exit-net section runs LAST among the opted-in
+            // sections, inside the same worker override, so the seam sees only
+            // this section's never-disposed owner (and any leak, which the net
+            // reclaims beneficially) — every earlier section disposed its VMs.
+            AiExitNetOnSta(root);
         }
         finally
         {
@@ -5730,6 +5735,232 @@ internal static class Program
                 {
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Cycle 4 R4: the exit net for an owner that is never disposed, run on a
+    /// dedicated STA dispatcher like the UI section it follows. Opted-in only.
+    /// </summary>
+    private static void AiExitNetOnSta(string root)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            async void Run()
+            {
+                try
+                {
+                    await AiExitNetChecksOnSta(root);
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                }
+                finally
+                {
+                    dispatcher.InvokeShutdown();
+                }
+            }
+            dispatcher.InvokeAsync(Run);
+            System.Windows.Threading.Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        // R4-fix: background so that a wedged section thread can never keep the
+        // process alive after the suite has printed its verdict — the first
+        // matrix run hung the test process (and its harness) exactly this way
+        // after the eight-minute timeout. The bounded reclaim inside the net and
+        // the process-exit handler are the backstops; this is the last resort.
+        thread.IsBackground = true;
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromMinutes(8)))
+        {
+            throw new TimeoutException(
+                "the AI exit-net checks did not finish within eight minutes");
+        }
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(
+                "the AI exit-net checks failed", failure);
+        }
+    }
+
+    /// <summary>
+    /// The orphan-scratch-root class this section reproduces and closes: a view
+    /// model whose AI service started a contained worker and created an owned
+    /// scratch root, and which is then never disposed — the exact shape the C4-B
+    /// independent re-verification caught (registry state ready, shutdown=null,
+    /// worker dead, root left behind). The seam AiRuntimeService.ReclaimLiveForExit
+    /// is invoked directly because the process-exit handler cannot be triggered
+    /// inside a passing suite; the same method runs on AppDomain.ProcessExit in
+    /// production. The seam is discovered by reflection so this section compiles
+    /// — and fails deterministically — against code without the net.
+    /// </summary>
+    private static async Task AiExitNetChecksOnSta(string root)
+    {
+        var source = Path.Combine(RepoRoot(), "Tests/Corpus/Fixtures",
+            "F01_portrait_srgb_8.png");
+        var netRun = Path.Combine(root, "ai-exit-net");
+        Directory.CreateDirectory(netRun);
+        // The window's autosave folder must not be this machine's real one.
+        var previousRecovery = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
+        Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
+            Path.Combine(netRun, "recovery"));
+        var startedUtc = DateTime.UtcNow;
+        var tempRoot = Path.GetTempPath();
+        var baseline = new HashSet<string>(Directory.EnumerateDirectories(
+            tempRoot, "retouchstudio-ai-*"), StringComparer.Ordinal);
+        var seam = typeof(AiRuntimeService).GetMethod("ReclaimLiveForExit",
+            System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Static);
+        Check("the AI runtime exposes the guaranteed reclamation seam",
+              seam is not null,
+              seam is null
+                  ? "AiRuntimeService has no internal static ReclaimLiveForExit"
+                  : "ReclaimLiveForExit found");
+        try
+        {
+            // The owner this section creates is deliberately NEVER disposed.
+            var viewModel = new EditorViewModel();
+            await viewModel.OpenImageAsync(source);
+            var watch = Stopwatch.StartNew();
+            while (!viewModel.CanUseAiUpscale
+                   && watch.Elapsed < TimeSpan.FromMinutes(4))
+            {
+                await Task.Delay(250);
+            }
+            Check("the never-disposed owner reaches the live ready state",
+                  viewModel.CanUseAiUpscale,
+                  $"status '{viewModel.AiUpscaleStatus}'");
+            string? mine = null;
+            var workerPid = -1;
+            if (viewModel.CanUseAiUpscale)
+            {
+                // Attribute this section's root: absent from the baseline and
+                // born no earlier than the section start.
+                var bornAfter = Directory
+                    .EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                    .Where(dir => !baseline.Contains(dir)
+                        && Directory.GetCreationTimeUtc(dir)
+                            >= startedUtc.AddSeconds(-2))
+                    .OrderBy(dir => Directory.GetCreationTimeUtc(dir))
+                    .ToArray();
+                mine = bornAfter.Length == 0 ? null : bornAfter[^1];
+                if (mine is not null)
+                {
+                    try
+                    {
+                        var registry = JsonNode.Parse(
+                            File.ReadAllText(Path.Combine(mine, "helper-registry.json")));
+                        workerPid = registry?["helper"]?["pid"]?.GetValue<int>() ?? -1;
+                    }
+                    catch (Exception)
+                    {
+                        workerPid = -1;
+                    }
+                }
+            }
+            if (seam is null)
+            {
+                Fail("the exit net stops the worker of an owner that never disposes",
+                     "no reclamation seam to invoke");
+                Fail("the exit net removes the scratch root of an owner that never disposes",
+                     "no reclamation seam to invoke");
+                Fail("the exit net is idempotent and leaves no root of the section behind",
+                     "no reclamation seam to invoke");
+                return;
+            }
+            // First invocation: the net stands in for process exit.
+            var netError = InvokeReclamation(seam);
+            var stopped = false;
+            if (workerPid > 0)
+            {
+                for (var attempt = 0; attempt < 3 && !stopped; attempt++)
+                {
+                    try
+                    {
+                        var process = Process.GetProcessById(workerPid);
+                        process.WaitForExit(2000);
+                        stopped = process.HasExited;
+                    }
+                    catch (ArgumentException)
+                    {
+                        stopped = true; // the pid no longer names a process
+                    }
+                    if (!stopped)
+                    {
+                        await Task.Delay(300);
+                    }
+                }
+            }
+            Check("the exit net stops the worker of an owner that never disposes",
+                  netError is null && stopped,
+                  netError is not null
+                      ? $"the net threw {netError.GetType().Name}: {netError.Message}"
+                      : workerPid > 0
+                          ? $"worker pid {workerPid} stopped: {stopped}"
+                          : "no worker pid was recorded from the registry");
+            var removed = false;
+            if (mine is not null)
+            {
+                for (var attempt = 0; attempt < 3 && !removed; attempt++)
+                {
+                    removed = !Directory.Exists(mine);
+                    if (!removed)
+                    {
+                        await Task.Delay(300);
+                    }
+                }
+            }
+            Check("the exit net removes the scratch root of an owner that never disposes",
+                  netError is null && mine is not null && removed,
+                  mine is null
+                      ? "the section attributed no scratch root"
+                      : $"root {Path.GetFileName(mine)} removed: {removed} "
+                        + $"({netError?.GetType().Name ?? "no error"})");
+            // Second invocation: process exit could follow any dispose, and a
+            // net that already reclaimed must be a silent no-op.
+            var secondError = InvokeReclamation(seam);
+            var remaining = Directory.EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                .Where(dir => !baseline.Contains(dir)
+                    && Directory.GetCreationTimeUtc(dir)
+                        >= startedUtc.AddSeconds(-2))
+                .ToArray();
+            Check("the exit net is idempotent and leaves no root of the section behind",
+                  secondError is null
+                      && (mine is null || !Directory.Exists(mine))
+                      && remaining.Length == 0,
+                  $"second invocation "
+                  + $"{(secondError is null ? "ok" : secondError.GetType().Name)}, "
+                  + $"section roots remaining {remaining.Length}"
+                  + (remaining.Length == 0
+                      ? string.Empty
+                      : ": " + string.Join(",", remaining.Select(
+                          dir => Path.GetFileName(dir)))));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previousRecovery);
+        }
+    }
+
+    /// <summary>
+    /// Invokes the reclamation seam, unwrapping reflection's wrapper so a
+    /// failure inside the net is reported as the net's own error.
+    /// </summary>
+    private static Exception? InvokeReclamation(System.Reflection.MethodInfo seam)
+    {
+        try
+        {
+            seam.Invoke(null, null);
+            return null;
+        }
+        catch (Exception error)
+        {
+            return error is System.Reflection.TargetInvocationException wrapped
+                ? wrapped.InnerException ?? wrapped
+                : error;
         }
     }
 

@@ -99,9 +99,23 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
     private Capabilities.CapabilityRecord? _upscaleRecord;
     private bool _disposed;
 
+    // ---- R4 exit net: the guaranteed reclamation owner ------------------------
+    // The C4-B orphan class this closes: a service that spawned a worker whose
+    // owning view model is never disposed. DisposeAsync and the replace path
+    // reclaim the worker a service still owns; this registry guarantees the
+    // worker is reclaimed even when its owner never disposes - the process-exit
+    // handler is the single reclamation owner of last resort, so no owned
+    // scratch root and no live worker outlives the host process. Behaviour is
+    // unchanged by default: the net arms itself only when a service first takes
+    // a scratch root, and a default (unopted) run never gets there.
+    private static readonly System.Collections.Concurrent
+        .ConcurrentDictionary<AiRuntimeService, byte> ExitNetLive = new();
+    private static int _exitNetArmed;
+
     public AiRuntimeService(Options? options = null)
     {
         _options = options ?? Options.FromEnvironment();
+        AiLifecycleTrace.Log($"svc-ctor id={AiLifecycleTrace.Id(this)} path={AiLifecycleTrace.Stack(12)}"); // R4-TRACE (default-off)
     }
 
     public AiRuntimeState State { get; private set; } = AiRuntimeState.NotInstalled;
@@ -174,7 +188,7 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             // the runtime is available: a dispose that lands during the await
             // above would otherwise null these fields and turn the job into a
             // NullReferenceException after the phase already read Running.
-            if (_disposed || State != AiRuntimeState.Available
+            if (Volatile.Read(ref _disposed) || State != AiRuntimeState.Available
                 || _scratchRoot is null || _pipeName is null)
             {
                 throw new AiUpscaleUnavailableException(StateReason
@@ -295,7 +309,7 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
+        if (Volatile.Read(ref _disposed)) return;
         // Join the start gate before any field is touched (CR F2): an in-flight
         // EnsureStartedAsync/StartAsync holds the gate only across the start and
         // handshake — never across an upscale RPC — so it completes first and
@@ -311,8 +325,9 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             // the gate finds the service already disposed and has nothing left
             // to clean; it must not double-dispose or throw.
             if (Volatile.Read(ref _disposed)) return;
-            _disposed = true;
+            Volatile.Write(ref _disposed, true);
             var worker = Interlocked.Exchange(ref _worker, null);
+            AiLifecycleTrace.Log($"dispose-enter id={AiLifecycleTrace.Id(this)} worker={worker?.Pid.ToString() ?? "null"} root={_scratchRoot} pipe={_pipeName ?? "null"}"); // R4-TRACE (default-off)
             await ReclaimWorkerAsync(worker, _pipeName).ConfigureAwait(false);
             await ReclaimScratchAsync().ConfigureAwait(false);
             lock (_stateLock)
@@ -326,6 +341,9 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         finally
         {
             _startGate.Release();
+            // The service no longer owns a live worker or root: the exit net
+            // has nothing left to reclaim for it.
+            ExitNetLive.TryRemove(this, out _);
         }
     }
 
@@ -393,6 +411,102 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             {
                 break;
             }
+        }
+    }
+
+    // ---- R4 exit net ------------------------------------------------------------
+
+    /// <summary>
+    /// Registers this service with the exit net and arms the process-exit
+    /// handler on first registration. Called when a start takes a scratch root,
+    /// before the worker is launched, so even a process that dies between root
+    /// acquisition and spawn leaves a registered owner the net can reclaim.
+    /// </summary>
+    private static void RegisterForExitNet(AiRuntimeService service)
+    {
+        ExitNetLive[service] = 0;
+        AiLifecycleTrace.Log($"exit-net-register id={AiLifecycleTrace.Id(service)}"); // R4-TRACE (default-off)
+        if (Interlocked.Exchange(ref _exitNetArmed, 1) == 0)
+        {
+            System.AppDomain.CurrentDomain.ProcessExit += OnExitNetProcessExit;
+        }
+    }
+
+    private static void OnExitNetProcessExit(object? sender, EventArgs e) =>
+        ReclaimLiveForExit();
+
+    /// <summary>
+    /// R4: the guaranteed reclamation owner. Reclaims every registered service
+    /// still live - politely shutting each worker down, disposing its job
+    /// handle and deleting its owned scratch root through the same path
+    /// DisposeAsync uses - so the C4-B orphan class (shutdown=null registry,
+    /// dead pid) cannot outlive the host process even when the owning view
+    /// model was never disposed. Idempotent and safe to call twice: the gated
+    /// regression test invokes it directly and the process-exit handler
+    /// invokes it at termination. Bounded best effort - a service whose
+    /// reclaim throws stays in %TEMP% like any delete the retry loop gives up
+    /// on, and never throws into the exit path.
+    /// </summary>
+    internal static void ReclaimLiveForExit()
+    {
+        foreach (var service in ExitNetLive.Keys.ToArray())
+        {
+            try
+            {
+                // R4-fix: never block the caller's own thread on the reclaim.
+                // The gated regression test invokes this seam on a dispatcher
+                // thread; a direct GetResult there blocks that thread's message
+                // pump while the worker RPC's continuations post back to it, and
+                // the net deadlocks (measured in matrix run 1: exit-net-reclaim
+                // logged, no exit-net-done, eight-minute timeout, two orphan
+                // roots). The reclaim runs on the thread pool, where no
+                // SynchronizationContext is captured, and the bounded wait keeps
+                // one wedged service from stopping the reclaim of the rest.
+                var reclaim = Task.Run(service.ReclaimForExitAsync);
+                if (!reclaim.Wait(TimeSpan.FromSeconds(30)))
+                {
+                    // Keep a late failure observed so it can never surface as an
+                    // unobserved-task exception; the task's own RPC timeouts keep
+                    // it bounded, and the service simply stays in %TEMP% like any
+                    // delete the retry loop gives up on.
+                    reclaim.ContinueWith(static faulted => _ = faulted.Exception,
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted,
+                        TaskScheduler.Default);
+                }
+            }
+            catch (Exception)
+            {
+                // Process exit is not the place for a cleanup to throw.
+            }
+            finally
+            {
+                ExitNetLive.TryRemove(service, out _);
+            }
+        }
+    }
+
+    /// <summary>
+    /// One service's end through the exit net: joins the start gate so an
+    /// in-flight start finishes first (exactly as DisposeAsync does - CR F2),
+    /// then reclaims worker and owned root in the one order that leaves the
+    /// registry honest.
+    /// </summary>
+    private async Task ReclaimForExitAsync()
+    {
+        await _startGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposed)) return;
+            Volatile.Write(ref _disposed, true);
+            var worker = Interlocked.Exchange(ref _worker, null);
+            AiLifecycleTrace.Log($"exit-net-reclaim id={AiLifecycleTrace.Id(this)} pid={worker?.Pid.ToString() ?? "null"} root={_scratchRoot} pipe={_pipeName ?? "null"}"); // R4-TRACE (default-off)
+            await ReclaimWorkerAsync(worker, _pipeName).ConfigureAwait(false);
+            await ReclaimScratchAsync().ConfigureAwait(false);
+            AiLifecycleTrace.Log($"exit-net-done id={AiLifecycleTrace.Id(this)}"); // R4-TRACE (default-off)
+        }
+        finally
+        {
+            _startGate.Release();
         }
     }
 
@@ -485,6 +599,10 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         Directory.CreateDirectory(scratch);
         _scratchRoot = scratch;
         _ownsScratchRoot = owned;
+        // R4: registered before the launch, so the exit net owns this root and
+        // worker even if the process dies mid-start or the owning view model
+        // is never disposed (the proven C4-B orphan class).
+        RegisterForExitNet(this);
         var pipe = $"retouch-studio-ai-{Guid.NewGuid():N}";
         _pipeName = pipe;
         var arguments = new[]
@@ -515,6 +633,7 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             return;
         }
         _worker = worker;
+        AiLifecycleTrace.Log($"spawn id={AiLifecycleTrace.Id(this)} pid={worker.Pid} root={_scratchRoot} pipe={pipe} path={AiLifecycleTrace.Stack(14)}"); // R4-TRACE (default-off)
 
         // The pipe takes a moment to appear; only the missing-pipe refusal is
         // retried, anything else is a real handshake failure right now.
@@ -683,7 +802,7 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
 
     private void ThrowIfDisposed()
     {
-        if (_disposed)
+        if (Volatile.Read(ref _disposed))
             throw new ObjectDisposedException(nameof(AiRuntimeService));
     }
 
