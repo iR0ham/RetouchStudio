@@ -354,6 +354,19 @@ Console.WriteLine("[H] the catalog defect is not an install");
 
 ModelStoreChecks.Run((condition, label, detail) => Check(condition, label, detail));
 
+Console.WriteLine("[H2] the executor pads up with the engine floor-mod rule");
+Check(UpscaleExecutor.PadToWindow(256) == 0 && UpscaleExecutor.PadToWindow(8) == 0
+    && UpscaleExecutor.PadToWindow(100) == 4 && UpscaleExecutor.PadToWindow(102) == 2
+    && UpscaleExecutor.PadToWindow(7) == 1 && UpscaleExecutor.PadToWindow(1) == 7,
+    "the pad equals Python's (-span) % 8 for the known spans");
+var padOk = true;
+for (var span = 2; span <= 2048; span++)
+{
+    var pad = UpscaleExecutor.PadToWindow(span);
+    padOk &= pad >= 0 && pad < 8 && (span + pad) % 8 == 0;
+}
+Check(padOk, "every span from 2 to 2048 pads up into a multiple of eight");
+
 Console.WriteLine("[I] the real inference path (opt-in)");
 var inferModel = Environment.GetEnvironmentVariable("RETOUCH_AI_INFERENCE_MODEL");
 var inferSha = Environment.GetEnvironmentVariable("RETOUCH_AI_INFERENCE_MODEL_SHA256");
@@ -365,8 +378,9 @@ if (string.IsNullOrWhiteSpace(inferModel) || string.IsNullOrWhiteSpace(inferInpu
     // and check counts of the default environment stay exactly as before.
     Console.WriteLine("  SKIP [I] real inference is opt-in: set "
         + "RETOUCH_AI_INFERENCE_MODEL and RETOUCH_AI_INFERENCE_INPUT to run it");
-    Console.WriteLine("  SKIP [I] optional: RETOUCH_AI_INFERENCE_MODEL_SHA256 "
-        + "(expected artifact digest), RETOUCH_AI_INFERENCE_OUTPUT (PNG destination)");
+    Console.WriteLine("  SKIP [I] RETOUCH_AI_INFERENCE_OUTPUT (a PNG copy of the "
+        + "first run) is optional; RETOUCH_AI_INFERENCE_MODEL_SHA256 is not: the "
+        + "opt-in run fails its own check when the digest is blank");
 }
 else
 {
@@ -498,6 +512,43 @@ else
                     !File.Exists(Path.Combine(runDirectory, "never2.png"));
             }
             Check(budget, "[I] the 40M-pixel output budget is enforced");
+
+            // MAJOR-1 regression: a single full-span tile that is not a
+            // multiple of eight must pad UP like engine.py's floor-mod, never
+            // down — a shrunk frame makes the graph answer short (-32603).
+            var oddPixels = new byte[100L * 100 * 3];
+            for (var y = 0; y < 100; y++)
+            {
+                for (var x = 0; x < 100; x++)
+                {
+                    var at = (y * 100 + x) * 3;
+                    oddPixels[at] = (byte)((x * 2 + y) & 0xFF);
+                    oddPixels[at + 1] = (byte)(255 - ((y * 2 + x) & 0xFF));
+                    oddPixels[at + 2] = (byte)((x ^ y) & 0xFF);
+                }
+            }
+            var oddSource = Path.Combine(runDirectory, "odd-100.png");
+            PngCodec.EncodeRgbFile(oddSource, 100, 100, oddPixels);
+            var oddPath = Path.Combine(runDirectory, "odd-400.png");
+            var odd = UpscaleExecutor.Run(modelPath, expectedSha, oddSource,
+                oddPath);
+            var oddImage = PngCodec.DecodeFile(oddPath);
+            Check(odd.OutputWidth == 400 && odd.OutputHeight == 400
+                  && oddImage.Width == 400 && oddImage.Height == 400,
+                "[I] a non-multiple-of-8 source pads up and answers exactly 4x",
+                $"{odd.OutputWidth}x{odd.OutputHeight}, file "
+                + $"{oddImage.Width}x{oddImage.Height}, tile {odd.Tile}");
+            byte oddMinimum = 255, oddMaximum = 0;
+            foreach (var value in oddImage.Rgb)
+            {
+                if (value < oddMinimum) oddMinimum = value;
+                if (value > oddMaximum) oddMaximum = value;
+            }
+            Check(oddMaximum > oddMinimum,
+                "[I] the odd-size output carries real structure",
+                $"min={oddMinimum} max={oddMaximum}");
+            Console.WriteLine($"  [I] odd-size 100x100 → 400x400 in "
+                + $"{odd.TotalSeconds:F1}s, sha256 {UpscaleModel.Sha256File(oddPath)}");
 
             Console.WriteLine("[I] the worker runs the job over its pipe");
             var workerScratch = Path.Combine(runDirectory, "scratch");

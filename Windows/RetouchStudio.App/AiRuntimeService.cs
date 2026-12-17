@@ -58,11 +58,12 @@ public enum AiJobPhase
 /// upscale job at a time through the real <c>job.*</c> protocol, and shuts the
 /// whole thing down again.
 ///
-/// The worker is launched only when an AI action needs it (a refresh asked for
-/// by the export-sheet toggle, or an upscale request); constructing the service
-/// starts nothing. The model is never downloaded and never resolved from a
-/// catalogue: it comes from launch configuration only — the explicit options,
-/// else the RETOUCH_AI_UPSCALE_MODEL / RETOUCH_AI_UPSCALE_MODEL_SHA256
+/// The worker is launched only when an AI action needs it (the capability
+/// probe that runs when a document is adopted or the export-sheet toggle
+/// changes, or an upscale request); constructing the service starts nothing.
+/// The model is never downloaded and never resolved from a catalogue: it comes
+/// from launch configuration only — the explicit options, else the
+/// RETOUCH_AI_UPSCALE_MODEL / RETOUCH_AI_UPSCALE_MODEL_SHA256
 /// environment, and a RETOUCH_AI_UPSCALE_SCRATCH (or per-session temp) scratch
 /// root. A missing or unverified artifact is reported as Model not installed,
 /// honestly, and no worker is launched for it.
@@ -154,12 +155,33 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // A dispose between the entry check and the start gate is still a
+            // caller-facing refusal of the same typed kind.
+            throw new AiUpscaleUnavailableException(
+                "the AI runtime service has been disposed");
+        }
+        string scratchRoot;
+        string pipeName;
         lock (_stateLock)
         {
-            if (State != AiRuntimeState.Available)
+            // Capture the scratch root and pipe under the same lock that says
+            // the runtime is available: a dispose that lands during the await
+            // above would otherwise null these fields and turn the job into a
+            // NullReferenceException after the phase already read Running.
+            if (_disposed || State != AiRuntimeState.Available
+                || _scratchRoot is null || _pipeName is null)
+            {
                 throw new AiUpscaleUnavailableException(StateReason
                     ?? "the AI runtime is not available");
+            }
+            scratchRoot = _scratchRoot;
+            pipeName = _pipeName;
         }
 
         // The phase becomes Running only once there is actually a job about to
@@ -170,16 +192,18 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         if (!File.Exists(fullInput))
         {
             SetPhase(AiJobPhase.Failed);
-            throw new FileNotFoundException("the file to upscale does not exist",
-                inputPath);
+            // No file name in the message: the UI quotes this text straight
+            // into the status line, and a full user path does not belong there.
+            throw new FileNotFoundException(
+                "the file to upscale does not exist");
         }
         SetPhase(AiJobPhase.Running);
         var tag = Guid.NewGuid().ToString("N")[..8];
         var inName = $"app-in-{tag}.png";
         var outName = $"app-out-{tag}.png";
-        var inPath = Path.Combine(_scratchRoot!, inName);
-        var outPath = Path.Combine(_scratchRoot!, outName);
-        var client = new WorkerClient(_pipeName!);
+        var inPath = Path.Combine(scratchRoot, inName);
+        var outPath = Path.Combine(scratchRoot, outName);
+        var client = new WorkerClient(pipeName);
         try
         {
             File.Copy(fullInput, inPath);
@@ -331,10 +355,17 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
     /// </summary>
     private async Task EnsureStartedAsync(CancellationToken cancellationToken)
     {
+        // A disposed service never starts another worker: the flag is checked
+        // before the fast path and re-checked inside the gate, so a dispose
+        // cannot slip between a caller's wait and the launch.
+        if (Volatile.Read(ref _disposed))
+            throw new ObjectDisposedException(nameof(AiRuntimeService));
         if (IsAvailable && _worker is { HasExited: false }) return;
         await _startGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (Volatile.Read(ref _disposed))
+                throw new ObjectDisposedException(nameof(AiRuntimeService));
             if (IsAvailable && _worker is { HasExited: false }) return;
             var previous = Interlocked.Exchange(ref _worker, null);
             previous?.Dispose();

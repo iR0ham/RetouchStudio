@@ -131,8 +131,12 @@ public static class UpscaleExecutor
             throw new UpscaleJobException(-32015,
                 $"the input image is not a supported PNG: {error.Message}");
         }
-        catch (IOException)
+        catch (Exception error)
+            when (error is IOException or EndOfStreamException)
         {
+            // A truncated PNG reaches ReadExactly as an EndOfStreamException,
+            // which is not an IOException: both are a bad input file, answered
+            // as -32015 rather than crashing the job loop.
             throw new UpscaleJobException(-32015,
                 "the input image file could not be read");
         }
@@ -165,8 +169,12 @@ public static class UpscaleExecutor
         }
         catch (Exception error)
         {
+            // The raw runtime error text embeds the model path, so only a
+            // fixed, path-free message may cross the protocol; the worker's
+            // stderr (pumped to worker.log) keeps the full failure.
+            Console.Error.WriteLine($"upscale model load failed: {error}");
             throw new UpscaleJobException(-32603,
-                $"the upscale model could not be loaded: {error.Message}");
+                "the upscale model could not be loaded");
         }
         string inputName;
         string outputName;
@@ -183,8 +191,11 @@ public static class UpscaleExecutor
         catch (Exception error)
         {
             session.Dispose();
+            // Same rule as the load failure: the ORT text can name the model
+            // file, so it goes to stderr, not into the relayed message.
+            Console.Error.WriteLine($"upscale graph metadata unusable: {error}");
             throw new UpscaleJobException(-32603,
-                $"the upscale graph metadata is unusable: {error.Message}");
+                "the upscale graph metadata is unusable");
         }
         init.Stop();
 
@@ -209,8 +220,8 @@ public static class UpscaleExecutor
                     Refuse(cancel);
                     var tileHeight = rowEnd - rowStart;
                     var tileWidth = colEnd - colStart;
-                    var padY = (-tileHeight) % Window;
-                    var padX = (-tileWidth) % Window;
+                    var padY = PadToWindow(tileHeight);
+                    var padX = PadToWindow(tileWidth);
                     var paddedHeight = tileHeight + padY;
                     var paddedWidth = tileWidth + padX;
 
@@ -346,6 +357,18 @@ public static class UpscaleExecutor
             Scale, tile, overlap, totalTiles,
             init.Elapsed.TotalSeconds, inference.Elapsed.TotalSeconds,
             total.Elapsed.TotalSeconds, actualSha, Providers.Id, threads);
+    }
+
+    /// <summary>
+    /// engine.py's pad arithmetic: <c>(-span) % Window</c> under Python's
+    /// floor remainder. C#'s <c>%</c> truncates toward zero and would return a
+    /// negative pad (100 rows would shrink to 96 and the graph answer would
+    /// miss the tile); this form always lands in 0..Window-1 and pads up.
+    /// </summary>
+    internal static int PadToWindow(int span)
+    {
+        var remainder = span % Window;
+        return remainder == 0 ? 0 : Window - remainder;
     }
 
     /// <summary>

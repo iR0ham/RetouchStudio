@@ -474,9 +474,10 @@ public sealed class EditorViewModel : INotifyPropertyChanged
 
     /// <summary>
     /// The export panel's AI upscale request. Constructing the runtime service
-    /// starts nothing; ticking the box is the AI action that first asks it for
-    /// a live capability answer (worker start happens inside the service only
-    /// once the model config verifies).
+    /// starts nothing; the panel state is refreshed once per adopted document
+    /// (see <see cref="AdoptAsync"/>), and ticking the box refreshes again. The
+    /// worker itself only starts inside the service once the model config
+    /// verifies — a probe against an unverified setup launches nothing.
     /// </summary>
     public bool AiUpscaleRequested
     {
@@ -781,6 +782,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     /// single-export path and the results are reported one by one, so a file
     /// that fails does not stop the rest. A cancel takes effect before the next
     /// file starts, because the file in flight is already being written.
+    /// With the AI upscale requested the whole batch refuses by type before
+    /// any file starts when the runtime cannot run; once running, each file's
+    /// own size decides whether the pass applies, and the item results say so.
     /// </summary>
     public async Task<IReadOnlyList<BatchExportItem>> BatchExportAsync(
         IReadOnlyList<string> sources, string destinationDirectory)
@@ -797,6 +801,22 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         {
             throw new InvalidOperationException("no photos were selected");
         }
+        var aiRequested = _aiUpscaleRequested;
+        if (aiRequested && !AiRuntime.IsAvailable)
+        {
+            // One refresh so the refusal is the current truth, then the whole
+            // batch is refused before the first file starts: asking for model
+            // pixels and silently getting none for photo number one would be
+            // the dishonest half-batch the single export already refuses.
+            await RefreshAiUpscaleAsync();
+        }
+        if (aiRequested && !AiRuntime.IsAvailable)
+        {
+            var reason = AiRuntime.UnavailableReason
+                ?? "the AI runtime is not available";
+            Status = $"Batch export stopped: {reason}";
+            throw new AiUpscaleUnavailableException(reason);
+        }
         FlushCommit();
         var total = sources.Count;
         var done = 0;
@@ -809,7 +829,15 @@ public sealed class EditorViewModel : INotifyPropertyChanged
                 _session.Document, _codec,
                 new BatchExportRequest(sources, destinationDirectory, _exportFormat,
                                        _exportQuality, _exportLongEdge,
-                                       !_keepSourceMetadata),
+                                       !_keepSourceMetadata,
+                                       aiRequested,
+                                       aiRequested ? AiRuntime : null,
+                                       aiRequested
+                                           ? new Progress<AiUpscaleProgress>(p =>
+                                               SetAiUpscaleActivity(
+                                                   $"AI upscaling 4×: tile {p.Done} of "
+                                                   + $"{p.Tiles}."))
+                                           : null),
                 new Progress<BatchExportItem>(_ =>
                 {
                     done++;
@@ -817,17 +845,28 @@ public sealed class EditorViewModel : INotifyPropertyChanged
                 }),
                 cancellation.Token);
             var exported = results.Count(item => item.Error is null);
+            var upscaled = results.Count(item => item.AiUpscaled == true);
+            var skippedBySize = results.Count(item => item.AiUpscaled == false);
             var folder = Path.GetFileName(destinationDirectory.TrimEnd(
                 Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             Status = results.Count < total
                 ? $"Export cancelled after {results.Count} of {total} photos."
-                : $"Exported {exported} of {results.Count} photos to {folder}.";
+                : $"Exported {exported} of {results.Count} photos to {folder}."
+                  + (aiRequested
+                      ? $" The 4× AI pass ran for {upscaled} file(s); "
+                        + $"{skippedBySize} file(s) were rendered without it "
+                        + "because their requested size makes the pass pointless."
+                      : string.Empty);
             return results;
         }
         finally
         {
             IsBatchRunning = false;
             _batchCancellation = null;
+            if (aiRequested)
+            {
+                SetAiUpscaleActivity(null);
+            }
         }
     }
 
@@ -1040,6 +1079,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         await RenderPreviewAsync();
         await RenderOriginalPreviewAsync();
         RefreshState();
+        // One bounded capability probe per adopted document. Without it the
+        // panel's enablement could only change through the checkbox itself —
+        // disabled until ticked, but tickable only after enabled, so a machine
+        // that is ready would never show as ready. Never a timer: adoption is
+        // the natural visibility point, and the service stays lazy.
+        _ = RefreshAiUpscaleAsync();
     }
 
     private void CloseSession()

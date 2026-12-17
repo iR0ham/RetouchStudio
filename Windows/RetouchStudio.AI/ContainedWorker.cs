@@ -88,10 +88,13 @@ public sealed class ContainedWorker : IDisposable
                             await writer.WriteAsync(buffer.AsMemory(0, read));
                         }
                     }
-                    catch (IOException)
+                    catch (Exception pumpError)
+                        when (pumpError is IOException or ObjectDisposedException)
                     {
-                        // The stream closes when the process is killed; whatever
-                        // the worker printed before that is already in the log.
+                        // The stream closes when the process is killed (and a
+                        // disposed Process object answers ObjectDisposedException);
+                        // whatever the worker printed before that is already in
+                        // the log.
                     }
                     finally
                     {

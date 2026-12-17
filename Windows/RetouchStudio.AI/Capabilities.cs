@@ -6,10 +6,12 @@ namespace RetouchStudio.AI;
 /// <summary>
 /// The frozen W5-0 capability vocabulary and this adapter's truthful answer.
 ///
-/// The Windows adapter has no enabled inference path in W5-3: W5-4's ONNX
-/// artifact is not approved, and face, mask, heal and generative capabilities
-/// belong to later milestones. Every record therefore carries a state and a
-/// reason; nothing is claimed `supported` merely because ONNX Runtime or a
+/// Since Cycle 3 the Windows adapter answers upscale.4x as supported — but
+/// only when the worker was configured with an explicit local model artifact
+/// whose bytes verify against the recorded SHA-256; nothing is ever resolved
+/// from the catalog alone or downloaded. Face, mask, heal and generative
+/// capabilities belong to later milestones and stay blocked or unsupported;
+/// a record is never marked supported merely because ONNX Runtime or a
 /// catalog entry exists.
 /// </summary>
 public static class Capabilities

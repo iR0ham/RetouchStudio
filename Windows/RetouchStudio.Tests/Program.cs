@@ -5083,7 +5083,10 @@ internal static class Program
     /// <c>RetouchStudio.AI.Worker.exe</c> as a contained child, reads the live
     /// capability report and then drives <c>ExportRunner</c> end to end on the
     /// F01 fixture: an AI export at the planned size, a repeat run, a 16-bit
-    /// destination, a cancellation, and disposal.
+    /// destination, a cancellation, and disposal. The rework added the view
+    /// model on its own live service: the adoption refresh without the
+    /// toggle, a real AI batch through the VM's production path, and the
+    /// whole-batch refusal when the runtime is unavailable.
     ///
     /// Opt-in gate: <c>RETOUCH_AI_UPSCALE_MODEL</c> and
     /// <c>RETOUCH_AI_UPSCALE_MODEL_SHA256</c> must name a verified local artifact;
@@ -5103,8 +5106,9 @@ internal static class Program
             Console.WriteLine("  skip [ai-app]: app-path integration is opt-in; set "
                 + "RETOUCH_AI_UPSCALE_MODEL and RETOUCH_AI_UPSCALE_MODEL_SHA256 "
                 + "(worker override: RETOUCH_AI_WORKER)");
-            Console.WriteLine("  skip [ai-app]: the live path runs three 4x jobs "
-                + "through the real worker, a few minutes; the default run adds no checks");
+            Console.WriteLine("  skip [ai-app]: the live path runs five 4x jobs "
+                + "through two real workers plus the view-model checks, several "
+                + "minutes; the default run adds no checks");
             return;
         }
         Console.WriteLine($"[ai-app] app path: AiRuntimeService → contained worker → "
@@ -5192,9 +5196,31 @@ internal static class Program
         var workerPath = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
         if (string.IsNullOrWhiteSpace(workerPath))
         {
-            workerPath = Path.Combine(RepoRoot(), "Windows/RetouchStudio.AI.Worker",
-                "bin/Debug/net10.0/RetouchStudio.AI.Worker.exe");
-            if (!File.Exists(workerPath)) workerPath = null;
+            // The dev layout has no AI/ beside the test binary, so fall back to
+            // the built worker. Both configurations are candidates: a suite run
+            // after a Release build finds it there, not only after a Debug one.
+            foreach (var configuration in new[] { "Debug", "Release" })
+            {
+                var candidate = Path.Combine(RepoRoot(),
+                    "Windows/RetouchStudio.AI.Worker", "bin", configuration,
+                    "net10.0", "RetouchStudio.AI.Worker.exe");
+                if (File.Exists(candidate))
+                {
+                    workerPath = candidate;
+                    break;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(workerPath))
+            {
+                Console.WriteLine("  [ai-app] no worker found: set RETOUCH_AI_WORKER "
+                    + "or build Windows/RetouchStudio.AI.Worker (bin/Debug or "
+                    + "bin/Release, net10.0)");
+                workerPath = null;
+            }
+        }
+        if (workerPath is not null && !File.Exists(workerPath))
+        {
+            Console.WriteLine($"  [ai-app] RETOUCH_AI_WORKER names no file: {workerPath}");
         }
         var service = new AiRuntimeService(new AiRuntimeService.Options(
             model, sha, WorkerPath: workerPath));
@@ -5389,10 +5415,224 @@ internal static class Program
             {
             }
         }
+
+        // ---- MAJOR-2 / MAJOR-3: the view model on its own live service --------
+        // The VM resolves its service from the environment alone, so make the
+        // worker this section found visible to it before opening any window.
+        var previousWorker = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
+        if (string.IsNullOrWhiteSpace(previousWorker) && workerPath is not null)
+        {
+            Environment.SetEnvironmentVariable("RETOUCH_AI_WORKER", workerPath);
+        }
+        try
+        {
+            AiAppUiOnSta(root);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCH_AI_WORKER", previousWorker);
+        }
+
         Check("the app path never wrote to the model download cache",
               AiModelCacheCount() == cacheSnapshot,
               $"{cacheSnapshot} → {AiModelCacheCount()} files");
         Console.WriteLine("[ai-app] app-path integration finished");
+    }
+
+    /// <summary>
+    /// Cycle 3 rework: the real EditorViewModel, headless, on a pumping STA
+    /// dispatcher — the same harness the export-exclusion checks use. Proves
+    /// the panel refresh arrives from document adoption alone (no checkbox:
+    /// the disabled-until-ticked deadlock), and that a batch carries the
+    /// single export's AI contract end to end: per-file size split with the
+    /// honest outcome, plus a whole-batch typed refusal before any file when
+    /// the runtime is unavailable. Opted-in only; the live part needs the
+    /// verified model the environment names.
+    /// </summary>
+    private static void AiAppUiOnSta(string root)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            async void Run()
+            {
+                try
+                {
+                    await AiAppUiChecksOnSta(root);
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                }
+                finally
+                {
+                    dispatcher.InvokeShutdown();
+                }
+            }
+            dispatcher.InvokeAsync(Run);
+            System.Windows.Threading.Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromMinutes(12)))
+        {
+            throw new TimeoutException(
+                "the AI view-model checks did not finish within twelve minutes");
+        }
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(
+                "the AI view-model checks failed", failure);
+        }
+    }
+
+    private static async Task AiAppUiChecksOnSta(string root)
+    {
+        var source = Path.Combine(RepoRoot(), "Tests/Corpus/Fixtures",
+            "F01_portrait_srgb_8.png");
+        var uiRun = Path.Combine(root, "ai-ui");
+        Directory.CreateDirectory(uiRun);
+        // The window's autosave folder must not be this machine's real one.
+        var previousRecovery = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
+        Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
+            Path.Combine(uiRun, "recovery"));
+        var previousModel = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL");
+        var previousSha =
+            Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256");
+        try
+        {
+            // ---- MAJOR-2: the row becomes live without the toggle ------------
+            var raised = new HashSet<string>(StringComparer.Ordinal);
+            var viewModel = new EditorViewModel();
+            viewModel.PropertyChanged += (_, eventArgs) =>
+            {
+                if (eventArgs.PropertyName is { } name)
+                {
+                    lock (raised) raised.Add(name);
+                }
+            };
+            var watch = Stopwatch.StartNew();
+            await viewModel.OpenImageAsync(source);
+            var sawRefresh = false;
+            while (watch.Elapsed < TimeSpan.FromMinutes(4))
+            {
+                lock (raised)
+                {
+                    sawRefresh =
+                        raised.Contains(nameof(EditorViewModel.CanUseAiUpscale))
+                        && raised.Contains(nameof(EditorViewModel.AiUpscaleStatus));
+                }
+                if (sawRefresh && viewModel.CanUseAiUpscale) break;
+                await Task.Delay(250);
+            }
+            Check("adopting a document refreshes the AI row without the toggle",
+                sawRefresh && !viewModel.AiUpscaleRequested,
+                $"requested {viewModel.AiUpscaleRequested}, raised "
+                + string.Join(",", raised.Where(n =>
+                    n.Contains("Ai", StringComparison.Ordinal)))
+                + $" ({watch.Elapsed.TotalSeconds:F0} s)");
+            Check("the adopted panel reaches the live ready state on its own",
+                viewModel.CanUseAiUpscale && viewModel.AiUpscaleStatus
+                    .Contains("is ready", StringComparison.Ordinal),
+                viewModel.AiUpscaleStatus);
+
+            // ---- MAJOR-3: the batch carries the single export's split ---------
+            var oddPixels = new byte[100L * 100 * 3];
+            for (var y = 0; y < 100; y++)
+            {
+                for (var x = 0; x < 100; x++)
+                {
+                    var at = (y * 100 + x) * 3;
+                    oddPixels[at] = (byte)((x * 2 + y) & 0xFF);
+                    oddPixels[at + 1] = (byte)(255 - ((y * 2 + x) & 0xFF));
+                    oddPixels[at + 2] = (byte)((x ^ y) & 0xFF);
+                }
+            }
+            var oddSource = Path.Combine(uiRun, "odd-100.png");
+            RetouchStudio.AI.PngCodec.EncodeRgbFile(oddSource, 100, 100, oddPixels);
+            var batchOut = Path.Combine(uiRun, "batch-ai");
+            viewModel.ExportFormat = "png";
+            viewModel.ExportLongEdge = 400;
+            viewModel.AiUpscaleRequested = true;
+            var batchWatch = Stopwatch.StartNew();
+            var items = await viewModel.BatchExportAsync(
+                new[] { oddSource, source }, batchOut);
+            batchWatch.Stop();
+            var oddItem = items.First(item =>
+                string.Equals(item.Source, oddSource, StringComparison.Ordinal));
+            var f01Item = items.First(item =>
+                string.Equals(item.Source, source, StringComparison.Ordinal));
+            Check("the AI batch completes with one result per file",
+                items.Count == 2 && oddItem.Error is null && f01Item.Error is null,
+                $"{oddItem.Error ?? "ok"} / {f01Item.Error ?? "ok"} "
+                + $"({batchWatch.Elapsed.TotalSeconds:F0} s)");
+            var codec = new WindowsImageCodec();
+            var oddSize = oddItem.Destination is { } oddDest
+                ? await codec.ReadSizeAsync(oddDest) : default;
+            Check("the size-eligible batch file went through the 4x pass",
+                oddItem.AiUpscaled == true && oddSize.Width == 400
+                && oddSize.Height == 400 && oddItem.Destination is not null
+                && File.Exists(oddItem.Destination),
+                $"{oddSize.Width}x{oddSize.Height} "
+                + $"upscaled={oddItem.AiUpscaled} "
+                + (oddItem.Destination is { } d
+                    ? $"sha256 {Sha256(d)}" : "no destination"));
+            var f01Size = f01Item.Destination is { } f01Dest
+                ? await codec.ReadSizeAsync(f01Dest) : default;
+            Check("the size-ineligible batch file proceeded without the pass",
+                f01Item.AiUpscaled == false && f01Size.Width == 400
+                && f01Size.Height == 400 && f01Item.Destination is not null
+                && File.Exists(f01Item.Destination),
+                $"{f01Size.Width}x{f01Size.Height} "
+                + $"upscaled={f01Item.AiUpscaled}");
+            Check("the batch status discloses the AI split honestly",
+                viewModel.Status.Contains("ran for 1 file(s)",
+                    StringComparison.Ordinal)
+                && viewModel.Status.Contains("1 file(s) were rendered without it",
+                    StringComparison.Ordinal),
+                viewModel.Status);
+
+            // ---- MAJOR-3: the whole batch refuses before any file starts ------
+            // A view model whose environment names no model must say no to the
+            // batch as a unit: half an AI batch is the silent fallback the
+            // single export already refuses, in a more dangerous shape.
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", null);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256", null);
+            var offline = new EditorViewModel();
+            await offline.OpenImageAsync(source);
+            offline.ExportFormat = "png";
+            offline.ExportLongEdge = 400;
+            offline.AiUpscaleRequested = true;
+            var refusalOut = Path.Combine(uiRun, "batch-refused");
+            Exception? batchError = null;
+            try
+            {
+                await offline.BatchExportAsync(new[] { source }, refusalOut);
+            }
+            catch (Exception error)
+            {
+                batchError = error;
+            }
+            Check("a batch asking for an unavailable runtime refuses by type",
+                batchError is AiUpscaleUnavailableException,
+                batchError?.GetType().Name ?? "no error");
+            Check("the refused batch started no file and wrote no folder",
+                !Directory.Exists(refusalOut),
+                Directory.Exists(refusalOut)
+                    ? string.Join(",", Directory.GetFiles(refusalOut)) : "absent");
+            Check("the refused batch says so on its status line",
+                offline.Status.StartsWith("Batch export stopped:",
+                    StringComparison.Ordinal),
+                offline.Status ?? "no status");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previousRecovery);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", previousModel);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256",
+                previousSha);
+        }
     }
 
     /// <summary>
