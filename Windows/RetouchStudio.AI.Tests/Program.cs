@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.IO.Compression;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -366,6 +368,120 @@ for (var span = 2; span <= 2048; span++)
     padOk &= pad >= 0 && pad < 8 && (span + pad) % 8 == 0;
 }
 Check(padOk, "every span from 2 to 2048 pads up into a multiple of eight");
+
+Console.WriteLine("[H3] the inflater is bounded before it expands (MINOR-1)");
+{
+    // (a) The bomb: a 4x4 declared image whose IDAT inflates a billion-fold
+    // past it. The bounded inflater refuses on its first 64 KiB read, and the
+    // private memory it was allowed to use stays tiny — that growth figure is
+    // the observable proof the stream never expanded (the old unbounded
+    // CopyTo would have pulled the whole billion bytes into a MemoryStream).
+    var bomb = CraftPng(4, 4, 2, ZlibOfZeros(1024L * 1024 * 1024));
+    var bombPath = Path.Combine(Path.GetTempPath(), $"rsai-bomb-{Guid.NewGuid():N}.png");
+    File.WriteAllBytes(bombPath, bomb);
+    var current = Process.GetCurrentProcess();
+    GC.Collect();
+    GC.WaitForPendingFinalizers();
+    var memoryBefore = current.PrivateMemorySize64;
+    var bombWatch = Stopwatch.StartNew();
+    Exception? bombError = null;
+    try
+    {
+        PngCodec.DecodeFile(bombPath);
+    }
+    catch (Exception error)
+    {
+        bombError = error;
+    }
+    bombWatch.Stop();
+    var grown = current.PrivateMemorySize64 - memoryBefore;
+    Check(bombError is InvalidDataException && grown < 200L * 1024 * 1024,
+        "a bomb inflating far past the declared size is refused without expanding",
+        $"{bombError?.GetType().Name ?? "no error"} after "
+        + $"{bombWatch.Elapsed.TotalMilliseconds:F0} ms; private memory grew "
+        + $"{grown / (1024.0 * 1024.0):F1} MiB");
+    File.Delete(bombPath);
+
+    // (b) Hostile dimensions: width 0x40000000 with 4 channels makes the old
+    // int stride wrap to 0, and a one-byte expansion then reached
+    // `new byte[width * height * 3]` with a negative (overflowed) size — an
+    // OverflowException. The refusal must be the typed InvalidDataException,
+    // computed in long arithmetic before anything is allocated.
+    var hostile = CraftPng(0x40000000, 1, 6, ZlibOf(new byte[] { 0 }));
+    var hostilePath = Path.Combine(Path.GetTempPath(),
+        $"rsai-hostile-{Guid.NewGuid():N}.png");
+    File.WriteAllBytes(hostilePath, hostile);
+    Exception? hostileError = null;
+    try
+    {
+        PngCodec.DecodeFile(hostilePath);
+    }
+    catch (Exception error)
+    {
+        hostileError = error;
+    }
+    Check(hostileError is InvalidDataException,
+        "hostile dimensions are refused as invalid data, never an overflow",
+        hostileError?.GetType().Name ?? "no error");
+    File.Delete(hostilePath);
+
+    // (c) The valid path is unchanged: encode → decode is byte-identical, and
+    // the F01 fixture decodes to its known 512x512 shape, stably across two
+    // independent decodes (byte compare).
+    var roundPath = Path.Combine(Path.GetTempPath(),
+        $"rsai-round-{Guid.NewGuid():N}.png");
+    var pattern = new byte[8 * 6 * 3];
+    for (var i = 0; i < pattern.Length; i++) pattern[i] = (byte)(i * 7 + 3);
+    PngCodec.EncodeRgbFile(roundPath, 8, 6, pattern);
+    var roundImage = PngCodec.DecodeFile(roundPath);
+    Check(roundImage.Width == 8 && roundImage.Height == 6
+          && roundImage.Rgb.AsSpan().SequenceEqual(pattern),
+        "a valid encode decodes back byte-identically",
+        $"{roundImage.Width}x{roundImage.Height}, {roundImage.Rgb.Length} bytes");
+    File.Delete(roundPath);
+
+    var f01 = FindRepoFile("Tests/Corpus/Fixtures/F01_portrait_srgb_8.png");
+    PngCodec.RgbImage? f01Image = f01 is null ? null : PngCodec.DecodeFile(f01);
+    PngCodec.RgbImage? f01Again = f01 is null ? null : PngCodec.DecodeFile(f01);
+    Check(f01Image is not null && f01Image.Value.Width == 512
+          && f01Image.Value.Height == 512
+          && f01Image.Value.Rgb.Length == 512 * 512 * 3
+          && f01Again is not null
+          && f01Image.Value.Rgb.AsSpan().SequenceEqual(f01Again.Value.Rgb),
+        "the F01 fixture decodes to its known shape, byte-stable across decodes",
+        f01 ?? "the F01 fixture was not found from the test binary's directory");
+}
+
+Console.WriteLine("[H4] the provider-unavailable flag is structured and additive (NIT-1)");
+{
+    var flagged = new Capabilities.CapabilityRecord("upscale.4x",
+        Capabilities.Blocked, Providers.Id, null, null, null,
+        "the windows-onnxruntime provider did not initialise: some reason",
+        ProviderUnavailable: true);
+    var flaggedJson = flagged.ToJson();
+    var flaggedRound = Capabilities.CapabilityRecord.Parse(flaggedJson, Providers.Id);
+    Check(flaggedJson["providerUnavailable"]?.AsValue().GetValue<bool>() == true
+          && flaggedRound.ProviderUnavailable == true
+          && flaggedRound.CapabilityId == flagged.CapabilityId
+          && flaggedRound.State == flagged.State
+          && flaggedRound.Provider == flagged.Provider
+          && flaggedRound.Reason == flagged.Reason,
+        "the unavailable-provider flag serialises and round-trips through Parse",
+        flaggedJson.ToJsonString());
+
+    var legacy = new Capabilities.CapabilityRecord("upscale.4x",
+        Capabilities.Blocked, Providers.Id, null, null, null,
+        "the Windows Swin2SR x4 ONNX artifact is not approved; W5-4 Windows is blocked");
+    var legacyJson = legacy.ToJson();
+    var legacyRound = Capabilities.CapabilityRecord.Parse(legacyJson, Providers.Id);
+    Check(!legacyJson.ContainsKey("providerUnavailable")
+          && legacyRound.ProviderUnavailable is null
+          && legacyRound.CapabilityId == legacy.CapabilityId
+          && legacyRound.State == legacy.State
+          && legacyRound.Reason == legacy.Reason,
+        "a record without the flag keeps the exact legacy shape",
+        legacyJson.ToJsonString());
+}
 
 Console.WriteLine("[I] the real inference path (opt-in)");
 var inferModel = Environment.GetEnvironmentVariable("RETOUCH_AI_INFERENCE_MODEL");
@@ -798,6 +914,107 @@ static string? FindRepoFile(string relative)
         directory = directory.Parent;
     }
     return null;
+}
+
+/// <summary>
+/// A minimal but structurally valid PNG (signature, IHDR, IDAT, IEND with
+/// local CRC32 copies — the production codec's helpers are private) carrying
+/// the given zlib payload. The [H3] bomb and hostile-dimension cases are
+/// crafted, never downloaded or copied from any corpus.
+/// </summary>
+static byte[] CraftPng(int width, int height, int colorType, byte[] zlibPayload)
+{
+    var file = new MemoryStream();
+    file.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+    var header = new byte[13];
+    BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(0, 4), (uint)width);
+    BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4, 4), (uint)height);
+    header[8] = 8; // bit depth
+    header[9] = (byte)colorType;
+    Chunk(file, "IHDR", header);
+    Chunk(file, "IDAT", zlibPayload);
+    Chunk(file, "IEND", Array.Empty<byte>());
+    return file.ToArray();
+
+    static void Chunk(Stream stream, string type, byte[] data)
+    {
+        Span<byte> length = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(length, (uint)data.Length);
+        stream.Write(length);
+        var typeBytes = Encoding.ASCII.GetBytes(type);
+        stream.Write(typeBytes);
+        stream.Write(data);
+        Span<byte> crc = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(crc, Crc32Local(typeBytes, data));
+        stream.Write(crc);
+    }
+}
+
+/// <summary>CRC-32 over the chunk type + data, table built inline.</summary>
+static uint Crc32Local(byte[] type, byte[] data)
+{
+    var table = new uint[256];
+    for (uint i = 0; i < 256; i++)
+    {
+        var value = i;
+        for (var bit = 0; bit < 8; bit++)
+            value = (value & 1) != 0 ? 0xEDB88320u ^ (value >> 1) : value >> 1;
+        table[i] = value;
+    }
+    var crc = 0xFFFFFFFFu;
+    foreach (var value in type) crc = table[(crc ^ value) & 0xFF] ^ (crc >> 8);
+    foreach (var value in data) crc = table[(crc ^ value) & 0xFF] ^ (crc >> 8);
+    return crc ^ 0xFFFFFFFFu;
+}
+
+/// <summary>A zlib stream over the given raw bytes (same layout the codec emits).</summary>
+static byte[] ZlibOf(byte[] raw)
+{
+    using var ms = new MemoryStream();
+    ms.WriteByte(0x78);
+    ms.WriteByte(0x9C);
+    using (var deflate = new DeflateStream(ms, CompressionLevel.Optimal, leaveOpen: true))
+    {
+        deflate.Write(raw);
+    }
+    uint a = 1, b = 0;
+    foreach (var value in raw)
+    {
+        a = (a + value) % 65521;
+        b = (b + a) % 65521;
+    }
+    Span<byte> adler = stackalloc byte[4];
+    BinaryPrimitives.WriteUInt32BigEndian(adler, (b << 16) | a);
+    ms.Write(adler);
+    return ms.ToArray();
+}
+
+/// <summary>
+/// A zlib stream that decompresses to <paramref name="total"/> zero bytes.
+/// Written in chunks so the gigabyte never materialises; the Adler-32 of
+/// all-zero input is closed-form (a stays 1, b is the byte count mod 65521).
+/// </summary>
+static byte[] ZlibOfZeros(long total)
+{
+    using var ms = new MemoryStream();
+    ms.WriteByte(0x78);
+    ms.WriteByte(0x9C);
+    using (var deflate = new DeflateStream(ms, CompressionLevel.Optimal, leaveOpen: true))
+    {
+        var chunk = new byte[65536];
+        var left = total;
+        while (left > 0)
+        {
+            var count = (int)Math.Min(chunk.Length, left);
+            deflate.Write(chunk, 0, count);
+            left -= count;
+        }
+    }
+    var b = (uint)(total % 65521);
+    Span<byte> adler = stackalloc byte[4];
+    BinaryPrimitives.WriteUInt32BigEndian(adler, (b << 16) | 1);
+    ms.Write(adler);
+    return ms.ToArray();
 }
 
 /// <summary>

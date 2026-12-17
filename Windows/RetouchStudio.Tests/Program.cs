@@ -2047,9 +2047,10 @@ internal static class Program
         var previousRecovery = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
         Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
                                            Path.Combine(root, "export-exclusion-recovery"));
+        EditorViewModel? viewModel = null;
         try
         {
-            var viewModel = new EditorViewModel();
+            viewModel = new EditorViewModel();
             await viewModel.OpenImageAsync(source);
             Check("the editor holds the photo before the exclusion checks",
                   viewModel.HasDocument);
@@ -2085,6 +2086,14 @@ internal static class Program
         finally
         {
             Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previousRecovery);
+            // MINOR-8: OpenImageAsync → AdoptAsync constructs the AI runtime
+            // lazily (and under an opted-in environment that refresh starts a
+            // real contained worker); this view model owns it, so it disposes
+            // it deterministically instead of leaving the scratch root behind.
+            if (viewModel is not null)
+            {
+                await viewModel.DisposeAiAsync();
+            }
         }
     }
 
@@ -5192,6 +5201,27 @@ internal static class Program
                                   StringComparison.Ordinal),
               "no path may enter the state the app cannot complete");
 
+        // NIT-1: the provider-missing classification is structured. The
+        // consumer must read the record's flag and never substring-match the
+        // human reason text; the producer must emit the flag when the provider
+        // did not initialise. A live classification run needs a fake-pipe
+        // worker seam that does not exist (NamedPipeServerStream lives only in
+        // the production WorkerServer), so this static pin plus the AI.Tests
+        // record round-trip unit checks are the honest coverage here.
+        var consumerSource = File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.App/AiRuntimeService.cs"));
+        var producerSource = File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.AI/Capabilities.cs"));
+        Check("the provider-missing classification reads the structured flag",
+              consumerSource.Contains("ProviderUnavailable", StringComparison.Ordinal)
+              && !consumerSource.Contains("did not initialise", StringComparison.Ordinal)
+              && producerSource.Contains("providerUnavailable", StringComparison.Ordinal),
+              $"consumer flag {consumerSource.Contains("ProviderUnavailable", StringComparison.Ordinal)}, "
+              + $"consumer reason-substring "
+              + $"{consumerSource.Contains("did not initialise", StringComparison.Ordinal)}, "
+              + $"producer emission "
+              + $"{producerSource.Contains("providerUnavailable", StringComparison.Ordinal)}");
+
         // ---- live path --------------------------------------------------------
         var workerPath = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
         if (string.IsNullOrWhiteSpace(workerPath))
@@ -5500,11 +5530,19 @@ internal static class Program
         var previousModel = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL");
         var previousSha =
             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256");
+        // MINOR-8: every view model this section creates owns an AI runtime —
+        // the adoption refresh constructs it lazily and, under the opted-in
+        // environment, starts a real contained worker with an owned scratch
+        // root. Hoisted so the finally disposes each one deterministically.
+        EditorViewModel? viewModelRef = null;
+        EditorViewModel? offlineRef = null;
+        EditorViewModel? disposalRef = null;
         try
         {
             // ---- MAJOR-2: the row becomes live without the toggle ------------
             var raised = new HashSet<string>(StringComparer.Ordinal);
             var viewModel = new EditorViewModel();
+            viewModelRef = viewModel;
             viewModel.PropertyChanged += (_, eventArgs) =>
             {
                 if (eventArgs.PropertyName is { } name)
@@ -5593,6 +5631,48 @@ internal static class Program
                     StringComparison.Ordinal),
                 viewModel.Status);
 
+            // ---- MINOR-8: the view model owns the runtime's end ---------------
+            // A fresh view model's refresh starts a real contained worker and
+            // creates its owned scratch root under %TEMP%; disposing the view
+            // model must remove that root, stop the worker, and leave honest
+            // post-disposal reads — no lazy re-construction, nothing throws.
+            var tempRoot = Path.GetTempPath();
+            var scratchBefore = new HashSet<string>(Directory.EnumerateDirectories(
+                tempRoot, "retouchstudio-ai-*"), StringComparer.Ordinal);
+            var workersBefore =
+                Process.GetProcessesByName("RetouchStudio.AI.Worker").Length;
+            var disposalVm = new EditorViewModel();
+            disposalRef = disposalVm;
+            await disposalVm.RefreshAiUpscaleAsync();
+            var created = Directory.EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                .Where(dir => !scratchBefore.Contains(dir))
+                .ToArray();
+            var wasLive = disposalVm.AiUpscaleStatus
+                .Contains("is ready", StringComparison.Ordinal);
+            await disposalVm.DisposeAiAsync();
+            var settle = Stopwatch.StartNew();
+            while ((created.Any(Directory.Exists)
+                    || Process.GetProcessesByName("RetouchStudio.AI.Worker").Length
+                        > workersBefore)
+                   && settle.Elapsed < TimeSpan.FromSeconds(20))
+            {
+                await Task.Delay(250);
+            }
+            var workersAfter =
+                Process.GetProcessesByName("RetouchStudio.AI.Worker").Length;
+            Check("disposing the view model removes its owned scratch and stops the worker",
+                created.Length == 1 && wasLive
+                && created.All(dir => !Directory.Exists(dir))
+                && workersAfter <= workersBefore
+                && !disposalVm.CanUseAiUpscale
+                && disposalVm.AiUpscaleStatus.Contains("disposed",
+                    StringComparison.Ordinal),
+                $"scratch created {created.Length}, live before dispose {wasLive}, "
+                + $"scratch left {created.Count(Directory.Exists)}, workers "
+                + $"{workersBefore} → {workersAfter} ({settle.Elapsed.TotalSeconds:F1} s "
+                + "settle), post-dispose reads: available "
+                + $"{disposalVm.CanUseAiUpscale}, '{disposalVm.AiUpscaleStatus}'");
+
             // ---- MAJOR-3: the whole batch refuses before any file starts ------
             // A view model whose environment names no model must say no to the
             // batch as a unit: half an AI batch is the silent fallback the
@@ -5600,6 +5680,7 @@ internal static class Program
             Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", null);
             Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256", null);
             var offline = new EditorViewModel();
+            offlineRef = offline;
             await offline.OpenImageAsync(source);
             offline.ExportFormat = "png";
             offline.ExportLongEdge = 400;
@@ -5632,6 +5713,23 @@ internal static class Program
             Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", previousModel);
             Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256",
                 previousSha);
+            // MINOR-8: dispose every view model this section created (each is
+            // idempotent, so the one the MINOR-8 check already disposed is a
+            // no-op here); a failed cleanup must never mask the env restore.
+            foreach (var owned in new[] { viewModelRef, offlineRef, disposalRef })
+            {
+                if (owned is null)
+                {
+                    continue;
+                }
+                try
+                {
+                    await owned.DisposeAiAsync();
+                }
+                catch (Exception)
+                {
+                }
+            }
         }
     }
 

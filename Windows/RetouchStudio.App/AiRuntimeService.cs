@@ -497,11 +497,11 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             SetAvailability(AiRuntimeState.Available, null, record);
             return;
         }
-        // A provider that did not initialise blocks every capability with a
-        // reason naming the provider; that is the unsupported-hardware story,
-        // distinct from "no model installed".
-        var providerMissing = record.Reason is not null &&
-            record.Reason.Contains("did not initialise", StringComparison.Ordinal);
+        // NIT-1: the worker's structured providerUnavailable flag says the
+        // provider never came up — that is the unsupported-hardware story,
+        // distinct from "no model installed". The reason text is for humans
+        // and is never parsed for classification.
+        var providerMissing = record.ProviderUnavailable == true;
         SetAvailability(providerMissing ? AiRuntimeState.ProviderMissing
                        : AiRuntimeState.NotInstalled,
             record.Reason ?? $"the worker reports upscale.4x as {record.State}",

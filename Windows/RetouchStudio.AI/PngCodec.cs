@@ -24,6 +24,17 @@ public static class PngCodec
     private static readonly byte[] IendType = Encoding.ASCII.GetBytes("IEND");
     private const long MaxChunkBytes = 128L * 1024 * 1024;
 
+    /// <summary>
+    /// The decoded ceiling the inflate is bounded by, mirroring
+    /// <see cref="MaxChunkBytes"/> on the compressed side. Every legitimate
+    /// input in this product is far below it: the F01 fixture decodes to
+    /// 512x512 RGBA = 1,050,624 raw bytes, the worker's own output is at most
+    /// 2048x2048 RGB ≈ 12.6 MB, and the largest upscale input the executor
+    /// accepts (40M output pixels ÷ 16) is 2.5M px ≈ 10.5 MB raw. A stream
+    /// that would decode past this ceiling is a bomb, not an image.
+    /// </summary>
+    private const long MaxDecodedBytes = 128L * 1024 * 1024;
+
     /// <summary>A decoded 8-bit image normalised to row-major RGB bytes.</summary>
     public readonly struct RgbImage
     {
@@ -116,16 +127,38 @@ public static class PngCodec
         var bytes = compressed.ToArray();
         if (bytes.Length < 2 || (bytes[0] & 0x0F) != 8)
             throw new InvalidDataException("the PNG data stream is not zlib");
-        using var raw = new MemoryStream();
+        // The decoded size is computed and bounded BEFORE a single byte is
+        // inflated (MINOR-1). width*channels overflows int for hostile widths
+        // (0x40000000 x 4), so stride and expected length are long
+        // arithmetic; anything past the documented decoded ceiling is refused
+        // as wrong-sized input instead of being expanded into memory.
+        long stride = (long)width * channels;
+        long expected = (long)height * (stride + 1L);
+        if (stride > int.MaxValue || expected > MaxDecodedBytes)
+            throw new InvalidDataException("the PNG data stream is the wrong size");
+        var data = new byte[expected];
+        var produced = 0L;
+        var buffer = new byte[64 * 1024];
         using (var deflate = new DeflateStream(
                    new MemoryStream(bytes, 2, bytes.Length - 2, writable: false),
                    CompressionMode.Decompress))
         {
-            deflate.CopyTo(raw);
+            // Stream-decompress through a fixed buffer into the pre-sized
+            // output, counting every produced byte: an IDAT that inflates far
+            // beyond the declared size throws mid-stream, long before the
+            // expansion could finish (the old unbounded CopyTo expanded it).
+            int read;
+            while ((read = deflate.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                produced += read;
+                if (produced > expected)
+                    throw new InvalidDataException(
+                        "the PNG data stream is the wrong size");
+                buffer.AsSpan(0, read).CopyTo(data.AsSpan((int)(produced - read),
+                    read));
+            }
         }
-        var data = raw.ToArray();
-        var stride = width * channels;
-        if (data.LongLength != (long)height * (stride + 1L))
+        if (produced != expected)
             throw new InvalidDataException("the PNG data stream is the wrong size");
         return data;
     }

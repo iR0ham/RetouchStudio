@@ -118,6 +118,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     private bool _keepSourceMetadata;
     private bool _aiUpscaleRequested;
     private AiRuntimeService? _aiRuntime;
+    private bool _aiRuntimeDisposed;
     private string? _aiUpscaleActivity;
     private string _cropLabel = "Original";
     private bool _isCropping;
@@ -557,6 +558,32 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         }
         Raise(nameof(CanUseAiUpscale));
         Raise(nameof(AiUpscaleStatus));
+    }
+
+    /// <summary>
+    /// Deterministically disposes the AI runtime this view model owns
+    /// (MINOR-8): the contained worker is shut down and the owned scratch root
+    /// under %TEMP% is removed. Idempotent, and safe when the runtime was never
+    /// created — a disposed instance is kept in the lazy slot, so no property
+    /// read after disposal can construct a new service; reads answer the
+    /// unavailable state honestly (CanUseAiUpscale false, the status line says
+    /// the runtime has been disposed, nothing throws). Callers must have
+    /// cancelled and awaited any running export or batch first: the window's
+    /// closing path already does.
+    /// </summary>
+    public async ValueTask DisposeAiAsync()
+    {
+        if (_aiRuntimeDisposed)
+        {
+            return;
+        }
+        _aiRuntimeDisposed = true;
+        // The sentinel: when no instance exists yet, construct-then-dispose one
+        // so the lazy getter below has a disposed instance to hand out for the
+        // rest of the process's life. Construction starts nothing, so disposing
+        // a never-started service is only a state reset.
+        var runtime = _aiRuntime ??= new AiRuntimeService();
+        await runtime.DisposeAsync();
     }
 
     private void SetAiUpscaleActivity(string? text)

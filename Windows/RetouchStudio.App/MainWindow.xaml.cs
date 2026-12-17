@@ -430,13 +430,53 @@ public partial class MainWindow : Window, IEditorCommandTarget
     /// <summary>
     /// Called by the app when Windows ends the session. The debounced autosave
     /// is committed synchronously; a running export is cancelled so a temp is
-    /// not left staged, though the session may end before it unwinds.
+    /// not left staged, though the session may end before it unwinds. The AI
+    /// runtime disposal is started best-effort (MINOR-8): session end has no
+    /// OnClosed to hang a bounded wait on, and stalling the OS shutdown for a
+    /// cleanup the job object's kill-on-close already guarantees at termination
+    /// would be the wrong trade.
     /// </summary>
     public void FlushForSessionEnd()
     {
         _vm.CancelExport();
         _vm.CancelBatch();
         _vm.FlushCommit();
+        _ = DisposeAiBestEffortAsync();
+    }
+
+    private async Task DisposeAiBestEffortAsync()
+    {
+        try
+        {
+            await _vm.DisposeAiAsync();
+        }
+        catch (Exception)
+        {
+            // The session is ending either way; nothing left to report.
+        }
+    }
+
+    /// <summary>
+    /// The window has closed: dispose the AI runtime the view model owns
+    /// (MINOR-8). The closing path cancelled and awaited any export or batch
+    /// before this, so disposal only has to shut the worker down and remove the
+    /// owned scratch root. The wait is bounded — every await inside
+    /// <see cref="AiRuntimeService.DisposeAsync"/> hands off via
+    /// ConfigureAwait(false), so blocking the UI thread cannot deadlock — and a
+    /// failed or timed-out cleanup must never keep the process alive: the
+    /// worker is a contained child whose Job Object kills it at exit regardless.
+    /// </summary>
+    protected override void OnClosed(EventArgs e)
+    {
+        try
+        {
+            _vm.DisposeAiAsync().AsTask().Wait(TimeSpan.FromSeconds(10));
+        }
+        catch (Exception)
+        {
+            // Closing succeeds or fails on its own terms; cleanup is the backstop.
+        }
+        base.OnClosed(e);
     }
 
     private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)

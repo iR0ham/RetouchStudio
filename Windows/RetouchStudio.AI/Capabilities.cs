@@ -70,7 +70,8 @@ public static class Capabilities
 
     public sealed record CapabilityRecord(string CapabilityId, string State,
         string Provider, string? ModelId, string? ModelVersion,
-        string? Evidence, string? Reason)
+        string? Evidence, string? Reason,
+        bool? ProviderUnavailable = null)
     {
         public JsonObject ToJson()
         {
@@ -84,6 +85,9 @@ public static class Capabilities
             if (ModelVersion is not null) record["modelVersion"] = ModelVersion;
             if (Evidence is not null) record["evidence"] = Evidence;
             if (Reason is not null) record["reason"] = Reason;
+            // NIT-1: the structured provider signal, emitted only when true so
+            // every record that predates the flag keeps its exact legacy shape.
+            if (ProviderUnavailable is true) record["providerUnavailable"] = true;
             return record;
         }
 
@@ -105,7 +109,8 @@ public static class Capabilities
             if (state != Supported && string.IsNullOrWhiteSpace(reason))
                 throw new InvalidDataException($"{id} has no reason for {state}");
             return new CapabilityRecord(id, state, recordProvider, String(json["modelId"]),
-                String(json["modelVersion"]), evidence, reason);
+                String(json["modelVersion"]), evidence, reason,
+                Boolean(json["providerUnavailable"]));
         }
     }
 
@@ -131,8 +136,11 @@ public static class Capabilities
             var (state, reason) = Fixed[id];
             if (!available)
             {
+                // The reason text stays for humans; the structured flag next to
+                // it is what a consumer classifies on (NIT-1).
                 return new CapabilityRecord(id, Blocked, provider, null, null, null,
-                    $"the {Providers.Id} provider did not initialise: {error}");
+                    $"the {Providers.Id} provider did not initialise: {error}",
+                    ProviderUnavailable: true);
             }
             if (id == UpscaleModel.CapabilityId && model.Verified)
             {
@@ -168,4 +176,11 @@ public static class Capabilities
 
     private static string? String(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    /// <summary>
+    /// An optional boolean member: absent or non-boolean reads as null, which
+    /// is exactly the legacy shape (the key never existed before NIT-1).
+    /// </summary>
+    private static bool? Boolean(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : null;
 }
