@@ -28,7 +28,8 @@ try
         cancellation.Cancel();
     };
 
-    var server = new WorkerServer(options.Pipe!, options.Generation, options.Nonce);
+    var server = new WorkerServer(options.Pipe!, options.Generation, options.Nonce,
+        options.ScratchRoot);
     var running = server.RunAsync(() => registry.Ready(), cancellation.Token);
     await running;
     return 0;
@@ -67,7 +68,24 @@ static Options? Parse(string[] arguments)
     var nonce = values.GetValueOrDefault("--launch-nonce");
     if ((generation is null) != (nonce is null))
         return Missing("generation and nonce must be supplied together");
-    return new Options(pipe, registry, version, generation, nonce);
+
+    // Launch contract for the one runnable capability: the host names the
+    // artifact and its expected digest (arguments, or the matching environment
+    // variables for manual runs). Absent means no model, which keeps
+    // upscale.4x blocked and job submissions refused exactly as before.
+    var model = values.GetValueOrDefault("--upscale-model")
+        ?? Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL");
+    var modelSha = values.GetValueOrDefault("--upscale-model-sha256")
+        ?? Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256");
+    if (!string.IsNullOrWhiteSpace(modelSha) &&
+        UpscaleModel.NormaliseSha(modelSha) is null)
+        return Missing("--upscale-model-sha256 must be 64 hexadecimal characters");
+    var scratch = values.GetValueOrDefault("--scratch-root")
+        ?? Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH");
+    UpscaleModel.Configure(model, modelSha);
+    return new Options(pipe, registry, version, generation, nonce,
+        string.IsNullOrWhiteSpace(model) ? null : model.Trim(),
+        string.IsNullOrWhiteSpace(scratch) ? null : scratch.Trim());
 }
 
 static Options? Missing(string message)
@@ -77,4 +95,4 @@ static Options? Missing(string message)
 }
 
 sealed record Options(string Pipe, string Registry, string Version,
-    string? Generation, string? Nonce);
+    string? Generation, string? Nonce, string? Model, string? ScratchRoot);

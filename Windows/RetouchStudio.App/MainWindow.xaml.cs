@@ -1,14 +1,18 @@
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Line = System.Windows.Shapes.Line;
 using Microsoft.Win32;
+using RetouchStudio.App.Design;
 using RetouchStudio.App.Workspace;
+using RetouchStudio.Core.Design;
 using RetouchStudio.Core.Project;
 using RetouchStudio.Core.View;
 using RetouchStudio.Core.Workspace;
@@ -38,6 +42,18 @@ public partial class MainWindow : Window, IEditorCommandTarget
     private readonly WorkspaceCommandMap _commands;
     private readonly MenuBarBuilder _menu;
 
+    /// <summary>
+    /// The reference shell's own state: the twelve tool pills, the thirteen inspector sections
+    /// and the empty-state copy, all read from the catalogues in RetouchStudio.Core.Design.
+    ///
+    /// It is a separate object from the editor view-model on purpose. The view-model owns the
+    /// session and the pixels; this owns which panel is open and what each row is allowed to do.
+    /// Four regions of the window are given this as their DataContext, so a binding inside a
+    /// region names a member of what that region renders, and the headless checks read the same
+    /// object graph the screenshot shows.
+    /// </summary>
+    private readonly ShellState _shell = null!;
+
     // Set when a close was deferred so the in-flight export or batch could be
     // cancelled and unwind. The second closing pass closes without asking
     // again: the owner already answered, and a discard must not be flushed.
@@ -51,6 +67,14 @@ public partial class MainWindow : Window, IEditorCommandTarget
     // Canvas zoom and pan. The arithmetic lives in CanvasView so the headless
     // checks can pin it; this window only feeds it sizes and pointer points.
     private readonly CanvasView _view = new();
+
+    // Window #7 (P1): a collapsed subtree has to leave the visual tree, not just the paint, or
+    // the platform still enumerates its peers. Each gated region lives in a peer-less
+    // ContentControl whose content RefreshSlotPhases moves in and out.
+    private UIElement? _heldEmptyState;
+    private UIElement? _heldNavDock;
+    private UIElement? _heldStatusPill;
+    private UIElement? _heldDot;
     private Point? _panPoint;
 
     // Before/after split: the untouched photo on the left of the divider, the
@@ -61,12 +85,45 @@ public partial class MainWindow : Window, IEditorCommandTarget
     public MainWindow()
     {
         InitializeComponent();
+        // The markup declares the reference's own opening box, 1320x860. On macOS that box is the
+        // content - the scene is .windowStyle(.hiddenTitleBar) with .fullSizeContentView, so the
+        // capture and the content are the same rectangle (App.swift:153-156,205-207). A standard
+        // Windows window spends part of its Width and Height on the caption and the border, so the
+        // declared number is grown by exactly that frame here and the shell gets the same 1320x860 of
+        // content the reference has. The measurement it replaces was in the first pixel window's tree:
+        // a window declared 1280 wide gave its content 1264, 31 px down from the top of the frame.
+        var opening = ShellLayout.WindowSize();
+        Width = opening.Width;
+        Height = opening.Height;
         DataContext = _vm;
         _commands = new WorkspaceCommandMap(this, ComputeFlags);
         _menu = MenuBarBuilder.Populate(MainMenu, _commands, this);
         _nav = new ShellNavigation(ComputeFlags, Navigate);
         ModeRail.DataContext = _nav;
         ToastHost.DataContext = _toasts;
+
+        // The reference shell. Each region is handed the object it renders rather than reaching
+        // through the window, which is the same arrangement the rail and the toast host already
+        // used, and leaves the S1 bindings - preview, histogram, crop, export, status - bound to
+        // the view-model exactly where they were.
+        _shell = new ShellState(_vm);
+        ToolRailHost.DataContext = _shell;
+        BarStatusHost.DataContext = _shell;
+        LeftColumn.DataContext = _shell;
+        AccordionHost.DataContext = _shell;
+        EmptyStateHost.DataContext = _shell;
+        // The state raises FocusedSectionId whenever a selection opens a panel; the window is the
+        // only place that turns that fact into the scroll the reference performs
+        // (InspectorView.swift:42-43). The state object itself never touches a visual (D1).
+        _shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellState.FocusedSectionId))
+            {
+                ScrollSectionIntoView(_shell.FocusedSectionId);
+            }
+        };
+        // The pill keys are matched in Window_PreviewKeyDown rather than bound here, because a
+        // bare digit is not a gesture WPF will construct. See ToolKeyMap.
         _nav.SetActive(_nav.Modes.FirstOrDefault(mode => mode.TargetSection is not null)?.Id);
         // The catalog is the only keyboard map: every gesture it declares becomes a
         // binding here, so the text the menu shows and the key that fires are the
@@ -96,11 +153,13 @@ public partial class MainWindow : Window, IEditorCommandTarget
                 UpdateCompareOverlay();
             }
             RefreshWorkspace();
+            RefreshSlotPhases();
         };
         StateChanged += (_, _) => RefreshWorkspace();
         PreviewHost.SizeChanged += PreviewHost_SizeChanged;
         ApplyView();
         RefreshWorkspace();
+        RefreshSlotPhases();
     }
 
     /// <summary>
@@ -118,6 +177,17 @@ public partial class MainWindow : Window, IEditorCommandTarget
         if (!_vm.IsExportRunning && !_vm.IsBatchRunning)
         {
             flags |= EditorFlags.IsIdle;
+        }
+        // The two cancel rows. IsIdle is already false while a run is in flight, and a requirement in
+        // this table means "the bit is set", so the running states are named directly - which is also
+        // what makes a row appear exactly when pressing it would stop something.
+        if (_vm.IsBatchRunning)
+        {
+            flags |= EditorFlags.IsBatchRunning;
+        }
+        if (_vm.IsExportRunning)
+        {
+            flags |= EditorFlags.IsExportRunning;
         }
         if (_vm.CanUndo)
         {
@@ -163,6 +233,43 @@ public partial class MainWindow : Window, IEditorCommandTarget
     /// enough to call on every view-model change, which is what keeps a disabled
     /// item from staying enabled after the document closes.
     /// </summary>
+    /// <summary>
+    /// Moves each gated region in and out of the visual tree. Window #7 (P1) measured that a
+    /// collapsed element - even one under a peer-less gate - stays in the visual tree, so WPF
+    /// still builds an automation peer for it and the platform enumerates an unrendered node:
+    /// at rest shell.status, shell.navDock, shell.rail and bar.unsavedDot were all still in the
+    /// tree, and canvas.emptyState stayed laid out behind an open photo. A ContentControl raises
+    /// no peer of its own, and with its Content nulled the subtree leaves the visual tree, so no
+    /// peer can be built for it in any phase. The conditions are the reference's own: the empty
+    /// state while there is no photo (CompareCanvas.swift:690-780), the dock and the pill while a
+    /// document or a job is live (:96-97, :113-114), the dot while the photo is dirty
+    /// (TopBar.swift:110-115).
+    /// </summary>
+    private void RefreshSlotPhases()
+    {
+        var chrome = _vm.HasDocument || _vm.IsExportRunning || _vm.IsBatchRunning;
+        SetSlot(EmptyStateSlot, ref _heldEmptyState, !_vm.HasDocument);
+        SetSlot(NavDockSlot, ref _heldNavDock, chrome);
+        SetSlot(StatusPillSlot, ref _heldStatusPill, chrome);
+        SetSlot(DotSlot, ref _heldDot, _vm.HasDocument && _vm.IsDirty);
+    }
+
+    private static void SetSlot(ContentControl slot, ref UIElement? held, bool show)
+    {
+        if (show)
+        {
+            if (slot.Content is null)
+            {
+                slot.Content = held;
+            }
+        }
+        else if (slot.Content is not null)
+        {
+            held = slot.Content as UIElement;
+            slot.Content = null;
+        }
+    }
+
     private void RefreshWorkspace()
     {
         var flags = ComputeFlags();
@@ -203,7 +310,54 @@ public partial class MainWindow : Window, IEditorCommandTarget
             return;
         }
         target.BringIntoView();
-        ModeHint.Text = mode.Description;
+        // The rail scrolls, and the accordion shows one section at a time, so a scroll to a
+        // collapsed heading lands on nothing. Opening the section the entry names is what makes
+        // the rail and the panel agree - and the tone entry names the reference's Color & Light.
+        // Opening raises FocusedSectionId, which is the window's cue to scroll the panel into
+        // view (ScrollSectionIntoView); the entry's own sentence is not printed on the bar,
+        // because the reference's bar centre carries the label and the dot only
+        // (TopBar.swift:113-117) and the sentence lives in the pill's help (U3, D4).
+        _shell.OpenSection(mode.TargetSection);
+    }
+
+    /// <summary>
+    /// Scrolls the section a selection opened to the top of the inspector, the way the reference
+    /// does (<c>InspectorView.swift:42-43</c>, <c>proxy.scrollTo(panel, anchor: .top)</c>). The
+    /// accordion's content is taller than its viewport at the reference's own size - window #6
+    /// measured inspector.root at 1150 px under a 741 px viewport (D1) - so a selection made from
+    /// the bar, a shortcut or the mode rail can otherwise open a panel below the fold, and the
+    /// overlay scrollbar is the only way down. The move waits for the layout pass the expansion
+    /// queued: scrolling from the stale layout would land on whatever was open before.
+    /// </summary>
+    private void ScrollSectionIntoView(string? sectionId)
+    {
+        if (sectionId is null || !IsLoaded)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            foreach (var child in AccordionHost.Children.OfType<HeaderedContentControl>())
+            {
+                if (child.Header is not InspectorSectionVm section
+                    || !string.Equals(section.Id, sectionId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // The header is the part that carries the section's identity; the body is what
+                // grows. Scrolling to the header is what puts the opened panel at the top.
+                var target = child.Template?.FindName("Head", child) as FrameworkElement ?? child;
+                target.BringIntoView();
+                return;
+            }
+        });
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -276,13 +430,58 @@ public partial class MainWindow : Window, IEditorCommandTarget
     /// <summary>
     /// Called by the app when Windows ends the session. The debounced autosave
     /// is committed synchronously; a running export is cancelled so a temp is
-    /// not left staged, though the session may end before it unwinds.
+    /// not left staged, though the session may end before it unwinds. The AI
+    /// runtime disposal is started best-effort (MINOR-8): session end has no
+    /// OnClosed to hang a bounded wait on, and stalling the OS shutdown for a
+    /// cleanup the job object's kill-on-close already guarantees at termination
+    /// would be the wrong trade.
     /// </summary>
     public void FlushForSessionEnd()
     {
         _vm.CancelExport();
         _vm.CancelBatch();
         _vm.FlushCommit();
+        _ = DisposeAiBestEffortAsync();
+    }
+
+    private async Task DisposeAiBestEffortAsync()
+    {
+        try
+        {
+            await _vm.DisposeAiAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The session is ending either way; nothing left to report.
+        }
+    }
+
+    /// <summary>
+    /// The window has closed: dispose the AI runtime the view model owns
+    /// (MINOR-8). The closing path cancelled and awaited any export or batch
+    /// before this, so disposal only has to shut the worker down and remove the
+    /// owned scratch root. The wait is bounded only because both await frames
+    /// hand off: <see cref="EditorViewModel.DisposeAiAsync"/> awaits the
+    /// service with ConfigureAwait(false), as does every await inside
+    /// <see cref="AiRuntimeService.DisposeAsync"/>, so completion is observed on
+    /// a pool thread rather than being posted to the WPF dispatcher that this
+    /// blocking Wait itself holds — without the caller-frame ConfigureAwait the
+    /// continuation could never run and the wait would burn its full 10 s once
+    /// a worker had started (CR F1). A failed or timed-out cleanup must never
+    /// keep the process alive: the worker is a contained child whose Job Object
+    /// kills it at exit regardless.
+    /// </summary>
+    protected override void OnClosed(EventArgs e)
+    {
+        try
+        {
+            _vm.DisposeAiAsync().AsTask().Wait(TimeSpan.FromSeconds(10));
+        }
+        catch (Exception)
+        {
+            // Closing succeeds or fails on its own terms; cleanup is the backstop.
+        }
+        base.OnClosed(e);
     }
 
     private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
@@ -334,25 +533,45 @@ public partial class MainWindow : Window, IEditorCommandTarget
     }
 
     /// <summary>
-    /// The one key the window keeps for itself. Every Ctrl combination the menu
+    /// The keys the window keeps for itself. Every Ctrl combination the menu
     /// offers arrives as an <see cref="InputBinding"/> generated from the catalog, so
     /// this handler no longer carries a second copy of that map - two copies is how a
     /// shortcut and a menu label end up disagreeing.
     ///
-    /// Space is a hold, not a step: it shows the original while pressed and releases
-    /// on key-up, which no menu item can represent. It is marked handled even before
-    /// the original has rendered, so the key cannot fall through and click a focused
-    /// button. The catalog lists it as reserved, and a test fails if a command ever
-    /// claims it.
+    /// Two kinds of press cannot be an <see cref="InputBinding"/>, so they are matched here.
+    /// The bar's pill keys are bare digits, and WPF throws when a <c>KeyGesture</c> is built for
+    /// one; Space is a hold, not a step: it shows the original while pressed and releases on
+    /// key-up, which no menu item can represent. Space is marked handled even before the original
+    /// has rendered, so the key cannot fall through and click a focused button. The catalog lists
+    /// it as reserved, and a test fails if a command ever claims it.
     /// </summary>
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // The pill keys first, and through ToolKeyMap rather than inline: the rule needs the
+        // modifier state and the focus state together, and the headless checks assert that rule
+        // directly instead of pressing keys at a window that cannot be shown.
+        if (ToolKeyMap.TryResolve(e.Key, Keyboard.Modifiers, TextEntryHasFocus(), out var toolId))
+        {
+            _shell.SelectById(toolId);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Space && _vm.HasDocument)
         {
             _vm.IsPeekingOriginal = true;
             e.Handled = true;
         }
     }
+
+    /// <summary>
+    /// Whether the keyboard belongs to a field rather than to the shell. Typing a length into the
+    /// export strip must not select the fifth pill, so a bare-key shortcut is refused while focus is
+    /// on anything that takes text. Focus is read as the element itself, without walking up for a
+    /// container, because the control that edits text is the control that receives focus.
+    /// </summary>
+    private static bool TextEntryHasFocus() =>
+        Keyboard.FocusedElement is TextBoxBase or PasswordBox or ComboBox;
 
     /// <summary>
     /// Releasing the compare key returns to the edit. Doing it on key-up (not
@@ -671,7 +890,13 @@ public partial class MainWindow : Window, IEditorCommandTarget
         }
     }
 
-    private void OpenModels_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Retouch &#8594; AI Models…. The reference opens the manager from a button in the strip below its
+    /// columns (<c>TopBar.swift</c>); this build moved that strip's navigation into the canvas and dropped
+    /// the rest of its buttons, so the row is what keeps the manager findable. It runs with no document,
+    /// because installing a model is not an edit to a photo.
+    /// </summary>
+    public void ShowModelManager()
     {
         new ModelManagerWindow { Owner = this }.ShowDialog();
     }
@@ -690,7 +915,10 @@ public partial class MainWindow : Window, IEditorCommandTarget
         var dialog = new OpenFileDialog
         {
             Title = "Open Photo",
-            Filter = "Images|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp|All files|*.*",
+            // The one table of openable formats (ShellCopy.OpenFormats), so the picker accepts
+            // exactly the list the empty state promises. HEIC is in it because this build decodes
+            // HEIC; it is absent from the export formats because the host cannot write it.
+            Filter = ShellCopy.OpenFileFilter,
         };
         if (dialog.ShowDialog(this) != true)
         {
@@ -720,8 +948,6 @@ public partial class MainWindow : Window, IEditorCommandTarget
         }
         _ = OpenPathAsync(dialog.FileName);
     }
-
-    private void OpenProject_Click(object sender, RoutedEventArgs e) => OpenProject();
 
     public IReadOnlyList<RecentEntry> RecentEntries() => _recents.Entries;
 
@@ -786,8 +1012,6 @@ public partial class MainWindow : Window, IEditorCommandTarget
             SaveTo(path);
         }
     }
-
-    private void Save_Click(object sender, RoutedEventArgs e) => SaveProject();
 
     /// <summary>
     /// File - Save Project As… (macOS ⇧⌘S). Always asks, and never changes the
@@ -894,7 +1118,10 @@ public partial class MainWindow : Window, IEditorCommandTarget
         var photos = new OpenFileDialog
         {
             Title = "Batch Export",
-            Filter = "Images|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp|All files|*.*",
+            // The one table of openable formats (ShellCopy.OpenFormats), so the picker accepts
+            // exactly the list the empty state promises. HEIC is in it because this build decodes
+            // HEIC; it is absent from the export formats because the host cannot write it.
+            Filter = ShellCopy.OpenFileFilter,
             Multiselect = true,
             CheckFileExists = true,
         };
@@ -940,11 +1167,17 @@ public partial class MainWindow : Window, IEditorCommandTarget
         }
     }
 
-    private void BatchExport_Click(object sender, RoutedEventArgs e) => BatchExport();
+    /// <summary>
+    /// Stop the running folder batch. The band's Cancel button is gone (it sat there whether or not
+    /// anything ran, which is the third item the second window measured), so this is the action's only
+    /// remaining home: File &#8594; Cancel Batch Export, enabled by <c>EditorFlags.IsBatchRunning</c>.
+    /// The view model keeps the same <c>CancelBatch()</c> the button called, so the stopping behaviour
+    /// is unchanged and only the address moved.
+    /// </summary>
+    public void CancelBatchExport() => _vm.CancelBatch();
 
-    private void CancelBatch_Click(object sender, RoutedEventArgs e) => _vm.CancelBatch();
-
-    private void CancelExport_Click(object sender, RoutedEventArgs e) => _vm.CancelExport();
+    /// <summary>Stop the running single-photo export. See <see cref="CancelBatchExport"/>.</summary>
+    public void CancelExport() => _vm.CancelExport();
 
     public void Undo() => _vm.Undo();
 
@@ -1202,7 +1435,7 @@ public partial class MainWindow : Window, IEditorCommandTarget
             return true;
         }
         var answer = MessageBox.Show(this,
-            $"This project carries edits this host cannot render: {string.Join(", ", edits)}.\n\n" +
+            $"This project carries edits this version cannot show: {string.Join(", ", edits)}.\n\n" +
             $"They stay in the project file, but {action} will not include them. Continue?",
             "Retouch Studio", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         return answer == MessageBoxResult.Yes;

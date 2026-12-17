@@ -116,6 +116,11 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     private double _exportQuality = 0.92;
     private int _exportLongEdge;
     private bool _keepSourceMetadata;
+    private bool _aiUpscaleRequested;
+    private AiRuntimeService? _aiRuntime;
+    private readonly object _aiRuntimeGate = new();
+    private bool _aiRuntimeDisposed;
+    private string? _aiUpscaleActivity;
     private string _cropLabel = "Original";
     private bool _isCropping;
     private CancellationTokenSource? _batchCancellation;
@@ -266,16 +271,44 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     /// <summary>
     /// An export and a batch never overlap, so each start button is enabled
     /// only while neither is running.
+    ///
+    /// Export additionally needs a photo. <c>TopBar.swift:164</c> carries
+    /// <c>.disabled(!model.hasImage || model.isOperationBlocking)</c>, and the same line's fill
+    /// (<c>:159</c>, accent only while <c>hasImage</c>) is the reason the reference's pill is dimmed
+    /// in an empty window - which our <c>RsExportPill</c> template already reproduces through its
+    /// <c>IsEnabled=False</c> trigger. Without this term the pill stood bright and clickable with
+    /// nothing open, the one control in the empty shell that promised an action it did not have.
+    /// Batch keeps no such term on purpose: it walks a folder, so it needs no open photo.
     /// </summary>
-    public bool CanStartExport => !_isExportRunning && !_isBatchRunning;
+    public bool CanStartExport => HasDocument && !_isExportRunning && !_isBatchRunning;
 
     public bool CanStartBatch => !_isExportRunning && !_isBatchRunning;
 
     public string DimensionText
     {
         get => _dimensionText;
-        private set => Set(ref _dimensionText, value);
+        private set
+        {
+            if (_dimensionText == value)
+            {
+                return;
+            }
+
+            _dimensionText = value;
+            Raise(nameof(DimensionText));
+            Raise(nameof(HasDimensions));
+        }
     }
+
+    /// <summary>
+    /// Whether the canvas has a real size to show, which is what the status pill's dimension half
+    /// answers. The pill is the reference's <c>ZoomStatusPill</c> (<c>CompareCanvas.swift:490-496</c>),
+    /// where the secondary line is an <c>if let</c> over the dimensions rather than an always-present
+    /// label, so an empty state shows only the word and not a stray separator. The host's converter
+    /// reads a boolean (<c>Design/ShellControls.cs</c>, <c>ShellStateConverter</c>) and a string cannot
+    /// drive it, so the emptiness is decided here where the value is written.
+    /// </summary>
+    public bool HasDimensions => _dimensionText.Length > 0;
 
     public bool CanUndo
     {
@@ -441,6 +474,154 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// The export panel's AI upscale request. Constructing the runtime service
+    /// starts nothing; the panel state is refreshed once per adopted document
+    /// (see <see cref="AdoptAsync"/>), and ticking the box refreshes again. The
+    /// worker itself only starts inside the service once the model config
+    /// verifies — a probe against an unverified setup launches nothing.
+    /// </summary>
+    public bool AiUpscaleRequested
+    {
+        get => _aiUpscaleRequested;
+        set
+        {
+            if (_aiUpscaleRequested == value)
+            {
+                return;
+            }
+            _aiUpscaleRequested = value;
+            Raise(nameof(AiUpscaleRequested));
+            if (value)
+            {
+                _ = RefreshAiUpscaleAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// True only while the live capability report says upscale.4x is supported
+    /// against a verified local model — the same source of truth as the status
+    /// text, never a separate static table.
+    /// </summary>
+    public bool CanUseAiUpscale => AiRuntime.IsAvailable;
+
+    /// <summary>
+    /// One honest sentence about the AI upscale: the capability report's own
+    /// reason when it cannot run, the model id when it can, and the live tile
+    /// count while a pass runs. The ModelDownloading wording can never appear
+    /// because the service has no download path and never enters that state.
+    /// </summary>
+    public string AiUpscaleStatus
+    {
+        get
+        {
+            if (_aiUpscaleActivity is not null)
+            {
+                return _aiUpscaleActivity;
+            }
+            var runtime = AiRuntime;
+            var reason = runtime.StateReason;
+            return runtime.State switch
+            {
+                AiRuntimeState.Available =>
+                    "AI upscale 4× is ready" +
+                    (runtime.UpscaleRecord?.ModelId is { } model
+                        ? $" ({model}, {runtime.UpscaleRecord.ModelVersion})."
+                        : "."),
+                AiRuntimeState.ProviderMissing =>
+                    $"This machine cannot run the local AI provider: {reason}",
+                AiRuntimeState.RuntimeUnavailable =>
+                    $"The local AI runtime is unavailable: {reason}",
+                _ =>
+                    $"AI upscale 4× is not available: {reason
+                        ?? "the model is not installed."}",
+            };
+        }
+    }
+
+    private AiRuntimeService AiRuntime
+    {
+        get
+        {
+            var existing = Volatile.Read(ref _aiRuntime);
+            if (existing is not null)
+            {
+                return existing;
+            }
+            // R4: ownership is race-free - the lock guarantees at most one
+            // instance is ever created, and DisposeAiAsync parks the same
+            // disposed sentinel under the same lock, so neither this getter
+            // nor an interleaved dispose can create an instance that no one
+            // would reclaim.
+            lock (_aiRuntimeGate)
+            {
+                return _aiRuntime ??= new AiRuntimeService();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Asks the runtime service for its current answer and republishes the
+    /// panel state. Exceptions stay inside the service state machine: refresh
+    /// itself never faults the UI.
+    /// </summary>
+    public async Task RefreshAiUpscaleAsync()
+    {
+        try
+        {
+            await AiRuntime.RefreshAsync();
+        }
+        catch (Exception)
+        {
+            // The service recorded the failure in State/StateReason already.
+        }
+        Raise(nameof(CanUseAiUpscale));
+        Raise(nameof(AiUpscaleStatus));
+    }
+
+    /// <summary>
+    /// Deterministically disposes the AI runtime this view model owns
+    /// (MINOR-8): the contained worker is shut down and the owned scratch root
+    /// under %TEMP% is removed. Idempotent, and safe when the runtime was never
+    /// created — a disposed instance is kept in the lazy slot, so no property
+    /// read after disposal can construct a new service; reads answer the
+    /// unavailable state honestly (CanUseAiUpscale false, the status line says
+    /// the runtime has been disposed, nothing throws). Callers must have
+    /// cancelled and awaited any running export or batch first: the window's
+    /// closing path already does.
+    /// </summary>
+    public async ValueTask DisposeAiAsync()
+    {
+        if (Volatile.Read(ref _aiRuntimeDisposed))
+        {
+            return;
+        }
+        Volatile.Write(ref _aiRuntimeDisposed, true);
+        // The sentinel: when no instance exists yet, construct-then-dispose one
+        // so the lazy getter below has a disposed instance to hand out for the
+        // rest of the process's life. Construction starts nothing, so disposing
+        // a never-started service is only a state reset. The same lock as the
+        // getter serialises the two, so exactly one instance exists either way.
+        AiRuntimeService runtime;
+        lock (_aiRuntimeGate)
+        {
+            runtime = _aiRuntime ??= new AiRuntimeService();
+        }
+        // ConfigureAwait(false) is required here, not just inside the service:
+        // MainWindow.OnClosed joins this task with a blocking Wait on the UI
+        // thread, so a caller-frame continuation posted back to the WPF
+        // dispatcher could never run and the wait would always burn its full
+        // bound once a worker had been started (CR F1).
+        await runtime.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private void SetAiUpscaleActivity(string? text)
+    {
+        _aiUpscaleActivity = text;
+        Raise(nameof(AiUpscaleStatus));
+    }
+
     public string CropLabel
     {
         get => _cropLabel;
@@ -516,7 +697,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         var unrendered = session.Document.UnsupportedEdits;
         Status = unrendered.Count == 0
             ? $"{Path.GetFileName(projectPath)} opened."
-            : $"{Path.GetFileName(projectPath)} opened; this host cannot render " +
+            : $"{Path.GetFileName(projectPath)} opened; this version cannot show " +
               $"{string.Join(", ", unrendered)}.";
     }
 
@@ -594,20 +775,56 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         using var cancellation = new CancellationTokenSource();
         _exportCancellation = cancellation;
         IsExportRunning = true;
+        var aiRequested = _aiUpscaleRequested;
         try
         {
+            if (aiRequested && !AiRuntime.IsAvailable)
+            {
+                // One refresh attempt so the refusal reason is current, not a
+                // stale cached answer, before the export says no.
+                await RefreshAiUpscaleAsync();
+            }
+            var progress = aiRequested
+                ? new Progress<AiUpscaleProgress>(p => SetAiUpscaleActivity(
+                    $"AI upscaling 4×: tile {p.Done} of {p.Tiles}."))
+                : null;
             var plan = await ExportRunner.ExportAsync(_session, _codec, destination,
                                                      _exportFormat, _exportQuality,
                                                      _exportLongEdge,
                                                      stripPrivacyMetadata: !_keepSourceMetadata,
+                                                     aiUpscale: aiRequested,
+                                                     upscaler: aiRequested
+                                                         ? AiRuntime : null,
+                                                     upscaleProgress: progress,
                                                      cancellationToken: cancellation.Token);
             Status = $"Exported {Path.GetFileName(destination)} " +
-                     $"({plan.Format}, {plan.BitsPerChannel}-bit).";
+                     $"({plan.Format}, {plan.BitsPerChannel}-bit)" +
+                     (aiRequested
+                         ? plan.Upscales ? " with a 4× AI upscale."
+                             : "; the 4× AI pass does not apply at this size."
+                         : ".");
+            if (aiRequested)
+            {
+                SetAiUpscaleActivity(null);
+            }
             return destination;
         }
         catch (OperationCanceledException)
         {
             Status = "Export cancelled.";
+            if (aiRequested)
+            {
+                SetAiUpscaleActivity("AI upscaling 4× was cancelled.");
+            }
+            throw;
+        }
+        catch (AiUpscaleUnavailableException error)
+        {
+            Status = $"Export stopped: {error.Message}";
+            if (aiRequested)
+            {
+                SetAiUpscaleActivity(null);
+            }
             throw;
         }
         finally
@@ -622,6 +839,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     /// single-export path and the results are reported one by one, so a file
     /// that fails does not stop the rest. A cancel takes effect before the next
     /// file starts, because the file in flight is already being written.
+    /// With the AI upscale requested the whole batch refuses by type before
+    /// any file starts when the runtime cannot run; once running, each file's
+    /// own size decides whether the pass applies, and the item results say so.
     /// </summary>
     public async Task<IReadOnlyList<BatchExportItem>> BatchExportAsync(
         IReadOnlyList<string> sources, string destinationDirectory)
@@ -638,6 +858,22 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         {
             throw new InvalidOperationException("no photos were selected");
         }
+        var aiRequested = _aiUpscaleRequested;
+        if (aiRequested && !AiRuntime.IsAvailable)
+        {
+            // One refresh so the refusal is the current truth, then the whole
+            // batch is refused before the first file starts: asking for model
+            // pixels and silently getting none for photo number one would be
+            // the dishonest half-batch the single export already refuses.
+            await RefreshAiUpscaleAsync();
+        }
+        if (aiRequested && !AiRuntime.IsAvailable)
+        {
+            var reason = AiRuntime.UnavailableReason
+                ?? "the AI runtime is not available";
+            Status = $"Batch export stopped: {reason}";
+            throw new AiUpscaleUnavailableException(reason);
+        }
         FlushCommit();
         var total = sources.Count;
         var done = 0;
@@ -650,7 +886,15 @@ public sealed class EditorViewModel : INotifyPropertyChanged
                 _session.Document, _codec,
                 new BatchExportRequest(sources, destinationDirectory, _exportFormat,
                                        _exportQuality, _exportLongEdge,
-                                       !_keepSourceMetadata),
+                                       !_keepSourceMetadata,
+                                       aiRequested,
+                                       aiRequested ? AiRuntime : null,
+                                       aiRequested
+                                           ? new Progress<AiUpscaleProgress>(p =>
+                                               SetAiUpscaleActivity(
+                                                   $"AI upscaling 4×: tile {p.Done} of "
+                                                   + $"{p.Tiles}."))
+                                           : null),
                 new Progress<BatchExportItem>(_ =>
                 {
                     done++;
@@ -658,17 +902,28 @@ public sealed class EditorViewModel : INotifyPropertyChanged
                 }),
                 cancellation.Token);
             var exported = results.Count(item => item.Error is null);
+            var upscaled = results.Count(item => item.AiUpscaled == true);
+            var skippedBySize = results.Count(item => item.AiUpscaled == false);
             var folder = Path.GetFileName(destinationDirectory.TrimEnd(
                 Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             Status = results.Count < total
                 ? $"Export cancelled after {results.Count} of {total} photos."
-                : $"Exported {exported} of {results.Count} photos to {folder}.";
+                : $"Exported {exported} of {results.Count} photos to {folder}."
+                  + (aiRequested
+                      ? $" The 4× AI pass ran for {upscaled} file(s); "
+                        + $"{skippedBySize} file(s) were rendered without it "
+                        + "because their requested size makes the pass pointless."
+                      : string.Empty);
             return results;
         }
         finally
         {
             IsBatchRunning = false;
             _batchCancellation = null;
+            if (aiRequested)
+            {
+                SetAiUpscaleActivity(null);
+            }
         }
     }
 
@@ -868,6 +1123,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged
             Raise(nameof(LongEdgeIndex));
             CropLabel = session.Document.Crop is null ? "Original" : "Custom";
             Raise(nameof(HasDocument));
+            // The export pill reads a photo's presence through CanStartExport, so the two are raised
+            // together; one without the other leaves a live predicate showing a dead button.
+            Raise(nameof(CanStartExport));
             Raise(nameof(Title));
         }
         finally
@@ -878,6 +1136,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         await RenderPreviewAsync();
         await RenderOriginalPreviewAsync();
         RefreshState();
+        // One bounded capability probe per adopted document. Without it the
+        // panel's enablement could only change through the checkbox itself —
+        // disabled until ticked, but tickable only after enabled, so a machine
+        // that is ready would never show as ready. Never a timer: adoption is
+        // the natural visibility point, and the service stays lazy.
+        _ = RefreshAiUpscaleAsync();
     }
 
     private void CloseSession()
@@ -904,6 +1168,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         SetHistogram(HistogramBins.Empty);
         DimensionText = "";
         Raise(nameof(HasDocument));
+        Raise(nameof(CanStartExport));
         Raise(nameof(Title));
     }
 

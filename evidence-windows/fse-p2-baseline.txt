@@ -1,0 +1,981 @@
+C:\Users\roham\Documents\Projects\Retouch studio\dev-windows\wt-ui1\Windows\RetouchStudio.AI\WorkerClient.cs(16,24): warning CS0114: 'AIWorkerException.Data' hides inherited member 'Exception.Data'. To make the current member override that implementation, add the override keyword. Otherwise add the new keyword. [C:\Users\roham\Documents\Projects\Retouch studio\dev-windows\wt-ui1\Windows\RetouchStudio.AI\RetouchStudio.AI.csproj]
+  ok studioscore_core.dll reports ABI version 1
+  ok a new document is version 4
+  ok the image path is stored
+  ok a new document starts clean
+  ok a slider rounds to one decimal
+  ok an edit makes the document dirty
+  ok an uncommitted edit is already undoable
+  ok a committed edit creates an undo step
+  ok undo restores the previous state
+  ok undo returns to the clean baseline
+  ok redo reapplies the edit
+  ok save writes the project file
+  ok save marks the document clean
+  ok the file is v4 on disk
+  ok the edit is in the file
+  ok the project reopens with its edit
+  ok a reopened project is clean
+  ok zero removes the slider key
+  ok an unknown top-level key survives a save
+  ok the host's own edit is written
+  ok orientation starts identity
+  ok a quarter turn is kept
+  ok the mirror is kept
+  ok the straighten angle is kept
+  ok identity orientation leaves no key
+  ok a negative turn normalizes to three
+  ok crop starts empty
+  ok crop round-trips
+  ok an empty crop leaves no key
+  ok the export long edge is stored
+  ok a null long edge leaves no key
+  ok a wide photo letterboxes in the preview box
+  ok a tall photo pillarboxes in the preview box
+  ok an empty box has no image rect
+  ok dragging the bottom-right corner grows the crop
+  ok a corner cannot leave the photo
+  ok a corner cannot cross its opposite edge
+  ok moving the crop keeps its size and stays inside
+  ok an arbitrary crop is brought inside
+  ok crop cuts the requested frame
+  ok crop keeps the right pixels
+  ok a quarter turn swaps the axes
+  ok a quarter turn keeps the top-left pixel
+  ok a quarter turn moves the next pixel down
+  ok a mirror swaps left and right
+  ok apply-orientation mirrors an unturned frame
+  ok resize sets the long edge
+  ok flatten composites transparent pixels onto white
+  ok identity is a true no-op
+  ok positive exposure brightens
+  ok full exposure stays on the shared 0.30 EV scale
+  ok negative exposure darkens
+  ok positive warmth raises red over blue
+  ok vignette darkens the corner more than the centre
+  ok a negative vignette changes nothing, as on macOS
+  ok positive clarity leaves a flat field alone
+  ok positive clarity digs the dark side of a step edge
+  ok negative clarity softens the same edge
+  ok the encoder writes a PNG
+  ok the decoder reports the upright size
+  ok PNG colour survives a round trip
+  ok PNG keeps full alpha
+  ok StudioCore plans the exported size
+  ok a JPEG plan is 8-bit and flattened
+  ok the export writes a JPEG
+  ok the export follows the plan
+  ok a PNG plan keeps 16-bit depth and alpha
+  ok the export refuses to overwrite the opened photo
+  ok an orientation-6 JPEG decodes upright
+  load F10 luma 115.442 sd 61.798 (macOS 115.746 / 61.530)
+  ok a 16-bit P3 PNG decodes to the 8-bit host format
+  ok a Display P3 photo is colour-managed to sRGB on decode
+  ok the 16-bit export path is colour-managed the same way
+  ok a zero-adjustment export is pixel-identical
+  ok a transparent source keeps clear and solid pixels
+  ok a PNG export keeps the alpha channel
+  ok a JPEG export flattens clear pixels onto white
+  ok an 8-bit source promotes to the 16-bit buffer exactly
+  ok the plan asks for 16 bits for a PNG
+  ok a PNG export stores 16 bits per sample
+  ok a 16-bit no-op export reads back at 8 bits unchanged
+  ok a 16-bit no-op export keeps every 16-bit sample
+  ok a TIFF export stores 16 bits per sample
+  ok a TIFF export keeps every 16-bit sample
+  adjusted 16-bit export: 766310 of 786432 colour samples off the 8-bit grid
+  ok an adjusted 16-bit export keeps intermediate precision
+  ok a 16-bit source export is sample-exact
+  ok the 16-bit source carries precision 8 bits cannot hold
+  ok a 16-bit export crops the upright frame after the turn
+  ok a cropped 16-bit export keeps every sample
+  ok a 16-bit PNG keeps colour and alpha samples off the 8-bit grid
+  ok a 16-bit TIFF keeps samples off the 8-bit grid
+  ok a 16-bit encode refuses a JPEG
+  8-bit vs 16-bit tone/colour drift: 1 levels max
+  ok both depths apply the same tone and colour maths
+  8-bit vs 16-bit clarity drift: 3 levels max
+  ok clarity at both depths stays inside the 8-bit blur's truncation
+  16-bit fixture depth probe: 16
+  ok the PNG header reports the 16-bit fixture's depth
+  ok the PNG header reports an 8-bit fixture's depth
+  ok a JPEG reports 8 bits
+  exported TIFF depth probe: 16
+  ok the TIFF header reports the export's 16 bits
+  ok the 16-to-8 reduction keeps exact levels and swaps to BGRA
+  8-bit vs 16-bit preview at rest: 1 levels max
+  ok at rest both preview depths show the same picture
+  adjusted 8-bit vs 16-bit preview: 8 levels max
+  ok the adjusted 16-bit preview keeps source levels the 8-bit path lost
+  ok a 16-bit resize sets the long edge
+  ok a 16-bit resize keeps a flat colour
+  ok a 16-bit upscale sets the long edge
+  ok a 16-bit upscale keeps a flat colour
+  ok a 16-bit straighten keeps the frame
+  ok a 16-bit straighten keeps a flat colour
+  ok a 16-bit straighten export writes the whole frame
+  ok a batch reports one result per source
+  ok a batch exports every file
+  ok a batch names the results after the sources
+  ok a batch writes 16-bit PNGs
+  ok a batch leaves the sources untouched
+  ok a batch renders exactly like the single export
+  ok a batch never overwrites a file it did not create
+  ok a batch reports a file it cannot read and exports the rest
+  ok cancelling a batch stops after the file in flight
+  ok a cancelled batch keeps the file it finished
+  ok a cancelled batch starts no later file
+  ok a batch cancelled before it starts writes nothing
+  ok cancelling while a file is being rendered finishes that file
+  ok a mid-render cancel leaves a complete file
+  ok a mid-render cancel starts no later file
+  ok a failed 16-bit export throws
+  ok a failed 16-bit export leaves no destination
+  ok a failed 16-bit export leaves no temp file
+  ok a failed 8-bit export throws
+  ok a failed export keeps an existing destination byte-for-byte
+  ok a failed 8-bit export leaves no temp file
+  ok a cancel inside an 8-bit write is an OperationCanceledException
+  ok a cancelled 8-bit write still reached the encoder
+  ok a cancelled 8-bit write leaves no temp sibling
+  ok a cancelled 8-bit write keeps the existing destination
+  ok a cancel inside a 16-bit write is an OperationCanceledException
+  ok a cancelled 16-bit write still reached the encoder
+  ok a cancelled 16-bit write leaves no temp sibling
+  ok a cancelled 16-bit write keeps the existing destination
+  ok a token cancelled before the call is an OperationCanceledException
+  ok a token cancelled before the call never reaches the codec
+  ok a token cancelled before the call leaves no temp and no destination
+  ok a cancel after decode is an OperationCanceledException
+  ok a cancel after decode never invokes the encoder
+  ok a cancel after decode leaves no temp and no destination
+  ok a successful export replaces the existing destination
+  ok the replacement is the photo the plan describes
+  ok a successful export leaves no temp sibling
+  ok a successful export leaves only the destination
+  ok an export onto a held destination fails
+  ok a refused export keeps the held file byte-for-byte
+  ok a refused export leaves no temp sibling
+  ok an export onto a folder fails
+  ok an export onto a folder leaves the folder empty
+  ok an export onto a folder leaves no temp sibling
+  ok the deny ACE is installed on the destination folder
+  ok the deny ACE blocks this process from writing into the folder
+  ok an export into a write-denied folder fails
+  ok a write-denied export keeps the earlier destination byte-for-byte
+  ok a write-denied folder holds only the earlier destination and no temp
+  ok the sibling recogniser accepts the multi-dot name
+  ok the hidden leftover is a real file the sweep can enumerate
+  ok the sweep removes exactly the stale exact siblings
+  ok the sweep removes the old exact leftover
+  ok the sweep removes a hidden old leftover
+  ok the sweep removes the old metadata tail
+  ok the sweep keeps a fresh exact sibling
+  ok the sweep keeps a fresh metadata tail
+  ok the sweep keeps a dotless name
+  ok the sweep keeps the same basename under another name
+  ok the sweep keeps a plain user file
+  ok the sweep leaves the destination alone
+  ok a second sweep finds nothing to remove
+  ok G01_EXPOSURE_UP reference has the rendered size
+  case G01_EXPOSURE_UP: mae 0.01 rmse 0.1 psnr 68.1 dB changed 3.0% luma delta +0.005
+  ok G04_BLACKS reference has the rendered size
+  case G04_BLACKS: mae 0.007 rmse 0.084 psnr 69.68 dB changed 1.8% luma delta +0.001
+  ok G09_CLARITY_UP reference has the rendered size
+  case G09_CLARITY_UP: mae 0.06 rmse 0.246 psnr 60.33 dB changed 6.5% luma delta -0.038
+  ok G09 stays within one level of the macOS clarity
+  ok G11_VIGNETTE reference has the rendered size
+  case G11_VIGNETTE: mae 0.473 rmse 0.688 psnr 51.38 dB changed 76.4% luma delta -0.401
+  ok G11 stays within one level of the macOS vignette
+  ok Q01_CROP_CENTER renders the approved size
+  case Q01_CROP_CENTER: mae 0 psnr 99 dB changed 0.0%
+  ok Q01_CROP_CENTER matches the macOS reference exactly
+  ok Q02_CROP_EDGE renders the approved size
+  case Q02_CROP_EDGE: mae 0 psnr 99 dB changed 0.0%
+  ok Q02_CROP_EDGE matches the macOS reference exactly
+  ok Q03_STRAIGHTEN_CW renders the approved size
+  case Q03_STRAIGHTEN_CW: mae 0.008 psnr 69.04 dB changed 1.7%
+  ok Q03_STRAIGHTEN_CW rotates in the documented direction
+  ok Q04_STRAIGHTEN_CCW renders the approved size
+  case Q04_STRAIGHTEN_CCW: mae 0.008 psnr 68.85 dB changed 1.7%
+  ok Q04_STRAIGHTEN_CCW rotates in the documented direction
+  ok Q05_STRAIGHTEN_CROP renders the approved size
+  case Q05_STRAIGHTEN_CROP: mae 0.011 psnr 67.87 dB changed 1.5%
+  ok Q05_STRAIGHTEN_CROP rotates in the documented direction
+  ok Q06_TURN_STRAIGHTEN_CROP renders the approved size
+  case Q06_TURN_STRAIGHTEN_CROP: mae 0.014 psnr 66.7 dB changed 2.1%
+  ok Q06_TURN_STRAIGHTEN_CROP rotates in the documented direction
+  ok Q07_MIRROR_CROP renders the approved size
+  case Q07_MIRROR_CROP: mae 0 psnr 99 dB changed 0.0%
+  ok Q07_MIRROR_CROP matches the macOS reference exactly
+  probe Rgba16 decode: kept (512x512 2097152 bytes)
+  probe 16-bit png encode: kept (16 bits stored, PNG IHDR)
+  probe 16-bit tiff encode: kept (16 bits stored, TIFF BitsPerSample)
+  probe HEIC decode: kept (256x256)
+  ok the decoder reads the camera model
+  ok the decoder reports the source resolution
+  ok keeping metadata carries the camera model
+  ok keeping metadata carries the ISO
+  ok keeping metadata keeps the resolution
+  ok a kept export carries no GPS key
+  ok stripping drops the camera model
+  ok stripping drops the GPS block
+  ok stripping keeps the resolution
+  ok keeping metadata works for TIFF
+  ok a kept 16-bit PNG carries the camera model
+  ok a kept 16-bit PNG carries no key outside the allowlist
+  ok stripping drops the camera model from a 16-bit PNG
+  probe System.Photo.CameraManufacturer: dropped
+  probe System.Photo.DateTaken: failed ()
+  probe System.Photo.ExposureTime: dropped
+  probe System.Photo.FNumber: dropped
+  probe System.Photo.IsoSpeed: kept
+  probe System.Photo.Flash: dropped
+  probe System.Photo.WhiteBalance: dropped
+  probe System.GPS.LatitudeRef: dropped
+  probe System.GPS.LongitudeRef: dropped
+  probe System.GPS.Latitude: dropped
+  probe System.GPS.Longitude: dropped
+  probe System.GPS.Altitude: dropped
+  probe System.Comment: dropped
+  ok the Windows decoder reads a carried EXIF block
+  ok the carried XMP packet is readable
+  ok the IPTC resource is read from a Photoshop APP13 block
+  ok a kept export carries the source EXIF block
+  ok the carried EXIF is upright
+  ok the carried EXIF names the exported frame
+  ok the carried EXIF keeps the model
+  ok the carried EXIF keeps the capture date
+  ok the Windows decoder reads the carried model in the export
+  ok the carried XMP keeps the title
+  ok the carried XMP is upright
+  ok a kept JPEG export carries the source IPTC resource
+  ok stripping leaves no carried EXIF
+  ok stripping leaves no XMP
+  ok stripping leaves no IPTC
+  ok a kept 16-bit PNG carries the EXIF block
+  ok the PNG EXIF is upright
+  ok the PNG carries the XMP packet
+  ok a PNG export has no IPTC container
+  ok a malformed IPTC block is skipped
+  ok an invalid EXIF block is skipped without failing the export
+  ok a crop exports the cropped frame
+  ok a cropped export names the cropped frame in EXIF
+  ok a cropped export is upright
+  ok a cropped export keeps the XMP title
+  ok a cropped export leaves no camera thumbnail
+  ok a quarter turn exports the turned frame
+  ok a turned export names the turned frame in EXIF
+  ok a turned export is upright
+  ok a long-edge resize exports the resized frame
+  ok a resized export names the resized frame in EXIF
+  ok a resized export is upright
+  ok the composer builds an EXIF block
+  ok the composed block names the camera
+  ok the composed block is upright
+  ok a source with nothing to describe composes no block
+  ok the composed block records the capture time
+  ok the composed block records the GPS position
+  ok the spliced block keeps the capture time
+  ok the spliced block keeps the GPS position
+  ok the decoder reads the composed model
+  ok the decoder reads the composed capture date
+  ok the decoder reads the composed exposure
+  ok the decoder reads the composed aperture
+  ok the decoder reads the composed lens
+  composed GPS through WIC: absent
+  third-party GPS file:
+  decoded System.GPS.Latitude: absent
+  decoded System.Photo.DateTaken: System.DateTimeOffset = 1/2/2026 3:04:05 AM +03:30
+  ok a TIFF source exports a composed EXIF block
+  ok the composed EXIF names the exported frame
+  colour source JPEG: embedded RGB mntr profile, "sRGB (Retouch Studio)", 6664 bytes
+  ok an exported JPEG declares an RGB display profile
+  ok the JPEG profile carries the generated description
+  ok an exported PNG declares the same profile bytes
+  ok stripping the source identity keeps the colour profile
+  colour TIFF (documented gap): no embedded profile (readers assume sRGB)
+  ok a macOS v4 project opens on Windows
+  ok the photo path comes from the project
+  ok the crop arrives as named geometry
+  ok the orientation arrives
+  ok the adjustments arrive
+  ok a saved v4 project keeps every record
+  ok an unknown top-level key survives the Windows save
+  ok the required feature survives the Windows save
+  ok an edit on Windows reopens with the project
+  ok a reopened project keeps the unknown key on the next save
+  ok a macOS v3 project opens as the current record
+  ok a v3 project saves as v3
+  ok a v3 save keeps the unkeyed geometry
+  ok a v3 save keeps every record
+  ok a macOS v5 project opens as v5
+  ok the masks reach the Windows document
+  ok the mask's face association reaches the Windows document
+  ok a masked project names the edit this host cannot render
+  ok a saved v5 project keeps every record
+  ok a v5 save keeps the mask ids
+  ok a snapshot records the photo's size and date
+  ok the document survives a snapshot round trip
+  ok the write context survives a snapshot round trip
+  ok the saved time survives a snapshot round trip
+  ok the photo identity survives a snapshot round trip
+  ok an unchanged photo is recognised as the snapshot's photo
+  ok a snapshot of a missing photo records no identity, and says so
+  ok a photo replaced at the same path is noticed
+  ok an unknown project key survives recovery
+  ok a non-snapshot file is refused, not thrown on
+  ok an autosave writes the working slot
+  ok the working slot leaves no temporary file
+  ok the working slot reads back the document that was written
+  ok autosave time never goes backwards
+  ok a clean launch lists no copies
+  ok a launch lifts the crashed document into a candidate
+  ok each crashed document keeps its own independent copy
+  ok candidates are listed oldest first
+  ok a later autosave cannot change an earlier candidate
+  ok a corrupt candidate is quarantined and not listed
+  ok a corrupt working slot is quarantined and the slot is freed
+  ok quarantine keeps the unreadable bytes
+  ok a copy that cannot be quarantined stays in place
+  ok a working slot that cannot be lifted stays whole and is offered
+  ok restoring a slot that could not be lifted keeps it whole
+  ok a restore writes the working copy and deletes the candidate
+  ok the restored working copy is the candidate's document
+  ok a crash before the restore write leaves the candidate
+  ok a crash after the restore write leaves both complete copies
+  ok discarding one copy leaves the other
+  ok a missing candidate is refused and nothing is written
+  ok another document's autosave is not dropped
+  ok the document's own autosave is dropped
+  ok a foreign file name is not a candidate
+  ok the working copy is written before the lock
+  ok a working slot another program holds is not replaced
+  ok a failed working write keeps the previous bytes
+  ok a failed working write leaves no temp sibling
+  ok a slot that cannot be lifted is offered as a candidate
+  ok an unresolved slot is not overwritten by an autosave
+  ok an unresolved slot keeps the bytes the launch offered
+  ok the refused autosave leaves no temp sibling
+  ok a restore that cannot write reports failure
+  ok a failed restore leaves the slot locked
+  ok discarding the copy frees the slot
+  ok after the slot is resolved an autosave writes again
+  ok the copy that landed is the one written after the decision
+  ok a saved project is on disk and cleaned up
+  ok saving over a held project fails
+  ok a failed save leaves no temp sibling
+  ok a failed save leaves the held file byte-for-byte
+  ok a failed save leaves the earlier project untouched
+  ok a failed save leaves the project path unchanged
+  ok a failed save leaves the document dirty
+  ok saving onto a directory fails
+  ok saving onto a directory leaves the directory
+  ok saving onto a directory leaves no temp sibling
+  ok a retried save writes the project
+  ok a retried save leaves no temp sibling
+  ok a retried save marks the document clean
+  ok a retried save records the new project path
+  ok the editor holds the photo before the exclusion checks
+  ok a running batch is marked as running
+  ok a single export is refused while a batch runs
+  ok a refused single export writes nothing
+  ok a refused single export does not claim the single slot
+  ok the batch that held the lock still exported
+  ok a running single export is marked as running
+  ok a batch is refused while a single export runs
+  ok a refused batch creates no destination folder
+  ok a refused batch does not claim the batch slot
+  ok the single export that held the lock still wrote its file
+  perf preview 1600x1067 nine sliders: median 178 ms (178 175 179 175 183)
+  ok a photo-sized adjusted preview renders inside 3 s
+  ok the same document renders the same pixels twice
+  perf 16-bit PNG export 474 ms
+  ok a 16-bit PNG export of the same document finishes inside 30 s
+  ok forty successive crop/turn/clarity documents all render
+  ok the last stress document renders the same pixels twice
+  ok an uncropped, unturned stress document keeps the photo size
+  stress heap growth 6.5 MB over twenty preview renders
+  ok twenty photo-sized renders keep the managed heap flat
+  memory working set 392 MB, peak 469 MB after sixty renders
+  ok a macOS project names every edit this host cannot render
+  ok a v3 project is checked the same way
+  ok a new document names nothing, though its file carries the auto-retouch settings
+  ok the template still writes the settings macOS expects
+  ok a project with no extra edits names none
+  ok the auto-retouch settings are not edits
+  ok one sticker is enough to warn
+  ok a skin amount and a look are named
+  ok the background blend amount alone changes nothing
+  ok a removed background is named
+  ok one HSL band amount is named
+  ok the nine sliders this host draws are not edits
+  ok a texture amount alone is named
+  ok a zero texture amount names nothing
+  ok a look amount with no identifier is named
+  ok a negative look amount with no identifier at all is named
+  ok an empty identifier and a zero strength name nothing
+  ok an identifier with a zero strength is still named
+  ok both halves of one look name it once
+  ok the cleared-look sentinel with a stale amount names nothing
+  ok a real identifier with the same amount is still named
+  ok a square preset crops three quarters of the width
+  ok a 16:9 preset keeps the full width and crops the height
+  ok a 16:9 preset bands a 9:16 photo but crops nothing once turned
+  ok the original preset has no crop
+  ok the crop readout follows the upright frame
+  ok the crop readout never shows a zero side
+  ok a 16:9 preset plus a quarter turn exports a 16:9 frame
+  ok a crop takes the upright frame's left half after a quarter turn
+  ok the 16-bit export turns and crops the same frame
+  ok a quarter turn moves the crop to the frame's top half
+  ok four turns leave the crop where it was
+  ok a mirror moves the crop to the other side
+  ok a crop chosen before a turn keeps the same photo region
+  ok a mirror follows the quarter turn in both depths
+  ok a straighten covers every corner from inside the photo
+  ok a crop renders the rounded 205x134 region
+  ok every crop pixel is the photo pixel at that offset
+  ok a horizontal flip mirrors each pixel across its row
+  ok a quarter turn maps each output pixel to its clockwise source
+  ok the histogram bins each channel and luma separately
+  ok a coarser histogram folds the same pixels into fewer bins
+  ok a histogram of nothing is empty
+  ok zoom steps by 1.5 and stops at the 4x ceiling
+  ok zooming about a point keeps the image pixel under it
+  ok a drag stops at the canvas edge in both directions
+  ok zooming back to fit drops the pan and the badge
+  ok a double-click toggles between fit and 4x
+  ok zoom out floors at fit
+  ok the split starts at 45% of the displayed photo
+  ok a split drag is measured against the displayed width
+  ok a split on a zero-width photo keeps its fraction
+  ok the menu bar has the six macOS sections in order
+  ok each section header is the English title
+  ok no two menu items share an id
+  ok every item is listed by its section, or by the submenu it lives in
+  ok a child item only lives under a submenu that exists in the same section
+  ok a top level submenu is the only item that may have children
+  ok only separators are titled away
+  ok a submenu is never invokable, and only a submenu holds items
+  ok every disabled item gives a plain reason and carries the parity row that tracks it
+  ok the disabled items are exactly the features this version does not have
+  ok a disabled item carries no gesture the host would swallow
+  ok a toggle names the flag its check mark reads, and a push item names none
+  ok an item is enabled exactly when the flags it needs are set
+  ok a check mark follows only its own flag
+  ok the recents submenu is built from the catalog's own two items
+  ok a recent file that vanished is named in the macOS sentence
+  ok the host binds every command the menu offers
+  ok an item the menu does not offer has no command
+  ok the rows the renderer binds are exactly the rows the map carries
+  ok every menu item runs its own handler, once
+  ok a command the catalog does not list is never reachable
+  ok an unmet editor state keeps a command from running
+  ok the enabled answer is the catalog rule and nothing else
+  ok every declared gesture gets exactly one binding
+  ok a binding answers the command the catalog names for that key
+  ok the text a menu draws is the Ctrl spelling of the same key
+  ok no command claims a key the host keeps for itself
+  ok the peek key is reserved and answers no command
+  ok the two spellings of one physical intent are both registered
+  ok redo answers the Windows alias as well as the macOS shift
+  ok cancel crop answers Escape, the key the host already holds while cropping
+  ok the ⌘ text matches the gesture each command declares
+  ok every bound ⌘ shortcut has its macOS spelling on record
+  ok a gesture with Ctrl spells itself as ⌘ and a bare key stays bare
+  ok the map refresh reaches every bound command exactly once
+  ok an item shows the gesture that is actually installed
+  ok a new store starts empty and names the host's file
+  ok the newest open is the first entry
+  ok an entry is named the way macOS names it, extension included
+  ok repeating an open moves it up instead of doubling it
+  ok the same path in another case is the same entry
+  ok the list stops at the macOS limit of eight
+  ok a written list is read back in the same order
+  ok the list is one JSON file and no temporary survives the write
+  ok reading drops a path that no longer exists
+  ok a path that died since it was listed is dropped on the next open
+  ok the pruned list is what the next launch reads
+  ok a list with nothing dead reports no change
+  ok a written list is one file, read back whole, with no temporary left
+  ok a store that cannot write keeps working in memory
+  ok clearing empties the list and the file says so
+  ok a corrupt list reads as no history
+  ok an empty file reads as no history
+  ok a file of the wrong shape reads as no history
+  ok a malformed entry is skipped and a missing name is derived
+  ok a list longer than the limit is cut to it on the way in
+  ok a missing file is no history rather than a failure
+  ok the harness override moves the whole store off the profile
+  ok with no override the list lives under the user's local state
+  ok a card shows its headline and its detail as one line
+  ok the newest card is last
+  ok a card stays for its whole window and then leaves
+  ok the auto-dismiss window is the macOS six seconds
+  ok an error is one sentence a check can match
+  ok a failure with no detail is the headline alone
+  ok the card and the repeat match use the same line
+  ok an error stays until it is dismissed
+  ok a repeat of the same failure renews the card instead of stacking it
+  ok a different error joins the stack
+  ok the stack is capped so a failing loop cannot bury the window
+  ok dismissing by id removes exactly one card
+  ok clearing empties the queue
+  ok the surface mirrors what the queue holds
+  ok a steady state repaints nothing
+  ok the surface expires a card that is done
+  ok an error survives the surface timer
+  ok the dismiss command takes the card itself
+  ok a command handed something that is not a card changes nothing
+  ok the host can drop every card when a window closes
+  ok the rail shows only modes this host backs
+  ok a rail entry either names an inspector section or switches the canvas
+  ok the navigation entries name three distinct sections that exist
+  ok the deferred modes stay off the rail, each with a plain reason and a row
+  ok a rail entry describes more than its own label
+  ok the rail can be read back by id
+  ok a rail entry is enabled by the flags it names
+  ok the enabled binding is the catalog rule, not a XAML guess
+  ok compare reads the canvas and a destination reads the active entry
+  ok an entry that cannot be used is never shown as the current one
+  ok a binding the rail cannot read is off rather than an exception
+  ok clicking an entry navigates once and marks itself active
+  ok a mode the host does not have is never navigated
+  ok a destination without a document does not answer
+  ok a toggle acts on the canvas without stealing the active entry
+  ok the rail exposes the catalog's visible entries and its live flags
+  ok a refresh re-announces the state the rail binds
+  ok the window can mark what the inspector is already showing
+  ok the rail's own command selects an entry
+  ok something that is not an entry is ignored
+  ok an empty recent list still shows a row
+  ok the empty recent row is findable by id and says No Recent Files
+  ok clearing an empty list is offered but ruled off
+  ok recent rows, a divider and the clear row are the whole submenu
+  ok recent entry rows carry stable menu.recent.n ids
+  ok a recent row says the name the folder says
+  ok a recent row points at the path behind the name
+  ok choosing a row hands that entry to the window
+  ok the rows are re-read when the submenu opens
+  ok the bar carries the six catalog sections in order
+  ok a feature the host does not have is a stated reason, not a dead row
+  ok the accent the design layer publishes is the macOS chartreuse #DFF57A
+  ok the code-built accent brush is the same colour as the token
+  ok the Bone token is the reference's #F6F6F6
+  ok the Background token is the reference's #1D1D1D
+  ok the Panel token is the reference's #242424
+  ok the Inset token is the reference's #2E2E2E
+  ok the Raised token is the reference's #383838
+  ok the Text token is the reference's #F2F2F2
+  ok the Muted token is the reference's #A3A3A3
+  ok the Faint token is the reference's #969696
+  ok the AccentBright token is the reference's #EFF9AE
+  ok the AccentInk token is the reference's #1B2105
+  ok the Sky token is the reference's #8FC8F8
+  ok the SkyInk token is the reference's #061F32
+  ok the Positive token is the reference's #8BC9A8
+  ok the Warning token is the reference's #D9AD70
+  ok the OverlayEye token is the reference's #90BED0
+  ok the OverlayLip token is the reference's #DA9894
+  ok the measured Shell surface is #1D1D1D
+  ok the measured Bar surface is #1D1D1D
+  ok the measured Card surface is #202020
+  ok the measured Canvas surface is #232323
+  ok the measured Separator surface is #3A3A3A
+  ok the measured Scrim surface is #A6000000
+  ok the markup's RsBone is the token's #FFF6F6F6
+  ok the code's bone brush is the Bone value #FFF6F6F6
+  ok the markup's RsBackground is the token's #FF1D1D1D
+  ok the code's background brush is the Background value #FF1D1D1D
+  ok the markup's RsWindow is the token's #FF1D1D1D
+  ok the code's window brush is the Background value #FF1D1D1D
+  ok the markup's RsPanel is the token's #FF242424
+  ok the code's panel brush is the Panel value #FF242424
+  ok the markup's RsInset is the token's #FF2E2E2E
+  ok the code's inset brush is the Inset value #FF2E2E2E
+  ok the markup's RsRaised is the token's #FF383838
+  ok the code's raised brush is the Raised value #FF383838
+  ok the markup's RsText is the token's #FFF2F2F2
+  ok the code's text brush is the Text value #FFF2F2F2
+  ok the markup's RsMuted is the token's #FFA3A3A3
+  ok the code's muted brush is the Muted value #FFA3A3A3
+  ok the markup's RsFaint is the token's #FF969696
+  ok the code's faint brush is the Faint value #FF969696
+  ok the markup's RsAccent is the token's #FFDFF57A
+  ok the code's accent brush is the Accent value #FFDFF57A
+  ok the markup's RsAccentBright is the token's #FFEFF9AE
+  ok the code's accentBright brush is the AccentBright value #FFEFF9AE
+  ok the markup's RsAccentInk is the token's #FF1B2105
+  ok the code's accentInk brush is the AccentInk value #FF1B2105
+  ok the markup's RsAccentSoft is the token's #21DFF57A
+  ok the code's accentSoft brush is the AccentSoft value #21DFF57A
+  ok the markup's RsAccentFill is the token's #B8DFF57A
+  ok the markup's RsSky is the token's #FF8FC8F8
+  ok the code's sky brush is the Sky value #FF8FC8F8
+  ok the markup's RsSkyInk is the token's #FF061F32
+  ok the code's skyInk brush is the SkyInk value #FF061F32
+  ok the markup's RsSkySoft is the token's #218FC8F8
+  ok the code's skySoft brush is the SkySoft value #218FC8F8
+  ok the markup's RsSkyFill is the token's #B88FC8F8
+  ok the markup's RsPositive is the token's #FF8BC9A8
+  ok the code's positive brush is the Positive value #FF8BC9A8
+  ok the markup's RsWarning is the token's #FFD9AD70
+  ok the code's warning brush is the Warning value #FFD9AD70
+  ok the markup's RsWarn is the token's #FFD9AD70
+  ok the code's warning brush is the Warning value #FFD9AD70
+  ok the markup's RsEyeOverlay is the token's #FF90BED0
+  ok the code's eyeOverlay brush is the OverlayEye value #FF90BED0
+  ok the markup's RsLipOverlay is the token's #FFDA9894
+  ok the code's lipOverlay brush is the OverlayLip value #FFDA9894
+  ok the markup's RsStroke is the token's #16F6F6F6
+  ok the code's stroke brush is the Stroke value #16F6F6F6
+  ok the markup's RsStrokeHover is the token's #1FF6F6F6
+  ok the code's strokeHover brush is the StrokeHover value #1FF6F6F6
+  ok the markup's RsHairline is the token's #13F6F6F6
+  ok the code's hairline brush is the Hairline value #13F6F6F6
+  ok the markup's RsTrack is the token's #24F6F6F6
+  ok the code's track brush is the Track value #24F6F6F6
+  ok the markup's RsZeroTick is the token's #38F6F6F6
+  ok the code's zeroTick brush is the ZeroTick value #38F6F6F6
+  ok the markup's RsBullet is the token's #DFF6F6F6
+  ok the markup's RsShellSurface is the token's #FF1D1D1D
+  ok the code's shellSurface brush is the Shell value #FF1D1D1D
+  ok the markup's RsBarSurface is the token's #FF1D1D1D
+  ok the code's barSurface brush is the Bar value #FF1D1D1D
+  ok the markup's RsCardSurface is the token's #FF202020
+  ok the code's cardSurface brush is the Card value #FF202020
+  ok the markup's RsCanvasSurface is the token's #FF232323
+  ok the code's canvasSurface brush is the Canvas value #FF232323
+  ok the markup's RsSeparator is the token's #FF3A3A3A
+  ok the code's separator brush is the Separator value #FF3A3A3A
+  ok the markup's RsScrim is the token's #A6000000
+  ok the code's scrim brush is the Scrim value #A6000000
+  ok the palette colour RsColorShell is #FF1D1D1D
+  ok the palette colour RsColorCard is #FF202020
+  ok the palette colour RsColorSeparator is #FF3A3A3A
+  ok the palette colour RsColorText is #FFF2F2F2
+  ok the palette colour RsColorMuted is #FFA3A3A3
+  ok the palette colour RsColorAccent is #FFDFF57A
+  ok the palette colour RsColorSky is #FF8FC8F8
+  ok the palette colour RsColorInset is #FF2E2E2E
+  ok the palette colour RsColorRaised is #FF383838
+  ok the palette colour RsColorWarning is #FFD9AD70
+  ok the S1 key ShellBrush reads RsColorShell instead of a second hex
+  ok the S1 key PanelBrush reads RsColorCard instead of a second hex
+  ok the S1 key LineBrush reads RsColorSeparator instead of a second hex
+  ok the S1 key TextBrush reads RsColorText instead of a second hex
+  ok the S1 key MutedBrush reads RsColorMuted instead of a second hex
+  ok the S1 key AccentBrush reads RsColorAccent instead of a second hex
+  ok the S1 key SkyBrush reads RsColorSky instead of a second hex
+  ok the scan reads the host's own sources, not an empty tree
+  ok no retired literal survives outside a comment anywhere in the host source
+  ok the retired accent is not reachable through any token
+  ok no colour the markup paints literally is outside the token family
+  ok the window's own ground is the shell surface, not a literal
+  ok the registry holds the twenty-eight marks ported from the macOS source
+  ok the skin pill's mark sparkles is drawn, not a character
+  ok the heal pill's mark bandage is drawn, not a character
+  ok the reshape pill's mark face.smiling is drawn, not a character
+  ok the detail pill's mark eye is drawn, not a character
+  ok the makeup pill's mark paintpalette is drawn, not a character
+  ok the color pill's mark camera.filters is drawn, not a character
+  ok the look pill's mark film is drawn, not a character
+  ok the crop pill's mark crop is drawn, not a character
+  ok the body pill's mark figure.stand is drawn, not a character
+  ok the background pill's mark person.and.background.dotted is drawn, not a character
+  ok the art pill's mark star.circle is drawn, not a character
+  ok the analysis pill's mark viewfinder is drawn, not a character
+  ok the body, background and art pills carry their macOS glyph names and a fill
+  ok the chrome mark arrow.down.to.line.compact is drawn
+  ok the chrome mark arrow.uturn.backward is drawn
+  ok the chrome mark arrow.uturn.forward is drawn
+  ok the chrome mark questionmark.circle is drawn
+  ok the chrome mark arrow.counterclockwise is drawn
+  ok the chrome mark photo.on.rectangle.angled is drawn
+  ok the chrome mark sparkles is drawn
+  ok the chrome mark wand.and.stars is drawn
+  ok the chrome mark photo is drawn
+  ok the chrome mark checkmark.circle.fill is drawn
+  ok the chrome mark exclamationmark.triangle.fill is drawn
+  ok the chrome mark chevron.down is drawn
+  ok the chrome mark lock.shield is drawn
+  ok the five empty-state bullets each carry a drawn mark
+  ok every glyph the markup names resolves in the registry
+  ok no mark is drawn through a text stack
+  ok no emoji or pictograph stands in for a mark anywhere in the shell
+  ok the stroke weight follows the reference's weight rule
+  ok the stroke weight is clamped so a tiny mark is visible and a huge one is not
+  ok the bar carries twelve pills in the reference's order
+  ok each pill's title, subtitle and help are its own words
+  ok no two pills share a glyph
+  ok the twelve shortcuts are the reference's keys, one per pill
+  ok a pill this host cannot run says why, in the catalogue rather than in a guess
+  ok every pill's panel is a section the accordion actually has
+  ok the panel a pill opens names that pill, so selecting one moves the right section
+  ok the pill template draws the mark at the metric size, not a typed number
+  ok the bar's centre label is the reference's empty sentence
+  ok the help mark says there is no tour, in words a person reads, and the markup switches it off with it
+  ok the generative cards say why they cannot be used, on the control, without the project's own vocabulary
+  ok the two strength tracks carry the reference's own defaults
+  ok the strength labels render uppercased from an unchanged title
+  ok the Quick Edit chips are the three the capture shows, with an instruction each
+  ok the mask affordances are Point, Brush and Box in that order
+  ok the accordion is the reference's eleven sections then the host's two
+  ok the eleven come first, in InspectorView.Panel order
+  ok every section has a unique automation id the harness can walk
+  ok the three sections the S1 navigation names keep their ids
+  ok Skin is the nine sliders the capture shows, in order
+  ok a bipolar row straddles zero and a one-sided row starts at it
+  ok the nine colour sliders are the engine's own nine keys, in reference order
+  ok a row that claims to write to the engine names a property the engine has
+  ok a row with no key behind it is read-only and carries the sentence that says why
+  ok the two host sections are bodies rather than rows
+  ok the preset section says there is nothing installed, not an empty grid
+  ok a panel that changes nothing here explains itself in the note the section prints
+  ok every published explanation has a place to be printed in the mounted markup
+  ok every row id is unique inside its section, so a reset can name its target
+  ok the ToolRailHost region is handed its ShellState in the constructor
+  ok the BarStatusHost region is handed its ShellState in the constructor
+  ok the LeftColumn region is handed its ShellState in the constructor
+  ok the AccordionHost region is handed its ShellState in the constructor
+  ok the EmptyStateHost region is handed its ShellState in the constructor
+  ok the ModeRail region is handed its ShellNavigation in the constructor
+  ok the ToastHost region is handed its ToastSurface in the constructor
+  ok the window's own context stays the view model, which keeps the S1 bindings alive
+  ok all thirteen sections are mounted, in catalogue order
+  ok the mount table names the catalogue exactly
+  ok every section the markup opens has a property to open it with
+  ok each mounted header is the section the table names, and no other section's
+  ok the bar iterates the twelve tools from the state
+  ok a pill is drawn by the shell's own style rather than a default button
+  ok the pill template draws the item's mark and flips when it is selected
+  ok a pill selects through the state rather than a handler the shell does not have
+  ok the bar exposes undo, redo, help and export with their automation ids
+  ok the columns take their widths from the metrics rather than typed numbers
+  ok no column or row length is bound to a Core metric, which is a double
+  ok the canvas keeps the live plane and the empty state in one card
+  ok the empty state leaves the tree the moment a photo opens
+  ok the empty state offers the reference's pill and the five bullet sentences
+  ok the left column carries the three cards the capture shows
+  ok the generative controls that cannot act are switched off in markup
+  ok the names the S1 code-behind needs survived the mount
+  ok each preserved name is still something the code-behind reaches
+  ok the orphaned hint name stays a residue: mounted, unaddressed, never written
+  ok no two elements in the window claim the same automation id
+  ok every id the capture harness addresses by name is set in the markup
+  ok no automation id is written on a type that cannot raise an automation peer
+  ok the S1 rail navigation reaches the accordion it must open
+  ok every handler the window's markup names exists in the code-behind
+  ok every resource the markup asks for is defined in the merged layer
+  ok no resource key is written twice, so nothing is silently shadowed
+  ok the row template selector answers every kind a row can be
+  ok each template the selector names is a template the shell defines
+  ok a section body iterates its own rows through the selector
+  ok the host bodies keep the window's view model rather than the section
+  ok every binding in the mounted shell resolves against the object it is given
+  ok the section header toggles the section it is drawn for, and announces itself
+  ok the header the markup mounts is the automation subclass, and its peer is its own
+  ok a section header draws one line and turns one chevron in place, as the reference header does - the hint belongs to the tooltip, not to the column
+  ok the header raises an ExpandCollapse property change when its state moves, so a client that is watching hears the panel open without a press
+  ok a collapsed section still shows the mark that opens it
+  ok the AI card states the selected action before it offers the chips, as the reference orders them
+  ok the mounted shell regions quote the catalogues rather than their own sentences
+  ok the AI card's local-note deviation is the wording the evidence file records
+  ok the zoom bullet's input deviation is the wording the evidence file records
+  ok the AI card prints no reason line, while the controls still carry it
+  ok the empty-state sentence is the reference's own wording, generated from its list
+  ok the open dialog filters on exactly its declared table, which covers the promise
+  ok HEIC opens, never exports, and the empty state says nothing about saving
+  ok the scope sentence's slider count is the colour section's measured wired rows
+  ok the accordion footer quotes the host's scope sentence rather than typing it
+  ok the reference's macOS sentence is kept only as a note, never displayed
+  ok the empty state titles the canvas the reference's way
+  ok the read-only sentences name the feature and what to expect, not the migration
+  ok the 294 displayed sentences carry no internal vocabulary
+  ok an unwired entry keeps its matrix citation in the parallel field, never in the copy
+  ok the harness has one application object and App.xaml is read into it
+  ok the window's own markup loads on an STA thread without a XamlParseException
+  ok every x:Name the markup declares is a part of the loaded window
+  ok the S1 surface is still addressable on the loaded window
+  ok the loaded tree carries the automation ids an inspector walk starts from
+  ok the three columns hold the reference widths after the load
+  ok the GridLength bridge carries Core's number rather than a copy of it
+  ok the window's minimum size came through the markup as the reference's
+  ok the empty-state glyph took its size from the metric, which is a double
+  ok each mounted region is bound to the shell state the screenshot will render
+  ok loading the window showed nothing
+  ok the menu bar filled from the application's own templates
+  ok the window's opening box is the reference's content plus this machine's non-client frame, which is what leaves the shell 1320x860 as the target has it
+  ok the frame metric is a real window's frame: equal sides, a caption taller than the border, and the overhead the first capture measured reported alongside
+  ok the window is resizable, sizes to itself, and centres, so a capture pass can give it the target's frame and find the shell inside it
+  ok the markup names the reference's own numbers and carries neither the invented size nor the invented bottom inset
+  ok on a screen with room, a frame of 8,31,8,8 around 1320x860 gives 1336x899
+  ok when the compensated box would not fit, the width falls back to the reference minimum instead of growing past the screen
+  ok an unknown work area leaves the compensation alone instead of inventing a size
+  ok a screen too small for the reference is refused at the reference's own minimum, whose client size is the floor window #6 measured (D9)
+  ok the three columns take the reference's equal gutter, which is one token and not four numbers
+  ok the bar sits at the top gutter with no bottom inset of its own, and pads its pills by 8
+  ok the loaded window has the three generated lists to read names from
+  ok the tool pills are the catalogue's twelve, in order, so an id a driver builds from the catalogue is an id the tree answers
+  ok the workspace rail addresses its modes mode.<id>, for the same reason
+  ok no generated item introduces itself as a record: the containers and the item peers both say the catalogue's own words
+  ok the harness laid the shell out so its peers could be read, without showing it
+  ok the 17 ids the capture harness addresses are nodes in the peer tree
+  ok each region's node sits under its container's node, so a driver finds a card and not a flat window
+  ok the nodes the markup names also answer with that name
+  ok the deleted band is gone and nothing took its id
+  ok the hint id is gone from the tree entirely
+  ok the four gated regions left the tree while no photo is open and nothing is edited (P1)
+  ok the inspector accordion sits in a constrained viewer whose overlay scrollbar exists
+  ok an accordion taller than its viewport yields a scrollable extent, not clipped rows
+  ok all thirteen sections are reachable by scrolling, at the reference's own size
+  ok the status card is reachable inside the left column's scroll, not clipped away
+  ok selecting a tool names the section it opened, so the window can scroll to it
+  ok each of the twelve pills has a key the host can press
+  ok the bare key moves the panel, and a held, typed or unclaimed one leaves it alone
+  ok no modifier-free binding sits on a key that types a character
+  ok the window routes these presses through the handler that has the rule
+  ok every resource key the markup names is defined somewhere it can reach
+  ok every x:Static member exists in the code the assembly carries
+  ok no x:Static site hands a property a value its type cannot take
+  ok every x:Static site in the markup was readable well enough to type-check
+  ok the old shape is proven fatal, not merely disfavoured — a raw double on ColumnDefinition.Width throws the crash log's message
+  ok the same probe accepts the bridge and lands the reference width
+  ok the window's own markup loads as loose XAML, so the file itself is what is proven
+  ok the same file with the fix reverted throws on the width, which is how the regression is caught rather than asserted
+  ok the live checks have a parsed design layer to work with — built from the application object's own table
+  ok the design layer carries the token family, the chrome and the row templates
+  ok the markup asks for a usable number of resources
+  ok every resource the markup names exists in the live table
+  ok the runtime brush RsAccent is #FFDFF57A
+  ok the runtime brush RsAccentInk is #FF1B2105
+  ok the runtime brush RsBackground is #FF1D1D1D
+  ok the runtime brush RsBarSurface is #FF1D1D1D
+  ok the runtime brush RsCardSurface is #FF202020
+  ok the runtime brush RsCanvasSurface is #FF232323
+  ok the runtime brush RsSeparator is #FF3A3A3A
+  ok the runtime brush RsSky is #FF8FC8F8
+  ok the runtime brush RsFaint is #FF969696
+  ok the value read-out takes its ink from the neutral text token and no accent variant of it exists (G9)
+  ok every brush in the live design layer is frozen, so the window paints with shared instances
+  ok the accent the window paints with is the reference's chartreuse, frozen
+  ok each S1 key resolves to the reference token it was pointed at
+  ok no live brush carries a colour the accent fix retired
+  ok the slider geometry converter is the object the markup declared
+  ok an untouched bipolar row sits its handle on the middle of the groove
+  ok a handle at either end of the range stays inside the card
+  ok a range whose neutral is not zero fills from its own start, not from nothing
+  ok the neutral tick of a range that excludes zero is drawn on the groove
+  ok the state converter is the object the markup declared
+  ok a true state is a visible element and a false one is gone rather than a gap
+  ok an active pill takes the window's own ground as its ink and an inactive one the faint
+  ok the row template selector is the object the markup built
+  ok the selector answers every row kind the catalogue can name
+  ok every catalogue row is given a template by its kind
+  ok each row template builds a visual that carries content, not an empty shell
+  ok a skin row presents a real slider rather than a painted track
+  ok the slider carries the row's own automation identity into the visual tree
+  ok the slider's range comes from the catalogue, not from a control default
+  ok the slider is switched off because no engine behind it can take the value
+  ok the row's read-out and label are the catalogue's own words
+  ok a bipolar row is given the range that straddles its neutral value
+  ok a note row shows its sentence rather than a control nobody can use
+  ok the histogram row builds its planes without a value behind the row
+  ok a colour well states its reason on the control the pointer would reach
+  ok the accordion style is a real style the mounted markup can apply
+  ok each section builds one header toggle, named for the trigger that shows the body
+  ok a section header is a toggle that announces the section's own id and title
+  ok the open section's header reads as checked to the automation tree
+  ok the collapsed sections' headers read as unchecked
+  ok closing the header writes the state back, so one fact governs the panel
+  ok the accordion template realizes the named body part its trigger addresses
+  ok a collapsed section keeps its body off screen
+  ok reopening the header brings the body back and the state with it
+  ok the header's command is the state's own expand command, aimed at the section
+  ok each mounted section header carries its catalogue identity
+  ok the mounted headers announce thirteen distinct ids, so a walk can name each panel
+  ok the shell starts where the capture does: the skin pill and its panel open
+  ok exactly one panel is open at rest - the reference's own open set is one panel
+  ok one pill is highlighted and it is the selected one
+  ok choosing the colour pill opens the panel that drives it and closes the last
+  ok the selection names the section it opened, which is the scroll cue the window reads
+  ok the highlight follows the selection rather than lagging behind it
+  ok a pill that cannot run here is still selectable and still says why, in plain words
+  ok choosing an unwired tool opens its panel, which is where the reason is read
+  ok a panel's reason is the sentence its body prints, not a second copy of it
+  ok three panels change the photo on this host and the ten that cannot are named
+  ok an id the rail does not have selects nothing rather than moving the panel
+  ok every rail entry opens the panel the catalogue maps it to, and only that one
+  ok presets stays shut through every selection, which is what the reference's chevron measured
+  ok focusing a tool opens its panel and closes every other, the host's bodies included
+  ok the rail's crop id opens the host's crop body and closes the tool panel it replaces
+  ok host bodies are independent, so the export panel joins the crop one
+  ok an absent or stale id leaves the accordion where it was instead of guessing
+  ok the rail's tone id opens the colour panel and closes the tool panel
+  ok the accordion toggles, so a second click on the same header closes it
+  ok with no photo the bar and the status card say so in the reference's own words
+  ok no row is live before a photo is in the plane
+  ok the mounted rows report the wiring the catalogue publishes
+  ok the live rows are the nine tone sliders and the histogram, and nothing else
+  ok the strength tracks reach the panel with the reference's defaults and tints
+  ok the quick edit chips, the mask modes and their note reach the panel in order
+  ok the five sentences under the empty state are the reference's, each with a glyph
+  ok the analyse control states why it is switched off, without the port's own words
+  ok with no photo the export gate is shut, as the reference gates its pill
+  ok batch stays offered without a photo but not while an operation runs
+  ok the automation checks had the mounted accordion style to build headers from
+  ok each of the thirteen section headers answers ExpandCollapse, Invoke and Toggle to a UIA client, which is what the first window could not do
+  ok the pattern's state is the section's state, so a reader names the panel that is open
+  ok a header says its section's title to the automation tree, not its type name
+  ok the sentence that used to sit under the title is still where the reference puts it - a tooltip for a pointer and help text for a reader
+  ok a UIA Expand opens that panel and closes the one that was open, so the accordion's one-open rule holds for a pattern client
+  ok a UIA Collapse shuts it again and the pattern reads the state back
+  ok the invoke a pointer's press takes opens the panel - the click path, not just the state
+  ok the toggle pattern opens a shut panel as well, so all three routes mean one press
+  ok a bare ToggleButton - what the header used to be - still answers no ExpandCollapse, so the pattern is this subclass's work and not a framework default
+  ok write-the-bound-state-then-run-the-command leaves the panel shut, which is the inversion the suppressed self-write removes
+  ok the same command on its own opens it, so the state was never the problem
+  ok the accordion's own state came back where the capture starts it
+  ok the live checks could run against an open document
+  ok opening the photo lights the export gate and tells the binding it did
+  ok a photo open switches the wired rows live without rebuilding the shell
+  ok the bar and the status card read the document's own name
+  ok dragging a colour row writes the engine's value rather than a copy of it
+  ok the row's read-out is the engine's own signed text
+  ok the unsaved mark reaches the bar once an edit exists
+  ok when the engine moves on its own the row reads the new number
+  ok a row that holds work announces it, which is what lights the tint dot
+  ok a row's reset returns the engine to the row's neutral value
+  ok the value a slider control is given reaches the engine through the row
+  ok a live row's slider is enabled and carries the row's identity
+  ok the read-out on screen is the number the engine holds
+  ok the row this host does not apply stays switched off with its reason
+  ok the nine live rows of the colour panel are the engine's nine keys
+  ok a section with no engine behind it keeps its rows read-only with a photo open
+  ok the window group found every part it is about to measure
+  ok before the photo the empty state owns the canvas and the gated regions sleep
+  ok at rest the platform's tree carries the empty state and none of the gated ids (P1)
+  ok with no photo open a wired slider is off and its range peer refuses the write (P4)
+  ok the left column's action row sits whole inside the viewport at 1320x860 (P2)
+  ok the privacy line sits below the action button inside the AI card's foot (G3)
+  ok the AI card lays its chips out as two equal rows of three (G4)
+  ok the empty state is a capsule pill with plain Open and Reset on one row (G5)
+  ok the strength value labels paint in the neutral text ink and read uppercased (G9, G2)
+  ok the window's own view model took the photo
+  ok the empty state leaves the canvas once the photo arrives (D3, P1)
+  ok the nav strip and the status pill take the canvas once the photo arrives (D6)
+  ok with a photo open the tree carries the dock, the rail and the pill, and drops the empty state and the sleeping dot (P1)
+  ok the unsaved dot sleeps over an open photo with no edit (D8, P1)
+  ok window #8's four candidates stay read-only by design, each refused the same way, and the panel says why (P4)
+  ok with a photo open a wired slider is live and its range peer reports it writable (P4)
+  ok the range-value write an automation driver makes is the first edit, it reaches the engine, and it wakes the unsaved dot (D8 wake half, P4)
+  ok a second wired row takes the same route through its own peer (P4)
+  ok the engine write keeps the dot awake and returns it to the tree (D8, P1)
+  ok the edited tree carries the dot (P1)
+  ok the recents card reads the open photo and the open-hint copy (D10)
+  ok the zoom cluster clears the nav strip and the pill at 1320x860 (D7)
+  ok the left column's action row sits whole inside the viewport at 1320x860 (P2)
+  ok the zoom cluster clears the nav strip and the pill at 1104x661 (D7)
+  ok at the client floor the action row stays whole inside its card and the column's scroll brings it into the viewport at 1104x661 (P2)
+WINDOWS HOST TESTS: PASS (933 checks)

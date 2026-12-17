@@ -7,6 +7,12 @@ namespace RetouchStudio.Core.Render;
 /// The settings for one batch run: the sources, where the results go, and the
 /// export choices. Every source is rendered with the edits of one document, so
 /// the crop and the sliders apply to the whole selection.
+///
+/// The AI fields are opt-in and default-off, exactly like the single export:
+/// a batch that does not ask for the upscale behaves byte-for-byte as before.
+/// When it does ask, the pass is requested for every file, and each file's
+/// own size decides through the shared rules whether the pass applies — the
+/// same split as macOS BatchPlanner/BatchRenderPolicy.
 /// </summary>
 public sealed record BatchExportRequest(
     IReadOnlyList<string> Sources,
@@ -14,13 +20,20 @@ public sealed record BatchExportRequest(
     string Format,
     double Quality,
     int LongEdge,
-    bool StripPrivacyMetadata);
+    bool StripPrivacyMetadata,
+    bool AiUpscale = false,
+    IAiUpscaler? Upscaler = null,
+    IProgress<AiUpscaleProgress>? UpscaleProgress = null);
 
 /// <summary>
 /// What happened to one source. A destination of null means the file failed and
 /// <see cref="Error"/> says why; the rest of the batch still runs.
+/// <see cref="AiUpscaled"/> is null when no AI pass was requested, true when
+/// the file went through it, and false when the shared size rules made the
+/// pass pointless for this file and it was rendered at the planned size.
 /// </summary>
-public sealed record BatchExportItem(string Source, string? Destination, string? Error);
+public sealed record BatchExportItem(string Source, string? Destination,
+    string? Error, bool? AiUpscaled = null);
 
 /// <summary>
 /// Exports several photos with one document. Each file goes through
@@ -53,11 +66,17 @@ public static class BatchExporter
             {
                 var destination = NextDestination(request.DestinationDirectory, source,
                                                   request.Format, taken);
-                await ExportRunner.ExportSourceAsync(document, codec, source, destination,
-                    request.Format, request.Quality, request.LongEdge,
-                    request.StripPrivacyMetadata);
+                // The per-file AI decision is the single export's decision:
+                // ExportSourceAsync refuses an unavailable runtime by type,
+                // drops an ineligible size before planning, and answers with
+                // the plan it actually rendered.
+                var plan = await ExportRunner.ExportSourceAsync(document, codec,
+                    source, destination, request.Format, request.Quality,
+                    request.LongEdge, request.StripPrivacyMetadata,
+                    request.AiUpscale, request.Upscaler, request.UpscaleProgress);
                 taken.Add(destination);
-                item = new BatchExportItem(source, destination, null);
+                item = new BatchExportItem(source, destination, null,
+                    request.AiUpscale ? plan.Upscales : null);
             }
             catch (Exception error)
             {

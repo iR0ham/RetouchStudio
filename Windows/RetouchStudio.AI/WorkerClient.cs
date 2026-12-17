@@ -13,7 +13,14 @@ public sealed class AIWorkerException : Exception
 {
     public int Code { get; }
     public string TypedCode { get; }
-    public JsonObject? Data { get; }
+
+    /// <summary>
+    /// The RPC error's data object (reason, model, ...). Declared with `new`
+    /// because Exception.Data is virtual and this member shadows it with a
+    /// different type: every reader in the solution catches AIWorkerException and
+    /// wants this JSON payload, never the base IDictionary (CS0114).
+    /// </summary>
+    public new JsonObject? Data { get; }
 
     public AIWorkerException(string typedCode, string message, int code = -32000,
         JsonObject? data = null) : base(message)
@@ -75,13 +82,18 @@ public sealed class WorkerClient
     public async Task<JsonObject> CallAsync(string method, JsonObject? parameters = null,
         TimeSpan? timeout = null)
     {
+        // Every await below configures false on purpose: this call is also made
+        // from threads that block their own thread (the exit net's synchronous
+        // seam, the process-exit path), and a continuation posted back to such
+        // a caller's context deadlocks the net (measured in Cycle 4 R4 matrix
+        // run 1). The pipe RPC has no caller-context requirement.
         var limit = timeout ?? TimeSpan.FromSeconds(20);
         using var cancellation = new CancellationTokenSource(limit);
         using var pipe = new NamedPipeClientStream(".", _pipeName,
             PipeDirection.InOut, PipeOptions.Asynchronous);
         try
         {
-            await pipe.ConnectAsync(cancellation.Token);
+            await pipe.ConnectAsync(cancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -115,12 +127,13 @@ public sealed class WorkerClient
                 ["params"] = parameters ?? new JsonObject(),
             };
             var bytes = Encoding.UTF8.GetBytes(request.ToJsonString() + "\n");
-            await pipe.WriteAsync(bytes, cancellation.Token);
-            await pipe.FlushAsync(cancellation.Token);
+            await pipe.WriteAsync(bytes, cancellation.Token).ConfigureAwait(false);
+            await pipe.FlushAsync(cancellation.Token).ConfigureAwait(false);
 
             using var reader = new StreamReader(pipe, new UTF8Encoding(false),
                 detectEncodingFromByteOrderMarks: false, leaveOpen: true);
             var frame = await reader.ReadLineAsync(cancellation.Token)
+                .ConfigureAwait(false)
                 ?? throw AIWorkerException.WorkerMissing(
                     "the local AI worker closed the connection");
             if (frame.Length > Protocol.MaxFrameBytes)

@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using RetouchStudio.App;
 using RetouchStudio.Core.Imaging;
 using RetouchStudio.Core.Interop;
@@ -82,6 +83,34 @@ internal static class Program
             // The workspace slice has its own file; it reports through the same
             // counters so one run is still one verdict.
             WorkspaceTests.Run(root);
+            // The reference shell's design layer and the window that mounts it: the palette,
+            // the glyph registry, the catalogues, the markup and the live state, in that
+            // order, so a broken token is reported before a broken binding that would use it.
+            ShellSurfaceTests.Run();
+            // The window as the loader sees it: the real markup constructed on the UI thread, the
+            // x:Static sites typed against the properties they land on, and the reverted file shown
+            // to fail. This is the suite that the 03:01 startup crash would have caught.
+            ShellLoadTests.Run();
+            ShellLiveTests.Run(root);
+            // CR follow-up F3: the GUI harness signals a passing mode through stdout, so
+            // a runner that forgets its verdict print passes invisibly (window 21: all 17
+            // workspace checks passed, the gate recorded FAIL for want of the line). This
+            // guard reads the harness source; it launches nothing and runs last, so its
+            // report sits after the live shell checks it mirrors.
+            UiHarnessVerdictPrints();
+            // Cycle 2: the HOLD-mode prevention contract (the script's opt-in regions,
+            // the harness refusal, the workflows that never opt in) and the source
+            // guards over commit 69d5fd9's realization fixes. Both read the checkout;
+            // like the verdict-print guard above, neither launches anything.
+            UiHoldModePrevention();
+            UiCropFormatGuards();
+            // Cycle 3 stage B2: the application path — the App's AiRuntimeService
+            // starting the real contained worker, the live capability report, and
+            // a full AI export through ExportRunner. Opt-in: without a verified
+            // local model named in the environment the section prints its skip
+            // lines and performs zero checks, so the default verdict keeps its
+            // exact count.
+            AiAppIntegration(root);
         }
         catch (Exception error)
         {
@@ -1342,9 +1371,11 @@ internal static class Program
         Check("cancelling while a file is being rendered finishes that file",
               midCodec.Triggered && mid.Count == 1 && mid[0].Error is null
               && mid[0].Destination is not null && File.Exists(mid[0].Destination));
+        // The destination is read once so the null test and the read are about the same value;
+        // asking the array element twice left the compiler unable to carry the guard across.
+        var midFile = mid[0].Destination;
         Check("a mid-render cancel leaves a complete file",
-              mid[0].Destination is not null
-              && TryPngDepth(File.ReadAllBytes(mid[0].Destination), out var midDepth)
+              midFile is not null && TryPngDepth(File.ReadAllBytes(midFile), out var midDepth)
               && midDepth == 16);
         Check("a mid-render cancel starts no later file",
               !File.Exists(Path.Combine(midDir, "two-retouched.png")));
@@ -2016,9 +2047,10 @@ internal static class Program
         var previousRecovery = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
         Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
                                            Path.Combine(root, "export-exclusion-recovery"));
+        EditorViewModel? viewModel = null;
         try
         {
-            var viewModel = new EditorViewModel();
+            viewModel = new EditorViewModel();
             await viewModel.OpenImageAsync(source);
             Check("the editor holds the photo before the exclusion checks",
                   viewModel.HasDocument);
@@ -2054,6 +2086,14 @@ internal static class Program
         finally
         {
             Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previousRecovery);
+            // MINOR-8: OpenImageAsync → AdoptAsync constructs the AI runtime
+            // lazily (and under an opted-in environment that refresh starts a
+            // real contained worker); this view model owns it, so it disposes
+            // it deterministically instead of leaving the scratch root behind.
+            if (viewModel is not null)
+            {
+                await viewModel.DisposeAiAsync();
+            }
         }
     }
 
@@ -4301,11 +4341,467 @@ internal static class Program
         Math.Abs(value - expected) < 1e-9;
 
     /// <summary>
+    /// CR follow-up F3: the static guard over the GUI harness source. The harness
+    /// (Windows/RetouchStudio.UiTests/Program.cs) has one runner per mode and each
+    /// runner must end on the terminal verdict print 'UI HOST TESTS: PASS'; the
+    /// exit code alone is not the gate because the dispatcher returns 0 after any
+    /// runner that did not throw. The guard asserts: fifteen runners declared, the
+    /// mode chain dispatching exactly those fifteen, one verdict print per runner
+    /// and none elsewhere, and each runner's body closing on that print. Class
+    /// members close at column four and bodies indent deeper (no block comments or
+    /// multi-line raw strings in that file), so the first '    }' after a
+    /// declaration is its close. Add or rename a runner and the set check fails
+    /// until this guard is updated with the dispatcher — which is the point.
+    /// </summary>
+    private static void UiHarnessVerdictPrints()
+    {
+        var path = Path.Combine(RepoRoot(), "Windows/RetouchStudio.UiTests/Program.cs");
+        if (!File.Exists(path))
+        {
+            Fail("the UI harness source is in the checkout", "missing " + path);
+            return;
+        }
+        var lines = File.ReadAllLines(path);
+        var source = File.ReadAllText(path);
+        const string Verdict = "Console.WriteLine(\"UI HOST TESTS: PASS\");";
+        const string DeclPrefix = "    private static void Run";
+
+        var runners = new List<string>();
+        var declaredAt = new List<int>();
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (!lines[i].StartsWith(DeclPrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var rest = lines[i].Substring("    private static void ".Length);
+            var paren = rest.IndexOf('(');
+            if (paren <= 0)
+            {
+                continue;
+            }
+            runners.Add(rest.Substring(0, paren));
+            declaredAt.Add(i);
+        }
+        Check("the UI harness declares its fifteen GUI runners", runners.Count == 15);
+
+        // Call sites pass the launched Process as a parameter literally named
+        // process; helpers outside the mode chain (PrepareBusyExport, Dump,
+        // AppDirectory) take it too, so the dispatch set is the Run-named ones —
+        // exactly what the chain calls, and every future Run…(process…) dispatch
+        // must name a declared runner or this check fails.
+        var dispatched = new HashSet<string>(StringComparer.Ordinal);
+        var at = 0;
+        while ((at = source.IndexOf("(process", at, StringComparison.Ordinal)) >= 0)
+        {
+            var nameStart = at;
+            while (nameStart > 0
+                   && (char.IsLetterOrDigit(source[nameStart - 1])
+                       || source[nameStart - 1] == '_'))
+            {
+                nameStart--;
+            }
+            var after = at + "(process".Length;
+            if (nameStart >= at || after >= source.Length
+                || (source[after] != ',' && source[after] != ')'))
+            {
+                at = after;
+                continue;
+            }
+            var name = source.Substring(nameStart, at - nameStart);
+            if (name.StartsWith("Run", StringComparison.Ordinal))
+            {
+                dispatched.Add(name);
+            }
+            at = after;
+        }
+        var declaredSet = new HashSet<string>(runners, StringComparer.Ordinal);
+        Check("the mode chain dispatches exactly the declared runners",
+              dispatched.SetEquals(declaredSet));
+
+        var prints = 0;
+        foreach (var line in lines)
+        {
+            if (line.Trim() == Verdict)
+            {
+                prints++;
+            }
+        }
+        Check("the harness prints the terminal verdict once per runner",
+              prints == runners.Count);
+
+        for (var r = 0; r < runners.Count; r++)
+        {
+            var close = -1;
+            for (var i = declaredAt[r] + 1; i < lines.Length; i++)
+            {
+                if (lines[i] == "    }")
+                {
+                    close = i;
+                    break;
+                }
+            }
+            if (close < 0)
+            {
+                Fail($"{runners[r]} closes its body in the harness",
+                     "no column-four closing brace after the declaration");
+                continue;
+            }
+            var verdictAt = -1;
+            var seen = 0;
+            for (var i = declaredAt[r] + 1; i < close; i++)
+            {
+                if (lines[i].Trim() == Verdict)
+                {
+                    seen++;
+                    verdictAt = i;
+                }
+            }
+            var terminal = verdictAt > declaredAt[r] && verdictAt < close;
+            for (var i = verdictAt + 1; i < close && terminal; i++)
+            {
+                var text = lines[i].Trim();
+                if (text.Length != 0 && !text.StartsWith("//", StringComparison.Ordinal))
+                {
+                    terminal = false;
+                }
+            }
+            Check($"{runners[r]} ends on the terminal verdict print", seen == 1 && terminal);
+        }
+    }
+
+    /// <summary>
+    /// Cycle 2 (owner order 2026-12-16): the nine export-touching UI smoke modes
+    /// (golden, project, batch, crop, batchcancel, errors, drop, exportcancel,
+    /// exportclose) are HELD, and the prevention lives in files the workflows cannot
+    /// quietly undo. This guard reads Tools/build-windows.ps1, the GUI harness and the
+    /// two workflow entry points from the checkout and pins the whole contract: the
+    /// script invokes every HOLD mode and assigns the RETOUCHSTUDIO_UI_ALLOW_HOLD
+    /// token only inside `if ($AllowUiHoldModes)` regions, names its six-mode default
+    /// and announces the withhold in its output; the harness refuses a direct HOLD
+    /// call on the same token after the mode is resolved and before the app starts;
+    /// and neither ci.yml nor release.yml ever names the switch or the token, so CI
+    /// runs the six-mode default. Like the verdict-print guard it launches nothing,
+    /// and it fails loudly if any side of the contract is renamed. Static only: no
+    /// HOLD mode is exercised here, and none may be.
+    /// </summary>
+    private static void UiHoldModePrevention()
+    {
+        var root = RepoRoot();
+        var scriptPath = Path.Combine(root, "Tools", "build-windows.ps1");
+        var harnessPath = Path.Combine(
+            root, "Windows", "RetouchStudio.UiTests", "Program.cs");
+        var ciPath = Path.Combine(root, ".github", "workflows", "ci.yml");
+        var releasePath = Path.Combine(root, ".github", "workflows", "release.yml");
+        if (!File.Exists(scriptPath) || !File.Exists(harnessPath)
+            || !File.Exists(ciPath) || !File.Exists(releasePath))
+        {
+            Fail("the four files that carry the HOLD-mode contract are in the checkout",
+                 $"script={File.Exists(scriptPath)}, harness={File.Exists(harnessPath)}, "
+                 + $"ci={File.Exists(ciPath)}, release={File.Exists(releasePath)}");
+            return;
+        }
+        var script = File.ReadAllLines(scriptPath);
+        var harness = File.ReadAllLines(harnessPath);
+        var hold = new[] { "golden", "project", "batch", "crop", "batchcancel",
+                           "errors", "drop", "exportcancel", "exportclose" };
+        var authorized = new[] { "recovery", "recoveryno", "guard", "compare",
+                                 "zoom", "workspace" };
+        const string token = "RETOUCHSTUDIO_UI_ALLOW_HOLD";
+        const string switchName = "AllowUiHoldModes";
+        static bool Has(string[] lines, string needle)
+        {
+            foreach (var line in lines)
+            {
+                if (line.Contains(needle, StringComparison.Ordinal)) { return true; }
+            }
+            return false;
+        }
+
+        // An opt-in region is every line strictly inside one `if ($AllowUiHoldModes)`
+        // block. The script's blocks carry no braces inside their strings, so walking
+        // characters and stopping at the depth that returns to zero marks the closing
+        // line (`} else {`) without dragging the else-branch announcements in.
+        var gated = new bool[script.Length];
+        var regions = 0;
+        for (var i = 0; i < script.Length; i++)
+        {
+            if (script[i].Trim() != "if ($" + switchName + ") {") { continue; }
+            regions++;
+            var depth = 0;
+            var closed = false;
+            for (var j = i; j < script.Length && !closed; j++)
+            {
+                foreach (var c in script[j])
+                {
+                    if (c == '{') { depth++; }
+                    else if (c == '}')
+                    {
+                        depth--;
+                        if (depth == 0) { closed = true; break; }
+                    }
+                }
+                if (j > i) { gated[j] = true; }
+            }
+        }
+        Check("the script gates ten opt-in regions: the token once and nine HOLD runners",
+              regions == 10, regions.ToString());
+
+        // Drive lines are the ones that hand the harness its three paths plus an
+        // optional mode word; no word is the harness default, golden.
+        var callRx = new Regex(@"\$uiApp \$uiPhoto \$\w+(?: (\w+))?\s*$");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var ungatedHold = new List<string>();
+        var gatedAuthorized = new List<string>();
+        var unknown = new List<string>();
+        for (var i = 0; i < script.Length; i++)
+        {
+            var m = callRx.Match(script[i]);
+            if (!m.Success) { continue; }
+            var mode = m.Groups[1].Success ? m.Groups[1].Value : "golden";
+            seen.Add(mode);
+            var isHold = Array.IndexOf(hold, mode) >= 0;
+            var isAuthorized = Array.IndexOf(authorized, mode) >= 0;
+            if (!isHold && !isAuthorized) { unknown.Add($"{i + 1}:{mode}"); }
+            if (isHold && !gated[i]) { ungatedHold.Add($"{i + 1}:{mode}"); }
+            if (isAuthorized && gated[i]) { gatedAuthorized.Add($"{i + 1}:{mode}"); }
+        }
+        Check("the UI smoke step still drives exactly the fifteen named modes",
+              seen.Count == 15 && unknown.Count == 0,
+              unknown.Count == 0 ? $"{seen.Count} modes" : string.Join(",", unknown));
+        Check("no HOLD mode is invoked outside an opt-in region",
+              ungatedHold.Count == 0, string.Join(",", ungatedHold));
+        Check("the six authorized modes run ungated, in their order and labels",
+              gatedAuthorized.Count == 0, string.Join(",", gatedAuthorized));
+        Check("the script names both mode sets and announces the withhold",
+              Has(script, "$uiAuthorizedModes = @('recovery', 'recoveryno', 'guard', "
+                          + "'compare', 'zoom', 'workspace')")
+              && Has(script, "$uiHoldModes = @('golden', 'project', 'batch', 'crop', "
+                             + "'batchcancel', 'errors', 'drop', 'exportcancel', 'exportclose')")
+              && Has(script, "$uiHoldModes -join")
+              && Has(script, "$uiAuthorizedModes -join"));
+        Check("the script declares the opt-in as a [switch] parameter",
+              Has(script, "[switch]$" + switchName + ","));
+        var tokenSets = 0;
+        var tokenUngated = 0;
+        for (var i = 0; i < script.Length; i++)
+        {
+            if (!script[i].Contains("$env:" + token + " = ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            tokenSets++;
+            if (!gated[i]) { tokenUngated++; }
+        }
+        Check("the opt-in token is assigned once and only inside an opt-in region",
+              tokenSets == 1 && tokenUngated == 0, $"sets={tokenSets}, ungated={tokenUngated}");
+
+        // The harness side: the refusal must exist, name exactly the nine HOLD modes,
+        // key on the same token, and sit after the mode is resolved but before the
+        // product process starts — otherwise it could no longer promise "no export".
+        var envAt = -1;
+        var modeAt = -1;
+        var refusedAt = -1;
+        var startAt = -1;
+        for (var i = 0; i < harness.Length; i++)
+        {
+            if (envAt < 0 && harness[i].Contains(
+                    "Environment.GetEnvironmentVariable(\"" + token + "\")",
+                    StringComparison.Ordinal)) { envAt = i; }
+            if (modeAt < 0 && harness[i].Contains(
+                    "var mode = args.Length == 4", StringComparison.Ordinal)) { modeAt = i; }
+            if (refusedAt < 0 && harness[i].Contains(
+                    "UI HOLD MODE REFUSED", StringComparison.Ordinal)) { refusedAt = i; }
+            if (startAt < 0 && harness[i].Contains(
+                    "new ProcessStartInfo(app)", StringComparison.Ordinal)) { startAt = i; }
+        }
+        var gateNames = new HashSet<string>(StringComparer.Ordinal);
+        if (envAt >= 0)
+        {
+            var g = envAt;
+            while (g >= 0
+                   && !harness[g].TrimStart().StartsWith("if (", StringComparison.Ordinal))
+            {
+                g--;
+            }
+            var e = envAt;
+            while (e < harness.Length && harness[e].Trim() != "}") { e++; }
+            if (g >= 0)
+            {
+                foreach (Match m in Regex.Matches(
+                    string.Join("\n", harness[g..e]), "\"([a-z]+)\""))
+                {
+                    gateNames.Add(m.Groups[1].Value);
+                }
+            }
+        }
+        Check("the harness gate names exactly the nine HOLD modes",
+              gateNames.Count == hold.Length && Array.TrueForAll(hold, gateNames.Contains),
+              string.Join(",", gateNames));
+        Check("the harness refuses after the mode resolves and before the app starts",
+              envAt >= 0 && modeAt >= 0 && modeAt < envAt && envAt < refusedAt
+              && refusedAt < startAt,
+              $"mode@{modeAt + 1}, env@{envAt + 1}, refused@{refusedAt + 1}, "
+              + $"start@{startAt + 1}");
+
+        // The entry points: both CI jobs funnel through the script with -RequireMsi,
+        // and neither may carry the opt-in — the prevention holds as long as these
+        // two files do not name it. (Commit C only adds a base-branch filter; this
+        // check stays true after it lands.)
+        var ci = File.ReadAllText(ciPath);
+        var release = File.ReadAllText(releasePath);
+        Check("ci.yml drives the script and never names the switch or the token",
+              ci.Contains("build-windows.ps1 -RequireMsi", StringComparison.Ordinal)
+              && !ci.Contains(switchName, StringComparison.Ordinal)
+              && !ci.Contains(token, StringComparison.Ordinal));
+        Check("release.yml drives the script and never names the switch or token either",
+              release.Contains("build-windows.ps1 -RequireMsi", StringComparison.Ordinal)
+              && !release.Contains(switchName, StringComparison.Ordinal)
+              && !release.Contains(token, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// TE cycle 2 option A: source guards over the two harness fixes commit 69d5fd9
+    /// carries. RunCrop must search the custom-ratio chip directly first (an
+    /// already-open section behaves exactly as before the fix), open
+    /// InspectorCatalog.CropSection by its header on a miss, poll a bounded
+    /// realization, re-open idempotently before requiring the Custom caption, and
+    /// keep its strengthened failure texts. SelectFormat must look the box up by the
+    /// explicit export.format id the markup stamps — the dead "FormatBox" id-first
+    /// search may never return — open ExportSection the same way and poll a bounded
+    /// realization. The guard also requires that the post-apply label failure still
+    /// names the drawn frame. Like the verdict-print guard it reads the checkout and
+    /// launches nothing: crop, exportcancel and exportclose stay HOLD and unexercised,
+    /// so live realization remains CI's (once the trigger fix lands) and the owner's
+    /// to observe; these checks pin the committed shape, not a run.
+    /// </summary>
+    private static void UiCropFormatGuards()
+    {
+        var path = Path.Combine(
+            RepoRoot(), "Windows", "RetouchStudio.UiTests", "Program.cs");
+        if (!File.Exists(path))
+        {
+            Fail("the crop and format guards find the harness source", path);
+            return;
+        }
+        var lines = File.ReadAllLines(path);
+        var source = File.ReadAllText(path);
+        static int Declared(string[] all, string signature)
+        {
+            for (var i = 0; i < all.Length; i++)
+            {
+                if (all[i].Contains(signature, StringComparison.Ordinal)) { return i; }
+            }
+            return -1;
+        }
+        static int Closed(string[] all, int declaredAt)
+        {
+            for (var i = declaredAt + 1; i < all.Length; i++)
+            {
+                if (all[i] == "    }") { return i; }
+            }
+            return all.Length;
+        }
+        static int FirstWith(string[] all, int from, int to, string needle)
+        {
+            for (var i = from; i < to; i++)
+            {
+                if (all[i].Contains(needle, StringComparison.Ordinal)) { return i; }
+            }
+            return -1;
+        }
+        static int CountWith(string[] all, int from, int to, string needle)
+        {
+            var n = 0;
+            for (var i = from; i < to; i++)
+            {
+                if (all[i].Contains(needle, StringComparison.Ordinal)) { n++; }
+            }
+            return n;
+        }
+        var cropDecl = Declared(lines, "private static void RunCrop(");
+        var selectDecl = Declared(lines, "private static void SelectFormat(");
+        if (cropDecl < 0 || selectDecl < 0)
+        {
+            Fail("the crop and format guards find both runner bodies",
+                 $"RunCrop@{cropDecl + 1}, SelectFormat@{selectDecl + 1}");
+            return;
+        }
+        var cropClose = Closed(lines, cropDecl);
+        var selectClose = Closed(lines, selectDecl);
+        Check("RunCrop and SelectFormat are intact column-4 bodies",
+              cropClose > cropDecl && selectClose > selectDecl,
+              $"crop {cropDecl + 1}-{cropClose}, format {selectDecl + 1}-{selectClose}");
+
+        // A1: the dead lookup. WPF gives the explicit AutomationId precedence over the
+        // x:Name, so the old "FormatBox" search could never resolve; only the id the
+        // markup declares may be looked up.
+        Check("no harness lookup asks UIA for the dead FormatBox automation id",
+              !source.Contains("AutomationIdProperty, \"FormatBox\"",
+                               StringComparison.Ordinal)
+              && CountWith(lines, selectDecl, selectClose,
+                           "AutomationIdProperty, \"export.format\"") >= 1);
+
+        // A2/A3: the crop chip is searched directly before any open; the open names
+        // the header; the wait is a bounded poll; the caption guard re-opens first and
+        // still throws on a missing label.
+        var chipFind = FirstWith(lines, cropDecl, cropClose,
+                                 "var custom = FindButton(window, \"Enter a custom crop ratio\");");
+        var cropOpenFirst = FirstWith(lines, cropDecl, cropClose,
+                                      "InspectorCatalog.CropSection,");
+        var cropOpenSecond = FirstWith(lines, cropOpenFirst + 1, cropClose,
+                                       "InspectorCatalog.CropSection,");
+        var chipPoll = FirstWith(lines, cropDecl, cropClose,
+                                 "realizedChip = FindButton(window, \"Enter a custom crop ratio\");");
+        var boundedPoll = FirstWith(lines, cropOpenFirst, cropOpenSecond,
+                                    "TimeSpan.FromSeconds(30)");
+        var captionWait = FirstWith(lines, cropDecl, cropClose,
+                                    "FindText(window, \"Custom\")");
+        var labelThrow = FirstWith(lines, cropDecl, cropClose,
+                                   "the crop label never named the drawn frame");
+        Check("RunCrop tries the direct chip walk before opening Crop & Orientation",
+              chipFind >= 0 && cropOpenFirst > chipFind && chipPoll > cropOpenFirst,
+              $"find@{chipFind + 1}, open@{cropOpenFirst + 1}, poll-retry@{chipPoll + 1}");
+        Check("RunCrop's realization is a bounded poll, not a fixed sleep",
+              boundedPoll > cropOpenFirst && boundedPoll < cropOpenSecond);
+        Check("RunCrop re-opens the section before the caption wait and still "
+              + "hard-throws on a missing label",
+              CountWith(lines, cropDecl, cropClose, "InspectorCatalog.CropSection,") == 2
+              && cropOpenSecond > 0 && captionWait > cropOpenSecond && labelThrow > captionWait,
+              $"open2@{cropOpenSecond + 1}, wait@{captionWait + 1}, throw@{labelThrow + 1}");
+
+        // A4: the format box is looked up by its stamped id, the Export body is opened
+        // by its header name, and the realization poll is bounded.
+        var formatId = FirstWith(lines, selectDecl, selectClose,
+                                 "AutomationIdProperty, \"export.format\"");
+        var exportOpen = FirstWith(lines, selectDecl, selectClose,
+                                   "InspectorCatalog.ExportSection,");
+        var exportHeader = FirstWith(lines, selectDecl, selectClose, "\"Export & Batch\"");
+        var formatPoll = FirstWith(lines, exportOpen, selectClose, "TimeSpan.FromSeconds(30)");
+        Check("SelectFormat looks the box up by export.format, opens Export & Batch, "
+              + "and polls a bounded realization",
+              formatId >= 0 && exportOpen > formatId && exportHeader > formatId
+              && formatPoll > exportOpen,
+              $"id@{formatId + 1}, open@{exportOpen + 1}, poll@{formatPoll + 1}");
+
+        // A5: both strengthened failure texts still name the control and the expanded
+        // section, so a future miss is explained instead of silently retried.
+        Check("both failure texts still name the control and the expanded section",
+              source.Contains("even with the Crop & Orientation section expanded",
+                              StringComparison.Ordinal)
+              && source.Contains("even with the Export & Batch section expanded",
+                                 StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// The checkout that holds the shared fixtures. `build-windows.ps1` runs the
     /// tests from the repository root; the upward search keeps a direct
     /// `dotnet run` from the test project working too.
+    ///
+    /// Internal rather than private because the shell surface file reads the window's
+    /// markup from the checkout, and one search for the checkout is enough for the run.
     /// </summary>
-    private static string RepoRoot()
+    internal static string RepoRoot()
     {
         var starts = new[]
         {
@@ -4490,6 +4986,58 @@ internal static class Program
     }
 
     /// <summary>
+    /// The same verdict as the two-argument Check, carrying the last measured value so a
+    /// failure explains itself without a rerun of the reader. Cycle 2's source guards use
+    /// it because their line numbers and literal sets are the diagnosis.
+    /// </summary>
+    internal static void Check(string name, bool condition, string detail)
+    {
+        if (condition)
+        {
+            Pass(name);
+        }
+        else
+        {
+            Fail(name, detail);
+        }
+    }
+
+    /// <summary>
+    /// Words that belong in a matrix or a commit note and not on the screen.
+    ///
+    /// The second visual window read a tooltip that said <c>(parity row M42)</c> and a card that said
+    /// <c>owner-gated</c> (<c>evidence-windows/te-ui-window-run-0517.md</c>). Neither tells a person
+    /// what they can do, and both are internal vocabulary: the parity matrix is a document this
+    /// repository keeps, and the gate is the owner's decision, not the user's state. This helper is the
+    /// shared rule so the three shell check files cannot each invent a different list of words.
+    ///
+    /// It is deliberately narrow. "the Mac version" is honest language for a difference a person can
+    /// verify by opening the other app, so it is not jargon; "this host", "ABI" and a bare row id are.
+    /// </summary>
+    internal static bool UsesInternalJargon(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        foreach (var marker in new[]
+                 {
+                     "parity", "owner-gated", "owner gated", "this host", "the host",
+                     "macOS host", "not on Windows", "ABI", "catalogue", "view model",
+                 })
+        {
+            if (text!.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        // A matrix citation, in any of the spellings the notes use: M42, M31/M32, S6.
+        return Regex.IsMatch(text, @"\b[MS]\d{1,2}\b");
+    }
+
+    /// <summary>
     /// Asserts the exact set of names a document's guard reports. A count is
     /// never compared with a hand-typed number: where a caller needs one it
     /// comes from the same literal list it passes here, so an edit that adds or
@@ -4516,6 +5064,919 @@ internal static class Program
                 expected.OrderBy(edit => edit, StringComparer.Ordinal));
             Fail(name, $"named [{named}], expected [{wanted}]");
         }
+    }
+
+    /// <summary>
+    /// A progress sink that records synchronously. The real <c>Progress&lt;T&gt;</c>
+    /// marshals reports to the captured context, which in a console run means the
+    /// thread pool; observing the last tile after the export returned would then be
+    /// a race. The service calls <c>Report</c> inline on its poll loop, so this sink
+    /// sees every tick before the job can finish.
+    /// </summary>
+    private sealed class TileRecorder : IProgress<AiUpscaleProgress>
+    {
+        public int Reports;
+        public int MaxTile;
+        public Action<AiUpscaleProgress>? OnReport;
+        public void Report(AiUpscaleProgress value)
+        {
+            Reports++;
+            MaxTile = Math.Max(MaxTile, value.Done);
+            OnReport?.Invoke(value);
+        }
+    }
+
+    /// <summary>
+    /// Cycle 3 stage B2: the whole application path, headless. The App assembly's
+    /// <see cref="AiRuntimeService"/> resolves the configuration, starts the real
+    /// <c>RetouchStudio.AI.Worker.exe</c> as a contained child, reads the live
+    /// capability report and then drives <c>ExportRunner</c> end to end on the
+    /// F01 fixture: an AI export at the planned size, a repeat run, a 16-bit
+    /// destination, a cancellation, and disposal. The rework added the view
+    /// model on its own live service: the adoption refresh without the
+    /// toggle, a real AI batch through the VM's production path, and the
+    /// whole-batch refusal when the runtime is unavailable.
+    ///
+    /// Opt-in gate: <c>RETOUCH_AI_UPSCALE_MODEL</c> and
+    /// <c>RETOUCH_AI_UPSCALE_MODEL_SHA256</c> must name a verified local artifact;
+    /// the worker override reuses the suite's existing <c>RETOUCH_AI_WORKER</c>
+    /// name (the dev layout has no <c>AI/</c> beside the test binary; the shipped
+    /// app does). The flag names follow the worker's own parser
+    /// (<c>--upscale-model</c> / <c>--upscale-model-sha256</c> / <c>--scratch-root</c>).
+    /// Unset, this prints two skip lines and adds no checks — a live run costs
+    /// minutes and needs bytes that never enter the repository.
+    /// </summary>
+    private static void AiAppIntegration(string root)
+    {
+        var model = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL");
+        var sha = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256");
+        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(sha))
+        {
+            Console.WriteLine("  skip [ai-app]: app-path integration is opt-in; set "
+                + "RETOUCH_AI_UPSCALE_MODEL and RETOUCH_AI_UPSCALE_MODEL_SHA256 "
+                + "(worker override: RETOUCH_AI_WORKER)");
+            Console.WriteLine("  skip [ai-app]: the live path runs five 4x jobs "
+                + "through two real workers plus the view-model checks, several "
+                + "minutes; the default run adds no checks");
+            return;
+        }
+        Console.WriteLine($"[ai-app] app path: AiRuntimeService → contained worker → "
+            + $"ExportRunner (model {model})");
+        var run = Path.Combine(root, "ai-app");
+        Directory.CreateDirectory(run);
+        var source = Path.Combine(RepoRoot(), "Tests/Corpus/Fixtures",
+                                  "F01_portrait_srgb_8.png");
+        var codec = new WindowsImageCodec();
+        // The model cache must stay untouched: the app path installs nothing.
+        var cacheSnapshot = AiModelCacheCount();
+
+        // ---- offline states: nothing may launch a worker here ----------------
+        var unconfigured = new AiRuntimeService(new AiRuntimeService.Options());
+        unconfigured.RefreshAsync().GetAwaiter().GetResult();
+        Check("an unconfigured app service says not installed, never a download",
+              unconfigured.State == AiRuntimeState.NotInstalled && !unconfigured.IsAvailable
+              && unconfigured.StateReason is { Length: > 0 } reason
+              && !reason.Contains("download", StringComparison.OrdinalIgnoreCase),
+              $"state {unconfigured.State}: {unconfigured.StateReason}");
+        Check("the unconfigured state started no worker",
+              unconfigured.WorkerProcessId is null);
+
+        var wrongSha = new AiRuntimeService(new AiRuntimeService.Options(
+            model, new string('0', 64)));
+        wrongSha.RefreshAsync().GetAwaiter().GetResult();
+        Check("a model whose bytes fail the recorded hash stays blocked before launch",
+              wrongSha.State == AiRuntimeState.NotInstalled
+              && wrongSha.StateReason!.Contains("SHA-256", StringComparison.Ordinal)
+              && wrongSha.WorkerProcessId is null,
+              wrongSha.StateReason ?? "no reason");
+
+        var refusal = Path.Combine(run, "refuse.jpg");
+        Exception? refusalError;
+        using (var session = ProjectSession.Create(source))
+        {
+            refusalError = ErrorOf(() => ExportRunner.ExportAsync(
+                session, codec, refusal, "jpeg", 0.92, 2048,
+                aiUpscale: true, upscaler: unconfigured).GetAwaiter().GetResult());
+        }
+        Check("an export asking for AI against an unavailable service refuses by type",
+              refusalError is AiUpscaleUnavailableException,
+              refusalError?.GetType().Name ?? "no error");
+        Check("the refusal publishes no destination file", !File.Exists(refusal));
+
+        Exception? unwiredError;
+        using (var session = ProjectSession.Create(source))
+        {
+            unwiredError = ErrorOf(() => ExportRunner.ExportAsync(
+                session, codec, Path.Combine(run, "unwired.jpg"), "jpeg", 0.92, 2048,
+                aiUpscale: true).GetAwaiter().GetResult());
+        }
+        Check("asking for AI with no runtime wired refuses the same way",
+              unwiredError is AiUpscaleUnavailableException
+              && unwiredError!.Message.Contains("no AI runtime", StringComparison.Ordinal),
+              unwiredError?.Message ?? "no error");
+
+        Check("the shared size rules keep the pass for a below-target source",
+              AiUpscaleRules.Available(512, 512, 2048)
+              && !AiUpscaleRules.Available(512, 512, 512)
+              && !AiUpscaleRules.Available(512, 512, 0));
+        Check("the shared ceiling rules reject a 4x pass beyond forty megapixels",
+              AiUpscaleRules.CanHandle(1400, 1400) && !AiUpscaleRules.CanHandle(1600, 1600));
+
+        var appSource = File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.App/AiRuntimeService.cs"))
+            + File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.Core/Render/IAiUpscaler.cs"))
+            + File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.Core/Render/ExportRunner.cs"));
+        Check("the app AI path names no HTTP client of any kind",
+              !appSource.Contains("HttpClient", StringComparison.Ordinal)
+              && !appSource.Contains("WebClient", StringComparison.Ordinal)
+              && !appSource.Contains("DownloadFile", StringComparison.Ordinal),
+              "the only model source is verified local bytes");
+        // The enum member exists so a future download path has a name to use, but
+        // no assignment may set it: the state machine must never promise progress
+        // the app cannot deliver.
+        Check("the downloading state is declared but never assigned",
+              !appSource.Contains("AiRuntimeState.ModelDownloading",
+                                  StringComparison.Ordinal),
+              "no path may enter the state the app cannot complete");
+
+        // NIT-1: the provider-missing classification is structured. The
+        // consumer must read the record's flag and never substring-match the
+        // human reason text; the producer must emit the flag when the provider
+        // did not initialise. A live classification run needs a fake-pipe
+        // worker seam that does not exist (NamedPipeServerStream lives only in
+        // the production WorkerServer), so this static pin plus the AI.Tests
+        // record round-trip unit checks are the honest coverage here.
+        var consumerSource = File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.App/AiRuntimeService.cs"));
+        var producerSource = File.ReadAllText(Path.Combine(RepoRoot(),
+                "Windows/RetouchStudio.AI/Capabilities.cs"));
+        Check("the provider-missing classification reads the structured flag",
+              consumerSource.Contains("ProviderUnavailable", StringComparison.Ordinal)
+              && !consumerSource.Contains("did not initialise", StringComparison.Ordinal)
+              && producerSource.Contains("providerUnavailable", StringComparison.Ordinal),
+              $"consumer flag {consumerSource.Contains("ProviderUnavailable", StringComparison.Ordinal)}, "
+              + $"consumer reason-substring "
+              + $"{consumerSource.Contains("did not initialise", StringComparison.Ordinal)}, "
+              + $"producer emission "
+              + $"{producerSource.Contains("providerUnavailable", StringComparison.Ordinal)}");
+
+        // ---- live path --------------------------------------------------------
+        var workerPath = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
+        if (string.IsNullOrWhiteSpace(workerPath))
+        {
+            // The dev layout has no AI/ beside the test binary, so fall back to
+            // the built worker. Both configurations are candidates: a suite run
+            // after a Release build finds it there, not only after a Debug one.
+            foreach (var configuration in new[] { "Debug", "Release" })
+            {
+                var candidate = Path.Combine(RepoRoot(),
+                    "Windows/RetouchStudio.AI.Worker", "bin", configuration,
+                    "net10.0", "RetouchStudio.AI.Worker.exe");
+                if (File.Exists(candidate))
+                {
+                    workerPath = candidate;
+                    break;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(workerPath))
+            {
+                Console.WriteLine("  [ai-app] no worker found: set RETOUCH_AI_WORKER "
+                    + "or build Windows/RetouchStudio.AI.Worker (bin/Debug or "
+                    + "bin/Release, net10.0)");
+                workerPath = null;
+            }
+        }
+        if (workerPath is not null && !File.Exists(workerPath))
+        {
+            Console.WriteLine($"  [ai-app] RETOUCH_AI_WORKER names no file: {workerPath}");
+        }
+        var service = new AiRuntimeService(new AiRuntimeService.Options(
+            model, sha, WorkerPath: workerPath));
+        try
+        {
+            var refresh = Stopwatch.StartNew();
+            service.RefreshAsync().GetAwaiter().GetResult();
+            refresh.Stop();
+            Check("the app service reaches Available through the real worker handshake",
+                  service.IsAvailable,
+                  $"state {service.State}: {service.StateReason} "
+                  + $"({refresh.Elapsed.TotalSeconds:F1} s)");
+            var record = service.UpscaleRecord;
+            Check("the live capability record names the adopted model and evidence",
+                  record is not null
+                  && record.State == RetouchStudio.AI.Capabilities.Supported
+                  && record.ModelId == RetouchStudio.AI.UpscaleModel.ModelId
+                  && record.ModelVersion == RetouchStudio.AI.UpscaleModel.ModelVersion
+                  && !string.IsNullOrEmpty(record.Evidence),
+                  record is null ? "no record" : $"{record.State}/{record.ModelId}");
+            var workerPid = service.WorkerProcessId;
+            Check("the worker runs as a contained child process",
+                  workerPid is > 0, $"pid {workerPid}");
+            var scratch = service.ScratchPath;
+            Check("the per-session scratch sits under the temp root with the worker log",
+                  scratch is not null
+                  && Path.GetFullPath(scratch)
+                       .StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase)
+                  && File.Exists(Path.Combine(scratch, "worker.log")),
+                  scratch ?? "no scratch");
+            var second = Stopwatch.StartNew();
+            service.RefreshAsync().GetAwaiter().GetResult();
+            second.Stop();
+            Check("a refresh while the worker is alive is a cheap no-op",
+                  second.Elapsed.TotalSeconds < 5
+                  && service.WorkerProcessId == workerPid,
+                  $"{second.Elapsed.TotalSeconds:F1} s");
+
+            // The first full export through the production path.
+            var sawRunning = false;
+            var tiles = new TileRecorder
+            {
+                OnReport = _ => sawRunning |= service.Phase == AiJobPhase.Running,
+            };
+            var destOne = Path.Combine(run, "ai-4x.jpg");
+            var exportWatch = Stopwatch.StartNew();
+            using (var session = ProjectSession.Create(source))
+            {
+                var plan = ExportRunner.ExportAsync(session, codec, destOne,
+                        "jpeg", 0.92, 2048, aiUpscale: true, upscaler: service,
+                        upscaleProgress: tiles).GetAwaiter().GetResult();
+                Check("the plan runs the upscale at the requested edge",
+                      plan.Upscales && plan.Width == 2048 && plan.Height == 2048
+                      && plan.BitsPerChannel == 8,
+                      $"{plan.Format} {plan.Width}x{plan.Height} "
+                      + $"{plan.BitsPerChannel}-bit upscales={plan.Upscales}");
+            }
+            exportWatch.Stop();
+            var written = codec.ReadSizeAsync(destOne).GetAwaiter().GetResult();
+            Check("the AI export writes a 2048x2048 destination",
+                  File.Exists(destOne) && written.Width == 2048
+                  && written.Height == 2048,
+                  $"{written.Width}x{written.Height}");
+            Check("tile progress reached the caller while the job ran",
+                  tiles.Reports > 0 && tiles.MaxTile >= 1 && sawRunning,
+                  $"{tiles.Reports} reports, last tile {tiles.MaxTile}, "
+                  + $"running phase observed {sawRunning}");
+            Check("a finished job leaves the phase Completed",
+                  service.Phase == AiJobPhase.Completed, service.Phase.ToString());
+            var firstHash = Sha256(destOne);
+            Console.WriteLine($"  [ai-app] export 1: {exportWatch.Elapsed.TotalSeconds:F1} s, "
+                + $"output sha256 {firstHash}");
+
+            // A mid-run failure must be visible as a phase, not a hang: a missing
+            // input fails fast before any job reaches the worker.
+            var missingInput = ErrorOf(() => service.UpscaleAsync(
+                Path.Combine(run, "does-not-exist.png"),
+                Path.Combine(run, "never.png")).GetAwaiter().GetResult());
+            Check("a failed upscale lands the phase Failed and writes nothing",
+                  missingInput is FileNotFoundException && service.Phase == AiJobPhase.Failed
+                  && !File.Exists(Path.Combine(run, "never.png")),
+                  missingInput?.GetType().Name ?? "no error");
+
+            // Repeatability: the same document through the same service.
+            var destTwo = Path.Combine(run, "ai-4x-repeat.jpg");
+            using (var session = ProjectSession.Create(source))
+            {
+                ExportRunner.ExportAsync(session, codec, destTwo, "jpeg", 0.92, 2048,
+                    aiUpscale: true, upscaler: service).GetAwaiter().GetResult();
+            }
+            Check("a repeat AI export of the same document is byte-identical",
+                  Sha256(destTwo) == firstHash,
+                  $"{Sha256(destTwo)} != {firstHash}");
+
+            // The 16-bit container keeps its depth through the 8-bit model pass.
+            var destPng = Path.Combine(run, "ai-4x.png");
+            using (var session = ProjectSession.Create(source))
+            {
+                var pngPlan = ExportRunner.ExportAsync(session, codec, destPng,
+                        "png", 1.0, 2048, aiUpscale: true, upscaler: service)
+                    .GetAwaiter().GetResult();
+                Check("the AI pass keeps the 16-bit container the plan asked for",
+                      pngPlan.BitsPerChannel == 16 && pngPlan.Upscales,
+                      $"{pngPlan.BitsPerChannel}-bit upscales={pngPlan.Upscales}");
+            }
+            var pngDepth = codec.ReadBitDepthAsync(destPng).GetAwaiter().GetResult();
+            var wide = codec.Decode16Async(destPng).GetAwaiter().GetResult();
+            Check("the AI destination decodes as 16-bit at the planned size",
+                  pngDepth == 16 && wide.Width == 2048 && wide.Height == 2048,
+                  $"{pngDepth}-bit {wide.Width}x{wide.Height}");
+
+            // Cancellation: stop at the next tile boundary, publish nothing.
+            var fired = false;
+            using var cancellation = new CancellationTokenSource();
+            var cancelTiles = new TileRecorder { OnReport = p =>
+            {
+                if (!fired && p.Done >= 1)
+                {
+                    fired = true;
+                    cancellation.Cancel();
+                }
+            } };
+            var destCancel = Path.Combine(run, "ai-cancel.jpg");
+            Exception? cancelError;
+            using (var session = ProjectSession.Create(source))
+            {
+                cancelError = ErrorOf(() => ExportRunner.ExportAsync(session, codec,
+                    destCancel, "jpeg", 0.92, 2048, aiUpscale: true, upscaler: service,
+                    upscaleProgress: cancelTiles, cancellationToken: cancellation.Token)
+                    .GetAwaiter().GetResult());
+            }
+            Check("a cancelled AI export surfaces the cancellation by type",
+                  cancelError is OperationCanceledException,
+                  cancelError?.GetType().Name ?? "no error");
+            Check("the cancelled export publishes nothing", !File.Exists(destCancel));
+            var leftovers = Directory.GetFiles(run).Where(path =>
+                Path.GetFileName(path).StartsWith('.')
+                || path.Contains(".ai-in.", StringComparison.Ordinal)
+                || path.Contains(".ai-out.", StringComparison.Ordinal)).ToArray();
+            Check("the cancelled export leaves no temp or AI intermediates",
+                  leftovers.Length == 0,
+                  string.Join(", ", leftovers.Select(Path.GetFileName)));
+            Check("a cancelled job lands the phase Cancelled and keeps the service usable",
+                  service.Phase == AiJobPhase.Cancelled && service.IsAvailable,
+                  $"{service.Phase}, available {service.IsAvailable}");
+
+            // Disposal: the worker is the service's child and dies with it.
+            if (workerPid is null)
+            {
+                Fail("disposing the service stops the worker process",
+                     "the service never reported a worker pid to stop");
+            }
+            else
+            {
+                // Dispose first, then ask the OS whether the pid still lives:
+                // waiting before disposal would only watch a running worker.
+                service.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                var stopped = false;
+                try
+                {
+                    var process = Process.GetProcessById(workerPid.Value);
+                    process.WaitForExit(5000);
+                    stopped = process.HasExited;
+                }
+                catch (ArgumentException)
+                {
+                    stopped = true; // the pid no longer names a process
+                }
+                Check("disposing the service stops the worker process", stopped,
+                      $"pid {workerPid}");
+            }
+            Check("disposing the service removes the scratch it created",
+                  scratch is null || !Directory.Exists(scratch), scratch ?? "no scratch");
+            Exception? disposedError;
+            using (var session = ProjectSession.Create(source))
+            {
+                disposedError = ErrorOf(() => ExportRunner.ExportAsync(session, codec,
+                    Path.Combine(run, "after-dispose.jpg"), "jpeg", 0.92, 2048,
+                    aiUpscale: true, upscaler: service).GetAwaiter().GetResult());
+            }
+            Check("a disposed service refuses a further AI export by type",
+                  disposedError is AiUpscaleUnavailableException,
+                  disposedError?.GetType().Name ?? "no error");
+        }
+        finally
+        {
+            try
+            {
+                service.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        // ---- MAJOR-2 / MAJOR-3: the view model on its own live service --------
+        // The VM resolves its service from the environment alone, so make the
+        // worker this section found visible to it before opening any window.
+        var previousWorker = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
+        if (string.IsNullOrWhiteSpace(previousWorker) && workerPath is not null)
+        {
+            Environment.SetEnvironmentVariable("RETOUCH_AI_WORKER", workerPath);
+        }
+        try
+        {
+            AiAppUiOnSta(root);
+            // Cycle 4 R4: the exit-net section runs LAST among the opted-in
+            // sections, inside the same worker override, so the seam sees only
+            // this section's never-disposed owner (and any leak, which the net
+            // reclaims beneficially) — every earlier section disposed its VMs.
+            AiExitNetOnSta(root);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCH_AI_WORKER", previousWorker);
+        }
+
+        Check("the app path never wrote to the model download cache",
+              AiModelCacheCount() == cacheSnapshot,
+              $"{cacheSnapshot} → {AiModelCacheCount()} files");
+        Console.WriteLine("[ai-app] app-path integration finished");
+    }
+
+    /// <summary>
+    /// Cycle 3 rework: the real EditorViewModel, headless, on a pumping STA
+    /// dispatcher — the same harness the export-exclusion checks use. Proves
+    /// the panel refresh arrives from document adoption alone (no checkbox:
+    /// the disabled-until-ticked deadlock), and that a batch carries the
+    /// single export's AI contract end to end: per-file size split with the
+    /// honest outcome, plus a whole-batch typed refusal before any file when
+    /// the runtime is unavailable. Opted-in only; the live part needs the
+    /// verified model the environment names.
+    /// </summary>
+    private static void AiAppUiOnSta(string root)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            async void Run()
+            {
+                try
+                {
+                    await AiAppUiChecksOnSta(root);
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                }
+                finally
+                {
+                    dispatcher.InvokeShutdown();
+                }
+            }
+            dispatcher.InvokeAsync(Run);
+            System.Windows.Threading.Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromMinutes(12)))
+        {
+            throw new TimeoutException(
+                "the AI view-model checks did not finish within twelve minutes");
+        }
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(
+                "the AI view-model checks failed", failure);
+        }
+    }
+
+    private static async Task AiAppUiChecksOnSta(string root)
+    {
+        var source = Path.Combine(RepoRoot(), "Tests/Corpus/Fixtures",
+            "F01_portrait_srgb_8.png");
+        var uiRun = Path.Combine(root, "ai-ui");
+        Directory.CreateDirectory(uiRun);
+        // The window's autosave folder must not be this machine's real one.
+        var previousRecovery = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
+        Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
+            Path.Combine(uiRun, "recovery"));
+        var previousModel = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL");
+        var previousSha =
+            Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256");
+        // MINOR-8: every view model this section creates owns an AI runtime —
+        // the adoption refresh constructs it lazily and, under the opted-in
+        // environment, starts a real contained worker with an owned scratch
+        // root. Hoisted so the finally disposes each one deterministically.
+        EditorViewModel? viewModelRef = null;
+        EditorViewModel? offlineRef = null;
+        EditorViewModel? disposalRef = null;
+        try
+        {
+            // ---- MAJOR-2: the row becomes live without the toggle ------------
+            var raised = new HashSet<string>(StringComparer.Ordinal);
+            var viewModel = new EditorViewModel();
+            viewModelRef = viewModel;
+            viewModel.PropertyChanged += (_, eventArgs) =>
+            {
+                if (eventArgs.PropertyName is { } name)
+                {
+                    lock (raised) raised.Add(name);
+                }
+            };
+            var watch = Stopwatch.StartNew();
+            await viewModel.OpenImageAsync(source);
+            var sawRefresh = false;
+            while (watch.Elapsed < TimeSpan.FromMinutes(4))
+            {
+                lock (raised)
+                {
+                    sawRefresh =
+                        raised.Contains(nameof(EditorViewModel.CanUseAiUpscale))
+                        && raised.Contains(nameof(EditorViewModel.AiUpscaleStatus));
+                }
+                if (sawRefresh && viewModel.CanUseAiUpscale) break;
+                await Task.Delay(250);
+            }
+            Check("adopting a document refreshes the AI row without the toggle",
+                sawRefresh && !viewModel.AiUpscaleRequested,
+                $"requested {viewModel.AiUpscaleRequested}, raised "
+                + string.Join(",", raised.Where(n =>
+                    n.Contains("Ai", StringComparison.Ordinal)))
+                + $" ({watch.Elapsed.TotalSeconds:F0} s)");
+            Check("the adopted panel reaches the live ready state on its own",
+                viewModel.CanUseAiUpscale && viewModel.AiUpscaleStatus
+                    .Contains("is ready", StringComparison.Ordinal),
+                viewModel.AiUpscaleStatus);
+
+            // ---- MAJOR-3: the batch carries the single export's split ---------
+            var oddPixels = new byte[100L * 100 * 3];
+            for (var y = 0; y < 100; y++)
+            {
+                for (var x = 0; x < 100; x++)
+                {
+                    var at = (y * 100 + x) * 3;
+                    oddPixels[at] = (byte)((x * 2 + y) & 0xFF);
+                    oddPixels[at + 1] = (byte)(255 - ((y * 2 + x) & 0xFF));
+                    oddPixels[at + 2] = (byte)((x ^ y) & 0xFF);
+                }
+            }
+            var oddSource = Path.Combine(uiRun, "odd-100.png");
+            RetouchStudio.AI.PngCodec.EncodeRgbFile(oddSource, 100, 100, oddPixels);
+            var batchOut = Path.Combine(uiRun, "batch-ai");
+            viewModel.ExportFormat = "png";
+            viewModel.ExportLongEdge = 400;
+            viewModel.AiUpscaleRequested = true;
+            var batchWatch = Stopwatch.StartNew();
+            var items = await viewModel.BatchExportAsync(
+                new[] { oddSource, source }, batchOut);
+            batchWatch.Stop();
+            var oddItem = items.First(item =>
+                string.Equals(item.Source, oddSource, StringComparison.Ordinal));
+            var f01Item = items.First(item =>
+                string.Equals(item.Source, source, StringComparison.Ordinal));
+            Check("the AI batch completes with one result per file",
+                items.Count == 2 && oddItem.Error is null && f01Item.Error is null,
+                $"{oddItem.Error ?? "ok"} / {f01Item.Error ?? "ok"} "
+                + $"({batchWatch.Elapsed.TotalSeconds:F0} s)");
+            var codec = new WindowsImageCodec();
+            var oddSize = oddItem.Destination is { } oddDest
+                ? await codec.ReadSizeAsync(oddDest) : default;
+            Check("the size-eligible batch file went through the 4x pass",
+                oddItem.AiUpscaled == true && oddSize.Width == 400
+                && oddSize.Height == 400 && oddItem.Destination is not null
+                && File.Exists(oddItem.Destination),
+                $"{oddSize.Width}x{oddSize.Height} "
+                + $"upscaled={oddItem.AiUpscaled} "
+                + (oddItem.Destination is { } d
+                    ? $"sha256 {Sha256(d)}" : "no destination"));
+            var f01Size = f01Item.Destination is { } f01Dest
+                ? await codec.ReadSizeAsync(f01Dest) : default;
+            Check("the size-ineligible batch file proceeded without the pass",
+                f01Item.AiUpscaled == false && f01Size.Width == 400
+                && f01Size.Height == 400 && f01Item.Destination is not null
+                && File.Exists(f01Item.Destination),
+                $"{f01Size.Width}x{f01Size.Height} "
+                + $"upscaled={f01Item.AiUpscaled}");
+            Check("the batch status discloses the AI split honestly",
+                viewModel.Status.Contains("ran for 1 file(s)",
+                    StringComparison.Ordinal)
+                && viewModel.Status.Contains("1 file(s) were rendered without it",
+                    StringComparison.Ordinal),
+                viewModel.Status);
+
+            // ---- MINOR-8: the view model owns the runtime's end ---------------
+            // A fresh view model's refresh starts a real contained worker and
+            // creates its owned scratch root under %TEMP%; disposing the view
+            // model must remove that root, stop the worker, and leave honest
+            // post-disposal reads — no lazy re-construction, nothing throws.
+            var tempRoot = Path.GetTempPath();
+            var scratchBefore = new HashSet<string>(Directory.EnumerateDirectories(
+                tempRoot, "retouchstudio-ai-*"), StringComparer.Ordinal);
+            var workersBefore =
+                Process.GetProcessesByName("RetouchStudio.AI.Worker").Length;
+            var disposalVm = new EditorViewModel();
+            disposalRef = disposalVm;
+            await disposalVm.RefreshAiUpscaleAsync();
+            var created = Directory.EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                .Where(dir => !scratchBefore.Contains(dir))
+                .ToArray();
+            var wasLive = disposalVm.AiUpscaleStatus
+                .Contains("is ready", StringComparison.Ordinal);
+            await disposalVm.DisposeAiAsync();
+            var settle = Stopwatch.StartNew();
+            while ((created.Any(Directory.Exists)
+                    || Process.GetProcessesByName("RetouchStudio.AI.Worker").Length
+                        > workersBefore)
+                   && settle.Elapsed < TimeSpan.FromSeconds(20))
+            {
+                await Task.Delay(250);
+            }
+            var workersAfter =
+                Process.GetProcessesByName("RetouchStudio.AI.Worker").Length;
+            Check("disposing the view model removes its owned scratch and stops the worker",
+                created.Length == 1 && wasLive
+                && created.All(dir => !Directory.Exists(dir))
+                && workersAfter <= workersBefore
+                && !disposalVm.CanUseAiUpscale
+                && disposalVm.AiUpscaleStatus.Contains("disposed",
+                    StringComparison.Ordinal),
+                $"scratch created {created.Length}, live before dispose {wasLive}, "
+                + $"scratch left {created.Count(Directory.Exists)}, workers "
+                + $"{workersBefore} → {workersAfter} ({settle.Elapsed.TotalSeconds:F1} s "
+                + "settle), post-dispose reads: available "
+                + $"{disposalVm.CanUseAiUpscale}, '{disposalVm.AiUpscaleStatus}'");
+
+            // ---- MAJOR-3: the whole batch refuses before any file starts ------
+            // A view model whose environment names no model must say no to the
+            // batch as a unit: half an AI batch is the silent fallback the
+            // single export already refuses, in a more dangerous shape.
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", null);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256", null);
+            var offline = new EditorViewModel();
+            offlineRef = offline;
+            await offline.OpenImageAsync(source);
+            offline.ExportFormat = "png";
+            offline.ExportLongEdge = 400;
+            offline.AiUpscaleRequested = true;
+            var refusalOut = Path.Combine(uiRun, "batch-refused");
+            Exception? batchError = null;
+            try
+            {
+                await offline.BatchExportAsync(new[] { source }, refusalOut);
+            }
+            catch (Exception error)
+            {
+                batchError = error;
+            }
+            Check("a batch asking for an unavailable runtime refuses by type",
+                batchError is AiUpscaleUnavailableException,
+                batchError?.GetType().Name ?? "no error");
+            Check("the refused batch started no file and wrote no folder",
+                !Directory.Exists(refusalOut),
+                Directory.Exists(refusalOut)
+                    ? string.Join(",", Directory.GetFiles(refusalOut)) : "absent");
+            Check("the refused batch says so on its status line",
+                offline.Status.StartsWith("Batch export stopped:",
+                    StringComparison.Ordinal),
+                offline.Status ?? "no status");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previousRecovery);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", previousModel);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256",
+                previousSha);
+            // MINOR-8: dispose every view model this section created (each is
+            // idempotent, so the one the MINOR-8 check already disposed is a
+            // no-op here); a failed cleanup must never mask the env restore.
+            foreach (var owned in new[] { viewModelRef, offlineRef, disposalRef })
+            {
+                if (owned is null)
+                {
+                    continue;
+                }
+                try
+                {
+                    await owned.DisposeAiAsync();
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Cycle 4 R4: the exit net for an owner that is never disposed, run on a
+    /// dedicated STA dispatcher like the UI section it follows. Opted-in only.
+    /// </summary>
+    private static void AiExitNetOnSta(string root)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            async void Run()
+            {
+                try
+                {
+                    await AiExitNetChecksOnSta(root);
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                }
+                finally
+                {
+                    dispatcher.InvokeShutdown();
+                }
+            }
+            dispatcher.InvokeAsync(Run);
+            System.Windows.Threading.Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        // R4-fix: background so that a wedged section thread can never keep the
+        // process alive after the suite has printed its verdict — the first
+        // matrix run hung the test process (and its harness) exactly this way
+        // after the eight-minute timeout. The bounded reclaim inside the net and
+        // the process-exit handler are the backstops; this is the last resort.
+        thread.IsBackground = true;
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromMinutes(8)))
+        {
+            throw new TimeoutException(
+                "the AI exit-net checks did not finish within eight minutes");
+        }
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(
+                "the AI exit-net checks failed", failure);
+        }
+    }
+
+    /// <summary>
+    /// The orphan-scratch-root class this section reproduces and closes: a view
+    /// model whose AI service started a contained worker and created an owned
+    /// scratch root, and which is then never disposed — the exact shape the C4-B
+    /// independent re-verification caught (registry state ready, shutdown=null,
+    /// worker dead, root left behind). The seam AiRuntimeService.ReclaimLiveForExit
+    /// is invoked directly because the process-exit handler cannot be triggered
+    /// inside a passing suite; the same method runs on AppDomain.ProcessExit in
+    /// production. The seam is discovered by reflection so this section compiles
+    /// — and fails deterministically — against code without the net.
+    /// </summary>
+    private static async Task AiExitNetChecksOnSta(string root)
+    {
+        var source = Path.Combine(RepoRoot(), "Tests/Corpus/Fixtures",
+            "F01_portrait_srgb_8.png");
+        var netRun = Path.Combine(root, "ai-exit-net");
+        Directory.CreateDirectory(netRun);
+        // The window's autosave folder must not be this machine's real one.
+        var previousRecovery = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
+        Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
+            Path.Combine(netRun, "recovery"));
+        var startedUtc = DateTime.UtcNow;
+        var tempRoot = Path.GetTempPath();
+        var baseline = new HashSet<string>(Directory.EnumerateDirectories(
+            tempRoot, "retouchstudio-ai-*"), StringComparer.Ordinal);
+        var seam = typeof(AiRuntimeService).GetMethod("ReclaimLiveForExit",
+            System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Static);
+        Check("the AI runtime exposes the guaranteed reclamation seam",
+              seam is not null,
+              seam is null
+                  ? "AiRuntimeService has no internal static ReclaimLiveForExit"
+                  : "ReclaimLiveForExit found");
+        try
+        {
+            // The owner this section creates is deliberately NEVER disposed.
+            var viewModel = new EditorViewModel();
+            await viewModel.OpenImageAsync(source);
+            var watch = Stopwatch.StartNew();
+            while (!viewModel.CanUseAiUpscale
+                   && watch.Elapsed < TimeSpan.FromMinutes(4))
+            {
+                await Task.Delay(250);
+            }
+            Check("the never-disposed owner reaches the live ready state",
+                  viewModel.CanUseAiUpscale,
+                  $"status '{viewModel.AiUpscaleStatus}'");
+            string? mine = null;
+            var workerPid = -1;
+            if (viewModel.CanUseAiUpscale)
+            {
+                // Attribute this section's root: absent from the baseline and
+                // born no earlier than the section start.
+                var bornAfter = Directory
+                    .EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                    .Where(dir => !baseline.Contains(dir)
+                        && Directory.GetCreationTimeUtc(dir)
+                            >= startedUtc.AddSeconds(-2))
+                    .OrderBy(dir => Directory.GetCreationTimeUtc(dir))
+                    .ToArray();
+                mine = bornAfter.Length == 0 ? null : bornAfter[^1];
+                if (mine is not null)
+                {
+                    try
+                    {
+                        var registry = JsonNode.Parse(
+                            File.ReadAllText(Path.Combine(mine, "helper-registry.json")));
+                        workerPid = registry?["helper"]?["pid"]?.GetValue<int>() ?? -1;
+                    }
+                    catch (Exception)
+                    {
+                        workerPid = -1;
+                    }
+                }
+            }
+            if (seam is null)
+            {
+                Fail("the exit net stops the worker of an owner that never disposes",
+                     "no reclamation seam to invoke");
+                Fail("the exit net removes the scratch root of an owner that never disposes",
+                     "no reclamation seam to invoke");
+                Fail("the exit net is idempotent and leaves no root of the section behind",
+                     "no reclamation seam to invoke");
+                return;
+            }
+            // First invocation: the net stands in for process exit.
+            var netError = InvokeReclamation(seam);
+            var stopped = false;
+            if (workerPid > 0)
+            {
+                for (var attempt = 0; attempt < 3 && !stopped; attempt++)
+                {
+                    try
+                    {
+                        var process = Process.GetProcessById(workerPid);
+                        process.WaitForExit(2000);
+                        stopped = process.HasExited;
+                    }
+                    catch (ArgumentException)
+                    {
+                        stopped = true; // the pid no longer names a process
+                    }
+                    if (!stopped)
+                    {
+                        await Task.Delay(300);
+                    }
+                }
+            }
+            Check("the exit net stops the worker of an owner that never disposes",
+                  netError is null && stopped,
+                  netError is not null
+                      ? $"the net threw {netError.GetType().Name}: {netError.Message}"
+                      : workerPid > 0
+                          ? $"worker pid {workerPid} stopped: {stopped}"
+                          : "no worker pid was recorded from the registry");
+            var removed = false;
+            if (mine is not null)
+            {
+                for (var attempt = 0; attempt < 3 && !removed; attempt++)
+                {
+                    removed = !Directory.Exists(mine);
+                    if (!removed)
+                    {
+                        await Task.Delay(300);
+                    }
+                }
+            }
+            Check("the exit net removes the scratch root of an owner that never disposes",
+                  netError is null && mine is not null && removed,
+                  mine is null
+                      ? "the section attributed no scratch root"
+                      : $"root {Path.GetFileName(mine)} removed: {removed} "
+                        + $"({netError?.GetType().Name ?? "no error"})");
+            // Second invocation: process exit could follow any dispose, and a
+            // net that already reclaimed must be a silent no-op.
+            var secondError = InvokeReclamation(seam);
+            var remaining = Directory.EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                .Where(dir => !baseline.Contains(dir)
+                    && Directory.GetCreationTimeUtc(dir)
+                        >= startedUtc.AddSeconds(-2))
+                .ToArray();
+            Check("the exit net is idempotent and leaves no root of the section behind",
+                  secondError is null
+                      && (mine is null || !Directory.Exists(mine))
+                      && remaining.Length == 0,
+                  $"second invocation "
+                  + $"{(secondError is null ? "ok" : secondError.GetType().Name)}, "
+                  + $"section roots remaining {remaining.Length}"
+                  + (remaining.Length == 0
+                      ? string.Empty
+                      : ": " + string.Join(",", remaining.Select(
+                          dir => Path.GetFileName(dir)))));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previousRecovery);
+        }
+    }
+
+    /// <summary>
+    /// Invokes the reclamation seam, unwrapping reflection's wrapper so a
+    /// failure inside the net is reported as the net's own error.
+    /// </summary>
+    private static Exception? InvokeReclamation(System.Reflection.MethodInfo seam)
+    {
+        try
+        {
+            seam.Invoke(null, null);
+            return null;
+        }
+        catch (Exception error)
+        {
+            return error is System.Reflection.TargetInvocationException wrapped
+                ? wrapped.InnerException ?? wrapped
+                : error;
+        }
+    }
+
+    /// <summary>
+    /// Files under the model cache directory, or -1 when it does not exist. The
+    /// app AI path must leave this count alone: it reads verified local bytes and
+    /// installs nothing.
+    /// </summary>
+    private static int AiModelCacheCount()
+    {
+        var cache = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Retouch Studio", "AI", "models");
+        return Directory.Exists(cache)
+            ? Directory.GetFiles(cache, "*", SearchOption.AllDirectories).Length
+            : -1;
     }
 
     private static void Pass(string name)

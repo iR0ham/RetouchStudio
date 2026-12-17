@@ -47,6 +47,17 @@ public enum EditorFlags
     CanZoomOut = 512,
     /// <summary>The window is maximised, which is what the Zoom item checks.</summary>
     IsMaximized = 1024,
+    /// <summary>
+    /// A folder batch is running. The cancel row needs this flag rather than the absence of
+    /// <see cref="IsIdle"/>: <see cref="IsIdle"/> is already false while a batch runs, and a
+    /// "must not be idle" requirement cannot be expressed as a flag that has to be set. Naming the
+    /// running state directly is what makes the row appear exactly when pressing it can stop
+    /// something, which is the second window's third item - a bar button that was always visible and
+    /// did nothing while nothing ran.
+    /// </summary>
+    IsBatchRunning = 2048,
+    /// <summary>A single-photo export is running, which the export cancel row needs. See <see cref="IsBatchRunning"/>.</summary>
+    IsExportRunning = 4096,
 }
 
 /// <summary>
@@ -85,6 +96,13 @@ public sealed record EditorCommand
     /// registered, so no key can be swallowed by a command that cannot run.
     /// </summary>
     public string? UnavailableReason { get; init; }
+
+    /// <summary>
+    /// The parity row that tracks the missing feature, for the disabled items. Held apart from
+    /// <see cref="UnavailableReason"/> because that string is the menu tooltip a person reads, and
+    /// an internal row id in a tooltip is noise. The checks and the evidence file cite this field.
+    /// </summary>
+    public string? ParityRow { get; init; }
 
     public bool IsSeparator => Kind == CommandKind.Separator;
     public bool IsAvailableOnWindows => UnavailableReason is null;
