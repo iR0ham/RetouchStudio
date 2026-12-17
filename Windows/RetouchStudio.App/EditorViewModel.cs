@@ -583,7 +583,12 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         // rest of the process's life. Construction starts nothing, so disposing
         // a never-started service is only a state reset.
         var runtime = _aiRuntime ??= new AiRuntimeService();
-        await runtime.DisposeAsync();
+        // ConfigureAwait(false) is required here, not just inside the service:
+        // MainWindow.OnClosed joins this task with a blocking Wait on the UI
+        // thread, so a caller-frame continuation posted back to the WPF
+        // dispatcher could never run and the wait would always burn its full
+        // bound once a worker had been started (CR F1).
+        await runtime.DisposeAsync().ConfigureAwait(false);
     }
 
     private void SetAiUpscaleActivity(string? text)

@@ -133,28 +133,42 @@ internal static class ShellLiveTests
         Model = new EditorViewModel();
         Shell = new ShellState(Model);
 
-        Guard("resource table", Resources);
-        Guard("converter", Converters);
-        Guard("row template", Templates);
-        Guard("accordion", Accordion);
-        Guard("selection", Selection);
-        Guard("accordion automation", AccordionPeers);
-        if (File.Exists(fixture))
+        try
         {
-            await GuardedAsync(async () => await WithDocument(root, fixture));
-            // Window #6's D3, D6, D7, D8 and D10 are all about what the shell looks like once a
-            // photo is open: the gates that key regions to the document, the dot that appears with
-            // the first edit, the bands that must not overlap, the card's own copy. The state half
-            // above proves the facts; this group proves the mount - the real window, built on the
-            // harness's UI thread where the application's resources live, with the fixture open in
-            // its own view model, laid out at the reference's size and at the minimum, and read.
-            await GuardedAsync(async () => await UiThread.RunAsync(
-                () => WindowWithDocument(root, fixture)));
+            Guard("resource table", Resources);
+            Guard("converter", Converters);
+            Guard("row template", Templates);
+            Guard("accordion", Accordion);
+            Guard("selection", Selection);
+            Guard("accordion automation", AccordionPeers);
+            if (File.Exists(fixture))
+            {
+                await GuardedAsync(async () => await WithDocument(root, fixture));
+                // Window #6's D3, D6, D7, D8 and D10 are all about what the shell looks like once a
+                // photo is open: the gates that key regions to the document, the dot that appears with
+                // the first edit, the bands that must not overlap, the card's own copy. The state half
+                // above proves the facts; this group proves the mount - the real window, built on the
+                // harness's UI thread where the application's resources live, with the fixture open in
+                // its own view model, laid out at the reference's size and at the minimum, and read.
+                await GuardedAsync(async () => await UiThread.RunAsync(
+                    () => WindowWithDocument(root, fixture)));
+            }
+            else
+            {
+                Check("the portrait fixture was present for the live document checks — "
+                      + $"{fixture} was not found", false);
+            }
         }
-        else
+        finally
         {
-            Check("the portrait fixture was present for the live document checks — "
-                  + $"{fixture} was not found", false);
+            // C4-B: opening the fixture above fires the adoption refresh, and under
+            // the opted-in environment that launches a real contained worker and
+            // creates an owned scratch root under %TEMP%. This view model was
+            // previously never disposed, so its worker was killed at process exit
+            // and the root was left behind - one of the two deterministic
+            // shutdown=null leak births the host opted-in suite measured. The
+            // window half disposes its own view model in WindowWithDocument.
+            await Model.DisposeAiAsync();
         }
     }
 
@@ -1760,6 +1774,15 @@ internal static class ShellLiveTests
         finally
         {
             Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previous);
+            // C4-B: this view model opened the fixture above, which fires the
+            // adoption refresh - under the opted-in environment that launches a
+            // real contained worker and creates an owned scratch root under
+            // %TEMP%. The window is never shown or closed here (headless order),
+            // so nothing else would ever dispose it; the same MINOR-8 contract
+            // Program.cs applies to its own view models is applied here, and it
+            // also covers the in-try early return when the open did not
+            // produce a document.
+            await vm.DisposeAiAsync();
         }
     }
 

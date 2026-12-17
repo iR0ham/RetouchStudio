@@ -448,7 +448,7 @@ public partial class MainWindow : Window, IEditorCommandTarget
     {
         try
         {
-            await _vm.DisposeAiAsync();
+            await _vm.DisposeAiAsync().ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -460,11 +460,16 @@ public partial class MainWindow : Window, IEditorCommandTarget
     /// The window has closed: dispose the AI runtime the view model owns
     /// (MINOR-8). The closing path cancelled and awaited any export or batch
     /// before this, so disposal only has to shut the worker down and remove the
-    /// owned scratch root. The wait is bounded — every await inside
-    /// <see cref="AiRuntimeService.DisposeAsync"/> hands off via
-    /// ConfigureAwait(false), so blocking the UI thread cannot deadlock — and a
-    /// failed or timed-out cleanup must never keep the process alive: the
-    /// worker is a contained child whose Job Object kills it at exit regardless.
+    /// owned scratch root. The wait is bounded only because both await frames
+    /// hand off: <see cref="EditorViewModel.DisposeAiAsync"/> awaits the
+    /// service with ConfigureAwait(false), as does every await inside
+    /// <see cref="AiRuntimeService.DisposeAsync"/>, so completion is observed on
+    /// a pool thread rather than being posted to the WPF dispatcher that this
+    /// blocking Wait itself holds — without the caller-frame ConfigureAwait the
+    /// continuation could never run and the wait would burn its full 10 s once
+    /// a worker had started (CR F1). A failed or timed-out cleanup must never
+    /// keep the process alive: the worker is a contained child whose Job Object
+    /// kills it at exit regardless.
     /// </summary>
     protected override void OnClosed(EventArgs e)
     {

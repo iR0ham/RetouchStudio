@@ -296,10 +296,50 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
-        _disposed = true;
-        var worker = Interlocked.Exchange(ref _worker, null);
-        var pipe = _pipeName;
-        if (worker is not null && pipe is not null)
+        // Join the start gate before any field is touched (CR F2): an in-flight
+        // EnsureStartedAsync/StartAsync holds the gate only across the start and
+        // handshake — never across an upscale RPC — so it completes first and
+        // this disposal reclaims its worker and owned scratch root instead of
+        // orphaning them. Later starts are refused by the in-gate disposed check
+        // in EnsureStartedAsync. A plain Volatile write cannot do this: the bug
+        // was non-atomicity between the start checks and the field exchanges,
+        // which needs mutual exclusion, not just visibility.
+        await _startGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // Idempotence: a concurrent or later dispose that lost the race for
+            // the gate finds the service already disposed and has nothing left
+            // to clean; it must not double-dispose or throw.
+            if (Volatile.Read(ref _disposed)) return;
+            _disposed = true;
+            var worker = Interlocked.Exchange(ref _worker, null);
+            await ReclaimWorkerAsync(worker, _pipeName).ConfigureAwait(false);
+            await ReclaimScratchAsync().ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                _upscaleRecord = null;
+                State = AiRuntimeState.NotInstalled;
+                StateReason = "the AI runtime service has been disposed";
+                Phase = AiJobPhase.Idle;
+            }
+        }
+        finally
+        {
+            _startGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// One worker's end, in the one order that leaves the registry honest: a
+    /// polite shutdown RPC first, then the Job Object teardown. Shared by
+    /// DisposeAsync and the replace path in EnsureStartedAsync (C4-B), so a
+    /// replaced or failed-start worker is reclaimed exactly the way a disposed
+    /// one is - never killed silently with its scratch root left behind.
+    /// </summary>
+    private async Task ReclaimWorkerAsync(ContainedWorker? worker, string? pipe)
+    {
+        if (worker is null) return;
+        if (pipe is not null)
         {
             try
             {
@@ -311,39 +351,48 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
                 // A worker that will not shut down politely is killed the
                 // moment the Job Object handle closes inside Dispose.
             }
+        }
+        try
+        {
             worker.Dispose();
         }
-        var scratch = Interlocked.Exchange(ref _scratchRoot, null);
-        if (scratch is not null && _ownsScratchRoot)
+        catch (Exception)
         {
-            // The killed worker can still be closing its last handle to the log
-            // for a moment; disposal owns the directory, so it waits that long
-            // out rather than declaring the sweep done. What it cannot remove —
-            // a wedged process holding a file — stays in %TEMP% and never holds
-            // model bytes, only job copies.
-            for (var attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    Directory.Delete(scratch, recursive: true);
-                    break;
-                }
-                catch (Exception) when (attempt < 10)
-                {
-                    await Task.Delay(300).ConfigureAwait(false);
-                }
-                catch (Exception)
-                {
-                    break;
-                }
-            }
+            // CR F3: a failed worker disposal must never skip the scratch
+            // reclaim or the state reset that follow it; the Job Object
+            // kill-on-close is the backstop either way.
         }
-        lock (_stateLock)
+    }
+
+    /// <summary>
+    /// Removes this service's owned scratch root under %TEMP% (a configured
+    /// root is never deleted - the caller owns it). The killed worker can
+    /// still be closing its last handle to the log for a moment, so the delete
+    /// waits that long out rather than declaring the sweep done; what it
+    /// cannot remove - a wedged process holding a file - stays in %TEMP% and
+    /// never holds model bytes, only job copies. Shared by DisposeAsync, the
+    /// replace path and the failed-start paths so no owned root is ever
+    /// abandoned by a start that will not be kept (C4-B).
+    /// </summary>
+    private async Task ReclaimScratchAsync()
+    {
+        var scratch = Interlocked.Exchange(ref _scratchRoot, null);
+        if (scratch is null || !_ownsScratchRoot) return;
+        for (var attempt = 0; ; attempt++)
         {
-            _upscaleRecord = null;
-            State = AiRuntimeState.NotInstalled;
-            StateReason = "the AI runtime service has been disposed";
-            Phase = AiJobPhase.Idle;
+            try
+            {
+                Directory.Delete(scratch, recursive: true);
+                break;
+            }
+            catch (Exception) when (attempt < 10)
+            {
+                await Task.Delay(300).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                break;
+            }
         }
     }
 
@@ -367,8 +416,17 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             if (Volatile.Read(ref _disposed))
                 throw new ObjectDisposedException(nameof(AiRuntimeService));
             if (IsAvailable && _worker is { HasExited: false }) return;
+            // The replace path (C4-B): this runs only when the previous worker
+            // is gone or the previous start failed, so the old worker and its
+            // owned scratch root are reclaimed here - politely shut down,
+            // disposed, root deleted - before StartAsync overwrites the fields.
+            // The old code killed the worker with no shutdown RPC and abandoned
+            // the root, which is exactly the shutdown=null survivor class the
+            // C4-B measurement caught.
             var previous = Interlocked.Exchange(ref _worker, null);
-            previous?.Dispose();
+            var previousPipe = _pipeName;
+            await ReclaimWorkerAsync(previous, previousPipe).ConfigureAwait(false);
+            await ReclaimScratchAsync().ConfigureAwait(false);
             await StartAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -447,6 +505,11 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         }
         catch (Exception error)
         {
+            // C4-B: the scratch root and pipe name were assigned above, and
+            // ContainedWorker.Start may have created the root before it threw.
+            // A start that will not be kept must not abandon its owned root;
+            // delete it here instead of leaving it for the next replace path.
+            await ReclaimScratchAsync().ConfigureAwait(false);
             SetAvailability(AiRuntimeState.RuntimeUnavailable,
                 $"the AI worker could not be started: {error.Message}", record: null);
             return;
@@ -478,8 +541,18 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         }
         if (report is null)
         {
+            // C4-B: capture the exit state before reclaiming. The worker here
+            // is either dead (exited before answering) or alive but wedged;
+            // either way this start will not be kept, so shut it down politely
+            // (a dead pipe refuses fast), dispose it and delete the owned
+            // scratch root - otherwise a live worker and its root survive as
+            // a shutdown=null leak class until something else replaces them.
+            var exited = worker.HasExited;
+            Interlocked.Exchange(ref _worker, null);
+            await ReclaimWorkerAsync(worker, _pipeName).ConfigureAwait(false);
+            await ReclaimScratchAsync().ConfigureAwait(false);
             SetAvailability(AiRuntimeState.RuntimeUnavailable,
-                worker.HasExited
+                exited
                     ? "the AI worker exited before it answered the handshake"
                     : "the AI worker did not answer the capability handshake",
                 record: null);
