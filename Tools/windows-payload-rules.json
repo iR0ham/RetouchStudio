@@ -43,6 +43,21 @@
     "comment": "check --version compares FileVersion against the numeric prefix of the packaged version and ProductVersion against the full string. The audited CI build stamped 2.0.0.0 / 2.0.0+82b3b09f; a mismatch is a build defect, so set comparison to file-version-exact only for an official 3-part release.",
     "comparison": "file-version-prefix"
   },
+  "runtimeVersion": {
+    "modules": [
+      "hostpolicy.dll",
+      "System.Private.CoreLib.dll"
+    ],
+    "band": "10.0",
+    "claimedUpstreamTag": "v10.0.15",
+    "declaredInstallConstraint": "dotnet-version: 10.0.x",
+    "declaredIn": [
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml"
+    ],
+    "comment": "Second version rule (R8b in Tools/windows-payload.py): the .NET runtime the payload actually carries, compared with what this repository declares. R8 cannot express this because its reference version is the packaged app version (the audited CI build stamped 2.0.0.0), which no Microsoft runtime DLL ever carries. Scope of the claim, stated exactly: the repository pins the .NET SDK only as the install band 10.0.x in the two workflow files named in declaredIn, and holds no global.json and no RuntimeFrameworkVersion property, so the patch that ships is chosen by the runner image rather than pinned here; that is why band is a series prefix and not a patch. claimedUpstreamTag is the tag Windows/notices/dotnet-LICENSE.txt was vendored from, which is provenance for the licence text and not a claim about the shipped runtime. A named module that is present and readable but outside band blocks; one that is absent or carries no version resource is reported and named in limitations, because silence here would read as agreement.",
+    "comparison": "file-version-prefix"
+  },
   "seed": [
     "BlocksRuntime.dll",
     "Foundation.dll",
