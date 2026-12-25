@@ -12,6 +12,7 @@
 #   pwsh -File Tools/build-windows.ps1 -SkipPackage      # no zip or MSI artifact
 #   pwsh -File Tools/build-windows.ps1 -PackageVersion 1.2.3
 #   pwsh -File Tools/build-windows.ps1 -RequireMsi        # CI: no silent skip
+#   pwsh -File Tools/build-windows.ps1 -AllowUiHoldModes # run the nine HOLD UI modes
 #
 # -PackageVersion stamps the published assembly and names the zip and the MSI.
 # It defaults to the Version in Windows/Directory.Build.props, and a release
@@ -31,6 +32,14 @@ param(
     [switch]$SkipPublish,
     [switch]$SkipPackage,
     [switch]$RequireMsi,
+    # Cycle 2 (owner order 2026-12-16): the nine export-touching UI smoke modes —
+    # golden, project, batch, crop, batchcancel, errors, drop, exportcancel and
+    # exportclose — are HELD. Step 6b runs only the six authorized modes by default,
+    # so neither CI nor a plain local build ever opens the product's export dialogs.
+    # This switch is the single explicit opt-in: it invokes the nine modes and sets
+    # the matching RETOUCHSTUDIO_UI_ALLOW_HOLD token that the GUI harness gates a
+    # direct HOLD call on. No workflow file passes it.
+    [switch]$AllowUiHoldModes,
     # One version for the whole build: the published assembly, the zip name and
     # the MSI. A release passes the tag version; otherwise it is the shared
     # Windows version, so the binary and the artifacts cannot disagree.
@@ -764,8 +773,29 @@ if (-not $SkipUiSmoke -and -not $SkipGuiSmoke -and -not $SkipPublish) {
     $uiProject = Join-Path $root 'Windows/RetouchStudio.UiTests/RetouchStudio.UiTests.csproj'
     $uiApp = Join-Path $appDir 'RetouchStudio.exe'
     $uiPhoto = Join-Path $root 'Tests/Corpus/Fixtures/F01_portrait_srgb_8.png'
-    & dotnet run --project $uiProject -c $Configuration -- $uiApp $uiPhoto $uiOutput
-    Assert-ExitCode 'UI host tests'
+    # Cycle 2 default allowlist. The six authorized modes run ungated below, in the
+    # same order and with the same labels they always had; each of the nine HOLD
+    # modes runs only inside an `if ($AllowUiHoldModes)` region, so without the
+    # switch its harness process is never started at all — not skipped after the
+    # fact — and no export can be written. The opt-in token is set for the child
+    # processes inside the opt-in region only, mirroring the refusal in
+    # Windows/RetouchStudio.UiTests/Program.cs; a stale inherited value is cleared
+    # first, and the token is removed again at the end of this step.
+    $uiAuthorizedModes = @('recovery', 'recoveryno', 'guard', 'compare', 'zoom', 'workspace')
+    $uiHoldModes = @('golden', 'project', 'batch', 'crop', 'batchcancel', 'errors', 'drop', 'exportcancel', 'exportclose')
+    if ($AllowUiHoldModes) {
+        $env:RETOUCHSTUDIO_UI_ALLOW_HOLD = '1'
+        Write-Host 'UI SMOKE: -AllowUiHoldModes passed; the nine HOLD modes are opted in'
+    } else {
+        Remove-Item Env:RETOUCHSTUDIO_UI_ALLOW_HOLD -ErrorAction SilentlyContinue
+        Write-Host "UI SMOKE: the nine HOLD modes ($($uiHoldModes -join ', ')) are NOT invoked; only the six authorized modes run ($($uiAuthorizedModes -join ', ')). Pass -AllowUiHoldModes to opt in."
+    }
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- $uiApp $uiPhoto $uiOutput
+        Assert-ExitCode 'UI host tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'golden' skipped (not invoked)"
+    }
 
     # The launch prompt for an unsaved copy is a message box no headless test
     # can answer, so a copy is seeded and the prompt is driven the same way.
@@ -788,23 +818,35 @@ if (-not $SkipUiSmoke -and -not $SkipGuiSmoke -and -not $SkipPublish) {
 
     # Save Project carries the edit through its dialog; Undo must reach history.
     $uiProjectOutput = Join-Path $uiTemp 'retouchstudio-ui-project.jpg'
-    & dotnet run --project $uiProject -c $Configuration -- `
-        $uiApp $uiPhoto $uiProjectOutput project
-    Assert-ExitCode 'UI project tests'
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- `
+            $uiApp $uiPhoto $uiProjectOutput project
+        Assert-ExitCode 'UI project tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'project' skipped (not invoked)"
+    }
 
     # Batch export runs from the UI: photo picker, folder picker, written file.
     $uiBatchOutput = Join-Path $uiTemp 'retouchstudio-ui-batch.jpg'
-    & dotnet run --project $uiProject -c $Configuration -- `
-        $uiApp $uiPhoto $uiBatchOutput batch
-    Assert-ExitCode 'UI batch tests'
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- `
+            $uiApp $uiPhoto $uiBatchOutput batch
+        Assert-ExitCode 'UI batch tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'batch' skipped (not invoked)"
+    }
 
     # A crop is drawn by a pointer gesture, which no UIA pattern can express:
     # the corner handle is dragged with real mouse input and the exported
     # frame must equal the size the overlay shows.
     $uiCropOutput = Join-Path $uiTemp 'retouchstudio-ui-crop.jpg'
-    & dotnet run --project $uiProject -c $Configuration -- `
-        $uiApp $uiPhoto $uiCropOutput crop
-    Assert-ExitCode 'UI crop tests'
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- `
+            $uiApp $uiPhoto $uiCropOutput crop
+        Assert-ExitCode 'UI crop tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'crop' skipped (not invoked)"
+    }
 
     # The compare divider is dragged the same way; the Thumb's own rectangle is
     # the evidence, because the split line and badges are not in the UIA tree.
@@ -823,40 +865,60 @@ if (-not $SkipUiSmoke -and -not $SkipGuiSmoke -and -not $SkipPublish) {
     # A running batch is stopped by its own button; the status line names how
     # many photos landed, and the folder must hold exactly that many.
     $uiCancelOutput = Join-Path $uiTemp 'retouchstudio-ui-batch-cancel.jpg'
-    & dotnet run --project $uiProject -c $Configuration -- `
-        $uiApp $uiPhoto $uiCancelOutput batchcancel
-    Assert-ExitCode 'UI batch cancel tests'
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- `
+            $uiApp $uiPhoto $uiCancelOutput batchcancel
+        Assert-ExitCode 'UI batch cancel tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'batchcancel' skipped (not invoked)"
+    }
 
     # A corrupt photo and a locked destination must each end in a message the
     # person reads, and the failed export must leave the locked file alone.
     $uiErrorOutput = Join-Path $uiTemp 'retouchstudio-ui-errors.jpg'
-    & dotnet run --project $uiProject -c $Configuration -- `
-        $uiApp $uiPhoto $uiErrorOutput errors
-    Assert-ExitCode 'UI error tests'
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- `
+            $uiApp $uiPhoto $uiErrorOutput errors
+        Assert-ExitCode 'UI error tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'errors' skipped (not invoked)"
+    }
 
     # Drop-to-open is an OLE drop no UIA pattern can express: a helper drag
     # source drops the photo on the preview. The opened title and the exported
     # file prove the drop reached the same open path the dialogs use.
     $uiDropOutput = Join-Path $uiTemp 'retouchstudio-ui-drop.jpg'
-    & dotnet run --project $uiProject -c $Configuration -- `
-        $uiApp $uiPhoto $uiDropOutput drop
-    Assert-ExitCode 'UI drop tests'
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- `
+            $uiApp $uiPhoto $uiDropOutput drop
+        Assert-ExitCode 'UI drop tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'drop' skipped (not invoked)"
+    }
 
     # The single-export Cancel button is clicked while a 24-megapixel 16-bit
     # PNG is still being encoded: nothing may land at the destination and the
     # temp sibling must be gone. The output name is a placeholder; the mode
     # switches it to .png where the export's 16-bit path lives.
     $uiExportCancelOutput = Join-Path $uiTemp 'retouchstudio-ui-export-cancel.jpg'
-    & dotnet run --project $uiProject -c $Configuration -- `
-        $uiApp $uiPhoto $uiExportCancelOutput exportcancel
-    Assert-ExitCode 'UI export cancel tests'
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- `
+            $uiApp $uiPhoto $uiExportCancelOutput exportcancel
+        Assert-ExitCode 'UI export cancel tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'exportcancel' skipped (not invoked)"
+    }
 
     # Closing the window mid-export must cancel the work and let it unwind
     # before the process exits, with the same whole-or-absent destination.
     $uiExportCloseOutput = Join-Path $uiTemp 'retouchstudio-ui-export-close.jpg'
-    & dotnet run --project $uiProject -c $Configuration -- `
-        $uiApp $uiPhoto $uiExportCloseOutput exportclose
-    Assert-ExitCode 'UI export close tests'
+    if ($AllowUiHoldModes) {
+        & dotnet run --project $uiProject -c $Configuration -- `
+            $uiApp $uiPhoto $uiExportCloseOutput exportclose
+        Assert-ExitCode 'UI export close tests'
+    } else {
+        Write-Host "UI SMOKE: HOLD mode 'exportclose' skipped (not invoked)"
+    }
 
     # Slice S1 drives the shell a person actually uses: the menu bar built from
     # EditorCommandCatalog, its enabled state before and after a document opens,
@@ -868,6 +930,8 @@ if (-not $SkipUiSmoke -and -not $SkipGuiSmoke -and -not $SkipPublish) {
     & dotnet run --project $uiProject -c $Configuration -- `
         $uiApp $uiPhoto $uiWorkspaceOutput workspace
     Assert-ExitCode 'UI workspace navigation tests'
+    # The opt-in token belongs to this step only; nothing downstream inherits it.
+    Remove-Item Env:RETOUCHSTUDIO_UI_ALLOW_HOLD -ErrorAction SilentlyContinue
 }
 
 # 7. The zip is what a release would ship, so the artifact itself is extracted

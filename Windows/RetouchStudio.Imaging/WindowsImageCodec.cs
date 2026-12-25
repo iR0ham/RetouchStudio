@@ -292,9 +292,14 @@ public sealed class WindowsImageCodec : IImageCodec
             "jpeg" or "jpg" => BitmapEncoder.JpegEncoderId,
             "png" => BitmapEncoder.PngEncoderId,
             "tiff" or "tif" => BitmapEncoder.TiffEncoderId,
+            // Both sentences reach a person: an export that refuses shows this as the reason on the
+            // error card. They name the limit and the cause in plain words, with no internal term in
+            // the place where someone reads what to do next.
             "heic" => throw new NotSupportedException(
-                "this host cannot write HEIC; the Windows HEIF codec is an optional system component"),
-            _ => throw new NotSupportedException($"the format '{format}' is not supported by this host"),
+                "HEIC cannot be saved by this version - Windows reads HEIC photos, but the encoder is "
+                + "an optional system component that is not part of this version."),
+            _ => throw new NotSupportedException(
+                $"'{format}' is not a format this version can save."),
         };
         var carriesExif = lower is "jpeg" or "jpg" or "tiff" or "tif";
 

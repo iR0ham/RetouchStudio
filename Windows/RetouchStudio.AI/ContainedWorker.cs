@@ -81,9 +81,27 @@ public sealed class ContainedWorker : IDisposable
                 {
                     var buffer = new char[4096];
                     int read;
-                    while ((read = await process.StandardError.ReadAsync(buffer)) > 0)
+                    try
                     {
-                        await writer.WriteAsync(buffer.AsMemory(0, read));
+                        while ((read = await process.StandardError.ReadAsync(buffer)) > 0)
+                        {
+                            await writer.WriteAsync(buffer.AsMemory(0, read));
+                        }
+                    }
+                    catch (Exception pumpError)
+                        when (pumpError is IOException or ObjectDisposedException)
+                    {
+                        // The stream closes when the process is killed (and a
+                        // disposed Process object answers ObjectDisposedException);
+                        // whatever the worker printed before that is already in
+                        // the log.
+                    }
+                    finally
+                    {
+                        // Disposing here is what releases the file: a caller that
+                        // removes the log's directory after Dispose would otherwise
+                        // find the handle this host itself still held.
+                        await writer.DisposeAsync();
                     }
                 });
             }

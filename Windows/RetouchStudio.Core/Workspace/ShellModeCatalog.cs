@@ -25,11 +25,18 @@ public sealed record ShellMode
     public EditorFlags Required { get; init; } = EditorFlags.None;
 
     /// <summary>
-    /// Non-null for a macOS mode this host cannot back yet. The rail never shows
-    /// such an entry - see <see cref="ShellModeCatalog.VisibleModes"/> - and the
-    /// reason is recorded so a later slice can turn it on deliberately.
+    /// Non-null for a mode this version cannot back yet. The rail never shows such an entry - see
+    /// <see cref="ShellModeCatalog.VisibleModes"/> - and the reason is recorded so a later slice can
+    /// turn it on deliberately.
     /// </summary>
     public string? UnavailableReason { get; init; }
+
+    /// <summary>
+    /// The parity matrix row that tracks the missing feature, held apart from
+    /// <see cref="UnavailableReason"/> the same way the tool rail and the menu hold theirs: the reason
+    /// is a sentence, this is a citation. See <c>ToolRailEntry.ParityRow</c>.
+    /// </summary>
+    public string? ParityRow { get; init; }
 
     public bool IsVisibleOnWindows => UnavailableReason is null;
 
@@ -58,25 +65,23 @@ public static class ShellModeCatalog
     public const string SectionExport = "inspector.export";
 
     /// <summary>
-    /// Rows named in the parity matrix for the features that are still missing.
+    /// Why a deferred entry is not on the rail, in the words a person would read if the entry were ever
+    /// shown. The matrix row that tracks the feature lives in <see cref="ShellMode.ParityRow"/>, not in
+    /// this sentence: an internal row id printed inside a user-facing string is what the second window
+    /// found in a tooltip, and it tells the reader nothing they can act on.
     /// </summary>
-    public const string M21Skin = "parity row M21: the skin-smoothing pipeline is not on Windows yet";
-    public const string M22Heal = "parity row M22: healing is not on Windows yet";
-    public const string M23Reshape = "parity row M23: reshaping is not on Windows yet";
-    public const string M24Detail = "parity row M24: the detail pipeline is not on Windows yet";
-    public const string M25Makeup = "parity row M25: makeup is not on Windows yet";
-    public const string M26Looks = "parity row M26: looks are not on Windows yet";
-    public const string M27Body = "parity row M27: body reshaping is not on Windows yet";
-    public const string M28Background = "parity row M28: background tools are not on Windows yet";
-    public const string M29Art = "parity row M29: art and sticker tools are not on Windows yet";
-    public const string M31Analysis = "parity row M31/M32: the analysis tools are not on Windows yet";
+    private static string NotInThisVersion(string feature) =>
+        $"{feature} is not in this version yet.";
 
     private static readonly ShellMode[] All =
     {
         new()
         {
             Id = "tone", Title = "Light & Color", AppleMode = "color",
-            Description = "The nine global tone sliders and the histogram",
+            // The panel shows ten sliders and a histogram, of which nine write the exported photo;
+            // counting them in the tooltip was a claim the screenshot could contradict, so the
+            // sentence says what the section is for instead.
+            Description = "The colour and light sliders that change the exported photo, and the histogram",
             TargetSection = SectionTone, Required = EditorFlags.HasDocument,
         },
         new()
@@ -101,25 +106,25 @@ public static class ShellModeCatalog
         // Every remaining macOS mode, recorded so the rail can grow without
         // anyone having to re-read the Swift source. None of these is rendered.
         new() { Id = "skin", Title = "Skin", AppleMode = "skin",
-                Description = "Smoothing and retouch strength", UnavailableReason = M21Skin },
+                Description = "Smoothing and retouch strength", UnavailableReason = NotInThisVersion("Skin smoothing"), ParityRow = "M21" },
         new() { Id = "heal", Title = "Heal", AppleMode = "heal",
-                Description = "Spot removal and patch healing", UnavailableReason = M22Heal },
+                Description = "Spot removal and patch healing", UnavailableReason = NotInThisVersion("Spot healing"), ParityRow = "M22" },
         new() { Id = "reshape", Title = "Reshape", AppleMode = "reshape",
-                Description = "Liquify-style reshaping", UnavailableReason = M23Reshape },
+                Description = "Liquify-style reshaping", UnavailableReason = NotInThisVersion("Reshaping"), ParityRow = "M23" },
         new() { Id = "detail", Title = "Detail", AppleMode = "detail",
-                Description = "Clarity, texture and sharpening", UnavailableReason = M24Detail },
+                Description = "Clarity, texture and sharpening", UnavailableReason = NotInThisVersion("Detail work on eyes and teeth"), ParityRow = "M24" },
         new() { Id = "makeup", Title = "Makeup", AppleMode = "makeup",
-                Description = "Face-aware makeup", UnavailableReason = M25Makeup },
+                Description = "Face-aware makeup", UnavailableReason = NotInThisVersion("Makeup"), ParityRow = "M25" },
         new() { Id = "look", Title = "Looks", AppleMode = "look",
-                Description = "Saved look presets", UnavailableReason = M26Looks },
+                Description = "Saved look presets", UnavailableReason = NotInThisVersion("Saved looks"), ParityRow = "M26" },
         new() { Id = "body", Title = "Body", AppleMode = "body",
-                Description = "Body reshaping", UnavailableReason = M27Body },
+                Description = "Body reshaping", UnavailableReason = NotInThisVersion("Body reshaping"), ParityRow = "M27" },
         new() { Id = "background", Title = "Background", AppleMode = "background",
-                Description = "Background separation", UnavailableReason = M28Background },
+                Description = "Background separation", UnavailableReason = NotInThisVersion("Background separation"), ParityRow = "M28" },
         new() { Id = "art", Title = "Art", AppleMode = "art",
-                Description = "Painting and sticker tools", UnavailableReason = M29Art },
+                Description = "Painting and sticker tools", UnavailableReason = NotInThisVersion("Stickers and art"), ParityRow = "M29" },
         new() { Id = "analysis", Title = "Analysis", AppleMode = "analysis",
-                Description = "Image analysis read-outs", UnavailableReason = M31Analysis },
+                Description = "Image analysis read-outs", UnavailableReason = NotInThisVersion("Face analysis"), ParityRow = "M31/M32" },
     };
 
     /// <summary>Everything catalogued, visible and deferred, in rail order.</summary>

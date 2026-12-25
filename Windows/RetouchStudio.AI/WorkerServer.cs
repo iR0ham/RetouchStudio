@@ -15,12 +15,15 @@ public sealed class WorkerServer
     private readonly string _pipeName;
     private readonly string? _generation;
     private readonly string? _nonce;
+    private readonly UpscaleJobs _jobs;
 
-    public WorkerServer(string pipeName, string? generation, string? nonce)
+    public WorkerServer(string pipeName, string? generation, string? nonce,
+        string? scratchRoot = null)
     {
         _pipeName = pipeName;
         _generation = generation;
         _nonce = nonce;
+        _jobs = new UpscaleJobs(scratchRoot);
     }
 
     public async Task RunAsync(Action listening, CancellationToken cancellationToken)
@@ -169,10 +172,26 @@ public sealed class WorkerServer
             case "capability.list":
                 return Protocol.Success(id, Capabilities.Result());
             case "job.submit":
+                // Exactly one capability can run, and only while its verified
+                // model is actually present. Everything else keeps the frozen
+                // typed refusal, unchanged.
+                if (String(parameters?["capabilityId"]) == UpscaleModel.CapabilityId &&
+                    Capabilities.Find(UpscaleModel.CapabilityId)?.State ==
+                        Capabilities.Supported)
+                    return _jobs.Submit(id, parameters);
                 return RefuseJob(id, parameters);
+            case "job.status":
+                return _jobs.Status(id, parameters);
+            case "job.result":
+                return _jobs.Result(id, parameters);
+            case "job.cancel":
+                return _jobs.Cancel(id, parameters);
             case "ping":
                 return Protocol.Success(id, new JsonObject { ["pong"] = true });
             case "shutdown":
+                // Live jobs are asked to stop at their next safe point; the
+                // acknowledgement and exit semantics are unchanged.
+                _jobs.CancelAll();
                 return Protocol.Success(id, new JsonObject { ["stopping"] = true });
             default:
                 return Protocol.Failure(id, Protocol.MethodNotFound,
@@ -181,9 +200,10 @@ public sealed class WorkerServer
     }
 
     /// <summary>
-    /// No job kind runs on the Windows adapter in W5-3. A submission is
-    /// refused with the frozen typed code and the exact recorded state, so the
-    /// host can surface the real reason instead of a generic failure.
+    /// The refusal path for every capability this adapter does not run (and
+    /// for upscale.4x whenever no verified model is configured). A submission
+    /// is refused with the frozen typed code and the exact recorded state, so
+    /// the host can surface the real reason instead of a generic failure.
     /// </summary>
     private static JsonObject RefuseJob(JsonNode? id, JsonObject? parameters)
     {

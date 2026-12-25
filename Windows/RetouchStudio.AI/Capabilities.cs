@@ -6,10 +6,12 @@ namespace RetouchStudio.AI;
 /// <summary>
 /// The frozen W5-0 capability vocabulary and this adapter's truthful answer.
 ///
-/// The Windows adapter has no enabled inference path in W5-3: W5-4's ONNX
-/// artifact is not approved, and face, mask, heal and generative capabilities
-/// belong to later milestones. Every record therefore carries a state and a
-/// reason; nothing is claimed `supported` merely because ONNX Runtime or a
+/// Since Cycle 3 the Windows adapter answers upscale.4x as supported — but
+/// only when the worker was configured with an explicit local model artifact
+/// whose bytes verify against the recorded SHA-256; nothing is ever resolved
+/// from the catalog alone or downloaded. Face, mask, heal and generative
+/// capabilities belong to later milestones and stay blocked or unsupported;
+/// a record is never marked supported merely because ONNX Runtime or a
 /// catalog entry exists.
 /// </summary>
 public static class Capabilities
@@ -68,7 +70,8 @@ public static class Capabilities
 
     public sealed record CapabilityRecord(string CapabilityId, string State,
         string Provider, string? ModelId, string? ModelVersion,
-        string? Evidence, string? Reason)
+        string? Evidence, string? Reason,
+        bool? ProviderUnavailable = null)
     {
         public JsonObject ToJson()
         {
@@ -82,6 +85,9 @@ public static class Capabilities
             if (ModelVersion is not null) record["modelVersion"] = ModelVersion;
             if (Evidence is not null) record["evidence"] = Evidence;
             if (Reason is not null) record["reason"] = Reason;
+            // NIT-1: the structured provider signal, emitted only when true so
+            // every record that predates the flag keeps its exact legacy shape.
+            if (ProviderUnavailable is true) record["providerUnavailable"] = true;
             return record;
         }
 
@@ -103,7 +109,8 @@ public static class Capabilities
             if (state != Supported && string.IsNullOrWhiteSpace(reason))
                 throw new InvalidDataException($"{id} has no reason for {state}");
             return new CapabilityRecord(id, state, recordProvider, String(json["modelId"]),
-                String(json["modelVersion"]), evidence, reason);
+                String(json["modelVersion"]), evidence, reason,
+                Boolean(json["providerUnavailable"]));
         }
     }
 
@@ -115,18 +122,31 @@ public static class Capabilities
 
     /// <summary>
     /// One record per frozen capability. A provider that did not initialise
-    /// blocks every capability before any other reason is considered.
+    /// blocks every capability before any other reason is considered. Only
+    /// `upscale.4x` can become `supported`, and only while the launch
+    /// configuration names a model whose bytes verify against the recorded
+    /// SHA-256; every other id keeps its fixed answer.
     /// </summary>
     public static IReadOnlyList<CapabilityRecord> Report()
     {
         var (provider, available, error) = ProviderState();
+        var model = UpscaleModel.Probe();
         return VocabularyIds.Select(id =>
         {
             var (state, reason) = Fixed[id];
             if (!available)
             {
+                // The reason text stays for humans; the structured flag next to
+                // it is what a consumer classifies on (NIT-1).
                 return new CapabilityRecord(id, Blocked, provider, null, null, null,
-                    $"the {Providers.Id} provider did not initialise: {error}");
+                    $"the {Providers.Id} provider did not initialise: {error}",
+                    ProviderUnavailable: true);
+            }
+            if (id == UpscaleModel.CapabilityId && model.Verified)
+            {
+                return new CapabilityRecord(id, Supported, provider,
+                    UpscaleModel.ModelId, UpscaleModel.ModelVersion,
+                    UpscaleModel.Evidence, null);
             }
             return new CapabilityRecord(id, state, provider, null, null, null, reason);
         }).ToArray();
@@ -156,4 +176,11 @@ public static class Capabilities
 
     private static string? String(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    /// <summary>
+    /// An optional boolean member: absent or non-boolean reads as null, which
+    /// is exactly the legacy shape (the key never existed before NIT-1).
+    /// </summary>
+    private static bool? Boolean(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : null;
 }

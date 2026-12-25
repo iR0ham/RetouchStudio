@@ -85,15 +85,18 @@ internal static class WorkspaceTests
 
         // The reason text is what a person reads in the tooltip, so it is part of the
         // tree: a disabled item without a traceable reason is the dead button the
-        // acceptance rule forbids.
-        Check("every disabled item names the parity row that tracks it",
+        // acceptance rule forbids. The matrix row is the developer's half of the same
+        // fact and travels in its own field - the second visual window found
+        // "(parity row M42)" printed where a reason should have been.
+        Check("every disabled item gives a plain reason and carries the parity row that tracks it",
               EditorCommandCatalog.Callable()
                   .Where(command => !command.IsAvailableOnWindows)
-                  .All(command => command.UnavailableReason is { Length: > 0 } reason &&
-                                  reason.Contains("parity row M") &&
-                                  reason.Any(char.IsDigit)));
+                  .All(command => command.UnavailableReason is { Length: > 0 } reason
+                                  && !Program.UsesInternalJargon(reason)
+                                  && command.ParityRow is { Length: > 0 } row
+                                  && System.Text.RegularExpressions.Regex.IsMatch(row, @"^[MS]\d{1,2}")));
 
-        Check("the disabled items are exactly the macOS features this host lacks",
+        Check("the disabled items are exactly the features this version does not have",
               string.Join(",", EditorCommandCatalog.Callable()
                   .Where(command => !command.IsAvailableOnWindows)
                   .Select(command => command.Id)) ==
@@ -188,9 +191,16 @@ internal static class WorkspaceTests
 
         // Each arm of the resolver is checked by what arrives at the target, so a
         // copy-paste that pointed two ids at one method shows up as a name mismatch.
+        //
+        // The running bits are switched on together with the idle bit on purpose. The cancel rows
+        // require IsBatchRunning / IsExportRunning, so a state that leaves them out never reaches their
+        // handler and the route stays unproved; a requirement is only ever "these bits are set", never
+        // "this bit is clear", so adding them enables the two rows and changes nothing else. This is
+        // coverage of the map, not a claim that the editor is idle and exporting at once.
         flags = EditorFlags.HasDocument | EditorFlags.IsIdle | EditorFlags.CanUndo |
                 EditorFlags.CanRedo | EditorFlags.IsCropping | EditorFlags.IsDirty |
-                EditorFlags.CanZoomIn | EditorFlags.CanZoomOut | EditorFlags.HasRecents;
+                EditorFlags.CanZoomIn | EditorFlags.CanZoomOut | EditorFlags.HasRecents |
+                EditorFlags.IsBatchRunning | EditorFlags.IsExportRunning;
         target.Calls.Clear();
         foreach (var command in available)
         {
@@ -621,11 +631,12 @@ internal static class WorkspaceTests
               ShellModeCatalog.SectionCrop == "inspector.crop" &&
               ShellModeCatalog.SectionExport == "inspector.export");
 
-        Check("the deferred macOS modes stay off the rail, each with a reason",
+        Check("the deferred modes stay off the rail, each with a plain reason and a row",
               ShellModeCatalog.DeferredModes().Count == 10 &&
               ShellModeCatalog.DeferredModes().All(mode =>
                   mode.UnavailableReason is { Length: > 0 } reason &&
-                  reason.Contains("parity row M") && reason.Any(char.IsDigit)) &&
+                  !Program.UsesInternalJargon(reason) &&
+                  mode.ParityRow is { Length: > 0 }) &&
               ShellModeCatalog.Modes.Count ==
               visible.Count + ShellModeCatalog.DeferredModes().Count);
 
@@ -745,25 +756,18 @@ internal static class WorkspaceTests
     private static void MenuSurface()
     {
         Exception? failure = null;
-        // WPF wants a message-pumping apartment for these controls, and the suite runs on a
-        // plain thread, so the whole surface is read on its own STA thread and any error,
-        // including a failing check, is carried back and rethrown here.
-        var thread = new Thread(() =>
+        // WPF wants a message-pumping apartment for these controls, and the application object that
+        // owns the four menu templates belongs to the thread that made it, so the surface is read on
+        // the harness's shared UI thread instead of on a thread of its own. Two threads each
+        // building an application is not possible in one process, and it is what kept a window-load
+        // check from existing until now.
+        try
         {
-            try
-            {
-                MenuRows();
-            }
-            catch (Exception error)
-            {
-                failure = error;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        if (!thread.Join(TimeSpan.FromMinutes(1)))
+            UiThread.Run(MenuRows);
+        }
+        catch (Exception error)
         {
-            throw new TimeoutException("the menu surface checks did not finish within a minute");
+            failure = error;
         }
         if (failure is not null)
         {
@@ -776,12 +780,8 @@ internal static class WorkspaceTests
         // The real application object, constructed and never started. App.xaml is what owns
         // the four menu templates, and Populate reads them off Application.Current, so this
         // is the cheapest way to make a key the builder asks for and the markup does not
-        // define fail as a check instead of as a window that cannot open.
-        if (Application.Current is not global::RetouchStudio.App.App)
-        {
-            _ = new global::RetouchStudio.App.App();
-        }
-
+        // define fail as a check instead of as a window that cannot open. UiThread built it
+        // and read App.xaml into it before this method runs.
         var target = new RecordingTarget();
         var flags = EditorFlags.None;
         var menu = new Menu();
@@ -797,6 +797,17 @@ internal static class WorkspaceTests
               TextOf(nothing) == EditorCommandCatalog.EmptyRecentsTitle &&
               // A row that states a condition is not an action, so it must not look like one.
               nothing.Command is null && string.IsNullOrEmpty(nothing.InputGestureText));
+
+        // P5: the empty-state row carries a stable automation id, so an inspector finds it
+        // by id and the found row says the expected text - both halves, because an id alone
+        // proves nothing about which row it landed on.
+        Check("the empty recent row is findable by id and says No Recent Files",
+              recent.Items.OfType<MenuItem>()
+                  .FirstOrDefault(i => Equals(i.GetValue(AutomationProperties.AutomationIdProperty),
+                                              "menu.recent.empty"))
+                  is { IsEnabled: false } byId &&
+              TextOf(byId) == "No Recent Files" &&
+              EditorCommandCatalog.EmptyRecentsTitle == "No Recent Files");
 
         Check("clearing an empty list is offered but ruled off",
               recent.Items[1] is MenuItem { Command: WorkspaceCommand clear } &&
@@ -816,6 +827,14 @@ internal static class WorkspaceTests
               recent.Items.Count == 4 && recent.Items[2] is Separator &&
               recent.Items[3] is MenuItem { Command: WorkspaceCommand nowClear } &&
               nowClear.CanExecute(null));
+
+        // P5: entry rows carry position-based ids distinct from every catalog command id,
+        // stable across a rebuild that re-reads the same store.
+        Check("recent entry rows carry stable menu.recent.n ids",
+              recent.Items[0] is MenuItem firstId &&
+              Equals(firstId.GetValue(AutomationProperties.AutomationIdProperty), "menu.recent.0") &&
+              recent.Items[1] is MenuItem secondId &&
+              Equals(secondId.GetValue(AutomationProperties.AutomationIdProperty), "menu.recent.1"));
 
         Check("a recent row says the name the folder says",
               recent.Items[0] is MenuItem { IsEnabled: true } first &&
@@ -843,6 +862,9 @@ internal static class WorkspaceTests
               recent.Items.Count == 2 &&
               recent.Items[0] is MenuItem { IsEnabled: false } reopened &&
               TextOf(reopened) == EditorCommandCatalog.EmptyRecentsTitle &&
+              // P5: the id survives the rebuild - the reopened empty state is the same id.
+              Equals(reopened.GetValue(AutomationProperties.AutomationIdProperty),
+                     "menu.recent.empty") &&
               recent.Items[1] is MenuItem { Command: WorkspaceCommand offAgain } &&
               !offAgain.CanExecute(null));
 
@@ -953,6 +975,9 @@ internal static class WorkspaceTests
         public void SaveProjectAs() => Note(EditorCommandCatalog.FileSaveProjectAs);
         public void Export() => Note(EditorCommandCatalog.FileExport);
         public void BatchExport() => Note(EditorCommandCatalog.FileBatchExport);
+        public void CancelBatchExport() => Note(EditorCommandCatalog.FileCancelBatch);
+        public void CancelExport() => Note(EditorCommandCatalog.FileCancelExport);
+        public void ShowModelManager() => Note(EditorCommandCatalog.RetouchModels);
         public void Exit() => Note(EditorCommandCatalog.FileExit);
         public void Undo() => Note(EditorCommandCatalog.EditUndo);
         public void Redo() => Note(EditorCommandCatalog.EditRedo);
