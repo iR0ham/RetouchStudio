@@ -67,6 +67,73 @@ function Assert-ExitCode([string]$What) {
     }
 }
 
+function Resolve-SwiftRuntimeSourceArgs {
+    param([Parameter(Mandatory = $true)] $TargetInfo)
+
+    # Swift names its redistributable runtime locations under `paths` in
+    # `swiftc -print-target-info`. Swift 6.4.2 emits the SINGULAR key
+    # `runtimeResourcePath`. This step used to read the PLURAL `runtimeResourcePaths`,
+    # which that toolchain does not emit: indexing a missing property yields $null and
+    # @($null) is a one-element array holding $null, so the resource directory was
+    # dropped without a word while the surviving library paths kept the "named no
+    # existing runtime directory" guard satisfied. Both spellings are accepted so a
+    # toolchain that pluralises or renames the key cannot silently drop it again, and
+    # a shape that names neither is refused rather than guessed.
+    $paths = $TargetInfo.paths
+    if ($null -eq $paths) {
+        throw 'swiftc -print-target-info reported no paths object'
+    }
+
+    $recognised = @(
+        @{ Key = 'runtimeLibraryPaths';  Value = $paths.runtimeLibraryPaths },
+        @{ Key = 'runtimeResourcePath';  Value = $paths.runtimeResourcePath },
+        @{ Key = 'runtimeResourcePaths'; Value = $paths.runtimeResourcePaths }
+    )
+
+    $named = @()
+    $found = $false
+    foreach ($entry in $recognised) {
+        if ($null -eq $entry.Value) { continue }
+        $found = $true
+        foreach ($directory in @($entry.Value)) {
+            if (($directory -isnot [string]) -or ([string]::IsNullOrWhiteSpace($directory))) {
+                throw ("swiftc -print-target-info key '" + $entry.Key +
+                    "' holds a value that is not a non-empty path")
+            }
+            $named += [pscustomobject]@{ Key = $entry.Key; Directory = $directory }
+        }
+    }
+
+    if (-not $found) {
+        throw ('swiftc -print-target-info named none of runtimeLibraryPaths, runtimeResourcePath or ' +
+            'runtimeResourcePaths; refusing to guess an unknown target-info shape')
+    }
+
+    $sourceArgs = @()
+    foreach ($entry in $named) {
+        if (Test-Path -LiteralPath $entry.Directory) {
+            $sourceArgs += @('--source', $entry.Directory)
+            continue
+        }
+        # An absent runtime directory is never silent. The resource directory is what
+        # this step exists to ship, so its absence means a broken toolchain and stops
+        # the build. A library path is layout a toolchain may legitimately not ship,
+        # so it is reported and skipped instead of failing the build.
+        if ($entry.Key -ne 'runtimeLibraryPaths') {
+            throw ('swiftc -print-target-info named a missing runtime directory: ' + $entry.Directory)
+        }
+        Write-Warning ('skipping runtime directory named by swiftc -print-target-info but absent: ' +
+            $entry.Directory)
+    }
+
+    if ($sourceArgs.Count -eq 0) {
+        throw 'swiftc -print-target-info named no existing runtime directory'
+    }
+    # Returned unrolled so the caller's @(...) reassembles a flat
+    # '--source', <dir>, '--source', <dir> list that splats correctly.
+    return $sourceArgs
+}
+
 if (-not (Get-Command swiftc -ErrorAction SilentlyContinue)) {
     throw 'swiftc is not on PATH; install a Swift toolchain for Windows'
 }
@@ -146,6 +213,12 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "WINDOWS PAYLOAD RULE TESTS: FAIL ($payloadSuite exited $LASTEXITCODE)"
     throw "Tools/test-windows-payload.py exited $LASTEXITCODE; the packaging rules are untested, so the payload decision is unverified"
 }
+# The marker is unittest's own English trailer, which python does not localise, so a
+# hand-written line elsewhere in the captured output cannot satisfy it and a suite that
+# printed no summary cannot print PASS either: the guard fails closed, which is the
+# direction this round is about. The recorded consequence is that a future runner which
+# swapped unittest for another framework would go red here rather than pass quietly, and
+# the change then belongs in this needle -- never in relaxing it to accept an absence.
 if (@($payloadSuiteOut -match '^Ran [0-9]+ tests').Count -eq 0) {
     Write-Host 'WINDOWS PAYLOAD RULE TESTS: FAIL (exited 0 with no unittest summary line)'
     throw "$payloadSuite exited 0 without a 'Ran N tests' line, so a suite which ran cannot be told apart from a call which never happened"
@@ -244,17 +317,7 @@ Assert-ExitCode 'swiftc -print-target-info'
 # Only ship Swift's redistributable runtime locations. The directory containing
 # swiftc.exe is the compiler toolchain (LLVM, LLDB, SourceKit, SwiftSyntax,
 # build-system and indexing tools), not an application runtime directory.
-$runtimeDirs = @($targetInfo.paths.runtimeLibraryPaths) +
-    @($targetInfo.paths.runtimeResourcePaths)
-$sourceArgs = @()
-foreach ($directory in $runtimeDirs) {
-    if ($directory -and (Test-Path $directory)) {
-        $sourceArgs += @('--source', $directory)
-    }
-}
-if ($sourceArgs.Count -eq 0) {
-    throw 'swiftc -print-target-info named no existing runtime directory'
-}
+$sourceArgs = @(Resolve-SwiftRuntimeSourceArgs -TargetInfo $targetInfo)
 $selectionReport = Join-Path $distDir 'swift-runtime-selection.json'
 $selectionProvenance = Join-Path $distDir 'swift-runtime-provenance.tsv'
 & $python $payloadTool select --rules $payloadRules --dest $nativeDir `
@@ -338,6 +401,43 @@ function Show-PayloadSummary([string]$ReportPath, [string]$Label) {
     }
     Write-Host "   payload report ($Label):"
     foreach ($line in $lines) { Write-Host ('     ' + $line.Trim()) }
+}
+
+# Issue #157 closed the other way round: a notice the build copies from a committed repo file is
+# hashed BEFORE the copy, not only promised in prose after it. This loop used to check existence,
+# emptiness and byte count and then PRINT the digest it kept in its own `upstream` string without
+# ever comparing it, so a length-neutral rewrite of a licence text shipped with a green log and a
+# confident sentence. The expected digest comes from the rule table the payload check consumes
+# (Tools/windows-payload-rules.json notices), not from a second literal here, so the copy step and
+# R2 cannot drift to different truths; the table's literal copy in `upstream` is still required to
+# agree by Tools/test-windows-payload.py, so the report line cannot lie either. A missing pin, an
+# ambiguous one or a mismatch throws before a single byte is written into the payload.
+function Assert-RulePinnedSource([string]$Leaf, [string]$Source) {
+    $entries = @($payloadRuleTable.notices | Where-Object { $_.path -eq $Leaf })
+    if ($entries.Count -ne 1) {
+        throw "the rule table $payloadRules names $($entries.Count) notices with path '$Leaf', not exactly one, so this copy step has no single digest to verify against"
+    }
+    $pinned = [string]$entries[0].sha256
+    if (-not $pinned) {
+        throw "the rule table $payloadRules pins no sha256 for payload leaf '$Leaf', so copying '$Source' would ship a byte-for-byte promise nothing checks"
+    }
+    if ($pinned -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "$payloadRules pins '$pinned' as the sha256 for payload leaf '$Leaf', which is not 64 hexadecimal characters, so no comparison against it could prove anything"
+    }
+    # -ErrorAction Stop is written here rather than inherited: the script does set
+    # $ErrorActionPreference = 'Stop' at the top, but a gate whose teeth depend on a
+    # host-wide preference is a gate a caller can relax. A digest the tool could not
+    # produce is its own failure, and it must not arrive as an empty string that
+    # compares unequal to the pin and then gets reported as a byte mismatch.
+    $actual = [string](Get-FileHash -Path $Source -Algorithm SHA256 -ErrorAction Stop).Hash
+    if (-not $actual) {
+        throw "Get-FileHash produced no digest for '$Source', so the byte-for-byte promise for payload leaf '$Leaf' is unattested; refusing to copy a licence text the hash tool could not measure"
+    }
+    $actual = $actual.ToLowerInvariant()
+    if ($actual -ne $pinned.ToLowerInvariant()) {
+        throw "'$Source' hashes to $actual, but $payloadRules pins $pinned for payload leaf '$Leaf'; refusing to copy a licence text whose bytes are not the bytes the table promises"
+    }
+    return $actual
 }
 
 # 4b. A self-contained publish, so the folder runs from a zip with no installed
@@ -445,10 +545,14 @@ if (-not $SkipPublish) {
     # packaging rules': Tools/windows-payload.py has no allow-list, so a file that
     # is not inside the payload here can never be checked, and heat later harvests
     # exactly these bytes into the MSI. The rule table names both paths with a
-    # size floor and content markers (Tools/windows-payload-rules.json notices).
+    # size floor, content markers and the sha256 of the committed bytes it expects
+    # (Tools/windows-payload-rules.json notices), and this loop verifies that digest
+    # before the copy, so a repo file whose bytes moved cannot reach the payload.
     foreach ($licence in @(
-            @{ source = (Join-Path $root 'LICENSE');                         leaf = 'LICENSE.txt' },
-            @{ source = (Join-Path $root 'Windows/THIRD_PARTY_NOTICES.txt'); leaf = 'NOTICES.txt' })) {
+            @{ source = (Join-Path $root 'LICENSE');                         leaf = 'LICENSE.txt';
+               origin = 'the committed repo file LICENSE (the app owns this MIT text) sha256 741c5b70861579af5830f059f088d87ac9645de4e441b274e58c62a7784aefcd'},
+            @{ source = (Join-Path $root 'Windows/THIRD_PARTY_NOTICES.txt'); leaf = 'NOTICES.txt';
+               origin = 'the committed repo file Windows/THIRD_PARTY_NOTICES.txt (the attribution index) sha256 46b6e5bff96a03d5d6dcb92a24c53ef0d11126946b4bc8097177c37056e18407'})) {
         $licenceSource = $licence.source
         if (-not (Test-Path $licenceSource -PathType Leaf)) {
             throw "the licence source '$licenceSource' is missing; the payload cannot ship an unattributed build"
@@ -457,7 +561,8 @@ if (-not $SkipPublish) {
         if ($licenceLength -eq 0) {
             throw "the licence source '$licenceSource' is empty"
         }
-        Copy-Item $licenceSource (Join-Path $appDir $licence.leaf) -Force
+        $licenceDigest = Assert-RulePinnedSource $licence.leaf $licenceSource
+        Copy-Item $licenceSource (Join-Path $appDir $licence.leaf) -Force -ErrorAction Stop
         $landedLicence = Join-Path $appDir $licence.leaf
         if (-not (Test-Path $landedLicence -PathType Leaf)) {
             throw "the licence file '$($licence.leaf)' did not land in the payload root"
@@ -465,7 +570,7 @@ if (-not $SkipPublish) {
         if ((Get-Item $landedLicence).Length -ne $licenceLength) {
             throw "$($licence.leaf) changed size during the copy: $licenceLength to $((Get-Item $landedLicence).Length)"
         }
-        Write-Host "   licence file $($licence.leaf): ($licenceLength bytes) travels with the payload root from '$licenceSource'"
+        Write-Host "   licence file $($licence.leaf): ($licenceLength bytes) verified against the rule table pin $licenceDigest, then copied byte for byte from '$licenceSource' ($($licence.origin))"
     }
 
     # The Swift runtime and the self-contained .NET/WPF runtime are redistributed
@@ -478,9 +583,11 @@ if (-not $SkipPublish) {
     # file, and the Windows runner evidence shows no Swift licence file in any
     # path the build touches. Copy the vendored bytes; never author, paraphrase
     # or fetch licence text at build time. The same proof ladder as the two loops
-    # above applies -- the file must exist, be non-empty, land with the same byte
-    # count -- and the rule table then holds all four paths to size floors and
-    # content markers in the check below. A runner toolchain that does carry a
+    # above applies -- the file must exist, be non-empty, hash to the sha256 the rule
+    # table pins for it (checked before the copy, so an unchecked byte-for-byte
+    # promise never enters the payload) and land with the same byte count -- and the
+    # rule table then holds all four paths to size floors and content markers in the
+    # check below. A runner toolchain that does carry a
     # licence file is only probed and reported, never read as a source, so an
     # absent or relocated runner file can never redden this leg: a declared gap
     # is a repository decision, not something a build invents to stay green.
@@ -505,7 +612,8 @@ if (-not $SkipPublish) {
         if ($noticeLength -eq 0) {
             throw "the vendored licence source '$($notice.source)' is empty"
         }
-        Copy-Item $notice.source (Join-Path $appDir $notice.leaf) -Force
+        $noticeDigest = Assert-RulePinnedSource $notice.leaf $notice.source
+        Copy-Item $notice.source (Join-Path $appDir $notice.leaf) -Force -ErrorAction Stop
         $landedNotice = Join-Path $appDir $notice.leaf
         if (-not (Test-Path $landedNotice -PathType Leaf)) {
             throw "$($notice.leaf) did not land in the payload root"
@@ -513,7 +621,7 @@ if (-not $SkipPublish) {
         if ((Get-Item $landedNotice).Length -ne $noticeLength) {
             throw "$($notice.leaf) changed size during the copy: $noticeLength to $((Get-Item $landedNotice).Length)"
         }
-        Write-Host "   licence text $($notice.leaf): ($noticeLength bytes) copied byte for byte from the vendored Windows/notices/$($notice.leaf) (upstream $($notice.upstream))"
+        Write-Host "   licence text $($notice.leaf): ($noticeLength bytes) verified against the rule table pin $noticeDigest, then copied byte for byte from the vendored Windows/notices/$($notice.leaf) (upstream $($notice.upstream))"
     }
     foreach ($probe in @(
             @{ name = 'dotnet install'; path = Join-Path (Split-Path (Get-Command dotnet).Source -Parent) 'LICENSE.txt' },
@@ -1205,7 +1313,16 @@ function Build-Msi([string]$Wix, [string]$Version, [string]$OutDir) {
 # accepted. This is strictly stronger than the stray-MSI check it replaces.
 # Companion diagnostics of the release package (census TSV, payload reports,
 # wixpdb) are not part of the upload glob and stay untouched here.
-function Assert-ReleaseDistOnly([string]$ReleaseMsi) {
+#
+# Self-witnessing (issue #156, remedy 4.2). Both lines this gate reports are
+# printed from inside it, after the counts have been verified, and the sentinel
+# below is raised on that same path and nowhere else. A caller can no longer
+# announce a cleanup it did not check, and the final build verdict -- the line
+# .github/workflows/ci.yml greps for -- is derived from this guard returning,
+# so deleting a call site or hollowing out this body removes an asserted string
+# instead of passing silently. -ReportCleanup is carried by the mid-script call
+# site only, so the cleanup verdict still appears exactly once per run.
+function Assert-ReleaseDistOnly([string]$ReleaseMsi, [switch]$ReportCleanup) {
     $leaf = if ($ReleaseMsi) { Split-Path $ReleaseMsi -Leaf } else { '' }
     $want = if ($leaf) { 1 } else { 0 }
     $msiCount = 0
@@ -1225,6 +1342,8 @@ function Assert-ReleaseDistOnly([string]$ReleaseMsi) {
         throw "dist must hold $required when the build finishes; found $msiCount release MSI(s) and $sidecarCount sidecar(s)$extraText"
     }
     Write-Host "   dist end state: $(if ($leaf) { "'$leaf' plus its portable sidecar" } else { 'no MSI-family artifact' }), nothing else MSI-family"
+    if ($ReportCleanup) { Write-Host 'WINDOWS MSI CLEANUP: PASS' }
+    $script:ReleaseDistChecked = $true
 }
 
 if (-not $SkipPackage -and -not $SkipPublish) {
@@ -1315,8 +1434,7 @@ if (-not $SkipPackage -and -not $SkipPublish) {
                     throw "the upgrade proof artifact '$ghost' is present in dist although the proof built to the temp tree"
                 }
             }
-            Assert-ReleaseDistOnly $msi
-            Write-Host 'WINDOWS MSI CLEANUP: PASS'
+            Assert-ReleaseDistOnly $msi -ReportCleanup
         }
     }
 }
@@ -1325,5 +1443,17 @@ if (-not $SkipPackage -and -not $SkipPublish) {
 # surface must end in the release-only state. With no MSI built at all the
 # same assertion demands an MSI-free dist, so a stale package can never ride
 # the version-blind release.yml glob.
+#
+# The PASS line below is derived from that gate rather than printed beside it.
+# The sentinel is disarmed here, so the mid-script call cannot satisfy it, and
+# the guard raises it only after counting the dist tree and passing. A deleted
+# call site, a hollowed-out body or a hoisted print therefore withholds a line
+# .github/workflows/ci.yml already asserts instead of passing silently. The
+# sentinel is keyed on the guard returning, not on a release MSI existing, so
+# a run without -RequireMsi still reaches the verdict.
+$script:ReleaseDistChecked = $false
 Assert-ReleaseDistOnly $msi
+if (-not $script:ReleaseDistChecked) {
+    throw 'the release dist gate returned without verifying the end state, so the build verdict is withheld'
+}
 Write-Host 'WINDOWS APP BUILD: PASS'

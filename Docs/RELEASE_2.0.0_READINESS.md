@@ -3365,7 +3365,7 @@ fact rather than an assumption; (c) `MsiFileHash` covers 130 of 755 files, so Wi
 self-verify 17% of the payload and has no in-package digest for the other 625; (d) one `RemoveFile`
 row (the shortcut) and one `Registry` row (the HKLM marker) means the documented uninstall does not
 touch per-user state — downloaded models and AI runtime state under the user profile survive
-`msiexec /x`, which is why the Windows wording in `Docs/RELEASING.md:923` is now qualified.
+`msiexec /x`, which is why the Windows wording in `Docs/RELEASING.md:923` is now qualified. *(Corrected 2026-12-05, TASK R200-T6: "(the HKLM marker)" is wrong at every head — `Windows/installer/Product.wxs` blob `718acd6fe2a066611ba1d107b2ca1c4396785831` (60 lines, identical on `main` `fd2ce021` and `develop` `f538fc09`, single commit `75de2fca18d6d24fa3621bd1afe5817b2e2193ae` since 2026-11-14) names no HKLM key (`grep HKLM` rc=1); its one `RegistryValue` is `Root="HKCU" … Name="installed"` at `:50-51`, so the census `Registry` row counted above is a per-user marker, not a machine-wide one. The `RemoveFile 1` table row is implied by `<RemoveFolder … On="uninstall" />` at `:49` (`InstallScope="perMachine"` at `:23`); the wxs carries no `<RemoveFile>` element, so a source-only reader will find none. "does not touch per-user state" therefore overstates by one key — the marker IS user state, and whether `msiexec /x` removes it is NOT VERIFIED on any runner — while the surviving models/AI-runtime-files conclusion stands, since no component manages those paths.)*
 
 **T.6 What this changes in the release ledger.** `G-WIN-2` stays open and is re-scoped (missing
 app-MIT + Swift/.NET notices; ONNX attribution already satisfied). `G-WIN-4` ("no Windows equivalent

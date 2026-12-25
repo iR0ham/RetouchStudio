@@ -287,6 +287,109 @@ zip is unsigned and large because it carries the self-contained .NET runtime and
 the Swift runtime; trimming it is a distribution decision, not a correctness
 one. This verifies the artifact, not an installer or an update feed.
 
+### Attribution truthfulness and the .NET version claim (2026-12-06)
+
+Issue #158 closed the gap between what the Windows package asserts about its
+toolchain and what this repository actually enforces. Two surfaces were wrong,
+and both were wrong in the same direction: claiming more control than exists.
+
+**What the index used to claim.** `Windows/THIRD_PARTY_NOTICES.txt` opened by
+saying each entry names "the version pinned in this repository", and the .NET
+row gave `Version: .NET 10 (target frameworks net10.0 and
+net10.0-windows10.0.19041.0)`. Measured against the tree, that is not a pin:
+`.github/workflows/ci.yml:631` and `.github/workflows/release.yml:139` install
+`dotnet-version: 10.0.x`, there is no `global.json`, and no project sets
+`RuntimeFrameworkVersion`. The target frameworks pin the *band*, not the patch.
+The same entry also said the runtime assemblies were "produced by the .NET 10
+SDK", which is doubly wrong: they are Microsoft's own binaries taken from the
+runtime pack, and the runner resolves an SDK outside that band (see the log
+below). Nothing in the index was inflated for Swift: `swift-6.4.2-release` is
+named at `ci.yml:550`, `ci.yml:621`, `release.yml:103` and `release.yml:133`, and
+the vendored licence seams carry its tag and sha256
+(`windows-payload-rules.json:350`, `:359`, `Tools/build-windows.ps1:496`,
+`:499`), so that row still reads as a pin because it is one.
+
+**Hosted evidence for the band, not a patch.** From the `Record toolchains` step
+of the Windows App leg of run 47713943222 (attempt 1, `windows-2025`, image
+`20261129.326.1`), verbatim:
+
+```
+Windows App  Install the .NET SDK   dotnet-install: .NET Core Runtime with version '10.0.15' is already installed.
+Windows App  Install the .NET SDK   dotnet-install: .NET Core SDK with version '10.0.404' is already installed.
+Windows App  Record toolchains      11.0.100
+Windows App  Record toolchains      Microsoft.NETCore.App 10.0.8 [...] 10.0.11 [...] 10.0.15 [...] 11.0.0 [...]
+Windows App  Record toolchains      Microsoft.WindowsDesktop.App 10.0.15 [C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App]
+```
+
+The image carries four `Microsoft.NETCore.App` patches across two major bands and
+`dotnet --version` answers `11.0.100` even though the workflow installed the
+10.0.x band. That is the whole argument for the reword: which runtime a build
+picks is a property of the runner image, and this repository does not constrain
+it further. The *shipped* payload's `hostpolicy.dll` and
+`System.Private.CoreLib.dll` `FileVersion` values are still **NOT VERIFIED** — no
+local run executes PowerShell or `dotnet` on this host, and no packaged artifact
+was opened here.
+
+**The prose had to stay byte-identical in size.** `windows-payload-rules.json:318`
+pins `"minBytes": 5184` for `NOTICES.txt`, `Tools/test-windows-payload.py:1147`
+asserts that the pin equals the source file's actual size, and `:1094` names
+5184 as the ceiling it will tolerate. The rewrite is therefore exactly 5184 bytes
+across 88 lines: the .NET identity now says the assemblies are taken "from the
+runtime pack of the 10.0 band named below rather than from a pinned SDK", the
+version row says `Version: .NET 10 install band 10.0.x; the patch that ships is
+unpinned.`, and the licence paragraph marks `v10.0.15` as "provenance for the
+text and not a pin on the runtime". If a real pin is ever added — a
+`global.json`, a `RuntimeFrameworkVersion`, or a literal `dotnet-version:
+10.0.15` — the claim, this paragraph and the tests move together; the tests were
+written so that adding a pin turns them red rather than silently stale.
+
+**The claim is now a rule, not only prose.** `Tools/windows-payload-rules.json`
+carries a `runtimeVersion` block naming `hostpolicy.dll` and
+`System.Private.CoreLib.dll`, the band `10.0`, the vendored licence tag, and the
+two workflow files that declare the band. `Tools/windows-payload.py` checks it as
+R8b, deliberately separate from R8: R8 compares against the *packaged app*
+version, which no Microsoft runtime DLL can ever match, so folding the runtime
+into that block would have produced a rule that can only be wrong. The severity
+model is deliberately asymmetric. A named module that is present and readable but
+outside the band blocks (`runtime-version-mismatch`), because that means the
+payload disagrees with what this repository declares. A module that is absent or
+carries no version resource is reported (`runtime-version-absent`,
+`runtime-version-unreadable`) and adds a `limitations` line, because absence of
+observation must not read as agreement — and because the shipped FileVersions are
+not yet known locally, a hard patch pin would couple the Windows gate to
+Microsoft's servicing cadence with no way to test the fallout. A patch that
+differs from the licence tag is annotated as drift, never blocked: the tag is
+provenance for a text file, not a floor on the runtime. All of this prints inside
+the existing `WINDOWS PAYLOAD CHECK: %s` tier, so no new verdict line and no new
+CI needle were added, and `Tools/build-windows.ps1` is unchanged — its
+`Show-PayloadSummary` filter (`:333`) reads only the six top-level report fields,
+and R8b adds none.
+
+**One attribution correction is scoped to another branch.** The rule table names
+`AI/LICENSE` as the ONNX Runtime MIT text, and that is right: it is copied from
+the pinned ONNX nupkg folder. The .NET runtime's own MIT text is
+`dotnet-LICENSE.txt` at the payload root. PR #163 adds a `firstPartyComment`
+(`Tools/windows-payload-rules.json:459` at `3a4a57b2`) that describes
+`ai/license` as "the exact mandated path of the shipped .NET runtime licence",
+which conflates the two and also calls a prefix match an exact path — the matcher
+at `Tools/windows-payload.py:645-647` tests `startswith`. That string does not
+exist on `develop`, so it cannot be edited from a `develop`-based branch, and the
+decision here is not to shrink the finding: `Tools/test-windows-payload.py` now
+scans *every* string in the committed table and fails if any text that names
+`AI/LICENSE` also calls it the .NET runtime licence, so the wording cannot land by
+moving to another key. #163 either rewords that comment to "the ONNX Runtime MIT
+licence text, matched as a path prefix rather than an exact path" or its author
+explains why the current wording is intended; this branch's composition onto
+`3a4a57b2` is expected to be red on exactly that test until then.
+
+**Still open, and owner decisions rather than engineering gaps.** Whether the
+workflows should pin an exact SDK patch (`global.json` or a literal
+`dotnet-version`) is a release-reproducibility decision; whether the MSI carries
+licence text at all is a distribution decision; and whether the vendored .NET tag
+text must be re-verified against upstream when the band moves is a policy
+decision. None of those are answered here, and none are blocked by this change:
+the package now states, and checks, exactly what it knows.
+
 ## 6. Distribution
 
 | Target | Build | Artifact |
