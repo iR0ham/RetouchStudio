@@ -67,6 +67,73 @@ function Assert-ExitCode([string]$What) {
     }
 }
 
+function Resolve-SwiftRuntimeSourceArgs {
+    param([Parameter(Mandatory = $true)] $TargetInfo)
+
+    # Swift names its redistributable runtime locations under `paths` in
+    # `swiftc -print-target-info`. Swift 6.4.2 emits the SINGULAR key
+    # `runtimeResourcePath`. This step used to read the PLURAL `runtimeResourcePaths`,
+    # which that toolchain does not emit: indexing a missing property yields $null and
+    # @($null) is a one-element array holding $null, so the resource directory was
+    # dropped without a word while the surviving library paths kept the "named no
+    # existing runtime directory" guard satisfied. Both spellings are accepted so a
+    # toolchain that pluralises or renames the key cannot silently drop it again, and
+    # a shape that names neither is refused rather than guessed.
+    $paths = $TargetInfo.paths
+    if ($null -eq $paths) {
+        throw 'swiftc -print-target-info reported no paths object'
+    }
+
+    $recognised = @(
+        @{ Key = 'runtimeLibraryPaths';  Value = $paths.runtimeLibraryPaths },
+        @{ Key = 'runtimeResourcePath';  Value = $paths.runtimeResourcePath },
+        @{ Key = 'runtimeResourcePaths'; Value = $paths.runtimeResourcePaths }
+    )
+
+    $named = @()
+    $found = $false
+    foreach ($entry in $recognised) {
+        if ($null -eq $entry.Value) { continue }
+        $found = $true
+        foreach ($directory in @($entry.Value)) {
+            if (($directory -isnot [string]) -or ([string]::IsNullOrWhiteSpace($directory))) {
+                throw ("swiftc -print-target-info key '" + $entry.Key +
+                    "' holds a value that is not a non-empty path")
+            }
+            $named += [pscustomobject]@{ Key = $entry.Key; Directory = $directory }
+        }
+    }
+
+    if (-not $found) {
+        throw ('swiftc -print-target-info named none of runtimeLibraryPaths, runtimeResourcePath or ' +
+            'runtimeResourcePaths; refusing to guess an unknown target-info shape')
+    }
+
+    $sourceArgs = @()
+    foreach ($entry in $named) {
+        if (Test-Path -LiteralPath $entry.Directory) {
+            $sourceArgs += @('--source', $entry.Directory)
+            continue
+        }
+        # An absent runtime directory is never silent. The resource directory is what
+        # this step exists to ship, so its absence means a broken toolchain and stops
+        # the build. A library path is layout a toolchain may legitimately not ship,
+        # so it is reported and skipped instead of failing the build.
+        if ($entry.Key -ne 'runtimeLibraryPaths') {
+            throw ('swiftc -print-target-info named a missing runtime directory: ' + $entry.Directory)
+        }
+        Write-Warning ('skipping runtime directory named by swiftc -print-target-info but absent: ' +
+            $entry.Directory)
+    }
+
+    if ($sourceArgs.Count -eq 0) {
+        throw 'swiftc -print-target-info named no existing runtime directory'
+    }
+    # Returned unrolled so the caller's @(...) reassembles a flat
+    # '--source', <dir>, '--source', <dir> list that splats correctly.
+    return $sourceArgs
+}
+
 if (-not (Get-Command swiftc -ErrorAction SilentlyContinue)) {
     throw 'swiftc is not on PATH; install a Swift toolchain for Windows'
 }
@@ -250,17 +317,7 @@ Assert-ExitCode 'swiftc -print-target-info'
 # Only ship Swift's redistributable runtime locations. The directory containing
 # swiftc.exe is the compiler toolchain (LLVM, LLDB, SourceKit, SwiftSyntax,
 # build-system and indexing tools), not an application runtime directory.
-$runtimeDirs = @($targetInfo.paths.runtimeLibraryPaths) +
-    @($targetInfo.paths.runtimeResourcePaths)
-$sourceArgs = @()
-foreach ($directory in $runtimeDirs) {
-    if ($directory -and (Test-Path $directory)) {
-        $sourceArgs += @('--source', $directory)
-    }
-}
-if ($sourceArgs.Count -eq 0) {
-    throw 'swiftc -print-target-info named no existing runtime directory'
-}
+$sourceArgs = @(Resolve-SwiftRuntimeSourceArgs -TargetInfo $targetInfo)
 $selectionReport = Join-Path $distDir 'swift-runtime-selection.json'
 $selectionProvenance = Join-Path $distDir 'swift-runtime-provenance.tsv'
 & $python $payloadTool select --rules $payloadRules --dest $nativeDir `
