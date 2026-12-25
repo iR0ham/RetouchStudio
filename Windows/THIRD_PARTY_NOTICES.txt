@@ -2,25 +2,34 @@ Retouch Studio for Windows - third-party attribution index
 ==========================================================
 
 This file ships in the installed payload root as NOTICES.txt. It is an index,
-not a licence text. Each entry names a third-party runtime component that the
-Windows package redistributes, the version pinned in this repository, the
-committed file that records that version, and - only where a licence
-identifier itself appears in a committed file - the licence. Where no licence
-identifier is committed, the entry says so instead of guessing. Full licence
-texts that do ship in the package are pointed to by path.
+not a licence text. Each entry names a component in the Windows package, the
+version this repository records for it, the committed file that records that
+version, and - only where a licence identifier itself appears in a committed
+file - the licence. Licence texts that ship in the package are pointed to by
+path. The upstream texts for the two redistributed runtimes are vendored in
+this repository under Windows/notices/ (fetched from their pinned upstream
+tags and SHA-256 verified) and copied byte for byte into the payload at build
+time by Tools/build-windows.ps1.
 
 Component: .NET runtime and WPF libraries (self-contained publish)
   Identity: managed framework and runtime assemblies published beside the app
-    (coreclr.dll, hostpolicy.dll, WindowsBase and the Presentation libraries),
-    produced by the .NET 10 SDK for the app's target frameworks.
-  Version: .NET 10 (target frameworks net10.0 and net10.0-windows10.0.19041.0)
+    (coreclr.dll, hostpolicy.dll, WindowsBase and the Presentation libraries)
+    for net10.0 and net10.0-windows10.0.19041.0, taken from the runtime pack
+    of the 10.0 band named below rather than from a pinned SDK.
+  Version: .NET 10 install band 10.0.x; the patch that ships is unpinned.
   Recorded in: Windows/RetouchStudio.App/RetouchStudio.App.csproj
   Recorded in: Windows/RetouchStudio.AI/RetouchStudio.AI.csproj
   Recorded in: Windows/README.md
+  Recorded in: Tools/windows-payload-rules.json
   Upstream project: .NET and WPF, Microsoft
-  Licence: not attributed here. No licence identifier for the redistributed
-    self-contained .NET/WPF runtime appears in any committed file of this
-    repository; it is recorded as a gap rather than guessed.
+  Licence: MIT. The identifier appears in the vendored text
+    Windows/notices/dotnet-LICENSE.txt, committed from the dotnet/runtime tag
+    v10.0.15, which is provenance for the text and not a pin on the runtime.
+    The packages this build consumes carry only a licence expression, so the
+    vendored text is what ships: the MIT text rides here as dotnet-LICENSE.txt
+    and the upstream notices as dotnet-ThirdPartyNotices.txt, both copied byte
+    for byte at build time. Retaining them is required by the licence, so
+    these two rows are owed, not optional.
 
 Component: ONNX Runtime
   Identity: inference runtime modules under AI/ in the package, taken from the
@@ -43,11 +52,17 @@ Component: Swift runtime closure
   Version: Swift 6.4.2 (toolchain tag swift-6.4.2-release)
   Recorded in: .github/workflows/ci.yml
   Recorded in: Tools/windows-payload-rules.json
-  Recorded in: Tools/build-windows.ps1
   Upstream project: Swift, the swiftlang project
-  Licence: not attributed here. No licence identifier for the redistributed
-    Swift runtime appears in any committed file of this repository; it is
-    recorded as a gap rather than guessed.
+  Licence: Apache 2.0 with the Runtime Library Exception. The identifiers
+    appear in the vendored texts Windows/notices/swift-LICENSE.txt
+    (swiftlang/swift) and Windows/notices/foundation-LICENSE.txt
+    (swift-corelibs-foundation), both committed from the swift-6.4.2-RELEASE
+    tags. They ship in this package as swift-LICENSE.txt and
+    foundation-LICENSE.txt, copied byte for byte at build time. The Runtime
+    Library Exception states that a product compiled with this Software may be
+    redistributed without the attribution otherwise required by Sections
+    4(a), 4(b) and 4(d) of the Licence, so these rows are declared for
+    transparency, not owed.
 
 Component: Retouch Studio first-party code
   Identity: RetouchStudio.exe, RetouchStudio.Core.dll, RetouchStudio.Imaging.dll,
@@ -58,11 +73,16 @@ Component: Retouch Studio first-party code
   Recorded in: LICENSE
 
 Gaps stated rather than hidden:
-- The licence identifiers for the .NET/WPF runtime and for the Swift runtime
-  closure are not committed anywhere in this repository, so this index names
-  those components and their versions without asserting a licence for them.
-- The installer EULA dialog (Windows/installer/License.rtf) is not part of this
-  file and remains tracked as a pending seam in Tools/windows-payload-rules.json.
+- The licence texts for the .NET/WPF runtime and the Swift runtime closure do
+  not exist in the packages or toolchains this build consumes: the .NET packages
+  carry only a licence expression, and the Windows runner shows no Swift licence
+  file. The shipped texts are the vendored upstreams under Windows/notices/,
+  committed and hash-verified against those pinned tags; this index claims
+  nothing beyond those bytes.
+- The installer currently shows no licence dialog: Windows/installer/ holds
+  only Product.wxs, which references no licence UI, so no License.rtf exists
+  to attribute; the pending seam stays tracked in
+  Tools/windows-payload-rules.json.
 
 Every "Recorded in:" line above names a file committed in this repository; the
 payload test suite fails if any cited path stops existing.
