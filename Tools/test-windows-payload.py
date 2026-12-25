@@ -357,6 +357,116 @@ class RulesLoadingTests(unittest.TestCase):
         with self.assertRaises(payload.RuleError):
             payload.load_rules(self.root / "nope.json")
 
+    # --- issue #154: R10's selection policy is settled at load time, not at report time --- #
+
+    def disclosure_table(self, **overrides) -> dict:
+        data = dict(self.committed)
+        disclosure = dict(data["disclosure"])
+        disclosure.update(overrides)
+        data["disclosure"] = disclosure
+        return data
+
+    def test_extensionless_screening_defaults_to_on_when_the_key_is_absent(self) -> None:
+        # A table that omits the key must not silently become the permissive one: the defect
+        # being fixed is a silent skip, so the default has to be the fail-closed value.
+        data = self.disclosure_table()
+        data["disclosure"].pop("scanExtensionless", None)
+        rules = payload.load_rules(self.write(data))
+        self.assertIs(rules["_disclosure_extensionless"], True)
+
+    def test_non_boolean_scan_extensionless_is_rejected(self) -> None:
+        # `"false"`, `0` and `""` are all truthy-or-not traps in a gate switch.
+        for value in ("false", 0, 1, [], None):
+            with self.subTest(value=value):
+                with self.assertRaises(payload.RuleError):
+                    payload.load_rules(self.write(self.disclosure_table(
+                        scanExtensionless=value)))
+
+    def test_explicit_false_scan_extensionless_is_accepted(self) -> None:
+        # The validator refuses wrong types, not the value it dislikes: an operator who turns
+        # the widening off on purpose must be able to do it, or the check is a ratchet rather
+        # than a policy.
+        rules = payload.load_rules(self.write(self.disclosure_table(scanExtensionless=False)))
+        self.assertIs(rules["_disclosure_extensionless"], False)
+
+    def test_empty_block_extension_is_rejected(self) -> None:
+        # `""` in blockExtensions would not name a set of files, it would name "every leaf
+        # without a dot" -- the same widening R10 now expresses explicitly. Refusing it keeps
+        # the empty suffix meaning exactly one thing.
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(self.disclosure_table(
+                blockExtensions=list(self.committed["disclosure"]["blockExtensions"]) + [""])))
+        self.assertIn("blockExtensions", str(caught.exception))
+
+    def test_dot_block_extension_is_rejected(self) -> None:
+        # "." never matches `_suffix()` output, so it reads like a wildcard and does nothing.
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(self.disclosure_table(
+                blockExtensions=list(self.committed["disclosure"]["blockExtensions"]) + ["."])))
+
+    def test_empty_first_party_prefix_is_rejected(self) -> None:
+        # An empty prefix matches every leaf, which would escalate every advisory third-party
+        # finding to a block: a widening in the opposite direction, and equally silent.
+        with self.assertRaises(payload.RuleError):
+            payload.load_rules(self.write(self.disclosure_table(
+                firstPartyPrefixes=list(self.committed["disclosure"]["firstPartyPrefixes"])
+                + [""])))
+
+    def test_non_lowercase_first_party_prefix_is_rejected(self) -> None:
+        # Prefixes are compared against lowered paths, so a capitalised entry can never match
+        # and first-party blocking would quietly disappear for that file.
+        with self.assertRaises(payload.RuleError) as caught:
+            payload.load_rules(self.write(self.disclosure_table(
+                firstPartyPrefixes=list(self.committed["disclosure"]["firstPartyPrefixes"])
+                + ["AI/Worker"])))
+        self.assertIn("never match", str(caught.exception))
+
+    def test_committed_prefixes_are_all_lowercase(self) -> None:
+        # The committed table must satisfy the rule above, not just the rejections.
+        prefixes = self.committed["disclosure"]["firstPartyPrefixes"]
+        self.assertEqual([p for p in prefixes if p != p.lower()], [])
+        self.assertNotIn("", prefixes)
+
+    def test_block_extensions_are_lowered_when_derived(self) -> None:
+        # `_suffix()` always returns a lowercase suffix, so a table entry written as ".TXT"
+        # either gets lowered on load or silently matches nothing. The committed table is
+        # lowercase, so only a derived-set assertion can observe which of the two happened.
+        rules = payload.load_rules(self.write(self.disclosure_table(
+            blockExtensions=[".TXT", ".DLL"])))
+        self.assertEqual(rules["_disclosure_extensions"], {".txt", ".dll"})
+        self.assertNotIn(".TXT", rules["_disclosure_extensions"])
+
+    def test_mandated_set_is_derived_from_the_paths_the_table_demands(self) -> None:
+        # Not a copy of the list: the selection set is computed from `required` and
+        # `notices[].path`, so a path added to either is screened without also being added to a
+        # second place that can drift.
+        rules = payload.load_rules(RULES_PATH)
+        mandated = rules["_disclosure_mandated"]
+        for entry in rules["notices"]:
+            self.assertIn(entry["path"].lower(), mandated)
+        for path in rules["required"]:
+            self.assertIn(path.lower(), mandated)
+        self.assertNotIn("nothing/whatever.dll", mandated)
+
+    def test_only_the_shipped_licence_is_a_mandated_extension_less_leaf(self) -> None:
+        # The scope claim of this slice, pinned: exactly one mandated payload file has no
+        # extension, and it is the one the disclosure fix is about. A future mandate of another
+        # extension-less file is allowed but must be registered here deliberately, because it
+        # changes what the gate screens.
+        rules = payload.load_rules(RULES_PATH)
+        extensionless = sorted(path for path in rules["_disclosure_mandated"]
+                               if payload._suffix(path) == "")
+        self.assertEqual(extensionless, ["ai/license"])
+
+    def test_committed_table_admits_the_licence_as_first_party(self) -> None:
+        # The second gap in the report: the licence is now screened *and* attributed, so a
+        # disclosure inside it blocks rather than being reported away.
+        rules = payload.load_rules(RULES_PATH)
+        self.assertIn("ai/license", rules["_first_party"])
+        lowered, leaf = "ai/license", "license"
+        self.assertTrue(any(leaf.startswith(prefix) or lowered.startswith(prefix)
+                            for prefix in rules["_first_party"]))
+
 
 class InventoryTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -907,6 +1017,25 @@ class CommittedTableAgreementTests(FixtureCase):
         self.rules = payload.load_rules(self.rules_path)
         self.assertEqual(self.blocked(self.check(), "path-disclosure"), [])
 
+    def test_the_committed_table_screens_the_extension_less_licence(self) -> None:
+        # The committed half of issue #154. The row above proves the licence *pair* escalates;
+        # this one proves the file the base filter could never reach does anything at all under
+        # the committed table: `AI/LICENSE` has no suffix, so before the fix no committed prefix
+        # could escalate it because its bytes were never opened. Now it is selected, attributed
+        # to us through the exact `ai/license` entry, and blocks on both pattern families.
+        licence = self.directory / "AI" / "LICENSE"
+        licence.write_text(licence.read_text(encoding="utf-8")
+                           + "Build residue: /Users/admin/w/RetouchStudio\n"
+                             "token=abc123def456\n",
+                           encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "path-disclosure"), ["AI/LICENSE"])
+        self.assertEqual(self.blocked(report, "credential-pattern"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+        self.assertEqual(report["disclosure"]["policySkipped"], 0,
+                         "every committed-table file is selected, so nothing may hide in the skip")
+        self.assertEqual(report["disclosure"]["scanned"], report["disclosure"]["candidates"])
+
     def test_the_fixture_floor_hides_a_licence_the_committed_floor_blocks(self) -> None:
         # The blind spot, demonstrated rather than asserted in prose: a licence stub long
         # enough for the relaxed fixture table and short of the real 200-byte floor. Under
@@ -1409,6 +1538,179 @@ class DisclosureTests(FixtureCase):
         (self.directory / "RetouchStudio.notes").write_text(
             "token=abcdefghijklmnopqrstuvwxyz", encoding="utf-8")
         self.assertEqual(self.violations(self.check(), "credential-pattern"), [])
+
+    # --- issue #154: the empty suffix is "type unknown", not "not of interest" --------- #
+
+    def rules_with(self, **disclosure_overrides) -> dict:
+        """The fixture table with disclosure fields changed, reloaded from disk."""
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["disclosure"].update(disclosure_overrides)
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        return payload.load_rules(self.rules_path)
+
+    def check_with(self, rules: dict) -> dict:
+        records, problems = payload.inventory(self.directory)
+        return payload.evaluate(records, rules, problems=problems)
+
+    def disclosure_rules(self, report: dict) -> dict:
+        return report["disclosure"]
+
+    def test_extension_less_mandated_licence_is_content_screened(self) -> None:
+        # The reported defect: `AI/LICENSE` has no suffix, so the extension filter declined
+        # it while `scanned += 1` had already happened. A build path copied into the shipped
+        # licence must stop the build, not be counted and skipped. One pattern only, so the
+        # assertion below names the file rather than the number of patterns it happens to hit.
+        (self.directory / "AI" / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge.\n"
+            "residue: /Users/admin/actions/RetouchStudio/Tools\n",
+            encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "path-disclosure"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+        self.assertIn("AI/LICENSE", [v["path"] for v in report["violations"]])
+
+    def test_extension_less_credential_in_a_mandated_licence_blocks(self) -> None:
+        (self.directory / "AI" / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge.\n"
+            "token=abc123def456\n", encoding="utf-8")
+        report = self.check()
+        self.assertEqual(self.blocked(report, "credential-pattern"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_planted_disclosure_in_the_licence_fails_the_command(self) -> None:
+        # The gate is the CLI exit code that build-windows.ps1 tests, so the fix has to be
+        # observable there and not only inside the report dict.
+        (self.directory / "AI" / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge.\n"
+            "runner path /Users/admin/actions/RetouchStudio\n", encoding="utf-8")
+        code, out = self.cli(["check", "--rules", str(self.rules_path),
+                              "--payload", str(self.directory)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("WINDOWS PAYLOAD CHECK: FAIL", out)
+
+    def test_mandated_path_is_screened_even_with_the_extensionless_flag_off(self) -> None:
+        # The three admissions are independent. Turning the default off must not be able to
+        # un-mandate a path this very table requires and lists as a notice.
+        (self.directory / "AI" / "LICENSE").write_text(
+            "MIT License\n\nPermission is hereby granted, free of charge.\n"
+            "residue: /Users/admin/x\n", encoding="utf-8")
+        report = self.check_with(self.rules_with(scanExtensionless=False))
+        self.assertEqual(self.blocked(report, "path-disclosure"), ["AI/LICENSE"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_extension_less_third_party_file_is_still_report_only(self) -> None:
+        # Widening must not over-block: a vendored extension-less text is now opened (it was
+        # skipped outright before) but stays advisory because it is not first-party, so the
+        # PASS verdict of a clean payload cannot be turned red by upstream prose.
+        (self.directory / "AUTHORS").write_text(
+            "contributions from /Users/upstream/dev\n", encoding="utf-8")
+        report = self.check()
+        self.assertEqual([v["severity"] for v in self.violations(report, "path-disclosure")],
+                         ["report"])
+        self.assertEqual(self.blocked(report, "path-disclosure"), [])
+        self.assertEqual(report["verdict"], "PASS")
+
+    def test_policy_off_leaves_a_non_mandated_extension_less_leaf_unscreened(self) -> None:
+        (self.directory / "AUTHORS").write_text("packed from /Users/someone/src\n",
+                                                encoding="utf-8")
+        off = self.rules_with(scanExtensionless=False)
+        report = self.check_with(off)
+        self.assertEqual(self.violations(report, "path-disclosure"), [])
+        self.assertEqual(self.disclosure_rules(report)["extensionlessMode"], "ignored")
+        self.assertEqual(self.disclosure_rules(report)["policySkipped"], 1)
+
+    def test_scanned_counts_only_files_whose_content_was_matched(self) -> None:
+        # The accounting pin. On the base code `scanned` counted every readable file before the
+        # extension filter ran, so it could not be used to tell "screened" from "looked at the
+        # name". The three buckets are now a partition of the candidate set, and a file with a
+        # known, unlisted suffix lands in policySkipped rather than scanned.
+        (self.directory / "RetouchStudio.notes").write_text(
+            "token=abcdefghijklmnopqrstuvwxyz", encoding="utf-8")
+        report = self.check()
+        records, _ = payload.inventory(self.directory)
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["candidates"], len(records))
+        self.assertEqual(counts["scanned"] + counts["policySkipped"] + counts["unreadable"],
+                         counts["candidates"])
+        self.assertEqual(counts["unreadable"], 0)
+        self.assertEqual(counts["policySkipped"], 1,
+                         "the .notes leaf is policy-ignored, so it may not be counted as scanned")
+        self.assertGreaterEqual(counts["scanned"], 1)
+
+    def test_extension_less_licence_is_inside_the_scanned_set(self) -> None:
+        # Same counter, asserted from the other side: the file the defect let through must be
+        # in the screened set even when it is the only reason a name would not be picked.
+        report = self.check()
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], counts["candidates"])
+        self.assertEqual(counts["policySkipped"], 0)
+
+    def test_nothing_selected_says_so_instead_of_blaming_the_bytes(self) -> None:
+        # The old limitation fired whenever `scanned` was 0, which a policy skip also produced,
+        # so a payload in which nothing was screened printed an excuse about file bytes. Here
+        # every byte is readable and nothing is selected: the report must say that plainly.
+        data = json.loads(self.rules_path.read_text(encoding="utf-8"))
+        data["required"] = []
+        data["notices"] = []
+        data["disclosure"]["blockExtensions"] = [".mftest"]
+        self.rules_path.write_text(json.dumps(data), encoding="utf-8")
+        self.rules = payload.load_rules(self.rules_path)
+        for path in sorted((p for p in self.directory.rglob("*") if p.is_file()),
+                           key=lambda p: -len(str(p))):
+            path.unlink()
+        (self.directory / "RetouchStudio.notes").write_text("token=ghp_x\n", encoding="utf-8")
+        (self.directory / "README.local").write_text("built on /Users/someone/x\n",
+                                                     encoding="utf-8")
+        report = self.check()
+        self.assertTrue(any("no payload file was selected" in line
+                            for line in report["limitations"]), report["limitations"])
+        self.assertFalse(any("needs file bytes" in line
+                             for line in report["limitations"]), report["limitations"])
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], 0)
+        self.assertEqual(counts["unreadable"], 0)
+        self.assertEqual(counts["policySkipped"], 2)
+        self.assertEqual(self.violations(report, "credential-pattern"), [])
+
+    def test_unreadable_records_keep_the_bytes_limitation_distinct(self) -> None:
+        # The other half of the split: with no bytes at all, the original sentence stays and the
+        # new one does not, so a reader can tell a read failure from a selection decision.
+        records, problems = payload.inventory(self.directory)
+        blinded = [dict(record, abs=None) for record in records]
+        report = payload.evaluate(blinded, self.rules, problems=problems)
+        self.assertTrue(any("needs file bytes" in line for line in report["limitations"]),
+                        report["limitations"])
+        self.assertFalse(any("no payload file was selected" in line
+                             for line in report["limitations"]), report["limitations"])
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], 0)
+        self.assertEqual(counts["unreadable"], counts["candidates"])
+
+    def test_uppercase_block_extension_still_screens_a_lowercase_leaf(self) -> None:
+        # Same property, observed through behaviour rather than a derived set: a table that
+        # writes ".NOTES" must screen `RetouchStudio.notes`, not quietly screen nothing. The
+        # three mandated leaves stay scanned, so the skip count names exactly the files whose
+        # known suffix is outside the (narrowed) policy set.
+        (self.directory / "RetouchStudio.notes").write_text("token=abc123\n", encoding="utf-8")
+        report = self.check_with(self.rules_with(blockExtensions=[".NOTES"]))
+        self.assertEqual(self.blocked(report, "credential-pattern"), ["RetouchStudio.notes"])
+        counts = self.disclosure_rules(report)
+        self.assertEqual(counts["scanned"], 4)
+        self.assertEqual(counts["policySkipped"], counts["candidates"] - 4)
+
+    def test_suffix_distinguishes_no_extension_from_an_unlisted_one(self) -> None:
+        # `_suffix` is what the filter compares, and its "" is the whole defect: pin the two
+        # shapes so a future "just lowercase the extension" change cannot merge them again.
+        self.assertEqual(payload._suffix("AI/LICENSE"), "")
+        self.assertEqual(payload._suffix("RetouchStudio.notes"), ".notes")
+        self.assertEqual(payload._suffix("AI/ThirdPartyNotices.txt"), ".txt")
+
+    def test_unknown_suffix_limitation_is_not_reused_for_screened_payloads(self) -> None:
+        # A compliant fixture payload screens everything, so neither limitation may appear.
+        # Without this, "always append a limitation" would pass the two tests above.
+        report = self.check()
+        self.assertEqual(report["limitations"], [], report["limitations"])
+        self.assertEqual(report["verdict"], "PASS")
 
 
 class AppHostCodeViewStripTests(FixtureCase):
