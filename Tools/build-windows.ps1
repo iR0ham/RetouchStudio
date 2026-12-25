@@ -1256,7 +1256,16 @@ function Build-Msi([string]$Wix, [string]$Version, [string]$OutDir) {
 # accepted. This is strictly stronger than the stray-MSI check it replaces.
 # Companion diagnostics of the release package (census TSV, payload reports,
 # wixpdb) are not part of the upload glob and stay untouched here.
-function Assert-ReleaseDistOnly([string]$ReleaseMsi) {
+#
+# Self-witnessing (issue #156, remedy 4.2). Both lines this gate reports are
+# printed from inside it, after the counts have been verified, and the sentinel
+# below is raised on that same path and nowhere else. A caller can no longer
+# announce a cleanup it did not check, and the final build verdict -- the line
+# .github/workflows/ci.yml greps for -- is derived from this guard returning,
+# so deleting a call site or hollowing out this body removes an asserted string
+# instead of passing silently. -ReportCleanup is carried by the mid-script call
+# site only, so the cleanup verdict still appears exactly once per run.
+function Assert-ReleaseDistOnly([string]$ReleaseMsi, [switch]$ReportCleanup) {
     $leaf = if ($ReleaseMsi) { Split-Path $ReleaseMsi -Leaf } else { '' }
     $want = if ($leaf) { 1 } else { 0 }
     $msiCount = 0
@@ -1276,6 +1285,8 @@ function Assert-ReleaseDistOnly([string]$ReleaseMsi) {
         throw "dist must hold $required when the build finishes; found $msiCount release MSI(s) and $sidecarCount sidecar(s)$extraText"
     }
     Write-Host "   dist end state: $(if ($leaf) { "'$leaf' plus its portable sidecar" } else { 'no MSI-family artifact' }), nothing else MSI-family"
+    if ($ReportCleanup) { Write-Host 'WINDOWS MSI CLEANUP: PASS' }
+    $script:ReleaseDistChecked = $true
 }
 
 if (-not $SkipPackage -and -not $SkipPublish) {
@@ -1366,8 +1377,7 @@ if (-not $SkipPackage -and -not $SkipPublish) {
                     throw "the upgrade proof artifact '$ghost' is present in dist although the proof built to the temp tree"
                 }
             }
-            Assert-ReleaseDistOnly $msi
-            Write-Host 'WINDOWS MSI CLEANUP: PASS'
+            Assert-ReleaseDistOnly $msi -ReportCleanup
         }
     }
 }
@@ -1376,5 +1386,17 @@ if (-not $SkipPackage -and -not $SkipPublish) {
 # surface must end in the release-only state. With no MSI built at all the
 # same assertion demands an MSI-free dist, so a stale package can never ride
 # the version-blind release.yml glob.
+#
+# The PASS line below is derived from that gate rather than printed beside it.
+# The sentinel is disarmed here, so the mid-script call cannot satisfy it, and
+# the guard raises it only after counting the dist tree and passing. A deleted
+# call site, a hollowed-out body or a hoisted print therefore withholds a line
+# .github/workflows/ci.yml already asserts instead of passing silently. The
+# sentinel is keyed on the guard returning, not on a release MSI existing, so
+# a run without -RequireMsi still reaches the verdict.
+$script:ReleaseDistChecked = $false
 Assert-ReleaseDistOnly $msi
+if (-not $script:ReleaseDistChecked) {
+    throw 'the release dist gate returned without verifying the end state, so the build verdict is withheld'
+}
 Write-Host 'WINDOWS APP BUILD: PASS'
