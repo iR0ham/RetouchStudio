@@ -2940,7 +2940,7 @@ do {
     let probe = StageProbe { stage, n in stage == .unpack && n == 1 }
     let phase = runInstall(fixture, probe)
     checkStoppedCleanly("cancel after validation", fixture, phase)
-    check(server.bytesWritten(to: fixture.route) == smallZip.count,
+    check(server.bytesWritten(to: fixture.route) == smallZip.count,  // CONDITION, not detail-only: unthrottled route (:2725) notes in the single writeAll (:531-532); add awaitServerNote if it is ever throttled
           "cancel after validation: the whole artifact was transferred first",
           "\(server.bytesWritten(to: fixture.route)) of \(smallZip.count) bytes")
     check(probe.calls(for: .download) >= 1 && probe.calls(for: .commit) == 0,
@@ -2981,7 +2981,7 @@ do {
     check(witness(0, probe.calls(for: .unpack) >= 2 && observed > 0),
           "cancel during extraction: PREMISE — the stop was answered inside the poll loop while payload members were on disk",
           "\(observed) members staged after \(probe.calls(for: .unpack)) unpack asks")
-    check(witness(1, server.bytesWritten(to: fixture.route) == bigZip.count),
+    check(witness(1, server.bytesWritten(to: fixture.route) == bigZip.count),  // CONDITION, not detail-only: unthrottled route (:2725) notes in the single writeAll (:531-532); add awaitServerNote if it is ever throttled
           "cancel during extraction: the download had already completed, so this is the unpack case",
           "\(server.bytesWritten(to: fixture.route)) of \(bigZip.count) bytes")
     check(witness(2, probe.calls(for: .commit) == 0 && probe.distinctStages == ["prepare", "download", "unpack"]),
