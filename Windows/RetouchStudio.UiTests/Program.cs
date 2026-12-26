@@ -2723,31 +2723,91 @@ internal static class Program
                                       TimeSpan.FromSeconds(5));
             if (!canvasIsApp)
             {
-                var blocker = WindowFromPoint(arrival);
-                GetWindowThreadProcessId(blocker, out var blockerOwner);
-                throw new InvalidOperationException(
-                    $"the canvas point ({arrival.X},{arrival.Y}) is not the app's before the " +
-                    $"drag: the window there is 0x{blocker.ToInt64():X} owned by pid " +
-                    $"{blockerOwner}, the app pid is {process.Id}, the window is {windowRect}");
+                // A foreign overlay (measured live: a borderless desktop
+                // assistant window) was covering the arrival point. A person
+                // would just release somewhere else on the canvas, so scan the
+                // canvas band for the first app-owned point (D2). No other
+                // app's window is moved, hidden or closed, and the product
+                // still decides on its own whether the drop is accepted.
+                if (TryFreeCanvasPoint(arrival, process.Id, out var free))
+                {
+                    Console.WriteLine($"  drop: ({arrival.X},{arrival.Y}) was covered; the " +
+                                      $"release moves to the free canvas point ({free.X},{free.Y})");
+                    arrival = free;
+                    target = new Point(free.X, free.Y);
+                }
+                else
+                {
+                    var blocker = WindowFromPoint(arrival);
+                    GetWindowThreadProcessId(blocker, out var blockerOwner);
+                    throw new InvalidOperationException(
+                        $"the canvas point ({arrival.X},{arrival.Y}) is not the app's before the " +
+                        $"drag: the window there is 0x{blocker.ToInt64():X} owned by pid " +
+                        $"{blockerOwner} class '{WindowClassAt(blocker)}', no other canvas point " +
+                        $"is free either, the app pid is {process.Id}, the window is {windowRect}, " +
+                        $"the window dpi is {GetDpiForWindow(mainHandle)}");
+                }
             }
             Console.WriteLine($"  the canvas ({arrival.X},{arrival.Y}) belongs to the app " +
                               $"before the drag");
             SetForegroundWindow(helperHandle);
             Thread.Sleep(300);
-            var down = new NativePoint
-            {
-                X = (int)Math.Round(start.X),
-                Y = (int)Math.Round(start.Y),
-            };
-            // The press must land on the helper, or no drag starts at all.
-            var under = WindowFromPoint(down);
-            if (under != helperHandle)
+            // The press must land on the helper, or no drag starts at all. The
+            // old point was re-derived from the same fractional window maths
+            // that produced the miss: an odd window top made the nominal centre
+            // 516.5, the round-to-even cast pressed 516, while DWM had snapped
+            // the helper's 24x24 window to cover from 517 — the pixel between
+            // belonged to a foreign overlay (D2). GetWindowRect reports the
+            // snapped device pixels that hit-testing itself uses, so its centre
+            // cannot disagree with WindowFromPoint; the inner candidates cover
+            // an overlay that still sits over the centre. If nothing inside the
+            // helper is reachable the run fails honestly with full
+            // diagnostics; no foreign window is moved or dismissed.
+            if (!GetWindowRect(helperHandle, out var helperRect))
             {
                 throw new InvalidOperationException(
-                    $"the drop helper's window 0x{helperHandle.ToInt64():X} is not " +
-                    $"under the press point ({down.X},{down.Y}); the window there " +
-                    $"is 0x{under.ToInt64():X}");
+                    "the drop helper's window 0x" + helperHandle.ToInt64().ToString("X") +
+                    " reports no screen rectangle");
             }
+            NativePoint[] pressPoints =
+            {
+                new() { X = (helperRect.Left + helperRect.Right) / 2,
+                        Y = (helperRect.Top + helperRect.Bottom) / 2 },
+                new() { X = (helperRect.Left * 3 + helperRect.Right) / 4,
+                        Y = (helperRect.Top * 3 + helperRect.Bottom) / 4 },
+                new() { X = (helperRect.Left + helperRect.Right * 3) / 4,
+                        Y = (helperRect.Top + helperRect.Bottom * 3) / 4 },
+                new() { X = helperRect.Left + 4, Y = helperRect.Top + 4 },
+                new() { X = helperRect.Right - 5, Y = helperRect.Bottom - 5 },
+            };
+            var down = pressPoints[0];
+            var under = WindowFromPoint(down);
+            foreach (var candidate in pressPoints)
+            {
+                under = WindowFromPoint(candidate);
+                if (under == helperHandle)
+                {
+                    down = candidate;
+                    break;
+                }
+            }
+            if (under != helperHandle)
+            {
+                GetWindowThreadProcessId(under, out var underOwner);
+                Console.WriteLine($"  drop press diagnostic: window rect {windowRect}, helper " +
+                                  $"device rect {helperRect.Left},{helperRect.Top},{helperRect.Right},{helperRect.Bottom}, " +
+                                  $"app window dpi {GetDpiForWindow(mainHandle)}, helper dpi {GetDpiForWindow(helperHandle)}; " +
+                                  $"the press point ({down.X},{down.Y}) is covered by 0x{under.ToInt64():X} " +
+                                  $"(pid {underOwner}, class '{WindowClassAt(under)}')");
+                throw new InvalidOperationException(
+                    $"the drop helper's window 0x{helperHandle.ToInt64():X} is not under the press point " +
+                    $"({down.X},{down.Y}) or any inner candidate inside its device rect " +
+                    $"{helperRect.Left},{helperRect.Top},{helperRect.Right},{helperRect.Bottom}; " +
+                    $"the covering window is 0x{under.ToInt64():X} (pid {underOwner}, " +
+                    $"class '{WindowClassAt(under)}')");
+            }
+            Console.WriteLine($"  drop: pressing ({down.X},{down.Y}) inside the helper's snapped " +
+                              $"rect {helperRect.Left},{helperRect.Top},{helperRect.Right},{helperRect.Bottom}");
             SetCursorPos(down.X, down.Y);
             Thread.Sleep(150);
             Console.WriteLine($"  pressing at {down.X},{down.Y} inside the drop " +
@@ -2759,8 +2819,8 @@ internal static class Program
             const int steps = 12;
             for (var step = 1; step <= steps; step++)
             {
-                MovePointer(start.X + (target.X - start.X) * step / steps,
-                            start.Y + (target.Y - start.Y) * step / steps);
+                MovePointer(down.X + (target.X - down.X) * step / steps,
+                            down.Y + (target.Y - down.Y) * step / steps);
                 Thread.Sleep(50);
             }
             if (!PointBelongsToProcess(arrival, process.Id))
@@ -2771,7 +2831,8 @@ internal static class Program
                 throw new InvalidOperationException(
                     $"the drag left the preview: ({arrival.X},{arrival.Y}) is not over " +
                     $"the app; the window there is 0x{left.ToInt64():X} owned by pid " +
-                    $"{leftOwner}, the app pid is {process.Id}; the window is {windowRect}");
+                    $"{leftOwner} class '{WindowClassAt(left)}', the app pid is {process.Id}; " +
+                    $"the window is {windowRect}, the window dpi is {GetDpiForWindow(mainHandle)}");
             }
             // The release must land inside PreviewHost so the drop goes to the
             // app's target; WPF's drag source ends the drag on that button-up.
@@ -2959,9 +3020,19 @@ internal static class Program
     /// </summary>
     private static void RunBatchCancel(Process process, string photo, string output)
     {
-        // Small frames finish in well under a second each; sixty-four of them
-        // keep the batch running long enough for a cancel to land mid-way.
-        const int count = 64;
+        // Small frames finish in well under a second each, and sixty-four of
+        // them measured only a few seconds end to end on this host: the batch
+        // really did count its files, but the whole run ended before any
+        // expand-read-collapse poll plus menu click could land between counted
+        // frames, so the cancel raced and lost (D1). Five hundred and twelve
+        // frames stretch the running window to tens of seconds so the click
+        // deterministically arrives mid-count. Nothing about the check is
+        // relaxed: the status must still count files while running, the cancel
+        // row must still be live when clicked, the verdict must still report
+        // done < total, and the folder must still hold exactly the exported
+        // frames — a product that stops counting or ignores the cancel still
+        // fails here.
+        const int count = 512;
         var window = WaitWindow(process.Id, "Retouch Studio", StartUpPatience)
             ?? throw new InvalidOperationException("the main window never appeared");
         var mainHandle = (IntPtr)window.Current.NativeWindowHandle;
@@ -3064,9 +3135,13 @@ internal static class Program
                 TimeSpan.FromSeconds(10));
             if (!counting)
             {
+                // With the run window stretched to hundreds of frames this can
+                // no longer be a finish-too-early race: the wording on display
+                // (a completion line naming the destination, or silence) is a
+                // genuine product observation.
                 throw new InvalidOperationException(
                     "a running batch does not count its files; the status says " +
-                    DescribeTexts(window));
+                    DescribeTexts(window) + "; the folder holds " + RecentFiles(folder));
             }
             Ok($"the batch counted progress: '{progress}'");
 
@@ -3220,6 +3295,14 @@ internal static class Program
             throw new InvalidOperationException(
                 $"the Format box shows '{selected}', not '{name}'");
         }
+        // Arrow keys on a closed combo change the selection without opening the
+        // dropdown, but if any step here did open one, its live capture is the
+        // transient state that can swallow a later close request (D3/D4). Escape
+        // is the user-level way to put an open dropdown away; on a closed box it
+        // does nothing.
+        keybd_event(VkEscape, 0, 0, IntPtr.Zero);
+        keybd_event(VkEscape, 0, KeyUp, IntPtr.Zero);
+        Thread.Sleep(150);
     }
 
     private static string? SelectedFormat(AutomationElement box)
@@ -3366,15 +3449,38 @@ internal static class Program
                     "the export never showed itself as running; the status says " +
                     DescribeTexts(window));
             }
-            ((WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern)).Close();
+            var closeReport = RequestCloseAndConfirm(window, process, mainHandle);
             // Choosing PNG changed an export setting, so the document is dirty
             // and the close asks "Close anyway?" before the export is touched.
-            DismissClosePrompt(process.Id);
-            if (!WaitFor(() => process.HasExited, TimeSpan.FromSeconds(120)))
+            // The encode is data-dependent and can run for a while, so the
+            // prompt is answered on a repeating window across the whole exit
+            // patience instead of a single scan right after Close (D4).
+            var sawPrompt = AnswerClosePrompts(process, TimeSpan.FromSeconds(120));
+            if (!process.HasExited)
             {
+                if (!sawPrompt && File.Exists(destination))
+                {
+                    // Positive diagnosis rather than a blame: every reachable
+                    // branch of the product's Window_Closing either shows the
+                    // unconditional dirty-close prompt or cancels the export
+                    // before publishing. No prompt ever appeared AND a full file
+                    // landed at the destination, which means the closing handler
+                    // was never reached — the close request itself failed to be
+                    // delivered (an automation-layer failure), not a product
+                    // cancel-on-close hang.
+                    throw new InvalidOperationException(
+                        "close-request delivery failure: " + closeReport +
+                        "; no close prompt ever appeared and the export ran to completion (" +
+                        new FileInfo(destination).Length +
+                        " bytes published at the destination), which means the product " +
+                        "closing handler was never reached; the status says " +
+                        DescribeTexts(window));
+                }
                 throw new InvalidOperationException(
-                    "the app did not close while an export was running; the status says " +
-                    DescribeTexts(window));
+                    "the app did not close while an export was running; " + closeReport +
+                    (sawPrompt ? "; the close prompt was answered"
+                               : "; no close prompt appeared") +
+                    "; the status says " + DescribeTexts(window));
             }
             if (process.ExitCode != 0)
             {
@@ -3630,17 +3736,318 @@ internal static class Program
         return null;
     }
 
+    /// <summary>
+    /// One pass over the process's visible windows looking for the dirty-close
+    /// prompt's Yes button, without answering it (see DismissClosePrompt).
+    /// </summary>
+    private static AutomationElement? FindClosePromptYes(int processId)
+    {
+        foreach (var handle in VisibleWindows(processId))
+        {
+            try
+            {
+                var yes = FindButton(AutomationElement.FromHandle(handle), "Yes",
+                                     contains: true);
+                if (yes is not null)
+                {
+                    return yes;
+                }
+            }
+            catch (ElementNotAvailableException)
+            {
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Answers the dirty-close prompt once if it is standing right now.
+    /// </summary>
+    private static bool TryDismissClosePromptOnce(int processId)
+    {
+        var yes = FindClosePromptYes(processId);
+        if (yes is null)
+        {
+            return false;
+        }
+        try
+        {
+            Invoke(yes);
+        }
+        catch (ElementNotAvailableException)
+        {
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Keeps answering the dirty-close prompt on a short repeating window until
+    /// the process is gone or the patience runs out, because the prompt can
+    /// arrive long after the close request on a busy machine (a single scan can
+    /// only win a race). Reports whether a prompt was ever seen; never throws.
+    /// </summary>
+    private static bool AnswerClosePrompts(Process process, TimeSpan patience)
+    {
+        var sawPrompt = false;
+        var deadline = DateTime.UtcNow + patience;
+        while (DateTime.UtcNow < deadline && !process.HasExited)
+        {
+            if (TryDismissClosePromptOnce(process.Id))
+            {
+                sawPrompt = true;
+                Console.WriteLine("  close: answered the dirty-close prompt (Yes)");
+            }
+            Thread.Sleep(400);
+        }
+        return sawPrompt;
+    }
+
+    /// <summary>
+    /// Puts transient UI state away before a close request: an open combo
+    /// dropdown or menu strip that is still standing holds the capture, and a
+    /// WindowPattern.Close delivered over it returns without the window ever
+    /// seeing it (the D3/D4 no-op). Everything here is the ordinary user
+    /// gesture — collapse the control the tree says is expanded, then Escape —
+    /// and it only ever touches this process's own UI.
+    /// </summary>
+    private static void DismissTransientPopups(int processId, IntPtr mainHandle)
+    {
+        var collapsed = new List<string>();
+        try
+        {
+            var root = AutomationElement.FromHandle(mainHandle);
+            foreach (AutomationElement candidate in root.FindAll(TreeScope.Descendants,
+                         new OrCondition(
+                             new PropertyCondition(AutomationElement.ControlTypeProperty,
+                                                   ControlType.ComboBox),
+                             new PropertyCondition(AutomationElement.ControlTypeProperty,
+                                                   ControlType.MenuItem))))
+            {
+                if (!candidate.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,
+                                                    out var provider)
+                    || provider is not ExpandCollapsePattern expand)
+                {
+                    continue;
+                }
+                if (expand.Current.ExpandCollapseState == ExpandCollapseState.Collapsed)
+                {
+                    continue;
+                }
+                try
+                {
+                    expand.Collapse();
+                    collapsed.Add($"'{candidate.Current.Name}'");
+                }
+                catch (ElementNotAvailableException)
+                {
+                }
+                catch (InvalidOperationException)
+                {
+                }
+            }
+        }
+        catch (ElementNotAvailableException)
+        {
+            return;
+        }
+        catch (Exception error)
+        {
+            Console.WriteLine("  close: the expanded-control sweep threw " +
+                              $"{error.GetType().Name}: {error.Message}");
+        }
+        if (collapsed.Count > 0)
+        {
+            Console.WriteLine("  close: collapsed the expanded controls: " +
+                              string.Join(", ", collapsed));
+        }
+        SetForegroundWindow(mainHandle);
+        Thread.Sleep(150);
+        keybd_event(VkEscape, 0, 0, IntPtr.Zero);
+        keybd_event(VkEscape, 0, KeyUp, IntPtr.Zero);
+        Thread.Sleep(150);
+        keybd_event(VkEscape, 0, 0, IntPtr.Zero);
+        keybd_event(VkEscape, 0, KeyUp, IntPtr.Zero);
+        Thread.Sleep(150);
+    }
+
+    /// <summary>
+    /// Turns the silent no-op into a positive diagnosis: which of the pid's
+    /// windows are visible right now, their classes and device rects, the main
+    /// window's dpi, and every UIA control the tree still reports as expanded.
+    /// A #32768/#32770/ComboLBox window or an expanded combo/menu at close time
+    /// is the transient state this run is about to dismiss (recommendation 4).
+    /// </summary>
+    private static void LogPreCloseState(int processId, IntPtr mainHandle)
+    {
+        var windows = VisibleWindows(processId);
+        Console.WriteLine($"  pre-close: pid {processId} has {windows.Count} visible " +
+                          $"windows, main window dpi {GetDpiForWindow(mainHandle)}");
+        foreach (var handle in windows)
+        {
+            var cls = new StringBuilder(256);
+            GetClassNameW(handle, cls, cls.Capacity);
+            var text = new StringBuilder(256);
+            GetWindowTextW(handle, text, text.Capacity);
+            var rectText = GetWindowRect(handle, out var rect)
+                ? $"{rect.Left},{rect.Top},{rect.Right},{rect.Bottom}"
+                : "unavailable";
+            var transient = cls.ToString() is "#32768" or "#32770" or "ComboLBox"
+                ? " [transient popup class]"
+                : string.Empty;
+            Console.WriteLine($"  pre-close: 0x{handle.ToInt64():X} class='{cls}' " +
+                              $"title='{text}' rect={rectText}{transient}" +
+                              (handle == mainHandle ? " (main)" : string.Empty));
+        }
+        try
+        {
+            var root = AutomationElement.FromHandle(mainHandle);
+            foreach (AutomationElement candidate in root.FindAll(TreeScope.Descendants,
+                         new OrCondition(
+                             new PropertyCondition(AutomationElement.ControlTypeProperty,
+                                                   ControlType.ComboBox),
+                             new PropertyCondition(AutomationElement.ControlTypeProperty,
+                                                   ControlType.MenuItem))))
+            {
+                if (candidate.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,
+                                                   out var provider)
+                    && provider is ExpandCollapsePattern expand
+                    && expand.Current.ExpandCollapseState != ExpandCollapseState.Collapsed)
+                {
+                    Console.WriteLine("  pre-close: UIA reports an expanded transient " +
+                                      $"control: '{candidate.Current.Name}' " +
+                                      $"[{candidate.Current.ControlType.ProgrammaticName}] " +
+                                      $"state={expand.Current.ExpandCollapseState}");
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            Console.WriteLine("  pre-close: the UIA sweep threw " +
+                              $"{error.GetType().Name}");
+        }
+    }
+
+    /// <summary>
+    /// The app took the close request if it exited, the main window stopped
+    /// being visible, or a modal dirty-close prompt is standing (the Closing
+    /// event fired). Checked without stale-element risk: only win32 state.
+    /// </summary>
+    private static bool CloseLanded(Process process, IntPtr mainHandle) =>
+        process.HasExited
+        || !IsWindowVisible(mainHandle)
+        || FindClosePromptYes(process.Id) is not null;
+
+    /// <summary>
+    /// Requests the close through the ordinary user path and confirms the
+    /// request actually landed. WindowPattern.Close alone was the D3/D4 blind
+    /// spot: the pattern call returns without an exception while nothing
+    /// happens, and the harness later blames the app for its own undelivered
+    /// request. Sequence: log the pre-close state, dismiss transient UI, close
+    /// via UIA, confirm within two seconds; if nothing landed, post WM_CLOSE —
+    /// exactly what the title-bar ✕ sends — and confirm again; once more after
+    /// a second transient dismissal. Every variant is a normal close: no
+    /// Terminate, no kill, nothing that bypasses the product's dirty/busy
+    /// guards. The returned sentence lets the caller's failure text separate
+    /// an automation-method failure from an app defect.
+    /// </summary>
+    private static string RequestCloseAndConfirm(AutomationElement window, Process process,
+                                                 IntPtr mainHandle)
+    {
+        LogPreCloseState(process.Id, mainHandle);
+        DismissTransientPopups(process.Id, mainHandle);
+        var via = "WindowPattern.Close";
+        try
+        {
+            ((WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern)).Close();
+        }
+        catch (Exception error)
+        {
+            via = $"WindowPattern.Close threw {error.GetType().Name}";
+            Console.WriteLine($"  close: {via}: {error.Message}");
+        }
+        if (WaitFor(() => CloseLanded(process, mainHandle), TimeSpan.FromSeconds(2)))
+        {
+            return via + " landed";
+        }
+        Console.WriteLine($"  close: nothing landed within 2s; posting WM_CLOSE to " +
+                          $"0x{mainHandle.ToInt64():X}");
+        PostMessageW(mainHandle, WmClose, IntPtr.Zero, IntPtr.Zero);
+        if (WaitFor(() => CloseLanded(process, mainHandle), TimeSpan.FromSeconds(2)))
+        {
+            return via + "; WM_CLOSE landed";
+        }
+        DismissTransientPopups(process.Id, mainHandle);
+        PostMessageW(mainHandle, WmClose, IntPtr.Zero, IntPtr.Zero);
+        if (WaitFor(() => CloseLanded(process, mainHandle), TimeSpan.FromSeconds(2)))
+        {
+            return via + "; WM_CLOSE landed after a second transient-UI dismissal";
+        }
+        return via + "; no close request landed (no prompt, no window loss, " +
+               "process still alive)";
+    }
+
+    /// <summary>
+    /// The class name of whatever window sits under a point, for the hit-test
+    /// diagnostics (empty when the handle is gone).
+    /// </summary>
+    private static string WindowClassAt(IntPtr handle)
+    {
+        var cls = new StringBuilder(256);
+        GetClassNameW(handle, cls, cls.Capacity);
+        return cls.ToString();
+    }
+
+    /// <summary>
+    /// First point around the nominal canvas centre that the desktop leaves to
+    /// the app. Offsets stay inside the canvas band (PreviewHost is roughly the
+    /// window minus the 336px inspector rail), so a release here still reaches
+    /// the product's own drop target; the product decides whether the drop is
+    /// acceptable, this only avoids dropping onto someone else's overlay.
+    /// </summary>
+    private static bool TryFreeCanvasPoint(NativePoint arrival, int processId,
+                                           out NativePoint free)
+    {
+        var screenX = GetSystemMetrics(SmCxScreen);
+        var screenY = GetSystemMetrics(SmCyScreen);
+        int[] offsetsX = { 0, 120, -120, 60, -60, 240, -240 };
+        int[] offsetsY = { 0, 60, -60, 120, -120 };
+        foreach (var dy in offsetsY)
+        {
+            foreach (var dx in offsetsX)
+            {
+                var candidate = new NativePoint { X = arrival.X + dx, Y = arrival.Y + dy };
+                if (candidate.X < 0 || candidate.Y < 0
+                    || candidate.X >= screenX || candidate.Y >= screenY)
+                {
+                    continue;
+                }
+                if (PointBelongsToProcess(candidate, processId))
+                {
+                    free = candidate;
+                    return true;
+                }
+            }
+        }
+        free = arrival;
+        return false;
+    }
+
     private static void CloseCleanly(AutomationElement window, Process process)
     {
-        var close = (WindowPattern)window.GetCurrentPattern(WindowPattern.Pattern);
-        close.Close();
-        if (!process.WaitForExit(30_000))
+        var mainHandle = (IntPtr)window.Current.NativeWindowHandle;
+        var closeReport = RequestCloseAndConfirm(window, process, mainHandle);
+        var sawPrompt = AnswerClosePrompts(process, TimeSpan.FromSeconds(30));
+        if (!process.HasExited)
         {
-            DismissClosePrompt(process.Id);
-            if (!process.WaitForExit(15_000))
-            {
-                throw new InvalidOperationException("the app did not close");
-            }
+            sawPrompt |= AnswerClosePrompts(process, TimeSpan.FromSeconds(15));
+        }
+        if (!process.HasExited)
+        {
+            throw new InvalidOperationException(
+                "the app did not close; " + closeReport +
+                (sawPrompt ? "; the close prompt was answered but the app stayed alive"
+                           : "; no close prompt ever appeared"));
         }
         if (process.ExitCode != 0)
         {
@@ -3978,21 +4385,9 @@ internal static class Program
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
         while (DateTime.UtcNow < deadline)
         {
-            foreach (var handle in VisibleWindows(processId))
+            if (TryDismissClosePromptOnce(processId))
             {
-                try
-                {
-                    var yes = FindButton(AutomationElement.FromHandle(handle), "Yes",
-                                         contains: true);
-                    if (yes is not null)
-                    {
-                        Invoke(yes);
-                        return;
-                    }
-                }
-                catch (ElementNotAvailableException)
-                {
-                }
+                return;
             }
             Thread.Sleep(250);
         }
@@ -5032,6 +5427,27 @@ internal static class Program
     private static extern IntPtr SendMessageW(IntPtr window, uint message,
                                               IntPtr wParam, IntPtr lParam);
 
+    // WM_CLOSE, for the title-bar ✕ the harness posts when the UIA close request
+    // itself never lands (see RequestCloseAndConfirm).
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageW(IntPtr window, uint message,
+                                            IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     // BM_CLICK, for the dialog button that carries no InvokePattern (see PressButton).
     private const uint BmClick = 0x00F5;
 
@@ -5039,8 +5455,10 @@ internal static class Program
     private const uint WmChar = 0x0102;
     private const uint WmKeyDown = 0x0100;
     private const uint WmKeyUp = 0x0101;
+    private const uint WmClose = 0x0010;
     private const int VkReturn = 0x0D;
     private const int VkDown = 0x28;
+    private const int VkEscape = 0x1B;
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
