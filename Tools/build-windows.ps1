@@ -451,7 +451,7 @@ function Show-PayloadSummary([string]$ReportPath, [string]$Label) {
     if (-not (Test-Path $ReportPath -PathType Leaf)) {
         throw "the payload check wrote no report at $ReportPath, so its counts cannot be shown"
     }
-    $fields = @('blocking', 'bytes', 'files', 'modules', 'reported', 'verdict')
+    $fields = @('blocking', 'bytes', 'digestCoverage', 'files', 'modules', 'reported', 'verdict')  # key and entry are one change: Docs/CI_GATES.md
     $lines = @(Get-Content $ReportPath | Where-Object {
         $_ -match '^  "([A-Za-z_]+)":' -and $fields -contains $Matches[1] })
     if ($lines.Count -ne $fields.Count) {
@@ -610,7 +610,7 @@ if (-not $SkipPublish) {
             @{ source = (Join-Path $root 'LICENSE');                         leaf = 'LICENSE.txt';
                origin = 'the committed repo file LICENSE (the app owns this MIT text) sha256 741c5b70861579af5830f059f088d87ac9645de4e441b274e58c62a7784aefcd'},
             @{ source = (Join-Path $root 'Windows/THIRD_PARTY_NOTICES.txt'); leaf = 'NOTICES.txt';
-               origin = 'the committed repo file Windows/THIRD_PARTY_NOTICES.txt (the attribution index) sha256 46b6e5bff96a03d5d6dcb92a24c53ef0d11126946b4bc8097177c37056e18407'})) {
+               origin = 'the committed repo file Windows/THIRD_PARTY_NOTICES.txt (the attribution index) sha256 f3fe9c67f7eb5718d18c2ead2525413938c3f881f599c4efbbd1e4351d135bd0'})) {
         $licenceSource = $licence.source
         if (-not (Test-Path $licenceSource -PathType Leaf)) {
             throw "the licence source '$licenceSource' is missing; the payload cannot ship an unattributed build"
