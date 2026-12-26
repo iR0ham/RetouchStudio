@@ -297,6 +297,103 @@
       }
     },
     {
+      "id": "swin2sr-x4-onnx",
+      "name": "Swin2SR x4 (real-world, ONNX)",
+      "capabilities": [
+        "upscale.4x"
+      ],
+      "version": "onnx-1.0.0",
+      "format": "onnx",
+      "files": [
+        {
+          "path": "onnx/model.onnx",
+          "sizeBytes": 53827735,
+          "sha256": "987d88b356554161cbb8f67b7a8f4162cad6dc147839c344e3d5142140f25d6f",
+          "sourceUrl": "https://huggingface.co/onnx-community/swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX/resolve/9b3baf051f6708d0b697580489e4415b64c7378e/onnx/model.onnx"
+        }
+      ],
+      "sizeBytes": 53827735,
+      "sha256": "c0ced55747ce8f95424b848095e5ca466abbd2040e41246c737bafdf372780ff",
+      "sourceUrl": "https://huggingface.co/onnx-community/swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+      "codeLicense": "Apache-2.0",
+      "weightsLicense": "Apache-2.0",
+      "licenseEvidenceUrl": "https://huggingface.co/onnx-community/swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+      "platforms": [
+        "windows-x64"
+      ],
+      "requiredProvider": "windows-onnxruntime",
+      "minimumContractVersion": "1",
+      "preprocess": {
+        "id": "swin2sr-tile-rgb8",
+        "version": "1"
+      },
+      "deterministic": true,
+      "notes": "Windows provisioning row for the adopted ONNX artifact (Cycle 3): an fp32 ONNX conversion of the caidas swin2SR-realworld checkpoint, served at a pinned revision, 53,827,735 bytes. Download-on-consent only \u2014 no model bytes ship in the installer or the repository. The macOS swin2sr-x4 record above is unchanged; this row exists so the Windows ModelStore can install, verify and re-verify the recorded digest on windows-x64.",
+      "permitted_use": {
+        "code": {
+          "use": "public-non-commercial-use-and-distribution",
+          "canAcquire": true,
+          "canRedistribute": true,
+          "canUse": true,
+          "statedBy": "rights-holder",
+          "evidenceUrl": "https://raw.githubusercontent.com/mv-lab/swin2sr/main/LICENSE",
+          "readOn": "2026-11-21",
+          "verdict": "approved",
+          "conditions": [],
+          "notice": null,
+          "note": "Apache-2.0 LICENSE, SwinIR Authors 2021 (dossier Appendix A A27). The ONNX file holds the same architecture's weights in another serialisation, so the code record is the swin2sr-x4 one, re-read for the Cycle-3 selection on 2026-12-16."
+        },
+        "weights": {
+          "use": "public-non-commercial-use-and-distribution",
+          "canAcquire": true,
+          "canRedistribute": true,
+          "canUse": true,
+          "statedBy": "rights-holder",
+          "evidenceUrl": "https://huggingface.co/onnx-community/swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+          "readOn": "2026-12-17",
+          "verdict": "approved-with-conditions",
+          "conditions": [
+            {
+              "text": "The exact bytes are identified by their source: the file is the one the onnx-community repository serves at revision 9b3baf051f6708d0b697580489e4415b64c7378e (metadata read 2026-12-17), 53,827,735 bytes at the digest pinned on this entry's file record; a Hugging Face blob oid IS the file's SHA-256, and the locally held copy was re-hashed 2026-12-26 to an exact match.",
+              "met": true
+            },
+            {
+              "text": "The weights grant is the rights holder's own, carried from the swin2sr-x4 record: the verified organisation `caidas` \u2014 the paper's own lab \u2014 released this checkpoint under Apache-2.0 (https://huggingface.co/caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr, read 2026-11-22, re-read 2026-11-23), and an Apache-2.0 grant reaches derivative works by its own terms, so a conversion of those weights inherits it.",
+              "met": true
+            },
+            {
+              "text": "The conversion's identity to the checkpoint it derives from was measured, not assumed: Cycle-3 Stage A compared this exact file against the pinned official torch checkpoint and recorded identical inference outputs (137.1 dB PSNR, 1.31e-6 max abs diff on CPU; evidence-windows/windows-local-ai-cycle3-report.md), so the grant relied on covers the weights this file actually holds.",
+              "met": true
+            },
+            {
+              "text": "The publisher's own statement at this URL is the repository metadata tag `license: apache-2.0` (read 2026-12-17); the card carries no separate per-artifact licence sentence, and that gap is recorded here as the open question it is \u2014 the position rests on the rights-holder grant above, which needs no further sentence from the publisher to cover the derivative.",
+              "met": true
+            },
+            {
+              "text": "The artefact stays download-only at activation \u2014 no bytes are mirrored into the repository and none ship in the package payload (measured 2026-12-26) \u2014 and the Apache-2.0 notice below is preserved wherever the file is redistributed; putting it inside an installer would add \u00a74 duties to the payload and is a separate owner decision.",
+              "met": true
+            }
+          ],
+          "notice": "Apache-2.0. Redistributing or mirroring model.onnx requires a copy of the Apache-2.0 licence, the retained copyright notices, a statement of changes, and any NOTICE text; the upstream code licence carries \u201cCopyright [2021] [SwinIR Authors]\u201d.",
+          "note": "Admitted 2026-12-26 for the Windows ONNX runtime under the owner-approved activation scope and the download-on-consent provisioning route, on the swin2sr-x4 rights-holder chain (Docs/MODEL_LICENCES.md \u00a711) plus the Cycle-3 provenance and equivalence measurements. What this row does not claim: a per-artifact licence sentence from the publisher (the card states the licence at repository level only, read 2026-12-17), and the training-data mix beyond DIV2K/Flickr2K, which stays on the trainingData record."
+        },
+        "trainingData": {
+          "use": "public-non-commercial-use-and-distribution",
+          "canAcquire": null,
+          "canRedistribute": null,
+          "canUse": null,
+          "statedBy": "not-established",
+          "evidenceUrl": "https://huggingface.co/onnx-community/swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+          "readOn": "2026-12-17",
+          "verdict": "unknown",
+          "conditions": [],
+          "notice": null,
+          "note": "The conversion adds no training data: the corpora are the swin2sr-x4 ones \u2014 the upstream README states \u201cWe use mainly the DIV2K Dataset and Flickr2K datasets for training\u201d (https://github.com/mv-lab/swin2sr, read 2026-11-22), DIV2K is made available for academic research purposes only, and the per-checkpoint mix stays NOT VERIFIED, so this record stays unknown exactly where the checkpoint's does."
+        },
+        "admitted": true
+      }
+    },
+    {
       "id": "migan",
       "name": "MI-GAN (512, Places2)",
       "capabilities": [
