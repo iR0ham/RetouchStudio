@@ -14,6 +14,7 @@ using System.Windows.Threading;
 using RetouchStudio.Core.Imaging;
 using RetouchStudio.Core.IO;
 using RetouchStudio.Core.Project;
+using RetouchStudio.Core.Workspace;
 using RetouchStudio.Imaging;
 
 namespace RetouchStudio.UiTests;
@@ -27,12 +28,13 @@ namespace RetouchStudio.UiTests;
 /// the real codec.
 ///
 ///   RetouchStudio.UiTests &lt;app.exe&gt; &lt;photo&gt; &lt;output.jpg&gt;
-///       [golden|recovery|recoveryno|guard|project|batch|crop|compare|zoom|batchcancel|errors|drop|exportcancel|exportclose]
+///       [golden|recovery|recoveryno|guard|project|batch|crop|compare|zoom|batchcancel|errors|drop|exportcancel|exportclose|workspace]
 ///
-/// The app runs with an isolated recovery folder, so a leftover copy on the
-/// machine cannot put a prompt in front of the window under test. The recovery
-/// scenario is the exception: it seeds one copy there on purpose and answers
-/// the prompt the host shows for it.
+/// The app runs with an isolated recovery folder and an isolated recent-files
+/// store, so a run cannot leave either in the owner's profile. RETOUCHSTUDIO_UI_SHOTS
+/// names a folder for the workspace check's screenshots; unset, it writes none.
+/// The recovery scenario is the exception: it seeds one copy there on purpose and
+/// answers the prompt the host shows for it.
 /// </summary>
 internal static class Program
 {
@@ -44,15 +46,36 @@ internal static class Program
         {
             Console.Error.WriteLine(
                 "usage: RetouchStudio.UiTests <app.exe> <photo> <output.jpg> " +
-                "[golden|recovery|recoveryno|guard|project|batch|crop|compare|zoom|batchcancel|errors|drop|exportcancel|exportclose]");
+                "[golden|recovery|recoveryno|guard|project|batch|crop|compare|zoom|" +
+                "batchcancel|errors|drop|exportcancel|exportclose|workspace]");
             return 2;
         }
         var mode = args.Length == 4 ? args[3] : "golden";
         if (mode is not ("golden" or "recovery" or "recoveryno" or "guard" or "project"
                         or "batch" or "crop" or "compare" or "zoom" or "batchcancel"
-                        or "errors" or "drop" or "exportcancel" or "exportclose"))
+                        or "errors" or "drop" or "exportcancel" or "exportclose"
+                        or "workspace"))
         {
             Console.Error.WriteLine($"UI CHECK FAILED: unknown mode '{mode}'");
+            return 2;
+        }
+        // Cycle 2 (owner order 2026-12-16): the nine export-touching modes are HELD.
+        // They run only with the explicit opt-in token, which this repo sets in
+        // exactly one place — Tools/build-windows.ps1, inside its
+        // if ($AllowUiHoldModes) region — and which no CI workflow sets. Refusing
+        // here, after the mode is resolved but before any path is normalised, any
+        // output is deleted or the app is started, means a direct HOLD invocation
+        // cannot launch the product or write an export either; the six authorized
+        // modes are untouched by this gate. The guard in RetouchStudio.Tests pins
+        // the token name and this position on both sides.
+        if ((mode is "golden" or "project" or "batch" or "crop" or "batchcancel"
+                 or "errors" or "drop" or "exportcancel" or "exportclose")
+            && Environment.GetEnvironmentVariable("RETOUCHSTUDIO_UI_ALLOW_HOLD") != "1")
+        {
+            Console.Error.WriteLine(
+                "UI HOLD MODE REFUSED: '" + mode + "' is on the export-touching HOLD " +
+                "list. Set RETOUCHSTUDIO_UI_ALLOW_HOLD=1 — which Tools/build-windows.ps1 " +
+                "does only when passed -AllowUiHoldModes — to opt in explicitly.");
             return 2;
         }
         var app = Path.GetFullPath(args[0]);
@@ -87,6 +110,9 @@ internal static class Program
         // modal dialog the automation client would never see through.
         start.Environment["RETOUCHSTUDIO_NO_DIALOG"] = "1";
         start.Environment["RETOUCHSTUDIO_RECOVERY"] = recovery.FullName;
+        // The recent-files store lives in the profile, so a run that opens photos
+        // would otherwise leave the test fixture in the owner's File menu.
+        start.Environment["RETOUCHSTUDIO_RECENTS"] = Path.Combine(recovery.FullName, "recents");
 
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("the app did not start");
@@ -143,6 +169,10 @@ internal static class Program
             else if (mode == "exportclose")
             {
                 RunExportClose(process, output);
+            }
+            else if (mode == "workspace")
+            {
+                RunWorkspace(process, photo, output);
             }
             else
             {
@@ -233,7 +263,7 @@ internal static class Program
         }
         Ok($"the recovered document opened: '{window.Current.Name}'");
 
-        var slider = FindSlider(window, "Exposure")
+        var slider = FindInspectorSlider(window, "Exposure")
             ?? throw new InvalidOperationException("the Exposure slider is missing");
         var restored = WaitFor(
             () => slider.TryGetCurrentPattern(RangeValuePattern.Pattern, out var pattern)
@@ -336,7 +366,7 @@ internal static class Program
     }
 
     /// <summary>
-    /// Opens a project whose edits this host cannot render and proves Export
+    /// Opens a project whose edits this version cannot show and proves Export
     /// names them before writing anything. "No" must leave the photo unwritten
     /// and the document open, which is the whole point of the guard.
     /// </summary>
@@ -357,9 +387,12 @@ internal static class Program
         }
         Ok("seeded a project carrying skin retouching");
 
-        var open = FindButton(window, "Open Project")
-            ?? throw new InvalidOperationException("the Open Project button is missing");
-        Invoke(open);
+        // "Open Project" is a File menu row since the shell rework (the toolbar
+        // button is gone); the row carries the catalog id, is enabled while the
+        // editor is idle, and opens the same dialog (MainWindow.xaml.cs). The
+        // helper expands the File popup first: the row exists only while it is open.
+        InvokeMenuCommand(process.Id, mainHandle, EditorCommandCatalog.FileOpenProject,
+                          "Open Project…");
         var dialogHandle = WaitNewWindow(process.Id, mainHandle, TimeSpan.FromSeconds(30))
             ?? throw new InvalidOperationException("the Open Project click opened no window");
         var openDialog = AutomationElement.FromHandle(dialogHandle);
@@ -397,14 +430,14 @@ internal static class Program
             ?? throw new InvalidOperationException("the Export click opened no window");
         var prompt = AutomationElement.FromHandle(promptHandle);
         var texts = AllTexts(prompt);
-        if (!texts.Contains("cannot render", StringComparison.Ordinal)
+        if (!texts.Contains("cannot show", StringComparison.Ordinal)
             || !texts.Contains("skin retouching", StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
                 $"the Export click did not raise the unsupported-edit prompt; " +
                 $"'{prompt.Current.Name}' says '{texts}'");
         }
-        Ok("Export named the skin retouching this host cannot render");
+        Ok("Export named the skin retouching this version cannot show");
 
         var no = FindButton(prompt, "No")
             ?? throw new InvalidOperationException("the prompt has no No button");
@@ -459,8 +492,15 @@ internal static class Program
 
         var broken = Path.ChangeExtension(output, ".broken" + Path.GetExtension(photo));
         File.WriteAllText(broken, "this is not a photo");
-        var open = FindButton(window, "Open Photo")
-            ?? throw new InvalidOperationException("the Open Photo button is missing");
+        // Re-open while the good photo is loaded: RefreshSlotPhases removed the
+        // canvas pill (canvas.openImage) from the visual tree, so the status card
+        // (card.status.open) is the only open control in this state. This site keeps
+        // its own corrupt-file picker flow and assertions; only the button discovery
+        // changes.
+        var open = FindStatusCardOpenButton(window)
+            ?? throw new InvalidOperationException(
+                "the status-card Open button is missing while a document is loaded " +
+                "(AutomationId card.status.open, Name 'Open')");
         Invoke(open);
         var openDialogHandle = WaitFileDialog(process.Id, mainHandle, TimeSpan.FromSeconds(90))
             ?? throw new InvalidOperationException("the Open dialog never appeared");
@@ -499,9 +539,10 @@ internal static class Program
         // and the photo that was open stays the document.
         var brokenProject = Path.ChangeExtension(output, ".broken.retouch");
         File.WriteAllText(brokenProject, "{ this is not a project");
-        var openProject = FindButton(window, "Open Project")
-            ?? throw new InvalidOperationException("the Open Project button is missing");
-        Invoke(openProject);
+        // File menu row now (see RunGuard); the editor is idle with the photo loaded,
+        // which is what the row's IsIdle requirement asks for.
+        InvokeMenuCommand(process.Id, mainHandle, EditorCommandCatalog.FileOpenProject,
+                          "Open Project…");
         var projectDialogHandle = WaitFileDialog(process.Id, mainHandle, TimeSpan.FromSeconds(60))
             ?? throw new InvalidOperationException("the Open Project dialog never appeared");
         var projectDialog = AutomationElement.FromHandle(projectDialogHandle);
@@ -537,9 +578,10 @@ internal static class Program
         using (new FileStream(lockedProject, FileMode.Open, FileAccess.ReadWrite,
                               FileShare.None))
         {
-            var saveProject = FindButton(window, "Save Project")
-                ?? throw new InvalidOperationException("the Save Project button is missing");
-            Invoke(saveProject);
+            // File menu row now; a document is open and the editor is idle, which is
+            // what the row's HasDocument|IsIdle requirement asks for.
+            InvokeMenuCommand(process.Id, mainHandle, EditorCommandCatalog.FileSaveProject,
+                              "Save Project");
             var projectSaveHandle = WaitFileDialog(process.Id, mainHandle, TimeSpan.FromSeconds(60))
                 ?? throw new InvalidOperationException("the Save Project click opened no dialog");
             var projectSaveDialog = AutomationElement.FromHandle(projectSaveHandle);
@@ -655,8 +697,872 @@ internal static class Program
     }
 
     /// <summary>
-    /// Waits for the next message box, reads the text it shows, and answers OK.
-    /// Returns null when no box appears inside the patience.
+    /// The workspace slice, on a running window: the menu bar and the shortcuts it
+    /// registers, the recent-files store, the toast surface and the navigation rail.
+    ///
+    /// The headless suite proves the command catalog, the key map and the store
+    /// arithmetic; only an automation client proves the host installs them - that the
+    /// bar carries the six macOS sections, that a row this host can serve is enabled
+    /// and a row it cannot is disabled with its reason, that an enabled row runs its
+    /// command, that a printed gesture reaches the same handler as the toolbar button,
+    /// that opening a photo lands under File > Open Recent and Clear Menu takes it
+    /// away, that a failed open raises a dismissible card in the window instead of a
+    /// dialog, and that the rail offers only the modes this host backs.
+    /// </summary>
+    private static void RunWorkspace(Process process, string photo, string output)
+    {
+        var window = WaitWindow(process.Id, "Retouch Studio", StartUpPatience)
+            ?? throw new InvalidOperationException("the main window never appeared");
+        var mainHandle = (IntPtr)window.Current.NativeWindowHandle;
+        var bounds = FitWindowToScreen(window);
+        Ok("the app opened a window UIA can see");
+
+        var bar = Only(FindByIds(process.Id, "menu.bar"), "the menu bar");
+        var sections = bar.FindAll(TreeScope.Children, new PropertyCondition(
+                AutomationElement.ControlTypeProperty, ControlType.MenuItem))
+            .Cast<AutomationElement>().Select(item => item.Current.Name).ToArray();
+        var expected = new[] { "File", "Edit", "View", "Retouch", "Window", "Help" };
+        if (!sections.SequenceEqual(expected))
+        {
+            throw new InvalidOperationException(
+                $"the menu bar reads '{string.Join("/", sections)}', not " +
+                $"'{string.Join("/", expected)}'");
+        }
+        Ok($"the menu bar shows {string.Join(" ", sections)}");
+        Shoot("01-menu-bar", Frame(process.Id, mainHandle, bounds));
+
+        // With nothing open: reaching for a photo works, saving is withheld, and the
+        // one File row this host has no feature for is disabled and says why. That is
+        // the "no dead buttons" promise checked where a person meets it. The reason a
+        // person reads is the plain sentence the catalog prints as the tooltip - WPF
+        // surfaces it as live UIA HelpText, and the unit contract (WorkspaceTests)
+        // forbids internal row ids in that ink - so the parity row the row is waiting
+        // on is checked where the contract holds it: the catalog entry's own ParityRow,
+        // the field the checks and the evidence cite.
+        ExpandMenu(process.Id, mainHandle, "menu.file");
+        if (!MenuRow(process.Id, EditorCommandCatalog.FileOpenImage).Current.IsEnabled)
+        {
+            throw new InvalidOperationException("Open Image is disabled with nothing open");
+        }
+        if (MenuRow(process.Id, EditorCommandCatalog.FileSaveProject).Current.IsEnabled)
+        {
+            throw new InvalidOperationException("Save Project is enabled before a document");
+        }
+        var settings = MenuRow(process.Id, EditorCommandCatalog.AppSettings);
+        if (settings.Current.IsEnabled
+            || !string.Equals(settings.Current.HelpText, EditorCommandCatalog.ReasonSettings,
+                              StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Settings reads enabled={settings.Current.IsEnabled} with reason " +
+                $"'{settings.Current.HelpText}'; a row with no feature behind it has to be " +
+                $"disabled and carry exactly the plain reason " +
+                $"'{EditorCommandCatalog.ReasonSettings}'");
+        }
+        var settingsEntry = EditorCommandCatalog.Find(EditorCommandCatalog.AppSettings);
+        if (settingsEntry?.ParityRow != "M42")
+        {
+            throw new InvalidOperationException(
+                settingsEntry is null
+                    ? "the catalog carries no app.settings entry, so nothing tracks the parity " +
+                      "row the disabled Settings row is waiting on"
+                    : $"app.settings tracks parity row " +
+                      $"'{settingsEntry.ParityRow ?? "nothing"}' instead of M42; the parity row " +
+                      "is cited from the catalog entry, not from the tooltip ink");
+        }
+        Ok("an empty window offers open, withholds save, and explains Settings");
+        Shoot("02-file-menu-empty", Frame(process.Id, mainHandle, bounds));
+
+        // A row the menu marks available runs a real command: Open Image… is the
+        // picker, and the photo arrives in the window.
+        Invoke(MenuRow(process.Id, EditorCommandCatalog.FileOpenImage));
+        var picker = WaitWindow(process.Id, "Open Photo", TimeSpan.FromSeconds(90))
+            ?? throw new InvalidOperationException("the menu row did not open the picker");
+        Ok("the File menu's Open Image row opened its dialog");
+        var pickerHandle = picker.Current.NativeWindowHandle;
+        CommitPicker(picker, pickerHandle, photo);
+        var name = Path.GetFileName(photo);
+        if (!WaitFor(() => window.Current.Name.Contains(name, StringComparison.Ordinal),
+                     TimeSpan.FromSeconds(90)))
+        {
+            throw new InvalidOperationException(
+                $"the menu row did not open the photo; the title is '{window.Current.Name}'");
+        }
+        Ok($"a menu row opened {name}");
+
+        // Enabled state is the live editor state, not a snapshot of the build.
+        ExpandMenu(process.Id, mainHandle, "menu.file");
+        if (!MenuRow(process.Id, EditorCommandCatalog.FileSaveProject).Current.IsEnabled)
+        {
+            throw new InvalidOperationException(
+                "Save Project is still disabled after a photo opened through the menu");
+        }
+        Ok("the menu follows the editor state once a document is open");
+
+        // The store is written on open, so the photo has to be under Open Recent.
+        var listed = RecentRows(OpenRecent(process.Id, mainHandle));
+        if (!listed.Contains(name))
+        {
+            throw new InvalidOperationException(
+                $"File > Open Recent reads '{string.Join("/", listed)}', which does not " +
+                $"list the photo that was just opened");
+        }
+        Ok($"the photo is in Open Recent: {string.Join(" ", listed)}");
+        Shoot("03-recent-files", Frame(process.Id, mainHandle, bounds));
+
+        Invoke(RecentRow(process.Id, mainHandle, EditorCommandCatalog.FileRecentClear));
+        if (!WaitFor(() => !RecentRow(process.Id, mainHandle, EditorCommandCatalog.FileRecentClear)
+                            .Current.IsEnabled, TimeSpan.FromSeconds(15)))
+        {
+            throw new InvalidOperationException(
+                "Clear Menu stayed enabled after clearing, so it is a dead row");
+        }
+        var emptied = RecentRows(OpenRecent(process.Id, mainHandle));
+        if (!emptied.Contains(EditorCommandCatalog.EmptyRecentsTitle) || emptied.Contains(name))
+        {
+            throw new InvalidOperationException(
+                $"the cleared list reads '{string.Join("/", emptied)}' instead of the " +
+                $"empty state '{EditorCommandCatalog.EmptyRecentsTitle}'");
+        }
+        Ok("Clear Menu empties the list and leaves the empty-state row");
+
+        // The gestures the rows print. Both spellings of Fit are registered; the
+        // check uses the one the macOS menu shows as ⌘0, which is the digit row.
+        Collapse(process.Id, "menu.file");
+        var zoomIn = FindButton(window, "Zoom in")
+            ?? throw new InvalidOperationException("the Zoom in button is missing");
+        var zoomOut = FindButton(window, "Zoom out")
+            ?? throw new InvalidOperationException("the Zoom out button is missing");
+        if (ZoomLabel(window, zoomOut, zoomIn) != "Fit")
+        {
+            throw new InvalidOperationException(
+                $"a freshly opened photo is labelled '{ZoomLabel(window, zoomOut, zoomIn)}'");
+        }
+        PressChord(mainHandle, VkControl, VkOemPlus);
+        if (!WaitFor(() => ZoomLabel(window, zoomOut, zoomIn) == "150%",
+                     TimeSpan.FromSeconds(12)))
+        {
+            throw new InvalidOperationException(
+                $"Ctrl++ did not zoom; the dock reads '{ZoomLabel(window, zoomOut, zoomIn)}'");
+        }
+        Ok("Ctrl++ runs the same Zoom In the menu prints beside the row");
+        PressChord(mainHandle, VkControl, VkD0);
+        if (!WaitFor(() => ZoomLabel(window, zoomOut, zoomIn) == "Fit",
+                     TimeSpan.FromSeconds(12)))
+        {
+            throw new InvalidOperationException(
+                $"Ctrl+0 did not fit; the dock reads '{ZoomLabel(window, zoomOut, zoomIn)}'");
+        }
+        Ok("Ctrl+0 runs Fit to Window");
+
+        // The rail is the catalog rendered: the entries this host backs, and none of
+        // the deferred ones, because a mode with no feature is not a button to press.
+        var rail = Only(FindByIds(process.Id, "shell.rail"), "the navigation rail");
+        var pills = rail.FindAll(TreeScope.Descendants, new PropertyCondition(
+                AutomationElement.ControlTypeProperty, ControlType.Button))
+            .Cast<AutomationElement>()
+            .ToDictionary(item => item.Current.AutomationId, item => item);
+        var visible = ShellModeCatalog.VisibleModes().Select(mode => "mode." + mode.Id).ToArray();
+        var deferred = ShellModeCatalog.DeferredModes().Select(mode => "mode." + mode.Id).ToArray();
+        if (!visible.All(pills.ContainsKey) || pills.Count != visible.Length)
+        {
+            throw new InvalidOperationException(
+                $"the rail reads '{string.Join("/", pills.Keys.Select(key => key[5..]))}', " +
+                $"expected '{string.Join("/", visible.Select(key => key[5..]))}'");
+        }
+        if (deferred.Any(pills.ContainsKey))
+        {
+            throw new InvalidOperationException(
+                $"the rail renders a mode this host does not back: " +
+                $"'{string.Join("/", deferred.Where(pills.ContainsKey))}'");
+        }
+        Ok($"the rail is {string.Join(" ", visible.Select(key => key[5..]))}, with no dead entries");
+
+        // The crop entry proves navigation through the inspector section it opens,
+        // not through the pill itself. The pill is a plain Button (App.xaml,
+        // ModePillTemplate): its checked state lands in Tag through the
+        // ModeStateConverter MultiBinding, which the automation tree cannot read,
+        // and its Description is only ever rendered as static tooltip/help ink
+        // (App.xaml ToolTip, MainWindow.xaml ItemContainerStyle HelpText) - it says
+        // the same sentence before and after, so it proves nothing moved. What does
+        // move is the accordion header: Navigate opens the section the entry names
+        // (crop -> inspector.crop, ShellModeCatalog.SectionCrop) and the header's
+        // ExpandCollapse state follows the section's IsExpanded (Shell.xaml,
+        // RsAccordion; AccordionHeader answers ExpandCollapse as one press). At rest
+        // exactly one panel is open - Skin (ShellState builds the sections with
+        // IsExpanded = section.Id == "skin" and selects the skin tool by default,
+        // which leaves the crop section, Tool "crop", shut) - so the crop header
+        // starts Collapsed and selecting the pill must take it to Expanded.
+        var cropMode = ShellModeCatalog.Find("crop")
+            ?? throw new InvalidOperationException("the catalog has no crop entry");
+        var cropSectionId = cropMode.TargetSection
+            ?? throw new InvalidOperationException("the crop entry names no inspector section");
+        var cropHeader = FindByAutomationId(window, cropSectionId)
+            ?? throw new InvalidOperationException(
+                $"the inspector section header for '{cropMode.Title}' is missing " +
+                $"(AutomationId {cropSectionId})");
+        if (!cropHeader.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var cropExpandPattern)
+            || cropExpandPattern is not ExpandCollapsePattern cropExpand)
+        {
+            throw new InvalidOperationException(
+                $"the inspector section header for '{cropMode.Title}' does not answer ExpandCollapse");
+        }
+        var cropBefore = cropExpand.Current.ExpandCollapseState;
+        if (cropBefore != ExpandCollapseState.Collapsed)
+        {
+            throw new InvalidOperationException(
+                $"the '{cropSectionId}' header already read {cropBefore} before the selection; " +
+                "the rest state keeps every panel but Skin shut, so the crop entry had nothing " +
+                "to open");
+        }
+        Invoke(pills["mode.crop"]);
+        if (!WaitFor(() =>
+            {
+                try
+                {
+                    return cropExpand.Current.ExpandCollapseState == ExpandCollapseState.Expanded;
+                }
+                catch (ElementNotAvailableException)
+                {
+                    return false;
+                }
+            }, TimeSpan.FromSeconds(10)))
+        {
+            throw new InvalidOperationException(
+                $"selecting '{cropMode.Title}' did not open section '{cropSectionId}': the header " +
+                $"still reads {cropBefore}");
+        }
+        Ok($"the crop entry navigates and says so: '{cropMode.Title}' opened");
+        Shoot("04-tool-rail", Frame(process.Id, mainHandle, bounds));
+
+        var compareMode = ShellModeCatalog.Find("compare")
+            ?? throw new InvalidOperationException("the catalog has no compare entry");
+        if (!compareMode.IsToggle)
+        {
+            throw new InvalidOperationException("the catalog's compare entry is not a toggle");
+        }
+        var compareBox = FindButton(window, "Compare before and after")
+            ?? throw new InvalidOperationException("the compare control is missing");
+        var toggle = (TogglePattern)compareBox.GetCurrentPattern(TogglePattern.Pattern);
+        var resting = toggle.Current.ToggleState;
+        Invoke(pills["mode.compare"]);
+        if (!WaitFor(() => toggle.Current.ToggleState != resting, TimeSpan.FromSeconds(10)))
+        {
+            throw new InvalidOperationException(
+                "the compare entry did not reach the canvas; the control still reads " +
+                $"{resting}");
+        }
+        Ok("the compare entry acts on the canvas instead of navigating");
+        Invoke(pills["mode.compare"]);
+
+        // A failed open is a card in the window, not a dialog in front of it. The
+        // window count is the proof: a modal would add a visible top-level window.
+        var quiet = VisibleWindows(process.Id).Count;
+        var broken = Path.ChangeExtension(output, ".broken" + Path.GetExtension(photo));
+        File.WriteAllText(broken, "this is not a photo");
+        ExpandMenu(process.Id, mainHandle, "menu.file");
+        Invoke(MenuRow(process.Id, EditorCommandCatalog.FileOpenImage));
+        var brokenPicker = WaitWindow(process.Id, "Open Photo", TimeSpan.FromSeconds(90))
+            ?? throw new InvalidOperationException("the second open did not raise a picker");
+        CommitPicker(brokenPicker, brokenPicker.Current.NativeWindowHandle, broken);
+        if (!WaitFor(() => VisibleWindows(process.Id).Count == quiet, TimeSpan.FromSeconds(30)))
+        {
+            throw new InvalidOperationException(
+                $"the failed open left {VisibleWindows(process.Id).Count} windows up, so it " +
+                "is still a dialog");
+        }
+        var card = WaitToast(process.Id, TimeSpan.FromSeconds(60));
+        if (card is null)
+        {
+            throw new InvalidOperationException("a corrupt photo raised no card in the window");
+        }
+        if (!card.Current.Name.Contains("could not be opened", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"the card says '{card.Current.Name}', which does not report the failure");
+        }
+        if (!window.Current.Name.Contains(name, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"the failed open cost the document; the title is '{window.Current.Name}'");
+        }
+        Ok($"a corrupt photo is reported in place: '{card.Current.Name}'");
+        Shoot("05-toast-visible", Frame(process.Id, mainHandle, bounds));
+        Invoke(Only(FindByIds(process.Id, "ToastDismiss"), "the card's dismiss button"));
+        if (!WaitFor(() => FindByIds(process.Id, "ToastCard").Count == 0,
+                     TimeSpan.FromSeconds(15)))
+        {
+            throw new InvalidOperationException("the card stayed after it was dismissed");
+        }
+        Ok("the card clears, which is what makes it a toast and not a dialog");
+
+        // A recent row whose file has disappeared is handled at the click, the way
+        // EditorModel.openRecent does it on macOS: the entry is removed, the status line
+        // says where it went, and no card is raised for a file that is simply not there.
+        // The copy is opened as an ordinary photo first, so the row is one the store wrote
+        // from a real open rather than one the test arranged.
+        var vanished = Path.Combine(Path.GetTempPath(), "retouchstudio-s1-vanished.png");
+        File.Copy(photo, vanished, overwrite: true);
+        ExpandMenu(process.Id, mainHandle, "menu.file");
+        Invoke(MenuRow(process.Id, EditorCommandCatalog.FileOpenImage));
+        var copyPicker = WaitWindow(process.Id, "Open Photo", TimeSpan.FromSeconds(90))
+            ?? throw new InvalidOperationException("the row did not open the picker for the copy");
+        CommitPicker(copyPicker, copyPicker.Current.NativeWindowHandle, vanished);
+        var vanishedName = Path.GetFileName(vanished);
+        if (!WaitFor(() => window.Current.Name.Contains(vanishedName, StringComparison.Ordinal),
+                     TimeSpan.FromSeconds(90)))
+        {
+            throw new InvalidOperationException(
+                $"the copy did not open; the title is '{window.Current.Name}'");
+        }
+        File.Delete(vanished);
+
+        var beforeMissing = VisibleWindows(process.Id).Count;
+        Invoke(RecentRowByName(OpenRecent(process.Id, mainHandle), vanishedName));
+        var missingLine = EditorCommandCatalog.RecentMissingMessage(vanishedName);
+        if (!WaitFor(() => StatusText(process.Id) == missingLine, TimeSpan.FromSeconds(15)))
+        {
+            throw new InvalidOperationException(
+                $"the status line reads '{StatusText(process.Id)}' after a vanished recent " +
+                $"file was chosen, not '{missingLine}'");
+        }
+        if (VisibleWindows(process.Id).Count != beforeMissing)
+        {
+            throw new InvalidOperationException(
+                $"choosing a vanished recent file added a window ({beforeMissing} before, " +
+                $"{VisibleWindows(process.Id).Count} after), so it is reported modally");
+        }
+        if (!window.Current.Name.Contains(vanishedName, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"the vanished row cost the document; the title is '{window.Current.Name}'");
+        }
+        var afterMissing = RecentRows(OpenRecent(process.Id, mainHandle));
+        if (afterMissing.Contains(vanishedName))
+        {
+            throw new InvalidOperationException(
+                "Open Recent still offers the vanished file, so the entry was never removed");
+        }
+        Ok($"a vanished recent file is named on the status line and drops its row: {missingLine}");
+
+        // File > Exit is the last row of the menu; it closes the app outright, and a
+        // run that ends by itself is the run an operator can trust.
+        ExpandMenu(process.Id, mainHandle, "menu.file");
+        Invoke(MenuRow(process.Id, EditorCommandCatalog.FileExit));
+        if (!WaitFor(() => process.HasExited, TimeSpan.FromSeconds(30)))
+        {
+            throw new InvalidOperationException("File > Exit left the app running");
+        }
+        Ok("File > Exit closes the app");
+        Console.WriteLine("UI HOST TESTS: PASS");
+    }
+
+    /// <summary>
+    /// Types a path into a file picker and commits it with the keyboard, then waits for
+    /// the picker to go away. The keystroke is what carries the commit here: the dialog
+    /// accepts the typed path into its box (checked below) yet leaves a
+    /// <c>WM_KEYDOWN</c> sent to that box unhandled on this host, and its default button
+    /// is not reachable as a UIA Button - the button-shaped controls it exposes are
+    /// Help, View Slider, Organize, New folder, the scroll arrows, Cancel and Close.
+    /// Pressing the id-1 control the loose lookup finds instead is not an answer: it
+    /// measured as opening whichever thumbnail was highlighted rather than the file that
+    /// was typed, so a wrong result would pass. If the Enter below does not close the
+    /// picker, the failure names the controls carrying that id, and Draft PR #169 owns
+    /// the fix rather than this check.
+    /// </summary>
+    private static void CommitPicker(AutomationElement picker, IntPtr handle, string path)
+    {
+        var edit = SetFileName(picker, path);
+        if (!WaitFor(() => ReadValue(edit) == path, TimeSpan.FromSeconds(10)))
+        {
+            throw new InvalidOperationException(
+                $"the picker's file-name box holds '{ReadValue(edit)}' instead of '{path}'");
+        }
+        edit.SetFocus();
+        keybd_event(VkReturn, 0, 0, IntPtr.Zero);
+        keybd_event(VkReturn, 0, KeyUp, IntPtr.Zero);
+        if (!WaitFor(() => !IsWindowVisible(handle), TimeSpan.FromSeconds(20)))
+        {
+            throw new InvalidOperationException(
+                $"the picker stayed open with '{ReadValue(edit)}' in its box; the controls " +
+                $"it carries under id 1 are {string.Join(" ", IdOneShapes(picker))}; " +
+                DescribeWindow(picker));
+        }
+    }
+
+    /// <summary>
+    /// Everything the dialog exposes under the default-button control id, with the
+    /// Win32 class and the UIA control type, because the two do not agree here and the
+    /// pair is what a later fix has to reason about.
+    /// </summary>
+    private static IEnumerable<string> IdOneShapes(AutomationElement dialog)
+    {
+        var hits = new List<string>();
+        foreach (AutomationElement item in dialog.FindAll(
+                     TreeScope.Descendants,
+                     new PropertyCondition(AutomationElement.AutomationIdProperty, "1")))
+        {
+            hits.Add($"'{item.Current.Name}'[class '{item.Current.ClassName}'/" +
+                     $"{item.Current.ControlType.ProgrammaticName
+                         .Replace("ControlType.", "")}]en={item.Current.IsEnabled}");
+        }
+        return hits.Count == 0 ? new[] { "nothing" } : hits;
+    }
+
+    /// <summary>
+    /// Walks File, then Open Recent, and returns the submenu element with its rows
+    /// realized. A submenu is a popup window of its own that closes as soon as the window
+    /// it came from is used for something else, so a check that wants a row has to walk to
+    /// it again rather than hold on to one it read a moment ago - and the walk itself is
+    /// retried, because the File menu can close between being opened and being searched,
+    /// and a submenu cannot be reached at all once its parent is gone.
+    /// </summary>
+    private static AutomationElement OpenRecent(int processId, IntPtr mainHandle)
+    {
+        InvalidOperationException? last = null;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                ExpandMenu(processId, mainHandle, "menu.file");
+                var recent = MenuRow(processId, EditorCommandCatalog.FileOpenRecent);
+                Expand(recent);
+                return recent;
+            }
+            catch (InvalidOperationException closed)
+            {
+                last = closed;
+                Thread.Sleep(500);
+            }
+        }
+        throw last ?? new InvalidOperationException("Open Recent could not be reached");
+    }
+
+    /// <summary>
+    /// One row of the Open Recent submenu. The submenu is a popup inside a popup, so the
+    /// same race that empties a top-level menu applies to it: the row is asked for a moment
+    /// after the parent was told to open, and WPF has not realized it yet. The path is
+    /// walked again instead of failing on the first empty read.
+    /// </summary>
+    private static AutomationElement RecentRow(int processId, IntPtr mainHandle, string id)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var submenu = OpenRecent(processId, mainHandle);
+            var rows = FindByIds(processId, "menu." + id);
+            if (rows.Count > 0)
+            {
+                return rows[0];
+            }
+            Reopen(submenu);
+        }
+        return MenuRow(processId, id);
+    }
+
+    /// <summary>Closes an item and opens it again, which is what realizes its rows.</summary>
+    private static void Reopen(AutomationElement item)
+    {
+        if (!item.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var pattern)
+            || pattern is not ExpandCollapsePattern expand)
+        {
+            return;
+        }
+        try
+        {
+            expand.Collapse();
+        }
+        catch (ElementNotAvailableException)
+        {
+            return;
+        }
+        Thread.Sleep(250);
+        try
+        {
+            expand.Expand();
+        }
+        catch (ElementNotAvailableException)
+        {
+        }
+        Thread.Sleep(350);
+    }
+
+    /// <summary>
+    /// Opens a top-level menu, whether or not the peer offers the pattern, and does not
+    /// return until the menu really has rows. A WPF menu can report itself expanded and
+    /// still show no popup: the expand is realized asynchronously, and a focus change in
+    /// between can close the window before its items exist. Measured on this host, where a
+    /// search made right after an expand sometimes found nothing at all. Reopening is what
+    /// a person does when a menu will not stay open.
+    /// </summary>
+    private static void ExpandMenu(int processId, IntPtr mainHandle, string headerId,
+                                   DateTime? hardStop = null)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            if (hardStop is { } stop && DateTime.UtcNow >= stop)
+            {
+                break;
+            }
+            var header = Only(FindByIds(processId, headerId), headerId);
+            Expand(header);
+            if (header.Current.BoundingRectangle.IsEmpty)
+            {
+                ClickControl(header, mainHandle);
+            }
+            if (header.FindAll(TreeScope.Descendants, new PropertyCondition(
+                    AutomationElement.ControlTypeProperty, ControlType.MenuItem)).Count > 0)
+            {
+                return;
+            }
+            if (hardStop is { } halt
+                && DateTime.UtcNow + TimeSpan.FromMilliseconds(400) >= halt)
+            {
+                // CR F1: no point backing off for a retry the deadline forbids.
+                break;
+            }
+            Thread.Sleep(400);
+        }
+        throw new InvalidOperationException(
+            $"{headerId} never showed a row, so its popup is not opening");
+    }
+
+    /// <summary>
+    /// Opens an item that has children. A leaf row has no ExpandCollapse peer and is
+    /// invoked instead, so this only takes the pattern when it is there.
+    /// </summary>
+    private static void Expand(AutomationElement item)
+    {
+        if (item.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var pattern)
+            && pattern is ExpandCollapsePattern expand)
+        {
+            if (expand.Current.ExpandCollapseState != ExpandCollapseState.Expanded)
+            {
+                expand.Expand();
+            }
+            Thread.Sleep(350);
+            return;
+        }
+        throw new InvalidOperationException(
+            $"'{item.Current.Name}' cannot be opened; the menu gives it no children to show");
+    }
+
+    private static void Collapse(int processId, string headerId)
+    {
+        var header = Only(FindByIds(processId, headerId), headerId);
+        if (header.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var pattern)
+            && pattern is ExpandCollapsePattern expand
+            && expand.Current.ExpandCollapseState != ExpandCollapseState.Collapsed)
+        {
+            expand.Collapse();
+            Thread.Sleep(200);
+        }
+    }
+
+    /// <summary>
+    /// A recent row by the name the store gives it, which is the file name. The name is
+    /// what a person reads, so it is what the click is chosen by here; the id is the
+    /// command's, and every row of this submenu runs the same command.
+    /// </summary>
+    private static AutomationElement RecentRowByName(AutomationElement submenu, string name)
+    {
+        AutomationElement? row = null;
+        WaitFor(() =>
+        {
+            row = submenu.FindAll(TreeScope.Descendants, new PropertyCondition(
+                        AutomationElement.ControlTypeProperty, ControlType.MenuItem))
+                .Cast<AutomationElement>()
+                .FirstOrDefault(item => item.Current.Name == name);
+            return row is not null;
+        }, TimeSpan.FromSeconds(12));
+        return row ?? throw new InvalidOperationException(
+            $"Open Recent reads '{string.Join("/", RecentRows(submenu))}', which has no " +
+            $"'{name}' row");
+    }
+
+    /// <summary>The status line the shell shows, or empty when it carries no text.</summary>
+    private static string StatusText(int processId) =>
+        FindByIds(processId, "shell.status").FirstOrDefault()?.Current.Name ?? string.Empty;
+
+    /// <summary>
+    /// The names of an open submenu's rows, separators aside. A zero-length read is never
+    /// the app's truth: an empty store still shows its disabled empty-state row, so an
+    /// empty list means the popup was closed between the expand and the read. The item is
+    /// opened again until rows appear, then the read is believed.
+    /// </summary>
+    private static List<string> RecentRows(AutomationElement submenu)
+    {
+        var names = ReadRows(submenu);
+        for (var attempt = 0; attempt < 3 && names.Count == 0; attempt++)
+        {
+            Reopen(submenu);
+            names = ReadRows(submenu);
+        }
+        return names;
+    }
+
+    private static List<string> ReadRows(AutomationElement submenu)
+    {
+        if (submenu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var pattern)
+            && pattern is ExpandCollapsePattern expand
+            && expand.Current.ExpandCollapseState != ExpandCollapseState.Expanded)
+        {
+            expand.Expand();
+            Thread.Sleep(350);
+        }
+        return submenu.FindAll(TreeScope.Descendants, new PropertyCondition(
+                AutomationElement.ControlTypeProperty, ControlType.MenuItem))
+            .Cast<AutomationElement>().Select(item => item.Current.Name).ToList();
+    }
+
+    /// <summary>
+    /// Every element of the process carrying this automation id. A WPF submenu is
+    /// hosted in its own popup window, so searching the frame alone misses it; each
+    /// visible window of the process is a root, which is how the picker checks work.
+    /// </summary>
+    private static List<AutomationElement> FindByIds(int processId, string automationId)
+    {
+        var found = new List<AutomationElement>();
+        var condition = new PropertyCondition(AutomationElement.AutomationIdProperty,
+                                              automationId);
+        foreach (var handle in VisibleWindows(processId))
+        {
+            try
+            {
+                found.AddRange(AutomationElement.FromHandle(handle)
+                    .FindAll(TreeScope.Descendants, condition).Cast<AutomationElement>());
+            }
+            catch (ElementNotAvailableException)
+            {
+            }
+        }
+        return found;
+    }
+
+    private static AutomationElement Only(List<AutomationElement> found, string what) =>
+        found.Count > 0
+            ? found[0]
+            : throw new InvalidOperationException($"{what} is not in the window");
+
+    /// <summary>
+    /// A menu row by the id the builder stamps on it. The id, not the title, because
+    /// a retitled row is still the same command, and because the check would otherwise
+    /// pass while pointing at a row nobody wired. The brief wait is for the popup: a
+    /// submenu is a window of its own, and its rows only exist once WPF has realized
+    /// them, which is a moment after the parent row is asked to expand. hardStop
+    /// (CR F1) caps that brief wait when the caller already runs on a deadline.
+    /// </summary>
+    private static AutomationElement MenuRow(int processId, string id, DateTime? hardStop = null)
+    {
+        var rows = new List<AutomationElement>();
+        WaitFor(() =>
+        {
+            rows = FindByIds(processId, "menu." + id);
+            return rows.Count > 0;
+        }, TimeSpan.FromSeconds(10), hardStop);
+        return Only(rows, $"the menu row for {id}");
+    }
+
+    /// <summary>
+    /// Reads a File menu row's enabled state through a freshly opened popup, with
+    /// OpenRecent's retry for a menu that closes between being opened and being
+    /// searched. A WPF submenu realizes its rows only while the popup is open, and
+    /// the popup comes down when the menu closes — so a reference kept from an
+    /// earlier read cannot answer a later question (the running-batch polls in
+    /// RunBatchCancel, the post-cancel poll). Each read walks the proven path
+    /// again: expand, find, read, collapse, leaving no menu standing over the app
+    /// between reads. hardStop (CR F1) is the deadline of the poll this read serves:
+    /// without it the four retries — each with ExpandMenu's own retries and
+    /// MenuRow's ten-second wait — could run some forty seconds inside a poll that
+    /// promised fifteen. With it every nested wait is capped at the same instant,
+    /// so one read overshoots the shared deadline by at most the in-flight expand
+    /// and collapse sleeps, not by a full retry budget. When the deadline is already
+    /// spent the read fails with the last real error rather than reporting a false
+    /// enabled-state answer, and the surrounding poll ends on its own message.
+    /// CR N5: a read that failed with the popup open used to leave the menu
+    /// standing over the app for the next attempt; the failure path collapses it
+    /// now (Collapse is state-aware and cannot close what the failure already lost).
+    /// </summary>
+    private static bool MenuRowEnabled(int processId, IntPtr mainHandle, string commandId,
+                                       DateTime? hardStop = null)
+    {
+        InvalidOperationException? last = null;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            if (attempt > 0 && hardStop is { } stop && DateTime.UtcNow >= stop)
+            {
+                break;
+            }
+            try
+            {
+                ExpandMenu(processId, mainHandle, "menu.file", hardStop);
+                var enabled = MenuRow(processId, commandId, hardStop).Current.IsEnabled;
+                Collapse(processId, "menu.file");
+                return enabled;
+            }
+            catch (InvalidOperationException closed)
+            {
+                last = closed;
+                try
+                {
+                    Collapse(processId, "menu.file");
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                if (hardStop is { } halt
+                    && DateTime.UtcNow + TimeSpan.FromMilliseconds(500) >= halt)
+                {
+                    break;
+                }
+                Thread.Sleep(500);
+            }
+        }
+        throw last ?? new InvalidOperationException(
+            $"the menu row for {commandId} could not be read");
+    }
+
+    /// <summary>
+    /// Invokes a menu command row by its catalog id, after checking the row is
+    /// enabled. The shell rework moved the old toolbar buttons (Open Project, Save
+    /// Project, Batch Export…) into the File menu as rows stamped "menu." + the
+    /// command id. A WPF submenu realizes its rows only when the popup opens —
+    /// window 16 measured zero elements with the id while the File popup was
+    /// closed — so the menu is expanded first with the same state-aware ExpandMenu
+    /// the workspace checks use (it never re-toggles a menu that is already open),
+    /// and MenuRow's wait then covers the moment between the expand and WPF
+    /// realizing the popup. The enabled check is discovery robustness, not a new
+    /// assertion: every command invoked here is one the caller's state is supposed
+    /// to enable, and a disabled row would otherwise fail opaquely inside Invoke.
+    /// Invoking a row runs its
+    /// command and the popup closes with it, so a site that needs the command
+    /// again calls this helper again; nothing downstream could reuse the row
+    /// reference, and CR N1 made that explicit by returning void.
+    /// </summary>
+    private static void InvokeMenuCommand(int processId, IntPtr mainHandle,
+                                          string commandId, string title)
+    {
+        ExpandMenu(processId, mainHandle, "menu.file");
+        var row = MenuRow(processId, commandId);
+        if (!row.Current.IsEnabled)
+        {
+            throw new InvalidOperationException(
+                $"the \"{title}\" menu row ({commandId}) is disabled; the state at this " +
+                "point is supposed to enable it");
+        }
+        Invoke(row);
+    }
+
+    /// <summary>
+    /// Waits for the card the host raises over the stage and returns it, or null.
+    /// Only the text element is asked for, so an information card that leaves on its
+    /// own cannot be mistaken for a settled state.
+    /// </summary>
+    private static AutomationElement? WaitToast(int processId, TimeSpan patience)
+    {
+        AutomationElement? card = null;
+        WaitFor(() =>
+        {
+            card = FindByIds(processId, "ToastCard").FirstOrDefault();
+            return card is not null;
+        }, patience);
+        return card;
+    }
+
+    /// <summary>
+    /// One chord to the window under test, sent the way the picker checks send one:
+    /// synthetic keys reach the focused window, so it is raised first.
+    /// </summary>
+    private static void PressChord(IntPtr mainHandle, byte modifier, byte key)
+    {
+        SetForegroundWindow(mainHandle);
+        Thread.Sleep(200);
+        keybd_event(modifier, 0, 0, IntPtr.Zero);
+        keybd_event(key, 0, 0, IntPtr.Zero);
+        keybd_event(key, 0, KeyUp, IntPtr.Zero);
+        keybd_event(modifier, 0, KeyUp, IntPtr.Zero);
+        Thread.Sleep(250);
+    }
+
+    /// <summary>
+    /// The rects one screenshot of this state needs. An open menu lives outside the
+    /// window frame, so the frame is the window and whatever popups it has raised.
+    /// </summary>
+    private static Rect[] Frame(int processId, IntPtr mainHandle, Rect bounds)
+    {
+        var rects = new List<Rect> { bounds };
+        foreach (var handle in VisibleWindows(processId))
+        {
+            if (handle == mainHandle)
+            {
+                continue;
+            }
+            try
+            {
+                var rect = AutomationElement.FromHandle(handle).Current.BoundingRectangle;
+                if (!rect.IsEmpty)
+                {
+                    rects.Add(rect);
+                }
+            }
+            catch (ElementNotAvailableException)
+            {
+            }
+        }
+        return rects.ToArray();
+    }
+
+    /// <summary>
+    /// Writes a PNG of the named state when RETOUCHSTUDIO_UI_SHOTS names a folder, so
+    /// the record of a slice is a picture of the running host rather than a sentence
+    /// about one. Unset, it does nothing: the checks stay checks.
+    /// </summary>
+    private static void Shoot(string name, params Rect[] rects)
+    {
+        var folder = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_UI_SHOTS");
+        if (string.IsNullOrEmpty(folder))
+        {
+            return;
+        }
+        Directory.CreateDirectory(folder);
+        var bounds = new Rect(0, 0, GetSystemMetrics(SmCxScreen),
+                              GetSystemMetrics(SmCyScreen));
+        var area = Rect.Empty;
+        foreach (var rect in rects)
+        {
+            if (!rect.IsEmpty)
+            {
+                area.Union(rect);
+            }
+        }
+        if (area.IsEmpty)
+        {
+            return;
+        }
+        area.Intersect(bounds);
+        var width = (int)Math.Round(area.Width);
+        var height = (int)Math.Round(area.Height);
+        if (width < 8 || height < 8)
+        {
+            throw new InvalidOperationException(
+                $"the window {area} has nothing on screen to photograph");
+        }
+        using var bitmap = new System.Drawing.Bitmap(width, height);
+        using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+        {
+            graphics.CopyFromScreen((int)area.X, (int)area.Y, 0, 0,
+                                    new System.Drawing.Size(width, height),
+                                    System.Drawing.CopyPixelOperation.SourceCopy);
+        }
+        var path = Path.Combine(folder, $"s1-{name}.png");
+        bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        Console.WriteLine($"  shot s1-{name}.png ({width}x{height})");
+    }
+
+    /// <summary>
+    /// Waits for the next failure the host raises, reads what it says, and clears it.
+    /// A non-fatal failure is a card inside the window now, so the helper that used to
+    /// answer only message boxes reads the toast host first and a box after; either way
+    /// it returns the text the person saw. Returns null when neither appears.
     /// </summary>
     private static string? DismissMessageBox(int processId, IntPtr mainHandle,
                                              TimeSpan patience)
@@ -664,6 +1570,27 @@ internal static class Program
         var deadline = DateTime.UtcNow + patience;
         while (DateTime.UtcNow < deadline)
         {
+            try
+            {
+                var card = AutomationElement.FromHandle(mainHandle)
+                    .FindFirst(TreeScope.Descendants, new PropertyCondition(
+                        AutomationElement.AutomationIdProperty, "ToastCard"));
+                if (card is not null)
+                {
+                    var said = card.Current.Name;
+                    var dismiss = AutomationElement.FromHandle(mainHandle)
+                        .FindFirst(TreeScope.Descendants, new PropertyCondition(
+                            AutomationElement.AutomationIdProperty, "ToastDismiss"));
+                    if (dismiss is not null)
+                    {
+                        Invoke(dismiss);
+                    }
+                    return said;
+                }
+            }
+            catch (ElementNotAvailableException)
+            {
+            }
             foreach (var handle in VisibleWindows(processId))
             {
                 if (handle == mainHandle)
@@ -774,8 +1701,10 @@ internal static class Program
             ?? throw new InvalidOperationException("the main window never appeared");
         var mainHandle = (IntPtr)window.Current.NativeWindowHandle;
 
-        var open = FindButton(window, "Open Photo")
-            ?? throw new InvalidOperationException("the Open Photo button is missing");
+        // Fresh launch, empty state: the canvas pill first, the status card second
+        // (both route to the same "Open Photo" dialog); the discovery is shared
+        // through FreshOpenButton (CR N3) and each site keeps its own inline flow.
+        var open = FreshOpenButton(window);
         Invoke(open);
         var openDialog = WaitWindow(process.Id, "Open Photo", TimeSpan.FromSeconds(90))
             ?? throw new InvalidOperationException("the Open dialog never appeared");
@@ -790,7 +1719,7 @@ internal static class Program
         }
         Ok($"the photo opened: '{window.Current.Name}'");
 
-        var slider = FindSlider(window, "Exposure")
+        var slider = FindInspectorSlider(window, "Exposure")
             ?? throw new InvalidOperationException("the Exposure slider is missing");
         SetRange(slider, 40);
         if (!WaitFor(() => Math.Abs(SliderValue(slider) - 40) < 0.5, TimeSpan.FromSeconds(10)))
@@ -798,9 +1727,13 @@ internal static class Program
             throw new InvalidOperationException("the Exposure slider did not reach 40");
         }
 
-        var save = FindButton(window, "Save Project")
-            ?? throw new InvalidOperationException("the Save Project button is missing");
-        Invoke(save);
+        // File menu row now; the photo is open and the editor is idle. The row is
+        // NOT kept referenced: invoking it opens this dialog, and the popup goes
+        // down with the focus change, taking the row's UIA element with it. The
+        // second save below therefore re-resolves the row through the menu (same
+        // command, same flow) instead of re-invoking a stale reference.
+        InvokeMenuCommand(process.Id, mainHandle, EditorCommandCatalog.FileSaveProject,
+                          "Save Project");
         var dialogHandle = WaitNewWindow(process.Id, mainHandle, TimeSpan.FromSeconds(30))
             ?? throw new InvalidOperationException("the Save Project click opened no window");
         var saveDialog = AutomationElement.FromHandle(dialogHandle);
@@ -856,8 +1789,11 @@ internal static class Program
         }
         Ok("Redo reapplied Exposure 40 through the UI");
 
-        // The project path is known now, so this save writes without a dialog.
-        Invoke(save);
+        // The project path is known now, so this save writes without a dialog. The
+        // row is re-resolved through the menu: the reference kept from the first
+        // save died with that save's popup.
+        InvokeMenuCommand(process.Id, mainHandle, EditorCommandCatalog.FileSaveProject,
+                          "Save Project");
         if (!WaitFor(() => !window.Current.Name.Contains('•'), TimeSpan.FromSeconds(10)))
         {
             throw new InvalidOperationException(
@@ -895,9 +1831,10 @@ internal static class Program
             ?? throw new InvalidOperationException("the second window never appeared");
         var secondHandle = (IntPtr)second.Current.NativeWindowHandle;
 
-        var openProject = FindButton(second, "Open Project")
-            ?? throw new InvalidOperationException("the Open Project button is missing");
-        Invoke(openProject);
+        // File menu row in the restarted process; fresh launch, idle editor. The
+        // handle is this process's own main window.
+        InvokeMenuCommand(reopened.Id, secondHandle, EditorCommandCatalog.FileOpenProject,
+                          "Open Project…");
         var reopenHandle = WaitNewWindow(reopened.Id, secondHandle, TimeSpan.FromSeconds(30))
             ?? throw new InvalidOperationException("the Open Project click opened no window");
         var reopenDialog = AutomationElement.FromHandle(reopenHandle);
@@ -926,7 +1863,7 @@ internal static class Program
         }
         Ok($"the saved project reopened: '{second.Current.Name}'");
 
-        var reopenedSlider = FindSlider(second, "Exposure")
+        var reopenedSlider = FindInspectorSlider(second, "Exposure")
             ?? throw new InvalidOperationException("the Exposure slider is missing after reopening");
         if (!WaitFor(() => Math.Abs(SliderValue(reopenedSlider) - 40) < 0.5,
                      TimeSpan.FromSeconds(10)))
@@ -966,8 +1903,10 @@ internal static class Program
             ?? throw new InvalidOperationException("the main window never appeared");
         var mainHandle = (IntPtr)window.Current.NativeWindowHandle;
 
-        var open = FindButton(window, "Open Photo")
-            ?? throw new InvalidOperationException("the Open Photo button is missing");
+        // Fresh launch, empty state: the canvas pill first, the status card second
+        // (both route to the same "Open Photo" dialog); the discovery is shared
+        // through FreshOpenButton (CR N3) and each site keeps its own inline flow.
+        var open = FreshOpenButton(window);
         Invoke(open);
         var openDialog = WaitWindow(process.Id, "Open Photo", TimeSpan.FromSeconds(90))
             ?? throw new InvalidOperationException("the Open dialog never appeared");
@@ -989,9 +1928,10 @@ internal static class Program
         }
         Directory.CreateDirectory(folder);
 
-        var batch = FindButton(window, "Batch Export…")
-            ?? throw new InvalidOperationException("the Batch Export button is missing");
-        Invoke(batch);
+        // File menu row now; the photo is open and the editor is idle, which is what
+        // the row's HasDocument|IsIdle requirement asks for.
+        InvokeMenuCommand(process.Id, mainHandle, EditorCommandCatalog.FileBatchExport,
+                          "Batch Export…");
         var photosHandle = WaitFileDialog(process.Id, mainHandle, TimeSpan.FromSeconds(30))
             ?? throw new InvalidOperationException("the Batch Export click opened no dialog");
         var photosDialog = AutomationElement.FromHandle(photosHandle);
@@ -1092,7 +2032,7 @@ internal static class Program
 
         OpenPhoto(window, process, photo);
 
-        var slider = FindSlider(window, "Exposure")
+        var slider = FindInspectorSlider(window, "Exposure")
             ?? throw new InvalidOperationException("the Exposure slider is missing");
         SetRange(slider, 40);
         var moved = WaitFor(
@@ -1115,7 +2055,7 @@ internal static class Program
                      ("Clarity", 18.0), ("Vignette", 20.0),
                  })
         {
-            var control = FindSlider(window, name)
+            var control = FindInspectorSlider(window, name)
                 ?? throw new InvalidOperationException($"the {name} slider is missing");
             SetRange(control, value);
             if (!WaitFor(() => Math.Abs(SliderValue(control) - value) < 0.5,
@@ -1195,8 +2135,36 @@ internal static class Program
         Ok("the app opened a window UIA can see");
         OpenPhoto(window, process, photo);
 
-        var custom = FindButton(window, "Custom…")
-            ?? throw new InvalidOperationException("the Custom crop button is missing");
+        // The chip's Content is "Custom…" but its explicit AutomationProperties.Name
+        // (MainWindow.xaml, crop chip) overrides the UIA name; FindButton matches Name.
+        // The chip lives inside the "Crop & Orientation" accordion, and a shut
+        // RsAccordion keeps its body Visibility="Collapsed" (Themes/Shell.xaml), so
+        // the chip is not in the UIA tree until the header is expanded — the same
+        // realization the tone sliders needed, and exactly what CI run 49880914298
+        // measured here: the pre-open lookup failed on the reworked shell. Try the
+        // direct walk first, so a section that is already open behaves exactly as
+        // before; otherwise open the section and poll for realization rather than
+        // sleep a fixed time (FindInspectorSlider's proven shape).
+        var custom = FindButton(window, "Enter a custom crop ratio");
+        if (custom is null)
+        {
+            OpenInspectorSection(window, RetouchStudio.Core.Design.InspectorCatalog.CropSection,
+                                 "Crop & Orientation");
+            AutomationElement? realizedChip = null;
+            WaitFor(() =>
+            {
+                realizedChip = FindButton(window, "Enter a custom crop ratio");
+                return realizedChip is not null;
+            }, TimeSpan.FromSeconds(30));
+            custom = realizedChip;
+        }
+        if (custom is null)
+        {
+            throw new InvalidOperationException(
+                "the custom crop ratio button is missing " +
+                "(Name 'Enter a custom crop ratio', Content 'Custom…', no AutomationId) " +
+                "even with the Crop & Orientation section expanded");
+        }
         Invoke(custom);
         var handles = WaitForHandles(window, "Crop corner handle", 4, TimeSpan.FromSeconds(15));
         if (handles is null)
@@ -1261,6 +2229,15 @@ internal static class Program
         var apply = FindButton(window, "Apply crop")
             ?? throw new InvalidOperationException("the Apply crop button is missing");
         Invoke(apply);
+        // The "Custom" caption is the CropLabel inside the same accordion body the
+        // chip lived in, so it is only in the tree while the section is open. The
+        // crop flow selects no different tool, and ShellState re-focuses sections
+        // only on SelectedTool changes, so the section is still open here; this
+        // idempotent re-open (the helper presses only a header that is not
+        // Expanded) is a harness-side guarantee, not a relaxation — the assertion
+        // below still requires the caption to appear.
+        OpenInspectorSection(window, RetouchStudio.Core.Design.InspectorCatalog.CropSection,
+                             "Crop & Orientation");
         if (!WaitFor(() => FindText(window, "Custom") is not null, TimeSpan.FromSeconds(10)))
         {
             throw new InvalidOperationException(
@@ -1952,17 +2929,21 @@ internal static class Program
 
         try
         {
-            var cancel = FindButton(window, "Cancel Batch")
-                ?? throw new InvalidOperationException("the Cancel Batch button is missing");
-            if (cancel.Current.IsEnabled)
+            // "Cancel Batch" is the File menu row "Cancel Batch Export"
+            // (menu.file.cancel.batch) now, enabled only while a batch runs — which
+            // is what the assertions below check. A submenu's rows exist only while
+            // its popup is open (window 16 measured the tree with the popup closed:
+            // zero rows), so each read walks MenuRowEnabled's expand-read-collapse
+            // path instead of keeping a reference.
+            if (MenuRowEnabled(process.Id, mainHandle, EditorCommandCatalog.FileCancelBatch))
             {
                 throw new InvalidOperationException(
-                    "Cancel Batch is enabled before a batch starts");
+                    "Cancel Batch Export is enabled before a batch starts");
             }
 
-            var batch = FindButton(window, "Batch Export…")
-                ?? throw new InvalidOperationException("the Batch Export button is missing");
-            Invoke(batch);
+            // File menu row now; the frame-01 photo is open and the editor is idle.
+            InvokeMenuCommand(process.Id, mainHandle, EditorCommandCatalog.FileBatchExport,
+                              "Batch Export…");
             var photosDialog = WaitWindow(process.Id, "Batch Export", TimeSpan.FromSeconds(30))
                 ?? throw new InvalidOperationException(
                     "the Batch Export picker never appeared");
@@ -2003,7 +2984,13 @@ internal static class Program
             }
             Ok($"the folder picker took '{folder}'");
 
-            var running = WaitFor(() => cancel.Current.IsEnabled, TimeSpan.FromSeconds(15));
+            // CR F1: the read and this poll share one deadline, so a wedged popup
+            // cannot stretch the wait past its patience plus one in-flight read.
+            var runningBy = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+            var running = WaitFor(
+                () => MenuRowEnabled(process.Id, mainHandle,
+                                     EditorCommandCatalog.FileCancelBatch, runningBy),
+                TimeSpan.FromSeconds(15), runningBy);
             if (!running)
             {
                 throw new InvalidOperationException(
@@ -2025,7 +3012,10 @@ internal static class Program
 
             try
             {
-                Invoke(cancel);
+                // The row is re-resolved through a freshly opened popup: the
+                // reference from the running poll's last read died with its menu.
+                ExpandMenu(process.Id, mainHandle, "menu.file");
+                Invoke(MenuRow(process.Id, EditorCommandCatalog.FileCancelBatch));
             }
             catch (ElementNotEnabledException)
             {
@@ -2053,7 +3043,13 @@ internal static class Program
                 throw new InvalidOperationException(
                     $"the cancel verdict reads '{verdict}', not a partial of {count}");
             }
-            if (!WaitFor(() => !cancel.Current.IsEnabled, TimeSpan.FromSeconds(30)))
+            // CR F1: shared deadline for the read and the poll (see runningBy).
+            var cancelOffBy = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            if (!WaitFor(
+                    () => !MenuRowEnabled(process.Id, mainHandle,
+                                          EditorCommandCatalog.FileCancelBatch,
+                                          cancelOffBy),
+                    TimeSpan.FromSeconds(30), cancelOffBy))
             {
                 throw new InvalidOperationException(
                     "Cancel Batch stayed enabled after the batch stopped");
@@ -2116,17 +3112,40 @@ internal static class Program
     }
 
     /// <summary>
-    /// The format is a bound ComboBox with no automation name; its AutomationId
-    /// is the x:Name the XAML declares. Arrow keys change the selection of a
-    /// closed WPF ComboBox and raise the same change the mouse would, and the
-    /// selection pattern reads back what the app now holds.
+    /// The format control is the ComboBox inside the "Export & Batch" accordion
+    /// (MainWindow.xaml, ExportSection): a shut RsAccordion keeps its body
+    /// Collapsed, so the box is not in the UIA tree until the header is expanded —
+    /// the same realization the tone sliders and the crop chip needed. The product
+    /// stamps the explicit AutomationId export.format, which takes precedence over
+    /// the x:Name FormatBox, so an id lookup resolves it AutomationId-first. Arrow
+    /// keys change the selection of a closed WPF ComboBox and raise the same change
+    /// the mouse would, and the selection pattern reads back what the app now holds.
     /// </summary>
     private static void SelectFormat(AutomationElement window, string name, IntPtr mainHandle)
     {
-        var box = window.FindFirst(
-            TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.AutomationIdProperty, "FormatBox"))
-            ?? throw new InvalidOperationException("the Format box is missing");
+        static AutomationElement? FindFormatBox(AutomationElement scope) =>
+            scope.FindFirst(
+                TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "export.format"));
+        var box = FindFormatBox(window);
+        if (box is null)
+        {
+            OpenInspectorSection(window, RetouchStudio.Core.Design.InspectorCatalog.ExportSection,
+                                 "Export & Batch");
+            AutomationElement? realizedBox = null;
+            WaitFor(() =>
+            {
+                realizedBox = FindFormatBox(window);
+                return realizedBox is not null;
+            }, TimeSpan.FromSeconds(30));
+            box = realizedBox;
+        }
+        if (box is null)
+        {
+            throw new InvalidOperationException(
+                "the Format box is missing (AutomationId export.format, Name 'Export format') " +
+                "even with the Export & Batch section expanded");
+        }
         SetForegroundWindow(mainHandle);
         box.SetFocus();
         for (var attempt = 0; attempt < 4 && SelectedFormat(box) != name; attempt++)
@@ -2166,9 +3185,11 @@ internal static class Program
         {
             var (window, mainHandle, _, destination) =
                 PrepareBusyExport(process, busy, output);
-            var cancel = FindButton(window, "Cancel Export")
-                ?? throw new InvalidOperationException("the Cancel Export button is missing");
-            if (cancel.Current.IsEnabled)
+            // "Cancel Export" is the File menu row (menu.file.cancel.export) now,
+            // enabled only while an export runs — the assertions below check exactly
+            // that. The row exists only while the popup is open, so every read walks
+            // MenuRowEnabled's expand-read-collapse path.
+            if (MenuRowEnabled(process.Id, mainHandle, EditorCommandCatalog.FileCancelExport))
             {
                 throw new InvalidOperationException(
                     "Cancel Export is enabled before an export starts");
@@ -2176,7 +3197,13 @@ internal static class Program
             SelectFormat(window, "PNG", mainHandle);
             Ok("the export format is PNG, so the export takes the 16-bit path");
             DriveExportDialog(window, process, mainHandle, destination);
-            if (!WaitFor(() => cancel.Current.IsEnabled, TimeSpan.FromSeconds(30)))
+            // CR F1: shared deadline for the read and the poll (see runningBy).
+            var exportOnBy = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            if (!WaitFor(
+                    () => MenuRowEnabled(process.Id, mainHandle,
+                                         EditorCommandCatalog.FileCancelExport,
+                                         exportOnBy),
+                    TimeSpan.FromSeconds(30), exportOnBy))
             {
                 throw new InvalidOperationException(
                     "the export never showed itself as running; the status says " +
@@ -2185,7 +3212,10 @@ internal static class Program
             }
             try
             {
-                Invoke(cancel);
+                // Re-resolved through a freshly opened popup; the row read in the
+                // poll above died with its menu.
+                ExpandMenu(process.Id, mainHandle, "menu.file");
+                Invoke(MenuRow(process.Id, EditorCommandCatalog.FileCancelExport));
             }
             catch (ElementNotEnabledException)
             {
@@ -2205,7 +3235,13 @@ internal static class Program
                     RecentFiles(Path.GetDirectoryName(destination)!));
             }
             Ok("Cancel Export stopped the export");
-            if (!WaitFor(() => !cancel.Current.IsEnabled, TimeSpan.FromSeconds(30)))
+            // CR F1: shared deadline for the read and the poll (see runningBy).
+            var exportOffBy = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            if (!WaitFor(
+                    () => !MenuRowEnabled(process.Id, mainHandle,
+                                          EditorCommandCatalog.FileCancelExport,
+                                          exportOffBy),
+                    TimeSpan.FromSeconds(30), exportOffBy))
             {
                 throw new InvalidOperationException(
                     "Cancel Export stayed enabled after the export stopped");
@@ -2252,11 +3288,19 @@ internal static class Program
         {
             var (window, mainHandle, _, destination) =
                 PrepareBusyExport(process, busy, output);
-            var cancel = FindButton(window, "Cancel Export")
-                ?? throw new InvalidOperationException("the Cancel Export button is missing");
+            // File menu row (menu.file.cancel.export); this site only waits for the
+            // row to enable while the export runs, it never clicks it. The row
+            // exists only while the popup is open, so each poll re-walks the
+            // expand-read-collapse path instead of keeping a reference.
             SelectFormat(window, "PNG", mainHandle);
             DriveExportDialog(window, process, mainHandle, destination);
-            if (!WaitFor(() => cancel.Current.IsEnabled, TimeSpan.FromSeconds(30)))
+            // CR F1: shared deadline for the read and the poll (see runningBy).
+            var closeExportOnBy = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            if (!WaitFor(
+                    () => MenuRowEnabled(process.Id, mainHandle,
+                                         EditorCommandCatalog.FileCancelExport,
+                                         closeExportOnBy),
+                    TimeSpan.FromSeconds(30), closeExportOnBy))
             {
                 throw new InvalidOperationException(
                     "the export never showed itself as running; the status says " +
@@ -2608,13 +3652,127 @@ internal static class Program
                                           ControlType.Thumb),
                     new PropertyCondition(AutomationElement.NameProperty, name)))
             .Count;
-    private static void OpenPhoto(AutomationElement window, Process process, string photo)
+    /// <summary>
+    /// AutomationId-first lookup: the shell rework stamps every control it owns
+    /// (menu rows, card buttons, canvas pills, export bar) with a stable
+    /// AutomationId, while the exact-Name FindButton stays available as a fallback
+    /// for controls the rework did not stamp. Optional controlType narrows the
+    /// search; pass null for any type.
+    /// </summary>
+    private static AutomationElement? FindByAutomationId(AutomationElement scope, string automationId,
+                                                         ControlType? controlType = null)
     {
-        var open = FindButton(window, "Open Photo")
-            ?? throw new InvalidOperationException("the Open Photo button is missing");
+        System.Windows.Automation.Condition condition = controlType is { } type
+            ? new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, type),
+                new PropertyCondition(AutomationElement.AutomationIdProperty, automationId))
+            : new PropertyCondition(AutomationElement.AutomationIdProperty, automationId);
+        // FindFirst is the single-match form of the same descendants walk and
+        // returns the first match in tree order, which is what the loop returned
+        // (CR N2); null when nothing matches, as before.
+        return scope.FindFirst(TreeScope.Descendants, condition);
+    }
+
+    /// <summary>
+    /// Whether the control is still there and would take a click (CR F2). A stale
+    /// or greyed element answers false instead of throwing, so the open resolvers
+    /// can prefer a live candidate over a dead id match.
+    /// </summary>
+    private static bool IsInteractive(AutomationElement? element)
+    {
+        if (element is null)
+        {
+            return false;
+        }
+        try
+        {
+            return element.Current.IsEnabled;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The empty-state canvas pill: AutomationId canvas.openImage, accessible Name
+    /// "Open Image" (MainWindow.xaml, ShellCopy.OpenImage; Click OpenPhoto_Click).
+    /// Present only while no document is loaded — RefreshSlotPhases moves the
+    /// empty-state host out of the visual tree the moment a photo opens. The
+    /// exact-Name FindButton search stays as the fallback. CR F2: when the id
+    /// resolves to a disabled control (a pill the shell greyed but has not yet
+    /// removed) an enabled Name match is preferred, because invoking a dead id
+    /// match fails inside Invoke while the same ink under its Name is clickable.
+    /// On every live-verified path the id match was enabled — those modes passed
+    /// by invoking it — so the verified flows take exactly this first branch and
+    /// return the same element, at the cost of one cached property read.
+    /// </summary>
+    private static AutomationElement? FindCanvasOpenImageButton(AutomationElement window)
+    {
+        var byId = FindByAutomationId(window, "canvas.openImage", ControlType.Button);
+        if (IsInteractive(byId))
+        {
+            return byId;
+        }
+        var byName = FindButton(window, "Open Image");
+        return IsInteractive(byName) ? byName : byId ?? byName;
+    }
+
+    /// <summary>
+    /// The status card's Open: AutomationId card.status.open, accessible Name "Open"
+    /// (MainWindow.xaml, ShellCopy.Open; Click OpenPhoto_Click). Present in BOTH the
+    /// empty and the populated state, and it is the only open control once a document
+    /// is loaded. "Open Photo" is kept as a last-resort Name fallback: it was the
+    /// pre-rework toolbar button's accessible name, so an older build still resolves.
+    /// CR F2: an enabled candidate wins over a disabled earlier one, but a disabled
+    /// first-found control is still returned when nothing is enabled, so the failure
+    /// reads downstream as "found but disabled" inside Invoke rather than a
+    /// misleading "the Open button is missing" while the shell visibly has one.
+    /// </summary>
+    private static AutomationElement? FindStatusCardOpenButton(AutomationElement window)
+    {
+        var byId = FindByAutomationId(window, "card.status.open", ControlType.Button);
+        if (IsInteractive(byId))
+        {
+            return byId;
+        }
+        var byName = FindButton(window, "Open");
+        if (IsInteractive(byName))
+        {
+            return byName;
+        }
+        var legacy = FindButton(window, "Open Photo");
+        return IsInteractive(legacy) ? legacy : byId ?? byName ?? legacy;
+    }
+
+    /// <summary>
+    /// The open control of a freshly launched empty-state window: the canvas pill
+    /// first, the status card second, with one shared failure naming both ids.
+    /// CR N3: RunProject and RunBatch inlined this identical walk. OpenPhoto keeps
+    /// its own form because its failure text names which control it sought.
+    /// </summary>
+    private static AutomationElement FreshOpenButton(AutomationElement window) =>
+        FindCanvasOpenImageButton(window) ?? FindStatusCardOpenButton(window)
+        ?? throw new InvalidOperationException(
+            "the Open button is missing; neither canvas.openImage ('Open Image') " +
+            "nor card.status.open ('Open') resolved");
+
+    /// <summary>
+    /// The one dialog flow every open helper performs, unchanged from the old
+    /// OpenPhoto: invoke the button, wait for the picker, type the path, press its
+    /// default button, then wait for the window title to carry the photo name. Both
+    /// shell buttons route to OpenPhoto_Click -> OpenImage(), whose native dialog is
+    /// still titled "Open Photo" (MainWindow.xaml.cs), so the title wait still
+    /// matches. `sought` names the control so a failure says which id/Name was
+    /// looked for.
+    /// </summary>
+    private static void OpenPhotoThroughDialog(AutomationElement window, Process process,
+                                               string photo, AutomationElement open, string sought)
+    {
         Invoke(open);
         var openDialog = WaitWindow(process.Id, "Open Photo", TimeSpan.FromSeconds(90))
-            ?? throw new InvalidOperationException("the Open dialog never appeared");
+            ?? throw new InvalidOperationException(
+                $"the Open dialog never appeared after invoking {sought}");
         Ok("Open Photo opened its dialog");
 
         SetFileName(openDialog, photo);
@@ -2632,6 +3790,33 @@ internal static class Program
                 AppErrorText(process.Id, mainHandle));
         }
         Ok($"the photo opened: '{window.Current.Name}'");
+    }
+
+    /// <summary>
+    /// The shared open for the fresh-launch modes (golden, crop, compare, zoom,
+    /// batchcancel, PrepareBusyExport): they all start in the empty state, so this
+    /// tries the empty-state canvas pill first (canvas.openImage, the affordance
+    /// RefreshSlotPhases removes from the visual tree once a photo opens), then the
+    /// status card (card.status.open, present in both states). The loaded-document
+    /// reopen is a different interaction: RunErrors' corrupt-file site resolves
+    /// FindStatusCardOpenButton directly, since the card is the only open control
+    /// there and that site drives its own picker flow.
+    /// </summary>
+    private static void OpenPhoto(AutomationElement window, Process process, string photo)
+    {
+        var canvas = FindCanvasOpenImageButton(window);
+        var open = canvas ?? FindStatusCardOpenButton(window);
+        if (open is null)
+        {
+            throw new InvalidOperationException(
+                "the Open button is missing; the empty-state shell exposes the canvas pill " +
+                "(AutomationId canvas.openImage, Name 'Open Image') and the status card " +
+                "(AutomationId card.status.open, Name 'Open'), and neither resolved");
+        }
+        OpenPhotoThroughDialog(window, process, photo, open,
+            canvas is not null
+                ? "the canvas Open Image button (canvas.openImage)"
+                : "the status-card Open button (card.status.open)");
     }
 
     private static (int Width, int Height) PhotoSize(string path)
@@ -2922,9 +4107,21 @@ internal static class Program
         return string.Join(", ", described);
     }
 
-    private static bool WaitFor(Func<bool> probe, TimeSpan patience)
+    /// <summary>
+    /// Polls until the probe is true or the patience runs out. hardStop (CR F1) is
+    /// a deadline shared with the probe's own helpers: a probe that walks a bounded
+    /// path (a menu popup read) can be handed the same instant, which caps its
+    /// nested waits too, so a single probe can never stretch the wall time past the
+    /// outer patience plus one in-flight read. Callers that do not share a deadline
+    /// are unchanged.
+    /// </summary>
+    private static bool WaitFor(Func<bool> probe, TimeSpan patience, DateTime? hardStop = null)
     {
         var deadline = DateTime.UtcNow + patience;
+        if (hardStop is { } stop && stop < deadline)
+        {
+            deadline = stop;
+        }
         while (DateTime.UtcNow < deadline)
         {
             try
@@ -2974,6 +4171,14 @@ internal static class Program
         return null;
     }
 
+    /// <summary>
+    /// Finds one inspector slider by identity. The row template (Shell.xaml,
+    /// RsSliderRow) gives every slider two stable identities: its AutomationId is
+    /// the catalogue key ("exposure") and its Name the catalogue title ("Exposure").
+    /// The AutomationId is checked first and the exact-Name match the modes have
+    /// always used stays as the fallback, so existing callers that pass a title
+    /// behave exactly as before and a caller may also pass the catalogue key.
+    /// </summary>
     private static AutomationElement? FindSlider(AutomationElement scope, string name)
     {
         foreach (AutomationElement candidate in scope.FindAll(
@@ -2981,12 +4186,110 @@ internal static class Program
                      new PropertyCondition(AutomationElement.ControlTypeProperty,
                                            ControlType.Slider)))
         {
-            if (candidate.Current.Name == name)
+            if (string.Equals(candidate.Current.AutomationId, name, StringComparison.Ordinal)
+                || candidate.Current.Name == name)
             {
                 return candidate;
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Opens one inspector accordion section through its header and waits until the
+    /// header reports Expanded.
+    ///
+    /// The shell opens exactly one panel at rest — Skin (ShellState builds the
+    /// sections with IsExpanded = section.Id == "skin") — and a shut section's body
+    /// is Visibility.Collapsed (the RsAccordion template's ContentPresenter), so
+    /// its rows are absent from the UIA tree entirely; that is why the tone
+    /// sliders read as "missing" while the header itself sits enabled in the tree.
+    /// The header (AccordionHeader's peer) answers ExpandCollapse, Invoke and
+    /// Toggle as one press, and its Expand is idempotent — the peer only presses a
+    /// shut header — so this reads the state first and expands only when needed;
+    /// a bare Invoke would toggle, collapsing an already-open section. The title
+    /// also names the tool pill that opens the same section, so the Name fallback
+    /// keeps only candidates that answer ExpandCollapse — a pill does not.
+    /// </summary>
+    private static void OpenInspectorSection(AutomationElement window, string automationId,
+                                             string title)
+    {
+        AutomationElement? header = FindByAutomationId(window, automationId);
+        if (header is null)
+        {
+            foreach (AutomationElement candidate in window.FindAll(
+                         TreeScope.Descendants,
+                         new PropertyCondition(AutomationElement.NameProperty, title)))
+            {
+                if (candidate.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out _))
+                {
+                    header = candidate;
+                    break;
+                }
+            }
+        }
+        if (header is null)
+        {
+            throw new InvalidOperationException(
+                $"the inspector section header for '{title}' is missing " +
+                $"(AutomationId {automationId}, Name '{title}')");
+        }
+        if (!header.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var pattern)
+            || pattern is not ExpandCollapsePattern expand)
+        {
+            throw new InvalidOperationException(
+                $"the inspector section header for '{title}' does not answer ExpandCollapse");
+        }
+        if (expand.Current.ExpandCollapseState != ExpandCollapseState.Expanded)
+        {
+            expand.Expand();
+        }
+        var opened = WaitFor(() =>
+        {
+            try
+            {
+                return expand.Current.ExpandCollapseState == ExpandCollapseState.Expanded;
+            }
+            catch (ElementNotAvailableException)
+            {
+                return false;
+            }
+        }, TimeSpan.FromSeconds(15));
+        if (!opened)
+        {
+            throw new InvalidOperationException(
+                $"the inspector section '{title}' did not report Expanded after its " +
+                "header was pressed");
+        }
+    }
+
+    /// <summary>
+    /// Finds an inspector slider by its catalogue title after opening the section
+    /// that hosts it. Every mode that reads sliders reads tone rows (Exposure plus
+    /// the eight global sliders of golden mode), and the tone section — "Color &
+    /// Light", AutomationId inspector.tone — is shut at rest, so its rows only
+    /// exist in the UIA tree once its header has been expanded; the rows then
+    /// realize on layout, which is waited for by polling rather than a fixed
+    /// sleep. Throws when the section header is missing or never reports Expanded;
+    /// returns null only when the section is open and the row still never appears,
+    /// so a genuinely missing slider still fails at the caller's own throw.
+    /// </summary>
+    private static AutomationElement? FindInspectorSlider(AutomationElement window, string title)
+    {
+        var slider = FindSlider(window, title);
+        if (slider is not null)
+        {
+            return slider;
+        }
+        OpenInspectorSection(window, RetouchStudio.Core.Design.InspectorCatalog.ToneSection,
+                             "Color & Light");
+        AutomationElement? realized = null;
+        WaitFor(() =>
+        {
+            realized = FindSlider(window, title);
+            return realized is not null;
+        }, TimeSpan.FromSeconds(30));
+        return realized;
     }
 
     private static void Invoke(AutomationElement element)
@@ -3224,30 +4527,90 @@ internal static class Program
 
     /// <summary>
     /// The default button of the standard dialog is button 1; the name is the
-    /// fallback, with the accelerator ampersand removed.
+    /// fallback, with the accelerator ampersand removed. The lookup waits and
+    /// widens, both measured live (Windows 11, 10.0.26300): the picker chrome
+    /// exposes the standard command ids ('Cancel' as Button id "2") but no
+    /// Button-typed 'Open' [1], so the commit control is searched across the
+    /// shapes the modern IFileDialog renders it under (Button, then the
+    /// SplitButton/MenuItem forms), and the search polls, because the original
+    /// single lookup ran sub-second after WaitWindow while the client area was
+    /// still settling. Window 18 then measured the poll insufficient (a 35 s
+    /// run failed with the same message): the TE UIA probe of a #32770 picker
+    /// shows the commit is ControlType.Pane (Win32 class 'Button', name 'Open',
+    /// id '1'), so the id search ends with Pane - id "1" is the picker's IDOK
+    /// command id and, among the probed panes, only the commit carries it - and
+    /// the name fallback accepts a Pane only when its Win32 class is 'Button',
+    /// so arbitrary panes cannot match by name. A found control keeps the UIA
+    /// invoke route when it offers InvokePattern and falls back to the injected
+    /// click for the shapes that do not. The failure text and the name
+    /// arguments are unchanged, so every caller (Open and Save dialogs alike)
+    /// behaves as before when the classic Button id "1" exists. The id search
+    /// also accepts MenuItem — with the dialog as the root, id "1" is the unambiguous
+    /// IDOK stamp — while the name fallback deliberately omits MenuItem, because
+    /// any menu item can carry the same ink as the commit button (CR N4).
     /// </summary>
     private static void PressDefaultButton(AutomationElement dialog, params string[] names)
     {
-        var button = dialog.FindFirst(
-            TreeScope.Descendants,
-            new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty,
-                                      ControlType.Button),
-                new PropertyCondition(AutomationElement.AutomationIdProperty, "1")));
-        foreach (var name in names)
+        var commitTypes = new[]
         {
-            if (button is not null)
+            ControlType.Button, ControlType.SplitButton, ControlType.MenuItem,
+            ControlType.Pane,
+        };
+        AutomationElement? button = null;
+        WaitFor(() =>
+        {
+            foreach (var type in commitTypes)
             {
-                break;
+                button = dialog.FindFirst(TreeScope.Descendants,
+                    new AndCondition(
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, type),
+                        new PropertyCondition(AutomationElement.AutomationIdProperty, "1")));
+                if (button is not null)
+                {
+                    return true;
+                }
             }
-            button = FindButton(dialog, name);
-        }
+            foreach (var name in names)
+            {
+                foreach (var type in new[]
+                         { ControlType.Button, ControlType.SplitButton, ControlType.Pane })
+                {
+                    foreach (AutomationElement candidate in dialog.FindAll(
+                                 TreeScope.Descendants,
+                                 new PropertyCondition(AutomationElement.ControlTypeProperty,
+                                                       type)))
+                    {
+                        if (type == ControlType.Pane
+                            && !string.Equals(candidate.Current.ClassName, "Button",
+                                              StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+                        var text = candidate.Current.Name.Replace("&", string.Empty);
+                        if (text == name)
+                        {
+                            button = candidate;
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }, TimeSpan.FromSeconds(30));
         if (button is null)
         {
             throw new InvalidOperationException(
                 $"the dialog has no '{string.Join("' or '", names)}' button");
         }
-        Invoke(button);
+        if (button.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)
+            && invoke is InvokePattern pattern)
+        {
+            pattern.Invoke();
+            return;
+        }
+        // The dialog is the window the click belongs to; foregrounding it is
+        // what ClickControl needs, and the dialog handle is right here.
+        ClickControl(button, (IntPtr)dialog.Current.NativeWindowHandle);
     }
 
     /// <summary>The Thumb controls, once the crop overlay has laid them out.</summary>
@@ -3510,6 +4873,10 @@ internal static class Program
     private const uint KeyUp = 0x0002;
     private const byte VkControl = 0x11;
     private const byte VkA = 0x41;
+    // The two zoom keys the command catalog prints on its View rows. OemPlus is the
+    // =/+ key, which is what a ⌘+ gesture is on a US layout.
+    private const byte VkOemPlus = 0xBB;
+    private const byte VkD0 = 0x30;
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extra);
@@ -3589,6 +4956,31 @@ internal static class Program
                 Console.Error.WriteLine($"    '{button.Current.Name}' " +
                                         $"[{button.Current.AutomationId}] " +
                                         $"enabled={button.Current.IsEnabled}");
+            }
+            // Windows 17/18 hid the commit control behind the Button-only filter
+            // above: the probe shows it as ControlType.Pane (class 'Button', id
+            // '1'). This diagnostic lists every descendant carrying the picker's
+            // commit id or an Open/Save name (with or without the accelerator
+            // ampersand), with the four fields that pin its shape, so a future
+            // failure is self-diagnosing. Failure path only; nothing else in the
+            // dump changes.
+            Console.Error.WriteLine(
+                "  commit candidates (id '1' or name Open/Save, any type):");
+            var commitCondition = new OrCondition(
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "1"),
+                new PropertyCondition(AutomationElement.NameProperty, "Open"),
+                new PropertyCondition(AutomationElement.NameProperty, "&Open"),
+                new PropertyCondition(AutomationElement.NameProperty, "Save"),
+                new PropertyCondition(AutomationElement.NameProperty, "&Save"));
+            // One OrCondition walk: every element is returned at most once.
+            foreach (AutomationElement candidate in
+                     own.FindAll(TreeScope.Descendants, commitCondition))
+            {
+                Console.Error.WriteLine(
+                    $"    type={candidate.Current.ControlType.ProgrammaticName} " +
+                    $"class='{candidate.Current.ClassName}' " +
+                    $"id='{candidate.Current.AutomationId}' " +
+                    $"name='{candidate.Current.Name}'");
             }
         }
         catch (Exception error)
