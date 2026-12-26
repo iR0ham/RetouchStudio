@@ -857,12 +857,6 @@ internal static class Program
     }
 
     /// <summary>
-    /// The metadata policy: a photograph keeps its camera keys when the caller
-    /// turns stripping off, keeps only the resolution when it is on, and PNG
-    /// carries no EXIF on this host because the Windows metadata API does not
-    /// map EXIF onto PNG chunks.
-    /// </summary>
-    /// <summary>
     /// The shared corpus on the load path: orientation is baked upright, a
     /// no-op export is pixel-identical, alpha survives a PNG export and is
     /// flattened onto white for a JPEG. The luma line is evidence for the
@@ -2567,10 +2561,11 @@ internal static class Program
     /// <summary>
     /// Every pixel on this host is converted to sRGB at decode, so an export
     /// that declares nothing is read back as sRGB by convention rather than by
-    /// contract. The shipping writer now embeds a generated sRGB profile in
-    /// JPEG and PNG; each container is read back and the profile bytes must be
-    /// identical in both. TIFF stays untagged until a TIFF writer exists and is
-    /// printed, not asserted, so the gap is visible in the log.
+    /// contract. The shipping writer embeds a generated sRGB profile in every
+    /// container: JPEG as an APP2 segment, PNG as an iCCP chunk, and a finished
+    /// TIFF as the ICC Profile tag appended after its image data. Each is read
+    /// back here, and the profile bytes must be identical across all three
+    /// because all three describe the same sRGB pixels.
     /// </summary>
     private static void Colour(string root)
     {
@@ -2616,7 +2611,22 @@ internal static class Program
               && pngProfile.SequenceEqual(jpegProfile));
         Check("stripping the source identity keeps the colour profile",
               ColourProfileBytes(stripped) is not null);
-        Console.WriteLine($"  colour TIFF (documented gap): {DescribeColourProfile(tiff)}");
+        var tiffProfile = ColourProfileBytes(tiff);
+        Check("an exported TIFF declares the same profile bytes",
+              tiffProfile is not null && jpegProfile is not null
+              && tiffProfile.SequenceEqual(jpegProfile));
+        Check("the TIFF profile carries the generated description",
+              tiffProfile is not null && IccDescription(tiffProfile) == SrgbProfile.Description);
+        var keptTiff = Path.Combine(root, "colour-export-kept.tiff");
+        ExportRunner.ExportAsync(session, codec, keptTiff, "tiff", 1.0, 0,
+                                 stripPrivacyMetadata: false).GetAwaiter().GetResult();
+        Check("a kept-metadata TIFF still declares the colour profile",
+              ColourProfileBytes(keptTiff) is { } keptProfile
+              && jpegProfile is not null && keptProfile.SequenceEqual(jpegProfile));
+        Check("the tagged TIFF decodes to the same pixels as the PNG export",
+              codec.DecodeAsync(tiff).GetAwaiter().GetResult().Pixels
+                  .SequenceEqual(codec.DecodeAsync(png).GetAwaiter().GetResult().Pixels));
+        Console.WriteLine($"  colour TIFF: {DescribeColourProfile(tiff)}");
     }
 
     private static byte[]? ColourProfileBytes(string path)

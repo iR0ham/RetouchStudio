@@ -1,0 +1,40 @@
+== toolchain ==
+tifffile 2026.12.12  Pillow 13.0.0  numpy 2.5.5
+littlecms version: builtin
+
+== probe8.tiff (tifffile) ==
+  endian='|' shape=(12, 16, 4) dtype=uint8 photometric=2
+  tag 34675: present, count=6664, sha=977d75f4727191f7, class=mntr, space=RGB , pcs=XYZ , profile_size_field=6664 actual=6664
+  tifffile pixels: shape=(12, 16, 4) dtype=uint8 sha=ab38b0aa8d7ab8c2
+  baseline pixels: shape=(12, 16, 4) sha=ab38b0aa8d7ab8c2 identical_to_postfix=True
+  PIL icc_profile: sha=977d75f4727191f7 matches_tifffile=True
+
+== probe8keep.tiff (tifffile) ==
+  endian='|' shape=(12, 16, 4) dtype=uint8 photometric=2
+  tag 34675: present, count=6664, sha=977d75f4727191f7, class=mntr, space=RGB , pcs=XYZ , profile_size_field=6664 actual=6664
+  tifffile pixels: shape=(12, 16, 4) dtype=uint8 sha=ab38b0aa8d7ab8c2
+  baseline pixels: shape=(12, 16, 4) sha=ab38b0aa8d7ab8c2 identical_to_postfix=True
+  PIL icc_profile: sha=977d75f4727191f7 matches_tifffile=True
+
+== probe16.tiff (tifffile) ==
+  endian='=' shape=(12, 16, 4) dtype=uint16 photometric=2
+  tag 34675: present, count=6664, sha=977d75f4727191f7, class=mntr, space=RGB , pcs=XYZ , profile_size_field=6664 actual=6664
+  tifffile pixels: shape=(12, 16, 4) dtype=uint16 sha=5e209fa6a89edfdb
+  baseline pixels: shape=(12, 16, 4) sha=5e209fa6a89edfdb identical_to_postfix=True
+  PIL icc_profile: sha=977d75f4727191f7 matches_tifffile=True
+
+== container parity (Pillow reads the app's JPEG/PNG iCCP/APP2) ==
+  jpeg: icc sha=977d75f4727191f7 len=6664
+  png: icc sha=977d75f4727191f7 len=6664
+  TIFF profile byte-identical to JPEG/PNG profile: True
+
+== littlecms identity round-trip (does the profile match the pixel encoding?) ==
+  profile name: 'sRGB (Retouch Studio)'
+  embedded->lcms sRGB max channel delta = 0  mean = 0.0000
+  sRGB->embedded round-trip max delta = 0  mean = 0.0000
+  verdict: CONSISTENT (both curves describe sRGB; the tag is truthful)
+== fixture inspection (Pillow, independent) ==
+F11_p3_16bit.png: mode=RGBA size=(512, 512) icc=sha 0ff6958f98684c61 len 536 (Display P3, NOT the emitted profile)
+F01_portrait_srgb_8.png: mode=RGBA size=(512, 512) icc=none
+F10_exif_orient6.jpg: mode=RGB size=(720, 480) icc=none
+emitted profile in every container: sha 977d75f4727191f7 len 6664

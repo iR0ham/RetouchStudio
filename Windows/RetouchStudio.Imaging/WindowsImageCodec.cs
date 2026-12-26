@@ -20,6 +20,10 @@ namespace RetouchStudio.Imaging;
 /// broken segment — gets one composed from the decoded properties
 /// (<see cref="ExifComposer"/>), and TIFF keeps the measured WinRT allowlist.
 /// With stripping on, only the resolution the pixels were written with travels.
+/// Every export declares sRGB whatever the stripping mode: the three formats
+/// carry the same generated profile, JPEG and PNG spliced at the container
+/// level and a finished TIFF as an ICC Profile tag appended after its image
+/// data, because WinRT writes the pixels but never the profile.
 /// </summary>
 public sealed class WindowsImageCodec : IImageCodec
 {
@@ -363,11 +367,18 @@ public sealed class WindowsImageCodec : IImageCodec
     /// tags name the pixels that were actually written. The profile is not
     /// privacy metadata: the pixels are sRGB whether or not the source's
     /// identity is kept, so the file always declares the space it was written
-    /// in. IPTC has a container only in JPEG, so a PNG export drops it.
+    /// in. IPTC has a container only in JPEG, so a PNG export drops it. A TIFF
+    /// carries only the profile: its kept source keys already travelled through
+    /// the WinRT property writer, so the finished file just gains the ICC tag.
     /// </summary>
     private static void CarryBlocks(string path, string format, ImageMetadata? metadata,
                                     bool stripPrivacyMetadata, int width, int height)
     {
+        if (format is "tiff" or "tif")
+        {
+            MetadataCarry.WriteTiffIcc(path, SrgbProfile.Bytes);
+            return;
+        }
         if (format is not ("png" or "jpeg" or "jpg"))
         {
             return;

@@ -1,0 +1,312 @@
+diff --git a/Windows/RetouchStudio.Imaging/MetadataCarry.cs b/Windows/RetouchStudio.Imaging/MetadataCarry.cs
+index 558ed21..b08c7e7 100644
+--- a/Windows/RetouchStudio.Imaging/MetadataCarry.cs
++++ b/Windows/RetouchStudio.Imaging/MetadataCarry.cs
+@@ -11,9 +11,12 @@ namespace RetouchStudio.Imaging;
+ /// patched in place (orientation made upright, the frame's dimensions replaced,
+ /// the thumbnail unlinked) and spliced into a JPEG APP1 or a PNG eXIf chunk.
+ /// IPTC travels in a JPEG APP13 Photoshop block; PNG has no container this
+-/// writer puts it in. Every reader is bounds-checked; a block that fails
+-/// validation is skipped, never guessed at, so a malformed photo cannot
+-/// corrupt an export.
++/// writer puts it in. A native TIFF is finished differently: WinRT writes its
++/// pixels but never a colour profile, so only the ICC Profile tag is appended
++/// after the image data (<see cref="WriteTiffIcc"/>) and the kept source keys
++/// stay on the WinRT property path. Every reader is bounds-checked; a block
++/// that fails validation is skipped, never guessed at, so a malformed photo
++/// cannot corrupt an export.
+ /// </summary>
+ public static class MetadataCarry
+ {
+@@ -42,6 +45,9 @@ public static class MetadataCarry
+ 
+     private const string IccProfileName = "sRGB";
+ 
++    /// <summary>The TIFF tag on which a native TIFF declares its colour profile.</summary>
++    private const int TagIccProfile = 34675;
++
+     private const int TagOrientation = 0x0112;
+     private const int TagImageWidth = 0x0100;
+     private const int TagImageLength = 0x0101;
+@@ -622,6 +628,123 @@ public static class MetadataCarry
+         }
+     }
+ 
++    private readonly record struct TiffEntry(ushort Tag, ushort Type, uint Count, uint Value);
++
++    /// <summary>
++    /// Declares the colour profile on a finished native TIFF through the ICC
++    /// Profile tag (34675) without moving any byte the file already relies on.
++    /// WinRT writes the strips, the kept property tags and their out-of-line
++    /// arrays at absolute offsets and never emits a profile, so the original
++    /// bytes are copied whole, the profile is appended on the next even
++    /// boundary, a rebuilt IFD follows it, and the only byte of the original
++    /// region that changes is the header's four-byte directory pointer. Every
++    /// old offset therefore stays valid and the pixels decode exactly as the
++    /// untagged file did. The profile states how this host produced those
++    /// pixels — decoded to sRGB — not the space a source photo happened to
++    /// declare, so the tag describes the file it sits in. A TIFF this walker
++    /// cannot validate (BigTIFF, a truncated directory, a rebuilt file past
++    /// the in-memory limit) is left untouched rather than guessed at, and an
++    /// existing 34675 entry is replaced rather than doubled.
++    /// </summary>
++    public static void WriteTiffIcc(string path, byte[] icc)
++    {
++        if (icc is not { Length: > 4 } || icc.Length > MaxIccBytes)
++        {
++            return; // a profile that fits inline is not one this writer makes
++        }
++        var full = Path.GetFullPath(path);
++        var file = File.ReadAllBytes(full);
++        if (!TryReadTiffDirectory(file, out var little, out var entries, out var nextIfd))
++        {
++            return;
++        }
++
++        var carried = new List<TiffEntry>(entries.Count + 1);
++        foreach (var entry in entries)
++        {
++            if (entry.Tag != TagIccProfile)
++            {
++                carried.Add(entry);
++            }
++        }
++
++        // The profile starts on the next even byte after the old end of file
++        // and the rebuilt directory after the profile. Nothing the copied
++        // entries point at moves, so their values are reused verbatim.
++        var iccAt = (long)file.Length + (file.Length & 1);
++        var ifdAt = iccAt + icc.Length;
++        ifdAt += ifdAt & 1;
++        if (ifdAt + 2 + carried.Count * 12L + 4 > int.MaxValue)
++        {
++            return; // a classic TIFF could not point here even if it could be held
++        }
++
++        carried.Add(new TiffEntry(TagIccProfile, 7, (uint)icc.Length, (uint)iccAt));
++        carried.Sort(static (a, b) => a.Tag.CompareTo(b.Tag));
++
++        var ifd = (int)ifdAt;
++        var output = new byte[ifd + 2 + carried.Count * 12 + 4];
++        file.CopyTo(output, 0);
++        icc.CopyTo(output, (int)iccAt);
++        WriteU16(output, ifd, (ushort)carried.Count, little);
++        for (var index = 0; index < carried.Count; index++)
++        {
++            var entry = carried[index];
++            var at = ifd + 2 + index * 12;
++            WriteU16(output, at, entry.Tag, little);
++            WriteU16(output, at + 2, entry.Type, little);
++            WriteU32(output, at + 4, entry.Count, little);
++            WriteU32(output, at + 8, entry.Value, little);
++        }
++        WriteU32(output, ifd + 2 + carried.Count * 12, nextIfd, little);
++        WriteU32(output, 4, (uint)ifdAt, little);
++        Replace(full, output);
++    }
++
++    /// <summary>
++    /// The IFD0 entries of a classic version-42 TIFF, in file order, plus the
++    /// pointer to the next page. False when the header, the count or the entry
++    /// span does not hold together, so callers skip the file instead of
++    /// rebuilding from a half-read directory.
++    /// </summary>
++    private static bool TryReadTiffDirectory(byte[] bytes, out bool little,
++                                             out List<TiffEntry> entries, out uint nextIfd)
++    {
++        little = false;
++        entries = new List<TiffEntry>();
++        nextIfd = 0;
++        if (!IsTiff(bytes))
++        {
++            return false;
++        }
++        little = bytes[0] == (byte)'I';
++        var ifd = ReadU32(bytes, 4, little);
++        if (ifd < 8 || ifd + 2 > bytes.Length)
++        {
++            return false;
++        }
++        var count = ReadU16(bytes, (int)ifd, little);
++        if (count > 4096)
++        {
++            return false; // the same sanity cap the EXIF normaliser applies
++        }
++        if (ifd + 2L + 12L * count + 4 > bytes.Length)
++        {
++            return false;
++        }
++        for (var index = 0; index < count; index++)
++        {
++            var at = (int)ifd + 2 + index * 12;
++            entries.Add(new TiffEntry(
++                ReadU16(bytes, at, little),
++                ReadU16(bytes, at + 2, little),
++                ReadU32(bytes, at + 4, little),
++                ReadU32(bytes, at + 8, little)));
++        }
++        nextIfd = ReadU32(bytes, (int)ifd + 2 + count * 12, little);
++        return true;
++    }
++
+     /// <summary>
+     /// The ICC profile the container declares, or false when it declares none
+     /// or the profile cannot be read whole. The decoder uses this to recognise
+@@ -633,8 +756,11 @@ public static class MetadataCarry
+         profile = Array.Empty<byte>();
+         try
+         {
+-            // The profile sits before the image data, so only the head of the
+-            // file is read; a 26-megapixel export is not loaded twice.
++            // The profile sits before the image data in a JPEG and a PNG, so
++            // only the head of the file is read; a 26-megapixel export is not
++            // loaded twice. A TIFF profile sits at the end instead, so a TIFF
++            // larger than this window is not recognised and decodes under the
++            // same policy as an untagged one.
+             using var stream = File.OpenRead(Path.GetFullPath(path));
+             var head = new byte[MaxIccBytes + (1 << 16)];
+             var read = 0;
+@@ -647,6 +773,7 @@ public static class MetadataCarry
+             var file = read == head.Length ? head : head.AsSpan(0, read).ToArray();
+             var declared = IsJpeg(file) ? ReadJpegIcc(file)
+                          : IsPng(file) ? ReadPngIcc(file)
++                         : IsTiff(file) ? ReadTiffIcc(file)
+                          : null;
+             if (declared is null)
+             {
+@@ -752,6 +879,28 @@ public static class MetadataCarry
+         return compressed.Length == 0 ? null : ZlibDecompress(compressed, MaxIccBytes);
+     }
+ 
++    private static byte[]? ReadTiffIcc(byte[] head)
++    {
++        if (!TryReadTiffDirectory(head, out _, out var entries, out _))
++        {
++            return null;
++        }
++        foreach (var entry in entries)
++        {
++            if (entry.Tag != TagIccProfile || entry.Count <= 4 || entry.Count > MaxIccBytes)
++            {
++                continue; // an inline stub is not a profile this writer made
++            }
++            if (Offset(head, entry.Value) is not int start
++                || start + (long)entry.Count > head.Length)
++            {
++                return null;
++            }
++            return head.AsSpan(start, (int)entry.Count).ToArray();
++        }
++        return null;
++    }
++
+     private static byte[]? ZlibDecompress(byte[] input, int maximum)
+     {
+         try
+@@ -832,6 +981,14 @@ public static class MetadataCarry
+         && file[0] == 0x89 && file[1] == 0x50 && file[2] == 0x4E && file[3] == 0x47
+         && file[4] == 0x0D && file[5] == 0x0A && file[6] == 0x1A && file[7] == 0x0A;
+ 
++    // A classic version-42 TIFF only: BigTIFF (43) is left to readers that
++    // claim it, so nothing here ever rewrites one.
++    private static bool IsTiff(byte[] file) =>
++        file.Length >= 4
++        && ((file[0] == (byte)'I' && file[1] == (byte)'I')
++            || (file[0] == (byte)'M' && file[1] == (byte)'M'))
++        && ((file[2] == 42 && file[3] == 0) || (file[2] == 0 && file[3] == 42));
++
+     private static bool StartsWith(byte[] file, int offset, int count, byte[] signature) =>
+         count >= signature.Length
+         && file.AsSpan(offset, signature.Length).SequenceEqual(signature);
+diff --git a/Windows/RetouchStudio.Imaging/WindowsImageCodec.cs b/Windows/RetouchStudio.Imaging/WindowsImageCodec.cs
+index 4d7a017..5356fda 100644
+--- a/Windows/RetouchStudio.Imaging/WindowsImageCodec.cs
++++ b/Windows/RetouchStudio.Imaging/WindowsImageCodec.cs
+@@ -20,6 +20,10 @@ namespace RetouchStudio.Imaging;
+ /// broken segment — gets one composed from the decoded properties
+ /// (<see cref="ExifComposer"/>), and TIFF keeps the measured WinRT allowlist.
+ /// With stripping on, only the resolution the pixels were written with travels.
++/// Every export declares sRGB whatever the stripping mode: the three formats
++/// carry the same generated profile, JPEG and PNG spliced at the container
++/// level and a finished TIFF as an ICC Profile tag appended after its image
++/// data, because WinRT writes the pixels but never the profile.
+ /// </summary>
+ public sealed class WindowsImageCodec : IImageCodec
+ {
+@@ -363,11 +367,18 @@ public sealed class WindowsImageCodec : IImageCodec
+     /// tags name the pixels that were actually written. The profile is not
+     /// privacy metadata: the pixels are sRGB whether or not the source's
+     /// identity is kept, so the file always declares the space it was written
+-    /// in. IPTC has a container only in JPEG, so a PNG export drops it.
++    /// in. IPTC has a container only in JPEG, so a PNG export drops it. A TIFF
++    /// carries only the profile: its kept source keys already travelled through
++    /// the WinRT property writer, so the finished file just gains the ICC tag.
+     /// </summary>
+     private static void CarryBlocks(string path, string format, ImageMetadata? metadata,
+                                     bool stripPrivacyMetadata, int width, int height)
+     {
++        if (format is "tiff" or "tif")
++        {
++            MetadataCarry.WriteTiffIcc(path, SrgbProfile.Bytes);
++            return;
++        }
+         if (format is not ("png" or "jpeg" or "jpg"))
+         {
+             return;
+diff --git a/Windows/RetouchStudio.Tests/Program.cs b/Windows/RetouchStudio.Tests/Program.cs
+index a8bf4f8..9144ab6 100644
+--- a/Windows/RetouchStudio.Tests/Program.cs
++++ b/Windows/RetouchStudio.Tests/Program.cs
+@@ -856,12 +856,6 @@ internal static class Program
+         return $"{decoder.PixelWidth}x{decoder.PixelHeight}";
+     }
+ 
+-    /// <summary>
+-    /// The metadata policy: a photograph keeps its camera keys when the caller
+-    /// turns stripping off, keeps only the resolution when it is on, and PNG
+-    /// carries no EXIF on this host because the Windows metadata API does not
+-    /// map EXIF onto PNG chunks.
+-    /// </summary>
+     /// <summary>
+     /// The shared corpus on the load path: orientation is baked upright, a
+     /// no-op export is pixel-identical, alpha survives a PNG export and is
+@@ -2567,10 +2561,11 @@ internal static class Program
+     /// <summary>
+     /// Every pixel on this host is converted to sRGB at decode, so an export
+     /// that declares nothing is read back as sRGB by convention rather than by
+-    /// contract. The shipping writer now embeds a generated sRGB profile in
+-    /// JPEG and PNG; each container is read back and the profile bytes must be
+-    /// identical in both. TIFF stays untagged until a TIFF writer exists and is
+-    /// printed, not asserted, so the gap is visible in the log.
++    /// contract. The shipping writer embeds a generated sRGB profile in every
++    /// container: JPEG as an APP2 segment, PNG as an iCCP chunk, and a finished
++    /// TIFF as the ICC Profile tag appended after its image data. Each is read
++    /// back here, and the profile bytes must be identical across all three
++    /// because all three describe the same sRGB pixels.
+     /// </summary>
+     private static void Colour(string root)
+     {
+@@ -2616,7 +2611,22 @@ internal static class Program
+               && pngProfile.SequenceEqual(jpegProfile));
+         Check("stripping the source identity keeps the colour profile",
+               ColourProfileBytes(stripped) is not null);
+-        Console.WriteLine($"  colour TIFF (documented gap): {DescribeColourProfile(tiff)}");
++        var tiffProfile = ColourProfileBytes(tiff);
++        Check("an exported TIFF declares the same profile bytes",
++              tiffProfile is not null && jpegProfile is not null
++              && tiffProfile.SequenceEqual(jpegProfile));
++        Check("the TIFF profile carries the generated description",
++              tiffProfile is not null && IccDescription(tiffProfile) == SrgbProfile.Description);
++        var keptTiff = Path.Combine(root, "colour-export-kept.tiff");
++        ExportRunner.ExportAsync(session, codec, keptTiff, "tiff", 1.0, 0,
++                                 stripPrivacyMetadata: false).GetAwaiter().GetResult();
++        Check("a kept-metadata TIFF still declares the colour profile",
++              ColourProfileBytes(keptTiff) is { } keptProfile
++              && jpegProfile is not null && keptProfile.SequenceEqual(jpegProfile));
++        Check("the tagged TIFF decodes to the same pixels as the PNG export",
++              codec.DecodeAsync(tiff).GetAwaiter().GetResult().Pixels
++                  .SequenceEqual(codec.DecodeAsync(png).GetAwaiter().GetResult().Pixels));
++        Console.WriteLine($"  colour TIFF: {DescribeColourProfile(tiff)}");
+     }
+ 
+     private static byte[]? ColourProfileBytes(string path)
