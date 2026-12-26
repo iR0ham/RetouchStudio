@@ -5165,6 +5165,71 @@ internal static class Program
             Check("verification is per read, not a cached yes",
                   App.UpscaleProvisioning.Resolve(store) is not null);
 
+            // W3 F-2: the manager's display model. Records() is passive by
+            // design (pointers and manifests, never bytes), so the window must
+            // probe before it calls a row ready. These checks pin the whole
+            // seam the manager renders — probe, chip, accent, badge, note —
+            // next to the gate's own refusal, so a tampered model is never
+            // shown Installed/Active anywhere while the gate still blocks it.
+            // Before the fix there was no probe: the accent chip and the
+            // "Active" badge keyed on version.Active alone.
+            var igRecord = store.Records().Single(r => r.Id == "swin2sr-x4-onnx");
+            Check("the honest install reports its active version to the presenter",
+                  igRecord.ActiveVersion == "onnx-1.0.0");
+            var igVerified = App.ModelIntegrityProbe.Evaluate(store, igRecord);
+            Check("a byte-exact active install probes as Verified",
+                  igVerified.State == App.ModelIntegrityState.Verified,
+                  igVerified.State + (igVerified.Detail is null
+                      ? "" : " :: " + igVerified.Detail));
+            Check("the verified install is the only case showing Installed with accent",
+                  App.ModelStatusPresenter.HeaderChipText(igRecord, igVerified) == "Installed"
+                  && App.ModelStatusPresenter.HeaderAccent(igRecord, igVerified)
+                  && App.ModelStatusPresenter.IntegrityNote(igRecord, igVerified) is null);
+            File.WriteAllBytes(artifactPath,
+                Encoding.UTF8.GetBytes("tampered-fixture-bytes!!"));
+            var igTampered = store.Records()
+                .Single(r => r.Id == "swin2sr-x4-onnx");
+            var igFailed = App.ModelIntegrityProbe.Evaluate(store, igTampered);
+            var igActive = igTampered.Versions.Single(v => v.Active);
+            Check("the passive store still names the tampered version active",
+                  igTampered.ActiveVersion == "onnx-1.0.0" && igActive.Active,
+                  "the pointer is truthful; readiness must not ride on it");
+            Check("the tampered install probes as Failed naming the damaged file",
+                  igFailed.State == App.ModelIntegrityState.Failed
+                  && (igFailed.Detail ?? "").Contains("model.onnx",
+                      StringComparison.Ordinal),
+                  igFailed.State + " :: " + (igFailed.Detail ?? "(no detail)"));
+            Check("the tampered install never shows ready: chip is Needs repair",
+                  App.ModelStatusPresenter.HeaderChipText(igTampered, igFailed)
+                      == "Needs repair"
+                  && !App.ModelStatusPresenter.HeaderAccent(igTampered, igFailed));
+            Check("the tampered active version shows no Active badge",
+                  !App.ModelStatusPresenter.ShowsActiveBadge(igActive, igFailed));
+            Check("the tampered row states the checksum mismatch to the owner",
+                  (App.ModelStatusPresenter.IntegrityNote(igTampered, igFailed) ?? "")
+                      .Contains("Checksum mismatch", StringComparison.Ordinal),
+                  App.ModelStatusPresenter.IntegrityNote(igTampered, igFailed)
+                      ?? "(no note)");
+            Check("a not-yet-probed active row paints Checking, never Installed",
+                  App.ModelStatusPresenter.HeaderChipText(igTampered, null)
+                      == "Checking…"
+                  && !App.ModelStatusPresenter.HeaderAccent(igTampered, null)
+                  && !App.ModelStatusPresenter.ShowsActiveBadge(igActive, null));
+            Check("the gate still refuses the tampered bytes the display rejects",
+                  App.UpscaleProvisioning.Resolve(store) is null);
+            ProvisionInstall(modelsRoot, fileSha, aggregate, payload);
+            var igRecovered = store.Records()
+                .Single(r => r.Id == "swin2sr-x4-onnx");
+            var igRecoveredProbe = App.ModelIntegrityProbe.Evaluate(
+                store, igRecovered);
+            Check("honest bytes reinstalled recover chip and badge",
+                  igRecoveredProbe.State == App.ModelIntegrityState.Verified
+                  && App.ModelStatusPresenter.HeaderChipText(
+                      igRecovered, igRecoveredProbe) == "Installed"
+                  && App.ModelStatusPresenter.ShowsActiveBadge(
+                      igRecovered.Versions.Single(v => v.Active),
+                      igRecoveredProbe));
+
             File.Delete(Path.Combine(modelsRoot, "swin2sr-x4-onnx", "active.json"));
             Check("an installed but inactive version provisions nothing",
                   App.UpscaleProvisioning.Resolve(store) is null);
