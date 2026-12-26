@@ -899,6 +899,11 @@ public partial class MainWindow : Window, IEditorCommandTarget
     public void ShowModelManager()
     {
         new ModelManagerWindow { Owner = this }.ShowDialog();
+        // The manager is the only consent path that installs or removes model
+        // bytes, so its close is exactly when AI availability may have changed:
+        // re-evaluate provisioning so the export panel's checkbox and status
+        // line reflect the new store state without an app restart.
+        _ = _vm.RebindAiRuntimeAsync();
     }
 
     // The menu commands. Each one is the action the catalog names by this id, and

@@ -61,12 +61,15 @@ public enum AiJobPhase
 /// The worker is launched only when an AI action needs it (the capability
 /// probe that runs when a document is adopted or the export-sheet toggle
 /// changes, or an upscale request); constructing the service starts nothing.
-/// The model is never downloaded and never resolved from a catalogue: it comes
-/// from launch configuration only — the explicit options, else the
+/// This service never downloads a model and never reads a catalogue itself:
+/// it takes launch configuration only — the explicit options, else the
 /// RETOUCH_AI_UPSCALE_MODEL / RETOUCH_AI_UPSCALE_MODEL_SHA256
 /// environment, and a RETOUCH_AI_UPSCALE_SCRATCH (or per-session temp) scratch
-/// root. A missing or unverified artifact is reported as Model not installed,
-/// honestly, and no worker is launched for it.
+/// root. On the shipped path the app's provisioning seam
+/// (<see cref="UpscaleProvisioning"/>) resolves the installed, hash-verified
+/// catalogue artifact into those explicit options, with the environment still
+/// taking precedence when set. A missing or unverified artifact is reported
+/// as Model not installed, honestly, and no worker is launched for it.
 ///
 /// Files reach the worker only as names inside its scratch root: the input is
 /// copied in, the output is moved back out, and worker errors are relayed
