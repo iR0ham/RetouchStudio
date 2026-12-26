@@ -101,6 +101,17 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
     private bool _ownsScratchRoot;
     private Capabilities.CapabilityRecord? _upscaleRecord;
     private bool _disposed;
+    // W3 F-1: the shutdown abort for an in-flight start. DisposeAsync and the
+    // exit net hold the start gate only while the current holder finishes, so
+    // a start that races a close (the rebind chain firing right as the window
+    // closes) used to run out its full budget — synchronous model hash plus a
+    // handshake loop of up to 20 s — before the waiting dispose could reclaim,
+    // stacking past the close path's bounded waits. These two fields let a
+    // shutdown mark the service, cancel that one start, and let the aborted
+    // start reclaim its own worker and root; the gate is then released in
+    // seconds. Volatile int for the flag, the CTS tracked under _stateLock.
+    private int _shutdownRequested;
+    private CancellationTokenSource? _startAbort;
 
     // ---- R4 exit net: the guaranteed reclamation owner ------------------------
     // The C4-B orphan class this closes: a service that spawned a worker whose
@@ -310,9 +321,43 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// W3 F-1: the one shutdown abort shared by DisposeAsync and the exit net.
+    /// Sets the flag first (so a start about to arm its token sees it and
+    /// refuses), then takes the live start token under _stateLock and cancels
+    /// it outside the lock. A cancel that races the start finishing is a
+    /// disposed CTS — nothing to abort, the gate is already free. This shortens
+    /// the gate join the reclamation paths must make; it never skips it, so the
+    /// CR F2 ordering (no dispose between the start checks and the field
+    /// exchanges) stays intact.
+    /// </summary>
+    private void RequestShutdown()
+    {
+        Volatile.Write(ref _shutdownRequested, 1);
+        CancellationTokenSource? racing;
+        lock (_stateLock)
+        {
+            racing = _startAbort;
+            _startAbort = null;
+        }
+        try
+        {
+            racing?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The start completed and disposed its token between the handoff
+            // and here; the reclaimer joins the gate and finds its fields set.
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Volatile.Read(ref _disposed)) return;
+        // W3 F-1: abort a racing in-flight start before joining the gate, so
+        // the close path waits for the aborted start's own reclaim (seconds),
+        // not for its full hash-plus-handshake budget.
+        RequestShutdown();
         // Join the start gate before any field is touched (CR F2): an in-flight
         // EnsureStartedAsync/StartAsync holds the gate only across the start and
         // handshake — never across an upscale RPC — so it completes first and
@@ -489,13 +534,17 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
     }
 
     /// <summary>
-    /// One service's end through the exit net: joins the start gate so an
-    /// in-flight start finishes first (exactly as DisposeAsync does - CR F2),
-    /// then reclaims worker and owned root in the one order that leaves the
+    /// One service's end through the exit net: aborts an in-flight start
+    /// (W3 F-1, exactly as DisposeAsync now does), then joins the start gate so
+    /// whatever the holder left behind is reclaimed in order (CR F2), and
+    /// reclaims worker and owned root in the one order that leaves the
     /// registry honest.
     /// </summary>
     private async Task ReclaimForExitAsync()
     {
+        // W3 F-1: process exit is the last moment a racing start may not burn
+        // its full handshake budget inside the 30 s per-service wait.
+        RequestShutdown();
         await _startGate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -526,11 +575,19 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         // cannot slip between a caller's wait and the launch.
         if (Volatile.Read(ref _disposed))
             throw new ObjectDisposedException(nameof(AiRuntimeService));
+        // W3 F-1: a shutdown in progress is a refusal of the same kind even
+        // before the disposing task has taken the gate; without this a late
+        // refresh (the rebind chain closing behind a window) could still arm a
+        // fresh worker between the abort and the gate handoff.
+        if (Volatile.Read(ref _shutdownRequested) != 0)
+            throw new ObjectDisposedException(nameof(AiRuntimeService));
         if (IsAvailable && _worker is { HasExited: false }) return;
         await _startGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (Volatile.Read(ref _disposed))
+                throw new ObjectDisposedException(nameof(AiRuntimeService));
+            if (Volatile.Read(ref _shutdownRequested) != 0)
                 throw new ObjectDisposedException(nameof(AiRuntimeService));
             if (IsAvailable && _worker is { HasExited: false }) return;
             // The replace path (C4-B): this runs only when the previous worker
@@ -544,7 +601,34 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             var previousPipe = _pipeName;
             await ReclaimWorkerAsync(previous, previousPipe).ConfigureAwait(false);
             await ReclaimScratchAsync().ConfigureAwait(false);
-            await StartAsync(cancellationToken).ConfigureAwait(false);
+            // W3 F-1: arm this start's abort token, re-checking the shutdown
+            // flag inside the same lock that RequestShutdown uses, so the two
+            // orders of the race are both closed: either the shutdown takes the
+            // live token and cancels it, or this arm sees the flag and refuses.
+            var abort = new CancellationTokenSource();
+            lock (_stateLock)
+            {
+                if (Volatile.Read(ref _shutdownRequested) != 0)
+                {
+                    abort.Cancel();
+                    abort.Dispose();
+                    throw new ObjectDisposedException(nameof(AiRuntimeService));
+                }
+                _startAbort = abort;
+            }
+            try
+            {
+                await StartAsync(cancellationToken, abort.Token)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (_stateLock)
+                {
+                    if (ReferenceEquals(_startAbort, abort)) _startAbort = null;
+                }
+                abort.Dispose();
+            }
         }
         finally
         {
@@ -552,7 +636,18 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         }
     }
 
-    private async Task StartAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// The launch itself, under the start gate. <paramref name="abortToken"/>
+    /// (W3 F-1) is the shutdown abort armed by EnsureStartedAsync: it is
+    /// checked at every step boundary that can hold the gate a long time —
+    /// before the synchronous model hash, before any resource is taken, and on
+    /// every handshake retry — and an abort after resources were taken reclaims
+    /// them here, in the same polite order, before returning. The caller's
+    /// <paramref name="cancellationToken"/> keeps its existing meaning (a
+    /// refused start propagates); the abort is the service ending.
+    /// </summary>
+    private async Task StartAsync(CancellationToken cancellationToken,
+        CancellationToken abortToken)
     {
         // Config first: an unverified or absent artifact must never cause a
         // worker launch, so the model check is the cheapest gate and runs
@@ -574,6 +669,10 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
                 "the configured upscale model file is missing", record: null);
             return;
         }
+        // W3 F-1: the hash is synchronous over the whole model (seconds for
+        // ~54 MB), so a shutdown that arrives now must skip it outright — this
+        // is the first step boundary that can hold the gate for long.
+        abortToken.ThrowIfCancellationRequested();
         if (!string.Equals(Sha256File(modelPath), sha, StringComparison.Ordinal))
         {
             SetAvailability(AiRuntimeState.NotInstalled,
@@ -598,68 +697,100 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var (scratch, owned) = ResolveScratchRoot();
-        Directory.CreateDirectory(scratch);
-        _scratchRoot = scratch;
-        _ownsScratchRoot = owned;
-        // R4: registered before the launch, so the exit net owns this root and
-        // worker even if the process dies mid-start or the owning view model
-        // is never disposed (the proven C4-B orphan class).
-        RegisterForExitNet(this);
-        var pipe = $"retouch-studio-ai-{Guid.NewGuid():N}";
-        _pipeName = pipe;
-        var arguments = new[]
-        {
-            "--pipe", pipe,
-            "--protocol-version", "2",
-            "--registry", Path.Combine(scratch, "helper-registry.json"),
-            "--upscale-model", modelPath!,
-            "--upscale-model-sha256", sha!,
-            "--scratch-root", scratch,
-        };
-        ContainedWorker worker;
+        abortToken.ThrowIfCancellationRequested();
+        // W3 F-1: from here the start holds real resources (scratch root, the
+        // worker process, the pipe) and the handshake is the long tail, so the
+        // whole section runs under the shutdown abort. An abort inside it
+        // reclaims exactly what this start took, in the same polite order the
+        // failed-handshake path below already uses (the C4-B rule), and frees
+        // the gate in seconds instead of running out the 20 s handshake budget.
+        CapabilityReport? report = null;
+        ContainedWorker? spawned = null;
         try
         {
-            worker = ContainedWorker.Start(workerPath, arguments,
-                Path.GetDirectoryName(workerPath),
-                Path.Combine(scratch, "worker.log"));
-        }
-        catch (Exception error)
-        {
-            // C4-B: the scratch root and pipe name were assigned above, and
-            // ContainedWorker.Start may have created the root before it threw.
-            // A start that will not be kept must not abandon its owned root;
-            // delete it here instead of leaving it for the next replace path.
-            await ReclaimScratchAsync().ConfigureAwait(false);
-            SetAvailability(AiRuntimeState.RuntimeUnavailable,
-                $"the AI worker could not be started: {error.Message}", record: null);
-            return;
-        }
-        _worker = worker;
-        AiLifecycleTrace.Log($"spawn id={AiLifecycleTrace.Id(this)} pid={worker.Pid} root={_scratchRoot} pipe={pipe} path={AiLifecycleTrace.Stack(14)}"); // R4-TRACE (default-off)
-
-        // The pipe takes a moment to appear; only the missing-pipe refusal is
-        // retried, anything else is a real handshake failure right now.
-        var deadline = Environment.TickCount64 + 20_000;
-        CapabilityReport? report = null;
-        while (true)
-        {
+            var (scratch, owned) = ResolveScratchRoot();
+            Directory.CreateDirectory(scratch);
+            _scratchRoot = scratch;
+            _ownsScratchRoot = owned;
+            // R4: registered before the launch, so the exit net owns this root and
+            // worker even if the process dies mid-start or the owning view model
+            // is never disposed (the proven C4-B orphan class).
+            RegisterForExitNet(this);
+            var pipe = $"retouch-studio-ai-{Guid.NewGuid():N}";
+            _pipeName = pipe;
+            var arguments = new[]
+            {
+                "--pipe", pipe,
+                "--protocol-version", "2",
+                "--registry", Path.Combine(scratch, "helper-registry.json"),
+                "--upscale-model", modelPath!,
+                "--upscale-model-sha256", sha!,
+                "--scratch-root", scratch,
+            };
+            ContainedWorker worker;
             try
             {
-                report = await CapabilityAdapter.FetchAsync(pipe,
-                    TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                break;
+                worker = ContainedWorker.Start(workerPath, arguments,
+                    Path.GetDirectoryName(workerPath),
+                    Path.Combine(scratch, "worker.log"));
             }
-            catch (AIWorkerException failure) when (
-                failure.TypedCode == "E_WORKER_MISSING" &&
-                Environment.TickCount64 < deadline && !worker.HasExited)
+            catch (Exception error)
             {
-                await Task.Delay(250, CancellationToken.None).ConfigureAwait(false);
+                // C4-B: the scratch root and pipe name were assigned above, and
+                // ContainedWorker.Start may have created the root before it threw.
+                // A start that will not be kept must not abandon its owned root;
+                // delete it here instead of leaving it for the next replace path.
+                await ReclaimScratchAsync().ConfigureAwait(false);
+                SetAvailability(AiRuntimeState.RuntimeUnavailable,
+                    $"the AI worker could not be started: {error.Message}", record: null);
+                return;
             }
-            catch (Exception)
+            _worker = worker;
+            spawned = worker;
+            AiLifecycleTrace.Log($"spawn id={AiLifecycleTrace.Id(this)} pid={worker.Pid} root={_scratchRoot} pipe={pipe} path={AiLifecycleTrace.Stack(14)}"); // R4-TRACE (default-off)
+
+            // The pipe takes a moment to appear; only the missing-pipe refusal is
+            // retried, anything else is a real handshake failure right now.
+            var deadline = Environment.TickCount64 + 20_000;
+            while (true)
             {
-                break;
+                abortToken.ThrowIfCancellationRequested();
+                try
+                {
+                    report = await CapabilityAdapter.FetchAsync(pipe,
+                        TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    break;
+                }
+                catch (AIWorkerException failure) when (
+                    failure.TypedCode == "E_WORKER_MISSING" &&
+                    Environment.TickCount64 < deadline && !worker.HasExited)
+                {
+                    await Task.Delay(250, abortToken).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    break;
+                }
             }
+        }
+        catch (OperationCanceledException) when (abortToken.IsCancellationRequested)
+        {
+            // W3 F-1: the shutdown took the abort after resources existed. This
+            // start will not be kept, so it shuts its worker down politely,
+            // disposes the job handle and deletes the owned root — the same
+            // ReclaimWorkerAsync/ReclaimScratchAsync order as every other
+            // end-of-worker path — then answers an honest blocked state rather
+            // than throwing into a closing window.
+            var raced = Interlocked.Exchange(ref _worker, null);
+            var racedPipe = _pipeName;
+            _pipeName = null;
+            AiLifecycleTrace.Log($"start-abort id={AiLifecycleTrace.Id(this)} pid={raced?.Pid.ToString() ?? "null"} root={_scratchRoot} pipe={racedPipe ?? "null"}"); // R4-TRACE (default-off)
+            await ReclaimWorkerAsync(raced, racedPipe).ConfigureAwait(false);
+            await ReclaimScratchAsync().ConfigureAwait(false);
+            SetAvailability(AiRuntimeState.NotInstalled,
+                "the 4x upscale stays blocked: the app shut down while the AI "
+                + "worker was starting", record: null);
+            return;
         }
         if (report is null)
         {
@@ -669,9 +800,9 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             // (a dead pipe refuses fast), dispose it and delete the owned
             // scratch root - otherwise a live worker and its root survive as
             // a shutdown=null leak class until something else replaces them.
-            var exited = worker.HasExited;
+            var exited = spawned!.HasExited;
             Interlocked.Exchange(ref _worker, null);
-            await ReclaimWorkerAsync(worker, _pipeName).ConfigureAwait(false);
+            await ReclaimWorkerAsync(spawned, _pipeName).ConfigureAwait(false);
             await ReclaimScratchAsync().ConfigureAwait(false);
             SetAvailability(AiRuntimeState.RuntimeUnavailable,
                 exited
