@@ -1,0 +1,61 @@
+# Docs/branch-registry.tsv -- the machine-readable half of Docs/BRANCH_LIFECYCLE.md.
+#
+# One declaration per line: 13 TAB-separated fields, no quoting, '-' means 'not measured, not applicable'.
+# Legacy branches are recorded as they were MEASURED, so parent_ref/parent_sha are '-' for all but the one
+# row whose merge-base this round actually computed. New branches must fill them at creation time; see the
+# 'At creation' section of BRANCH_LIFECYCLE.md. Rows with kind=pattern are namespace rules, not refs.
+#
+# SCOPENOTE This table is a measured SAMPLE, not the full census. It carries 11 `pattern` rows and 30
+# `ref` rows: 29 of the 202 heads advertised at 2026-12-06T16:57:24Z plus the one release tag. It began as the
+# validation set of the branch-lifecycle harness (16 candidates + 9 negative controls over the 200 heads
+# of the 00:24:46Z snapshot); the five rows added by the remediation pass are the open-PR heads that had no
+# row at all, and one drifted row was corrected in place with its superseded sha retained in `evidence`.
+# The full census is owned by the separate ref-classification audit, whose rows are appended as they are
+# produced. Do not read an unlisted ref as 'safe to delete' -- absence from this file means 'not yet
+# classified', which is not deletable. 173 of the 202 heads still have no row.
+#
+# fields: kind name sha tree classification reason_code parent_ref parent_sha target_ref purpose measured_utc evidence action
+# classifications: active merged superseded preserved held protected unclassified
+# actions: never-delete keep-until-pr-closes delete-eligible owner-decision n/a
+kind	name	sha	tree	classification	reason_code	parent_ref	parent_sha	target_ref	purpose	measured_utc	evidence	action
+pattern	main	-	-	protected	policy-C1	-	-	-	permanent integration branch	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	develop	-	-	protected	policy-C1	-	-	n/a	permanent integration branch	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	preserve/**	-	-	protected	policy-C1	-	-	-	never-delete preservation class	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	rescue/**	-	-	protected	policy-C1	-	-	-	never-delete emergency class	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	release/** releases/** milestone/** backup/** hotfix/**	-	-	protected	policy-C1	-	-	-	release namespaces	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	v<digit>* (branch names)	-	-	protected	policy-C1	-	-	-	version-shaped names are treated as release backups	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	refs/tags/**	-	-	protected	policy-C1	-	-	-	a release is a promise; tags are never deleted by this workflow	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	r18/**	-	-	protected	policy-C1-r18	-	-	-	round 18 evidence, never classified as disposable	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	r200/**	-	-	protected	policy-C1-r200	-	-	-	conditional class; cleared per exact ref name in the clearing allowlist	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	r202/**	-	-	protected	policy-C1-r202	-	-	-	this round's own refs; conditional while their PRs are open, cleared by exact ref name at round close	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+pattern	<any ref that is the headRefName of an open pull request>	-	-	active	policy-C2	-	-	-	deletion would close an open review	-	Docs/BRANCH_LIFECYCLE.md#never-delete-registry	never-delete
+ref	preserve/local-only-archive-20261201	e981703412a142f1bbe89484030f6cc6168c0c28	958cc59927ea3d471fe658e0761616f427f57696	protected	C1-preserve-class	-	-	-	-	2026-12-06T00:24:48	control_preserve_local-only-archive-20261201.log	never-delete
+ref	r18/docs-4cd0742b	df635d23598f40db5c4123e9a3239adc7d6575e4	f1c3425577d503000cafcb87f64eb7ca9689b035	protected	C1-r18-round-evidence	-	-	-	-	2026-12-06T00:24:48	control_r18_docs-4cd0742b.log	never-delete
+ref	r200/c-close-record	a79ec3b0959c6f21b0d19bb4e69b394daa547d55	82d5cb7b02dca9b3733a4001d86a22b10e631d90	protected	C1-conditional-uncleared	-	-	-	PR #151 (draft)	2026-12-06T00:24:48	control_r200_c-close-record.log	never-delete
+ref	r202/issue-159-deterministic-cancel	f63ab173d8d676aa48d712560ab657ebd25c5d33	981dddc96f4d376a028c29dcecef093b341c4119	active	C2-open-pr-head	-	-	develop	PR #160 (draft)	2026-12-06T16:57:24Z	drift-corrected 2026-12-06: row measured f40a388b3bf8/2bd79fba7395 at 00:24:48Z, remote advertises f63ab173d8d6/981dddc96f4d at 16:57Z; +2 commits, FF rc 0; control_r202_issue-159-deterministic-cancel.log	keep-until-pr-closes
+ref	r18/i-fix2-witness-6a8c640	e730f1486681e47dc1555b22b31c78d19519095d	28a17953eadfa970b435435f306c55f8e3650f50	protected	C1-r18-round-evidence+C2-open-pr-head	-	-	develop	PR #146 (draft)	2026-12-06T16:57:24Z	row-added 2026-12-06T16:57:24Z by ls-remote+rev-parse; name rule binds before the PR rule	never-delete
+ref	r18/i-fix2-witness2-6a8c640	9fd59eb790619849abd88161520b5309bf3a9a15	6c8aa75c3a55585e8b49a4e59c5abc5c1ad044a1	protected	C1-r18-round-evidence+C2-open-pr-head	-	-	develop	PR #147 (draft)	2026-12-06T16:57:24Z	row-added 2026-12-06T16:57:24Z by ls-remote+rev-parse; name rule binds before the PR rule	never-delete
+ref	r200/d-doc-truth	54a09927ca34e4f660648da921aa943070a5306b	6f5aa517ed1af9391c640ae151cd3900c5ed3579	protected	C1-conditional-uncleared+C2-open-pr-head	-	-	develop	PR #153 (draft)	2026-12-06T16:57:24Z	row-added 2026-12-06T16:57:24Z by ls-remote+rev-parse; r200/** uncleared AND open PR source	never-delete
+ref	docs/r202-branch-lifecycle	07e4b881ee0fd69dc28461c81d9c6c6c489835b4	ec5adff3f184cf713de032522ef2295ba795f80d	active	C2-open-pr-head	refs/heads/develop	421454affd4e40fd2bc804def776443a220f1c8a	develop	PR #161 (draft)	2026-12-06T16:57:24Z	row-added 2026-12-06T16:57:24Z; SELF-REFERENTIAL sha: the commit adding this row moves the ref, so C7 must treat it as a pre-commit value	keep-until-pr-closes
+ref	r202/issue-157-licence-digest-enforcement	ac7afd3de36e4c8a47ce3e2ee51b6ae760d2f3b3	759fcb524e77e19e456850b57359ab315c134e34	active	C2-open-pr-head	-	-	develop	PR #162 (draft)	2026-12-06T16:57:24Z	row-added 2026-12-06T16:57:24Z by ls-remote; head moved 0b86ff657369->ac7afd3de36e, FF rc 0; ref itself absent from the 00:24Z census	keep-until-pr-closes
+ref	w5-200-truthful-docs	a51a92359a9ba131c1c12d7e669af12febea7f4f	56d5f1c36120fcb310dbda10ba859659ce6dabd5	active	C2-open-pr-head	-	-	develop	PR #141 (draft)	2026-12-06T00:24:51	control_w5-200-truthful-docs.log	keep-until-pr-closes
+ref	sec-hygiene-shell-digest	82b3b09fbc671088aa2d74afd7babcf7549e7295	f80e366556072629039c5e090c8947ed31d119cc	active	C2-open-pr-head	-	-	develop	PR #142 (draft)	2026-12-06T00:24:53	control_sec-hygiene-shell-digest.log	keep-until-pr-closes
+ref	develop	421454affd4e40fd2bc804def776443a220f1c8a	cfdcd55222edad3745772be4af4b26be55fbb7f3	protected	C1-integration-branch	-	-	-	-	2026-12-06T00:24:56	control_develop.log	never-delete
+ref	main	fd2ce021e24c1c31a15b6f5698e54ca7f77ddc3d	a30a87ae54baddca8ccd5574f97de018d547f829	protected	C1-integration-branch	-	-	-	-	2026-12-06T00:24:56	control_main.log	never-delete
+ref	refs/tags/v1.0.0	d4e7d584cc4244f3748536687651657a7ef9b2f0	122db8dae9543983b0408b9e5ec29d5a1971c833	protected	C1-release-tag	-	-	-	annotated tag (tag object dde13e5cbf33) peels to this commit; gate C1b refuses any branch whose sha equals it	2026-12-06T00:24:56	control_v1.0.0.log	never-delete
+ref	windows/16bit	337237536f85e381c0081202a44b9f347c655998	4eb8d81ef62471c8888dacd9252de7d7b096c76f	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:25:00	windows_16bit.bundle sha256 e1950b0ab023acfc8abe02fa8a900fea9fac2a47c4980a71570d7689f424f95d	delete-eligible
+ref	windows/msi-installer	cb2530026f27be3cbfe1158e475731906d6cc281	c502aeaa0a1075d320c1537cc4eb4a6392b637eb	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:25:07	windows_msi-installer.bundle sha256 0aeed79997d564d596979d21fd1f46388376aa1d5e92276681bf0e3a2e52e464	delete-eligible
+ref	windows/ui-automation	bb06e28bd053b5729c31aa982b44e5e2be54319d	1adb46e3e5fe8b5be2a8699dcf53912fb7190b6b	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:25:14	windows_ui-automation.bundle sha256 f6d0b3fcae4fb89f2928361513c497e11845ad8661d392097028b3a54a39ae05	delete-eligible
+ref	windows/clarity-parity	cb9937da8ab78362e1d53534b677022c10559957	6915c28e9b164aa9ec401d437a749cdbaf94a32d	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:25:21	windows_clarity-parity.bundle sha256 67d4e0c3703ea36198794f9dcbc2659a090d4eb12a2abbec3f87de9946c39f5e	delete-eligible
+ref	w5-flake-control	405dd7d88178d86211a775be9818c96ba65f9a36	aa6558f1095c68aa4e9c92f0ab9a1d29249b8ac8	held	C3-C4-not-integrated	refs/heads/develop	11a4b8fc7853e552e1a19cf560e96618ae542c29	develop	no-op control branch for the Windows App flake (Docs/CI_WINDOWS_FLAKE_CONTROL.md); PR #127 closed	2026-12-06T00:25:27	05_w5-flake-control_probe.txt	owner-decision
+ref	w5-license-notices	d4e49968e9d02cd43be85bc9e111dddfb1b908e3	c981c485c7e1853a9b7a655258846cfd3bd99e41	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:25:36	w5-license-notices.bundle sha256 4ce075d84aef482d3117cc81063e8415ebb9c97134b6e6fbd8089e417aa6de86	delete-eligible
+ref	w5-200-flux-unknown	eee3e4be5e86369759a67238e47bbc725002215e	650e2dfcddd65101e768ceebf23bb69d3a7e7894	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:25:42	w5-200-flux-unknown.bundle sha256 37a1d62feef6a65743850d081753e09a74d52e470a818dbb34a4b4e38ee5975f	delete-eligible
+ref	w5-200-ledger-s15	20264b6e9c7c440a961a5be6c541851e7d0052ca	bf63951518f5ba1049ab5bc333a955043be05e64	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:25:49	w5-200-ledger-s15.bundle sha256 912368a44f52b4c4670f462100aad3aa5731e0d5d1e7eb64eb424e786f9176e7	delete-eligible
+ref	w5-r1-redirect-cancel	3bb8e69606074cfe5086ce0cbdaa74ea44b059d7	3cbc3c4607d84c1a5dbdcb36f35677258fdf11f9	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:25:56	w5-r1-redirect-cancel.bundle sha256 fa83f591b1ef04db86fd9aefc5fe37a666e20f8c03b4e9c4c81c60c7ecbd4356	delete-eligible
+ref	docs/w1-evidence	4d6d62b166198ecec3cceff45d7c776892f4cbb7	876585aaca40b804121552691e7a51733c5305ab	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:26:03	docs_w1-evidence.bundle sha256 d87144f9111e7ff3ffcfc06819e4a3ad9ea9a1c5e5a445ac20618e38407480b5	delete-eligible
+ref	docs/truthfulness-fixes	296c22878bb634d4bd3153b3f2db86402e3c6465	bfcbbb8774f633eb9a3616e79a39727527fa0b27	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:26:09	docs_truthfulness-fixes.bundle sha256 e8e866e7d96a4b7ed93ebdc1f150f368e107e9cccfd2340be91179e88a230b8a	delete-eligible
+ref	docs/stale-ai-verification-claim	b7616059fa5064338f1fd65a1c9df3dfdfab56b9	760e721f1ad80ce84c2fc62ef91d2e1234492e12	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:26:16	docs_stale-ai-verification-claim.bundle sha256 91e23c90ced5c584db7be8947faa74373edeb2f9489b16e2229e62b2e9fc0af3	delete-eligible
+ref	feat/sam2-catalog-pin	c08da4739832095ec2d699188e65f74ecd39dbc0	4677121e20836bae903f37b09d4dc966d908a890	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:26:23	feat_sam2-catalog-pin.bundle sha256 94e2327bd34ad35ad72631033ac766adb3f0af7e9c9a33051fe9768510ddb6c8	delete-eligible
+ref	fix/model-test-child-platform	8dbc7fdd77bcc695fc27c3371bb14dd3b412085a	296866f8c297b799e9a525fa5008111622d62034	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:26:30	fix_model-test-child-platform.bundle sha256 07a75ea10dbf58053f3102edfb1262e1a321ef536414eab41657cabc528e181f	delete-eligible
+ref	ci/windows-core-job	1024f14c26f2a89abc16bb79c5a46584f40726ba	ab9b8096d0384e98319e45cfdb3e84a9c6ae29ad	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:26:37	ci_windows-core-job.bundle sha256 fd089d508fedc9451b8b5e1782ec400f1e8b7d86a007ac7d21d768a6587753b3	delete-eligible
+ref	ci/actions-audit	3d21b985a0031bed9102601fb1874414842fcc87	16fd13019d876e2805959e196c113dea2954673f	merged	C3-ancestor-develop	-	-	develop	-	2026-12-06T00:26:44	ci_actions-audit.bundle sha256 8416ef097c914bc58317683d66fe04573c510ea4765873a0b52e2393aeafc1e1	delete-eligible

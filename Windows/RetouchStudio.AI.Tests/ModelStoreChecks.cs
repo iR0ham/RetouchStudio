@@ -1514,7 +1514,7 @@ public static class ModelStoreChecks
             C(error?.Message.Contains(SignedQueryMarker) == false &&
               error.Message.Contains(signedUrl, StringComparison.Ordinal) == false &&
               !error.Message.Contains('?'),
-                "a transport failure never echoes the complete signed source URL", error.Message);
+                "a transport failure never echoes the complete signed source URL", error?.Message);
             C(!File.Exists(destination),
                 "the transport failure wrote no destination file", destination);
         }

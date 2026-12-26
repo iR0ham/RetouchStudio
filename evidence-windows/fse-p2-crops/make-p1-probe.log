@@ -1,0 +1,16 @@
+REF 2640x1720
+WIN 1320x860
+REF canvas 0.30,0.25 -> #222222
+WIN canvas 0.30,0.25 -> #232323
+REF canvas 0.30,0.85 -> #222222
+WIN canvas 0.30,0.85 -> #232323
+REF canvas 0.70,0.25 -> #212121
+WIN canvas 0.70,0.25 -> #232323
+REF canvas 0.70,0.85 -> #212121
+WIN canvas 0.70,0.85 -> #232323
+REF canvas 0.45,0.30 -> #232323
+WIN canvas 0.45,0.30 -> #232323
+REF warm-value-pixels 0
+WIN warm-value-pixels 639
+CROP ref-left-column.png 1214x2786 scale=2
+CROP win-left-column.png 1216x2788 scale=4
