@@ -1,0 +1,13 @@
+{
+  "schema": "retouchstudio.capability-evidence/1",
+  "entries": [
+    {
+      "capabilityId": "upscale.4x",
+      "platform": "windows-x64",
+      "provider": "windows-onnxruntime",
+      "modelId": "swin2sr-x4",
+      "modelVersion": "onnx-1.0.0",
+      "evidence": "Cycle 3 stage B1 run 2026-12-17: the production Windows executor upscaled Tests/Corpus/Fixtures/F01_portrait_srgb_8.png (512x512 RGB) to a 2048x2048 RGB PNG with ONNX Runtime 1.32.0 CPUExecutionProvider (windows-onnxruntime), 9 tiles at tile=256 overlap 16, SHA-256 of the swin2sr-realworld-sr-x4-64-bsrgan-psnr fp32 ONNX artifact 987d88b356554161cbb8f67b7a8f4162cad6dc147839c344e3d5142140f25d6f verified before load, repeat runs byte-identical; measurements in evidence-windows/fse-c3-b1-runtime-inference-20261217.log"
+    }
+  ]
+}

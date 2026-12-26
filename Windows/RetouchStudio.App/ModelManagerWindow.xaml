@@ -38,7 +38,10 @@
       </StackPanel>
     </Border>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <!-- Same overlay scroll chrome as the shell's columns: the reference hides this list's
+         indicators too (ModelManagerView.swift:56, :231), so no gutter is reserved here either. -->
+    <ScrollViewer Style="{StaticResource RsOverlayScroll}"
+                  HorizontalScrollBarVisibility="Disabled">
       <StackPanel x:Name="RowsPanel" />
     </ScrollViewer>
   </DockPanel>

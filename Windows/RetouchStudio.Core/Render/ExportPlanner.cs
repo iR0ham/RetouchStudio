@@ -47,12 +47,15 @@ public sealed record ExportPlan(
 public static class RenderRequests
 {
     /// <summary>
-    /// The export this host offers. Analysis callouts, stamps and the AI
-    /// upscaler are not implemented here, so the request says so instead of
-    /// asking the planner for work the renderer cannot do.
+    /// The export this host offers. Analysis callouts and stamps are not
+    /// implemented here, so the request says so instead of asking the planner
+    /// for work the renderer cannot do. <c>aiUpscale</c> stays false unless a
+    /// caller wires the local upscaler and asks for it; the default request is
+    /// byte-for-byte the one from before the upscaler existed.
     /// </summary>
     public static byte[] Build(DocumentModel document, string format, double quality,
-                               int longEdge, bool stripsPrivacyMetadata = true)
+                               int longEdge, bool stripsPrivacyMetadata = true,
+                               bool aiUpscale = false)
     {
         var request = new JsonObject
         {
@@ -70,7 +73,7 @@ public static class RenderRequests
             ["stripsPrivacyMetadata"] = stripsPrivacyMetadata,
             ["includeStamps"] = false,
             ["includeAnalysis"] = false,
-            ["aiUpscale"] = false,
+            ["aiUpscale"] = aiUpscale,
             ["watermark"] = new JsonObject
             {
                 ["enabled"] = false,
@@ -102,10 +105,12 @@ public static class RenderRequests
     public static ExportPlan Plan(DocumentModel document, int sourceWidth, int sourceHeight,
                                   string format, double quality, int longEdge,
                                   string colorProfileName = "sRGB",
-                                  bool stripsPrivacyMetadata = true)
+                                  bool stripsPrivacyMetadata = true,
+                                  bool aiUpscale = false)
     {
         var plan = StudioCoreApi.RenderPlan(
-            Build(document, format, quality, longEdge, stripsPrivacyMetadata),
+            Build(document, format, quality, longEdge, stripsPrivacyMetadata,
+                  aiUpscale),
             BuildSource(sourceWidth, sourceHeight, colorProfileName));
         return ExportPlan.Parse(plan);
     }

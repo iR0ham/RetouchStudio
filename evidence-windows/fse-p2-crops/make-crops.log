@@ -1,0 +1,19 @@
+REF 2640x1720
+WIN 1320x860
+REF presets max=98 p95=98 p75=32 n=4692 textPix=541
+REF skin    max=137 p95=137 p75=32 n=5060 textPix=509
+REF shape   max=98 p95=98 p75=32 n=6348 textPix=574
+REF eyes    max=98 p95=98 p75=32 n=6348 textPix=566
+REF makeup  max=98 p95=98 p75=32 n=6348 textPix=630
+WIN presets max=150 p95=134 p75=29 n=1643 textPix=153
+WIN skin    max=150 p95=92 p75=29 n=1643 textPix=97
+WIN shape   max=150 p95=113 p75=29 n=2173 textPix=159
+WIN eyes    max=150 p95=119 p75=29 n=2226 textPix=161
+WIN makeup  max=150 p95=146 p75=29 n=2226 textPix=290
+CROP ref-pills-9-11.png 1216x344
+CROP win-pills-9-11.png 632x212
+CROP ref-header-presets.png 424x144
+CROP ref-header-skin.png 424x160
+CROP ref-header-shape.png 424x276
+CROP win-header-presets.png 232x92
+CROP win-header-skin.png 232x92
