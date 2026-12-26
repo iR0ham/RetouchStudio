@@ -12,7 +12,6 @@
 #   pwsh -File Tools/build-windows.ps1 -SkipPackage      # no zip or MSI artifact
 #   pwsh -File Tools/build-windows.ps1 -PackageVersion 1.2.3
 #   pwsh -File Tools/build-windows.ps1 -RequireMsi        # CI: no silent skip
-#   pwsh -File Tools/build-windows.ps1 -AllowUiHoldModes # run the nine HOLD UI modes
 #
 # -PackageVersion stamps the published assembly and names the zip and the MSI.
 # It defaults to the Version in Windows/Directory.Build.props, and a release
@@ -31,15 +30,7 @@ param(
     [switch]$SkipUiSmoke,
     [switch]$SkipPublish,
     [switch]$SkipPackage,
-    [switch]$RequireMsi,
-    # Cycle 2 (owner order 2026-12-16): the nine export-touching UI smoke modes —
-    # golden, project, batch, crop, batchcancel, errors, drop, exportcancel and
-    # exportclose — are HELD. Step 6b runs only the six authorized modes by default,
-    # so neither CI nor a plain local build ever opens the product's export dialogs.
-    # This switch is the single explicit opt-in: it invokes the nine modes and sets
-    # the matching RETOUCHSTUDIO_UI_ALLOW_HOLD token that the GUI harness gates a
-    # direct HOLD call on. No workflow file passes it.
-    [switch]$AllowUiHoldModes,
+    [switch]$RequireMsi, [switch]$AllowUiHoldModes,
     # One version for the whole build: the published assembly, the zip name and
     # the MSI. A release passes the tag version; otherwise it is the shared
     # Windows version, so the binary and the artifacts cannot disagree.
@@ -50,6 +41,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
+
+# Cycle 2 (owner order 2026-12-16): -AllowUiHoldModes owns the nine export-touching
+# UI smoke modes — golden, project, batch, crop, batchcancel, errors, drop,
+# exportcancel and exportclose. They are HELD. Step 6b runs only the six authorized
+# modes by default, so neither CI nor a plain local build ever opens the product's
+# export dialogs. The switch is the single explicit opt-in: it invokes the nine
+# modes and sets the matching RETOUCHSTUDIO_UI_ALLOW_HOLD token that the GUI harness
+# gates a direct HOLD call on. No workflow file passes it.
 
 # R18-I-FIX6: every post-proof cleanup wait below is a NAMED, BOUNDED budget.
 # The upgrade MSI teardown raced a lingering file handle on the runner (run
