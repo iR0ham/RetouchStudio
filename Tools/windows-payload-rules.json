@@ -319,14 +319,14 @@
     {
       "path": "NOTICES.txt",
       "source": "Windows/THIRD_PARTY_NOTICES.txt",
-      "sha256": "46b6e5bff96a03d5d6dcb92a24c53ef0d11126946b4bc8097177c37056e18407",
+      "sha256": "f3fe9c67f7eb5718d18c2ead2525413938c3f881f599c4efbbd1e4351d135bd0",
       "regenerate": "shasum -a 256 Windows/THIRD_PARTY_NOTICES.txt  # the printed digest must equal the sha256 field above; Tools/test-windows-payload.py recomputes it from the committed bytes on every run",
       "minBytes": 5184,
       "mustContain": [
         "Swift",
         "ONNX Runtime"
       ],
-      "seam": "Runtime attribution index: Tools/build-windows.ps1 checks the committed repo file Windows/THIRD_PARTY_NOTICES.txt against the sha256 pinned in this table (sha256 46b6e5bff96a03d5d6dcb92a24c53ef0d11126946b4bc8097177c37056e18407) before it copies the bytes byte for byte into the payload root as NOTICES.txt."
+      "seam": "Runtime attribution index: Tools/build-windows.ps1 checks the committed repo file Windows/THIRD_PARTY_NOTICES.txt against the sha256 pinned in this table (sha256 f3fe9c67f7eb5718d18c2ead2525413938c3f881f599c4efbbd1e4351d135bd0) before it copies the bytes byte for byte into the payload root as NOTICES.txt."
     },
     {
       "path": "dotnet-LICENSE.txt",
@@ -489,7 +489,7 @@
       "license.txt",
       "notices.txt"
     ],
-    "firstPartyComment": "Matched leaf-prefix or lowered-path-prefix against the payload-relative path. `ai/license` is the exact mandated path of the shipped .NET runtime licence, added deliberately as a full path rather than a bare `license` leaf: a bare leaf prefix would also claim third-party vendored `LICENSE`/`COPYING`/`NOTICE` leaves, whose upstream texts legitimately contain contributor paths such as `/Users/...`, and would convert today's advisory third-party reports into build failures. Any extension-less file that is not `AI/LICENSE` and not first-party therefore stays report-only, which is the residual this entry does not close.",
+    "firstPartyComment": "Matched leaf-prefix or lowered-path-prefix against the payload-relative path. `ai/license` is the mandated path of the shipped ONNX Runtime MIT licence text, matched as a path prefix rather than an exact path, added deliberately as a full path rather than a bare `license` leaf: a bare leaf prefix would also claim third-party vendored `LICENSE`/`COPYING`/`NOTICE` leaves, whose upstream texts legitimately contain contributor paths such as `/Users/...`, and would convert today's advisory third-party reports into build failures. Any extension-less file that is not `AI/LICENSE` and not first-party therefore stays report-only, which is the residual this entry does not close.",
     "credentialPatterns": [
       "-----BEGIN",
       "AKIA",
