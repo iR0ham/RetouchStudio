@@ -1738,6 +1738,17 @@ internal static class Program
             ?? throw new InvalidOperationException("the Save Project click opened no window");
         var saveDialog = AutomationElement.FromHandle(dialogHandle);
         var project = Path.ChangeExtension(output, ".retouch");
+        // Tools/build-windows.ps1 passes a fixed file name, so the second run on
+        // the same machine finds the previous run's project there. The common
+        // dialog then answers with "…already exists. Do you want to replace it?"
+        // and stays open, which reads as a hung save (measured on the second full
+        // -RequireMsi chain), and the byte check below could be satisfied by the
+        // older file. Removing it first keeps the mode hermetic and the written
+        // bytes attributable to this run.
+        if (File.Exists(project))
+        {
+            File.Delete(project);
+        }
         var edit = SetFileName(saveDialog, project);
         if (!WaitFor(() => ReadValue(edit) == project, TimeSpan.FromSeconds(10)))
         {
@@ -1970,11 +1981,12 @@ internal static class Program
         CommitFileName(folderEdit);
         if (!WaitFor(() => !IsWindowVisible(folderHandle), TimeSpan.FromSeconds(30)))
         {
-            var select = FindButton(folderDialog, "Select Folder")
+            var select = FindDefaultButton(folderDialog)
+                ?? FindButton(folderDialog, "Select Folder")
                 ?? throw new InvalidOperationException(
                     "the folder picker has no Select Folder button: " +
                     DescribeWindow(folderDialog));
-            Invoke(select);
+            PressButton(select);
             if (!WaitFor(() => !IsWindowVisible(folderHandle), TimeSpan.FromSeconds(30)))
             {
                 throw new InvalidOperationException(
@@ -2499,6 +2511,30 @@ internal static class Program
         }
 
         var windowRect = FitWindowToScreen(window);
+        // A drop lands on whichever window owns the destination pixel, and a
+        // developer desktop has windows over the canvas where an empty CI runner
+        // has none. The harness cannot settle that from outside: SetForegroundWindow
+        // and SetWindowPos(app, HWND_TOPMOST) aimed at the app's handle from this
+        // process both reported success while the app's topmost bit stayed clear and
+        // the canvas point stayed owned by another pid (measured on 10.0.26300.0),
+        // and an always-on-top app window would cover the desktop the later modes
+        // read. Asking the app's own UIA provider for the focus is the route that
+        // works: with another process's full-screen window over the canvas the point
+        // went from foreign to the app's with the window rect unchanged, so the
+        // canvas centre computed below still describes the same control.
+        try
+        {
+            window.SetFocus();
+        }
+        catch (Exception notFocusable)
+        {
+            // The canvas check before the drag names this instead of letting the
+            // failure surface as an unrelated "the app rejected the photo".
+            Console.WriteLine($"  the app's window refused the focus request: " +
+                              $"{notFocusable.GetType().Name}");
+        }
+        Thread.Sleep(300);
+
         // PreviewHost is the canvas column left of the 336-pixel accordion and
         // below the top bar. It is a bare Grid with no automation peer, so its
         // centre is found from the window rectangle, not from the tree.
@@ -2513,6 +2549,14 @@ internal static class Program
             throw new InvalidOperationException(
                 $"the canvas at {target} is off the screen {screen}");
         }
+        // The device coordinate the release must land on, fixed here so the same
+        // point can be checked before the button goes down and after the pointer
+        // arrives.
+        var arrival = new NativePoint
+        {
+            X = (int)Math.Round(target.X),
+            Y = (int)Math.Round(target.Y),
+        };
 
         // Not disposed: a failing check can leave the helper waiting on one of
         // them, and ManualResetEventSlim only allocates a handle when a wait
@@ -2671,6 +2715,23 @@ internal static class Program
                 throw new InvalidOperationException(
                     $"the drop helper failed: {helperFailure}");
             }
+            // The focus request above is asynchronous inside the app, so wait for
+            // the canvas to actually belong to it before the button goes down.
+            // Otherwise the drag is delivered to whatever window covers the point
+            // and the app looks like it rejected the photo.
+            var canvasIsApp = WaitFor(() => PointBelongsToProcess(arrival, process.Id),
+                                      TimeSpan.FromSeconds(5));
+            if (!canvasIsApp)
+            {
+                var blocker = WindowFromPoint(arrival);
+                GetWindowThreadProcessId(blocker, out var blockerOwner);
+                throw new InvalidOperationException(
+                    $"the canvas point ({arrival.X},{arrival.Y}) is not the app's before the " +
+                    $"drag: the window there is 0x{blocker.ToInt64():X} owned by pid " +
+                    $"{blockerOwner}, the app pid is {process.Id}, the window is {windowRect}");
+            }
+            Console.WriteLine($"  the canvas ({arrival.X},{arrival.Y}) belongs to the app " +
+                              $"before the drag");
             SetForegroundWindow(helperHandle);
             Thread.Sleep(300);
             var down = new NativePoint
@@ -2702,17 +2763,15 @@ internal static class Program
                             start.Y + (target.Y - start.Y) * step / steps);
                 Thread.Sleep(50);
             }
-            var arrival = new NativePoint
-            {
-                X = (int)Math.Round(target.X),
-                Y = (int)Math.Round(target.Y),
-            };
             if (!PointBelongsToProcess(arrival, process.Id))
             {
                 mouse_event(MouseLeftUp, 0, 0, 0, IntPtr.Zero);
+                var left = WindowFromPoint(arrival);
+                GetWindowThreadProcessId(left, out var leftOwner);
                 throw new InvalidOperationException(
                     $"the drag left the preview: ({arrival.X},{arrival.Y}) is not over " +
-                    $"the app; the window is {windowRect}");
+                    $"the app; the window there is 0x{left.ToInt64():X} owned by pid " +
+                    $"{leftOwner}, the app pid is {process.Id}; the window is {windowRect}");
             }
             // The release must land inside PreviewHost so the drop goes to the
             // app's target; WPF's drag source ends the drag on that button-up.
@@ -2971,11 +3030,12 @@ internal static class Program
             CommitFileName(folderEdit);
             if (!WaitFor(() => !IsWindowVisible(folderHandle), TimeSpan.FromSeconds(30)))
             {
-                var select = FindButton(folderDialog, "Select Folder")
+                var select = FindDefaultButton(folderDialog)
+                    ?? FindButton(folderDialog, "Select Folder")
                     ?? throw new InvalidOperationException(
                         "the folder picker has no Select Folder button: " +
                         DescribeWindow(folderDialog));
-                Invoke(select);
+                PressButton(select);
                 if (!WaitFor(() => !IsWindowVisible(folderHandle), TimeSpan.FromSeconds(30)))
                 {
                     throw new InvalidOperationException(
@@ -3482,10 +3542,10 @@ internal static class Program
                 $"Ctrl+A left {selected} of the {exposed.Count} visible files selected");
         }
         Ok($"Ctrl+A selected all {exposed.Count} visible files of {expected}");
-        var open = FindButton(dialog, "Open")
+        var open = FindDefaultButton(dialog) ?? FindButton(dialog, "Open")
             ?? throw new InvalidOperationException(
                 "the photo picker has no Open button: " + DescribeWindow(dialog));
-        Invoke(open);
+        PressButton(open);
     }
 
     private static List<AutomationElement> PollPickerItems(AutomationElement dialog,
@@ -4297,6 +4357,31 @@ internal static class Program
         ((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     }
 
+    /// <summary>
+    /// Press a dialog button that may not carry a usable control pattern: Invoke
+    /// when the provider exposes one, otherwise BM_CLICK on its Win32 handle. The
+    /// Pane-typed default button measured on Windows 10.0.26300 supports no pattern at
+    /// all, so a hard InvokePattern cast cannot press it. Callers poll for the visible
+    /// result, so the click only has to be delivered, not awaited.
+    /// </summary>
+    private static void PressButton(AutomationElement button)
+    {
+        if (button.TryGetCurrentPattern(InvokePattern.Pattern, out var provider)
+            && provider is InvokePattern invoke)
+        {
+            invoke.Invoke();
+            return;
+        }
+        var handle = new IntPtr(button.Current.NativeWindowHandle);
+        if (handle == IntPtr.Zero)
+        {
+            throw new InvalidOperationException(
+                $"'{button.Current.Name}' exposes no InvokePattern and has no window handle " +
+                $"(class '{button.Current.ClassName}', AutomationId '{button.Current.AutomationId}')");
+        }
+        SendMessageW(handle, BmClick, IntPtr.Zero, IntPtr.Zero);
+    }
+
     private static void SetRange(AutomationElement element, double value)
     {
         ((RangeValuePattern)element.GetCurrentPattern(RangeValuePattern.Pattern))
@@ -4526,91 +4611,143 @@ internal static class Program
     }
 
     /// <summary>
-    /// The default button of the standard dialog is button 1; the name is the
-    /// fallback, with the accelerator ampersand removed. The lookup waits and
-    /// widens, both measured live (Windows 11, 10.0.26300): the picker chrome
-    /// exposes the standard command ids ('Cancel' as Button id "2") but no
-    /// Button-typed 'Open' [1], so the commit control is searched across the
-    /// shapes the modern IFileDialog renders it under (Button, then the
-    /// SplitButton/MenuItem forms), and the search polls, because the original
-    /// single lookup ran sub-second after WaitWindow while the client area was
-    /// still settling. Window 18 then measured the poll insufficient (a 35 s
-    /// run failed with the same message): the TE UIA probe of a #32770 picker
-    /// shows the commit is ControlType.Pane (Win32 class 'Button', name 'Open',
-    /// id '1'), so the id search ends with Pane - id "1" is the picker's IDOK
-    /// command id and, among the probed panes, only the commit carries it - and
-    /// the name fallback accepts a Pane only when its Win32 class is 'Button',
-    /// so arbitrary panes cannot match by name. A found control keeps the UIA
-    /// invoke route when it offers InvokePattern and falls back to the injected
-    /// click for the shapes that do not. The failure text and the name
-    /// arguments are unchanged, so every caller (Open and Save dialogs alike)
-    /// behaves as before when the classic Button id "1" exists. The id search
-    /// also accepts MenuItem — with the dialog as the root, id "1" is the unambiguous
-    /// IDOK stamp — while the name fallback deliberately omits MenuItem, because
-    /// any menu item can carry the same ink as the commit button (CR N4).
+    /// Press the standard dialog's default button. It is control id 1, which UI
+    /// Automation reports as AutomationId "1" and the Win32 class names 'Button';
+    /// the name is the fallback, with the accelerator ampersand removed. The
+    /// lookup polls, because a fresh dialog's client area is still settling,
+    /// and it widens across the shapes the modern IFileDialog renders the commit
+    /// control under (Button, SplitButton, MenuItem, Pane). The id-and-class
+    /// predicate (IsDefaultPushButton) is what keeps a folder-pane ListItem whose
+    /// AutomationId is also "1" from being picked, and PressButton keeps the
+    /// Invoke route with the BM_CLICK fallback for the pattern-less Pane-typed
+    /// button measured on Windows 10.0.26300. Failure text and name arguments are
+    /// unchanged.
     /// </summary>
     private static void PressDefaultButton(AutomationElement dialog, params string[] names)
     {
-        var commitTypes = new[]
-        {
-            ControlType.Button, ControlType.SplitButton, ControlType.MenuItem,
-            ControlType.Pane,
-        };
         AutomationElement? button = null;
         WaitFor(() =>
         {
-            foreach (var type in commitTypes)
+            button = FindDefaultButton(dialog);
+            if (button is null)
             {
-                button = dialog.FindFirst(TreeScope.Descendants,
-                    new AndCondition(
-                        new PropertyCondition(AutomationElement.ControlTypeProperty, type),
-                        new PropertyCondition(AutomationElement.AutomationIdProperty, "1")));
-                if (button is not null)
-                {
-                    return true;
-                }
+                button = FindDialogCommitById(dialog);
             }
             foreach (var name in names)
             {
-                foreach (var type in new[]
-                         { ControlType.Button, ControlType.SplitButton, ControlType.Pane })
+                if (button is not null)
                 {
-                    foreach (AutomationElement candidate in dialog.FindAll(
-                                 TreeScope.Descendants,
-                                 new PropertyCondition(AutomationElement.ControlTypeProperty,
-                                                       type)))
-                    {
-                        if (type == ControlType.Pane
-                            && !string.Equals(candidate.Current.ClassName, "Button",
-                                              StringComparison.Ordinal))
-                        {
-                            continue;
-                        }
-                        var text = candidate.Current.Name.Replace("&", string.Empty);
-                        if (text == name)
-                        {
-                            button = candidate;
-                            return true;
-                        }
-                    }
+                    break;
                 }
+                button = FindButton(dialog, name) ?? FindDialogCommitByName(dialog, name);
             }
-            return false;
+            return button is not null;
         }, TimeSpan.FromSeconds(30));
         if (button is null)
         {
             throw new InvalidOperationException(
                 $"the dialog has no '{string.Join("' or '", names)}' button");
         }
-        if (button.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)
-            && invoke is InvokePattern pattern)
+        PressButton(button);
+    }
+
+    // begin-default-button-selection (Tools/test-ui-dialog-default-button.ps1 extracts
+    // this method verbatim and runs it against the recorded host shapes)
+    /// <summary>
+    /// Decide whether a control reported under AutomationId "1" really is the dialog's
+    /// default push button. The Win32 class is the identity, not the UIA ControlType:
+    /// measured on Windows 10.0.26300 the common file dialog's default button is a
+    /// class 'Button' child with control id 1 that the provider exposes as
+    /// ControlType.Pane, while the items of the dialog's folder pane use their list
+    /// index as AutomationId, so "1" also matches a class 'UIItem' ListItem there.
+    /// Filtering on ControlType.Button therefore misses the button and keeps a decoy.
+    /// </summary>
+    private static bool IsDefaultPushButton(string automationId, string className,
+                                           bool isEnabled)
+    {
+        return automationId == "1" && className == "Button" && isEnabled;
+    }
+    // end-default-button-selection
+
+    /// <summary>
+    /// The default push button, selected by control id and Win32 class. The live query
+    /// still filters on AutomationId so the dialog's whole subtree is not walked, and the
+    /// predicate re-reads the id so a widened query cannot pick a list item by accident.
+    /// </summary>
+    private static AutomationElement? FindDefaultButton(AutomationElement scope)
+    {
+        foreach (AutomationElement candidate in scope.FindAll(
+                     TreeScope.Descendants,
+                     new PropertyCondition(AutomationElement.AutomationIdProperty, "1")))
         {
-            pattern.Invoke();
-            return;
+            var current = candidate.Current;
+            if (IsDefaultPushButton(current.AutomationId, current.ClassName,
+                                    current.IsEnabled))
+            {
+                return candidate;
+            }
         }
-        // The dialog is the window the click belongs to; foregrounding it is
-        // what ClickControl needs, and the dialog handle is right here.
-        ClickControl(button, (IntPtr)dialog.Current.NativeWindowHandle);
+        return null;
+    }
+
+    /// <summary>
+    /// The id search across the shapes the modern file dialog renders the commit
+    /// control under: with the dialog as the root, id "1" is the unambiguous IDOK
+    /// stamp, so a MenuItem-typed commit is safe in this search (the name search
+    /// deliberately omits MenuItem). SplitButton and Pane keep the coverage the
+    /// host measurements gave; a Pane-typed id "1" that is not the default push
+    /// button is still separated by class in the predicate above.
+    /// </summary>
+    private static AutomationElement? FindDialogCommitById(AutomationElement dialog)
+    {
+        foreach (var type in new[]
+                 {
+                     ControlType.Button, ControlType.SplitButton, ControlType.MenuItem,
+                     ControlType.Pane,
+                 })
+        {
+            var button = dialog.FindFirst(TreeScope.Descendants,
+                new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, type),
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "1")));
+            if (button is not null)
+            {
+                return button;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The name fallback across the commit shapes: Button, SplitButton, and a Pane
+    /// only when its Win32 class is 'Button' (so arbitrary panes cannot match by
+    /// name). MenuItem is deliberately omitted, because any menu item can carry
+    /// the same ink as the commit button.
+    /// </summary>
+    private static AutomationElement? FindDialogCommitByName(AutomationElement dialog,
+                                                             string name)
+    {
+        foreach (var type in new[]
+                 { ControlType.Button, ControlType.SplitButton, ControlType.Pane })
+        {
+            foreach (AutomationElement candidate in dialog.FindAll(
+                         TreeScope.Descendants,
+                         new PropertyCondition(AutomationElement.ControlTypeProperty, type)))
+            {
+                if (type == ControlType.Pane
+                    && !string.Equals(candidate.Current.ClassName, "Button",
+                                      StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                var text = candidate.Current.Name.Replace("&", string.Empty);
+                if (text == name)
+                {
+                    return candidate;
+                }
+            }
+        }
+        return null;
     }
 
     /// <summary>The Thumb controls, once the crop overlay has laid them out.</summary>
@@ -4894,6 +5031,9 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessageW(IntPtr window, uint message,
                                               IntPtr wParam, IntPtr lParam);
+
+    // BM_CLICK, for the dialog button that carries no InvokePattern (see PressButton).
+    private const uint BmClick = 0x00F5;
 
     private const uint WmSetText = 0x000C;
     private const uint WmChar = 0x0102;
