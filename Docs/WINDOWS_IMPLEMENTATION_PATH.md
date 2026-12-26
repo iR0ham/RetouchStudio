@@ -382,6 +382,16 @@ licence text, matched as a path prefix rather than an exact path" or its author
 explains why the current wording is intended; this branch's composition onto
 `3a4a57b2` is expected to be red on exactly that test until then.
 
+**Resolved at closure (2026-12-26, PR #166 head over `develop` = `52efc78d`).**
+`firstPartyComment` now reads "the mandated path of the shipped ONNX Runtime MIT
+licence text, matched as a path prefix rather than an exact path". The same
+integration pass refreshed the `NOTICES.txt` digest pin in
+`Tools/windows-payload-rules.json` and the matching `origin` literal in
+`Tools/build-windows.ps1` to `f3fe9c67…` after #167's `d77700d` rewrote
+`Windows/THIRD_PARTY_NOTICES.txt` (same 5,184 bytes, new digest). On the merged
+tree `python Tools/test-windows-payload.py` runs 260 tests, all OK, and
+`Tools/test-build-windows-runtime-dirs.ps1` reports 11 ok / 0 bad.
+
 **Still open, and owner decisions rather than engineering gaps.** Whether the
 workflows should pin an exact SDK patch (`global.json` or a literal
 `dotnet-version`) is a release-reproducibility decision; whether the MSI carries
