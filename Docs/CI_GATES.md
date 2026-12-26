@@ -5367,3 +5367,331 @@ reachable from either parent of this merge. If that work is published and become
 candidate must be forward-merged against it rather than re-derived, and the 679-line invariant, the
 `:294` needle and the anchor recorded in section E all move again. Until then, the merge base and the
 pins above describe exactly two parents: `aed2698e` and `df6f2be6`.
+
+## Release dist gate self-witnessing (TASK R202-D4, 2026-12-06)
+
+Issue #156 recorded a Windows verdict with no witness. At `f538fc09`, and still at the base
+of this change (`develop` = `421454af`, re-grepped here rather than copied from the issue),
+the script printed `WINDOWS MSI CLEANUP: PASS` as the *caller's* own `Write-Host` one
+statement after `Assert-ReleaseDistOnly $msi`, while the Windows App assert step's needle
+array (`.github/workflows/ci.yml:652-657`, eight strings) never named it; the enclosing
+`WINDOWS APP BUILD: PASS` was an unconditional `Write-Host` after the final call. Three of
+the issue's four shapes therefore stayed green: either call site, the whole body, or the
+comparison inside that body could be deleted and the leg would still report every verdict it
+claims to enforce. The gate left unprotected was the one that decides what sits in the only
+directory `release.yml` uploads through the version-blind `*.msi` / `*.msi.sha256` globs.
+
+Remedy 4.2 was taken, not 4.1. A ninth needle would edit `.github/workflows/ci.yml`, which is
+a `GATE_SURFACE` member (`Tools/verify-gate.py:106`, with `CIYML` at `:65`) and is additionally
+described by the witness sidecar `Tools/ci-workflow.sha256` (`:87`); any byte change there
+moves the anchor and requires the out-of-band `GATE_VERIFIER_SHA256` repository Variable, an
+owner-reserved action. Remedy 4.1 stays open for the owner; this section records the
+alternative that needed no workflow byte to move.
+
+Measured shape at this head (`Tools/build-windows.ps1`, blob `54c02734` -> `f609dba6`):
+
+| Site | Line | Statement |
+| --- | --- | --- |
+| guard definition | `:1217` | `function Assert-ReleaseDistOnly([string]$ReleaseMsi, [switch]$ReportCleanup) {` |
+| conditional verdict | `:1237` | `if ($ReportCleanup) { Write-Host 'WINDOWS MSI CLEANUP: PASS' }` |
+| sentinel raise | `:1238` | `$script:ReleaseDistChecked = $true`, the last statement before the closing brace |
+| mid call | `:1329` | `Assert-ReleaseDistOnly $msi -ReportCleanup` -- the caller's `Write-Host` is gone |
+| disarm | `:1346` | `$script:ReleaseDistChecked = $false` |
+| final call | `:1347` | `Assert-ReleaseDistOnly $msi`, at column 0, so no path can skip it |
+| derivation guard | `:1348-1350` | `if (-not $script:ReleaseDistChecked) { throw ... }` |
+| asserted verdict | `:1351` | `Write-Host 'WINDOWS APP BUILD: PASS'` -- now the last statement, and no longer unconditional |
+
+Two conditions from the issue drove that shape. `Assert-ReleaseDistOnly` accepts an empty
+argument (`:1218-1219`, which yields `$want = 0`), so the sentinel is keyed on the guard
+*returning* and never on `$msi` being non-empty: a run without `-RequireMsi` still reaches the
+verdict, and a stray or duplicate MSI in dist still throws, because the comparison block moved
+by nothing. The guard is called twice, so the cleanup line prints from inside it only under
+`-ReportCleanup`, which the mid site carries alone: the verdict still appears exactly once per
+log, which is what a `-SimpleMatch` needle grep needs to keep meaning what it says.
+
+Enforcement and its ceiling. `Tools/test-windows-payload.py` now carries `ReleaseDistGateTests`
+at `:1199-1563`, twelve cases, suite total `Ran 153 tests` -> `Ran 165 tests`, green on
+`/usr/bin/python3` 3.9.6, `/opt/homebrew/bin/python3.13` 3.13.15 and
+`/opt/homebrew/bin/python3.15` 3.15.0. That file is the home the round-18 payload work already
+established for assertions over this script's own text, and it needs no new wiring: the script
+runs it at `:143`, refuses on a non-zero exit at `:145-148`, and refuses on a missing
+`^Ran [0-9]+ tests` summary at `:149-152` before printing `WINDOWS PAYLOAD RULE TESTS: PASS` at
+`:153` -- a ci.yml needle. A structural failure therefore removes an already-asserted line and
+aborts the script before the build verdict, and because that marker is the runner's format
+rather than a count, these twelve cases pin no number a later round must re-measure. No
+`ci.yml` byte moved: blob `d55c93434a96e5427bd92da0cb51112eed15eb80` is identical at base and
+head, the file is still 679 lines, and the anchor
+`a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` reproduces from the eleven
+`GATE_SURFACE` members at this head exactly as it does at the base.
+
+`WINDOWS MSI CLEANUP: PASS` is still not a needle, and this section does not pretend otherwise.
+It is exempted inside the registration case with a stated reason, and the exemption is
+re-checked rather than trusted: `test_self_witnessed_verdicts_are_coupled` fails if that literal
+ever moves outside the guard body, and
+`test_every_verdict_the_script_prints_is_asserted_or_self_witnessed` fails for any new
+`Write-Host '<X>: PASS'` that is neither a needle nor listed -- which is the registration demand
+of issue #156 section 5. What the repair changes is that the string can no longer be printed by
+a run that skipped the counts, and that the verdict the workflow does assert is derived from
+those counts.
+
+Measured witnesses. Ten destructive shapes were replayed against the class in scratch copies:
+M1 drop the mid `-ReportCleanup` call site, M2 drop the final call, M3 hollow the body but keep both
+prints, M4 hoist the cleanup verdict back to the caller, M5 arm the sentinel unconditionally in the
+caller, M6 delete the pre-call disarm, M7 add a `WINDOWS MSI SIGNING: PASS` verdict no needle asserts,
+M8 drop the stray-artifact clause from the throw condition, M9 restore the pre-fix shape wholesale, and
+M11 keep the prints and the sentinel while deleting the comparison. Every one returned `rc=1` with the
+failing case named, on 3.9.6, 3.13.15 and 3.15.0 alike; the table is in the pull request and the raw
+output is in `mutations_python3.log`, `mutations_python3.13.log`, `mutations_python3.15.log`. The two
+controls stayed `rc=0`: M0, an identity copy of the repaired script, and M10, an unrelated `Step` label
+edit. (This paragraph first read "eleven destructive shapes"; the replay produced ten destructive rows
+plus those two controls, so the count is corrected here rather than left to the commit message, whose
+"eleven" was wrong in the same way.)
+
+NOT VERIFIED here, and open for whoever runs the leg: this host cannot execute PowerShell
+(`pwsh` fails with an exec-format error, no .NET SDK is installed), so every local witness above
+is structural, and the log consequences in the pull request come from an explicitly labelled
+Python emulation of the print order, not from a run. Still unobserved: whether these shapes turn
+the *hosted* Windows App job red, the real dist contents on a runner, MSI install, upgrade and
+uninstall behaviour, packaged inference, GUI behaviour, signing and notarisation.
+
+## Windows payload digest coverage disclosure (TASK R202-D3, 2026-12-07)
+
+Issue #155 records that `Tools/windows-payload.py` can print `WINDOWS PAYLOAD
+CHECK: PASS` for a census that carries no content hash at all. Re-measured on
+`develop` = `421454af` before any edit, and it is true: the verdict is decided by
+membership, byte counts and duplicates (`compare_records`), and the digest
+dimension is only real when both censuses carry digests. The zip census does
+(`zip_records` hashes every member); the MSI File table dump does not -- its third
+column is a heat File key, so every MSI row has an empty `sha256` and the MSI leg
+compares no file byte while printing the same word. A same-size content
+substitution makes the difference concrete: the zip leg exits 1 with
+`BLOCK zip-member-differs coreclr.dll`, the MSI leg over the identical tampering
+exits 0 with `PASS`. Before this slice the only trace of that gap was
+`digestCheck`, nested inside `report["comparisons"]` at six spaces, which no
+summary shows and no log line states.
+
+Option 1b is implemented: the coverage fact is surfaced in the build summary
+without touching a single asserted verdict string. Options 1a (a new verdict
+word), 2 (a real MSI content dimension, which needs an `MsiFileHash` reading on a
+Windows host) and 3 (`INCONCLUSIVE`, which needs `ci.yml`) are **held**; none is
+implemented here and no existing check was weakened to make the new path pass.
+
+### What the tool now emits
+
+Five coverage states, defined once at `Tools/windows-payload.py:904-908` and
+ranked weakest-decides at `:911`:
+
+| State | Meaning | Reported by |
+| --- | --- | --- |
+| `digest-compared` | every shared path carried two digests and they were compared | zip leg |
+| `size-only` | a shared path had no far-side digest: path plus byte count only | MSI leg (the shipped gap) |
+| `no-hash-available` | neither census carries a single content digest | unreachable from the shipped legs |
+| `no-overlap` | the censuses share no path, so nothing was compared at all | unreachable from the shipped legs |
+| `no-comparison` | the report holds no second census | the `app` leg |
+
+`compare_records` returns the per-comparison value at
+`Tools/windows-payload.py:1002` beside the pre-existing `digestCheck` at `:1001`,
+and `command_check` promotes the weakest of them to a genuine top-level report key
+at `:1144-1145`. Every non-covering state also appends a limitation naming it
+(`:1155-1157`, table at `:920`), so the report file and the log carry the same words,
+and the existing `MsiFileHash coverage is measured on Windows, not here`
+limitation is untouched. The disclosure line is printed **below** the verdict at
+`:1188`, in lower case and without a colon-verdict shape, and
+`print("WINDOWS PAYLOAD CHECK: %s" ...)` at `:1187` is byte-identical to the base
+head. That choice is deliberate: `ci.yml:657` matches the needle with an
+unanchored `-SimpleMatch`, so an appended suffix would have survived -- a separate
+lower-case line survives too, and cannot be mistaken for a ninth gate.
+
+### The coupling with the summary printer
+
+`Show-PayloadSummary` (`Tools/build-windows.ps1:329`) selects top-level keys of the
+report with `'^  "([A-Za-z_]+)":'`, keeps only the names in `$fields` (`:333`), and
+throws unless the matched count equals the array length. So the JSON key and the
+`$fields` entry are one change:
+
+* promoted key **and** field entry: 7 of 7, prints. Measured over real report bytes
+  for all three call sites (`:642` app, `:894` zip, `:1260` msi).
+* field entry without a top-level key (a nested-only disclosure): 6 of 7, throws.
+  `digestCheck` itself is invisible to that filter for exactly this reason.
+* a promoted name colliding case-insensitively with an existing field: two lines
+  answer one name, 8 of 7, throws -- hence the lower-case, non-colliding name
+  `digestCoverage`.
+* promoted key with the field entry deleted: 6 of 6, **does not throw**; the count
+  guard is blind there and the disclosure silently stops being printed. That is the
+  one direction the ps1 cannot police, so `Tools/test-windows-payload.py`,
+  `DigestCoverageDisclosureTests.test_promoted_key_and_field_list_move_together`,
+  polices it from the committed script text.
+
+The last three shapes are replayed as an executed table, not as prose: the
+transcription of the PowerShell predicate over the bytes the tool wrote shows
+`prints` / `THROW` for each pair. It is an **emulation**. `pwsh` is an unrunnable
+binary on the host that wrote this and `dotnet` is absent, so no PowerShell has
+executed here and none of this is Windows-side evidence.
+
+### What was deliberately not disturbed
+
+* The ps1 edit is strictly line-neutral: exactly one line changed, at `:333`, with nothing
+  added or removed, so `Tools/build-windows.ps1` stays 1329 lines. That is a statement about
+  positions, not an endorsement: no `Tools/build-windows.ps1:N` citation elsewhere in this
+  file shifts because of this slice, including `:141`, `:517-520` and `:527` in the
+  R18-I-FIX2 needle table at `:4931-4935` -- three of which were already pointing at the
+  wrong lines before this change, as the last bullet below records. The three
+  `Show-PayloadSummary` call sites are still `:642`, `:894` and `:1260`, and the field array
+  is still the single line at `:333` that this slice's tests parse.
+* `ci.yml` is untouched: blob `d55c93434a96e5427bd92da0cb51112eed15eb80`, 679 lines.
+  The eleven gate-surface members are untouched and the composite anchor
+  `a0e32b7f088c2cc31d255ef2f392ea75024572f73acc5b58e8e2e69673347cfc` reproduces from
+  the object store on this head.
+* Three pre-existing stale citations are left standing rather than silently corrected,
+  because correcting them is not this slice. The R18-I-FIX2 needle table at `:4931-4935`
+  says `WINDOWS PAYLOAD RULE TESTS: PASS` is printed by `Tools/build-windows.ps1:141`
+  through guards at `:133-140`: on `develop` = `421454af` that print is at `:153` and the
+  two guards are `:145-148` (non-zero exit) and `:149-152`
+  (`-match '^Ran [0-9]+ tests'`, a pattern and not a count, so no suite total is pinned
+  anywhere in the enforcement chain). It says `WINDOWS PAYLOAD PRUNE: PASS` is printed at
+  `:527` by a survivor guard at `:517-520`: the print is at `:625` and the guard is
+  `:613-618`. And `:4935` attributes `WINDOWS PAYLOAD CHECK: PASS` to
+  `Tools/windows-payload.py:1005`, where that print is at `:1087` on `develop` and `:1187`
+  on this head. All three were already wrong before this change, and because the ps1 edit
+  here is line-neutral they are exactly as wrong after it -- registered here instead of
+  rewritten there. The needle array itself is where that table says it is: `ci.yml:648` is
+  the assert step and `ci.yml:652-657` holds its eight needles, `WINDOWS PAYLOAD CHECK:
+  PASS` at `:657`.
+
+### Evidence and limits
+
+Local: `Tools/test-windows-payload.py` grows 153 to 167 checks on `develop` =
+`421454af` (fourteen cases in `DigestCoverageDisclosureTests`, `:1833-2183`,
+inserted before `class SelectTests` so that no other open slice's insertion base is
+shared with it: #162 appends after base `:2267`, #163 inserts after base
+`:358`/`:908`/`:1411`, #164 after base `:1198`). Green on CPython 3.9.6, 3.13.15
+and 3.15.0. Raw CLI rc and stdout for the five shapes above are captured in the
+task evidence bundle, and the mutation battery records which of the fourteen cases
+refuse each of the eleven destructive shapes -- with the not-detected rows named.
+Two witnesses exist only so the battery stays honest about a transcription:
+`test_promoted_key_and_field_list_move_together` pins, verbatim from the shipped
+script, the guard's `$_ -match '^  "([A-Za-z_]+)":'` pattern (`:335`), its
+`if ($lines.Count -ne $fields.Count) {` refusal (`:336`) and its `throw` (`:337`),
+because otherwise the replay above could keep passing while describing a script that
+no longer exists; and `test_every_reported_state_is_declared_and_disclosed` pins the
+five coverage words as text plus each disclosure sentence's honesty clause, so renaming
+a value or softening a sentence to a bare prefix fails instead of relabelling the gap.
+What the suite cannot see is stated rather than hidden: deleting the rationale comment
+at `Tools/windows-payload.py:895-903` or the inline note at `:988-991` leaves it green
+(prose is not executable), and reordering the `$fields` array is green because the
+guard counts matched lines, so array order is free by design. Those are reported as not
+detected, not as passes.
+Not verified, and not claimed here: any Windows behaviour. The `digestCoverage`
+line has never been printed by a real `build-windows.ps1` run on a runner at the
+time of writing, so the hosted leg's treatment of the seventh field is CI evidence
+to be read from this PR's own run, not from this section. Nothing here observes a
+packaged runtime or a clean install.
+
+### Digest mismatch now blocks on both legs (TASK R202-D3-FIX, 2026-12-07)
+
+The disclosure above made a PASS say what it compared. It did not make a PASS *enforce*
+what it had already measured. Two independent review lanes reproduced the residue with
+an executed probe, and it is real: `command_check`'s MSI loop turned only
+`comparison["sizeMismatch"]` into violations, while the zip loop three lines above
+consumed `comparison["digestMismatch"]` as well. A census that carries content digests
+and disagrees with the payload on an unchanged byte count therefore produced
+`rc 0`, `verdict PASS`, `blocking 0` and the coverage word `digest-compared`, beside a
+comparison record whose own `verdict` was `FAIL` with `digestMismatch:
+['Foundation.dll']`. The substituted file was measured, found different, written into
+the report, and never blocked. Measured rows are in the task evidence bundle
+(`logs/pre-fix-shipped.log`, case A and case E).
+
+One line closes it, mirroring the zip leg exactly:
+
+```python
+        for path in comparison["sizeMismatch"] + (comparison["digestMismatch"] or []):
+```
+
+The `or []` is load-bearing in both directions and each direction has its own case: the
+shipped heat dump leaves `digestMismatch` at `None`, so an unconditional concatenation
+would raise `TypeError` on the census the build actually feeds the tool, and an empty
+list must not read as a mismatch. The lists are concatenated rather than unioned because
+a file can differ in size *and* content at once, and one difference must not erase the
+other -- that path yields two blocking rows for one path, which is what the zip leg has
+always done; `test_size_and_digest_drift_on_one_path_yields_both_blocking_rows` pins the
+count so a future "cleanup" that drops a dimension has to move it on purpose.
+
+**Why this remedy and not the other one.** The rejected option was to refuse
+`digest-compared` in `_digest_coverage` whenever the mismatch list is non-empty. It was
+measured, not argued (`logs/optionb-alone-counter.log`, produced by
+`probe/repro_mustfix1.py --option-b`, which rewrites a temporary copy and never the
+repository). On the same fixture it returns `rc 0`, `verdict PASS`, `blocking 0`: the
+substituted file still ships. And it introduces a new misstatement to remove an old one,
+because `digestCheck` stays `compared` -- the bytes *were* compared, they disagreed -- so
+the emitted word becomes `size-only` and the limitation sentence "their bytes were never
+compared" becomes false. It also relabels the zip leg, the branch that already worked, as
+`size-only` on a genuinely full comparison. The suite refuses that remedy too: the same
+five cases fail against an option-(b) tree as against the pre-fix tree
+(`logs/optionb-with-new-tests.log`, `Ran 175 … FAILED (failures=5)`).
+
+**What this does not close.** The MSI census the build harvests records File *keys*, so
+its `digestMismatch` is `None` and no MSI byte is compared on the hosted leg either
+before or after this change. That is issue #155 option 2 (read `MsiFileHash`), it needs a
+Windows host, and it stays held. So this branch is enforcement for a hash-bearing census,
+not a content dimension for the shipped MSI, and #166 is **part of** #155. Acceptance
+criterion AC1 -- the qualification living "in the same line" as the verdict -- still
+requires option 1a, which edits `.github/workflows/ci.yml`, which is a gate-surface member
+with its own `Tools/ci-workflow.sha256` witness, so it moves two anchor members and needs
+the owner-held `GATE_VERIFIER_SHA256` Variable. It is not attempted here.
+
+### The four cases #155 §5 asks for
+
+`DigestMismatchEnforcementTests` (8 cases) joins `DigestCoverageDisclosureTests`, and the
+four required shapes now exist with the enforcement outcome asserted -- exit code,
+`verdict`, `blocking`, the violation's own `severity`, and the comparison fields that
+produced it -- never merely a printed substring:
+
+| §5 case | shape | case | status |
+| --- | --- | --- | --- |
+| 1 | MSI same path, same byte count, different digest | `test_msi_digest_mismatch_blocks_the_file_row`, plus `test_msi_digest_mismatch_blocks_even_when_the_zip_leg_is_clean` so a clean zip cannot mask it | new here |
+| 2 | the zip leg must keep blocking on `digestMismatch` | `test_zip_digest_mismatch_still_blocks_the_member`, which also pins `sizeMismatch == []` so the fixture cannot pass on the size dimension | new here |
+| 3 | a key-only MSI census is not an unqualified content PASS | `test_msi_census_declares_size_only_coverage` (disclosure slice) plus `test_the_shipped_keyed_census_still_passes_with_a_null_mismatch_list` (the hosted-neutral witness) | covered |
+| 4 | a genuinely shorter MSI still fails via `msi-missing-file` | `test_msi_membership_missing_file_blocks` | covered |
+
+`test_no_comparison_may_fail_under_a_pass_report` states the invariant rather than an
+instance: `compare_records` decides its own verdict from six fields, so each of
+`onlyInLeft`, `onlyInRight`, `sizeMismatch`, `digestMismatch` and `duplicates.right` must
+reach `report["violations"]` at block severity on the leg that carries it.
+`test_both_legs_consume_the_same_comparison_fields` pins the symmetry in the source text,
+because the defect was a shape in the code and a rewrite that keeps the same data flow is
+invisible to behaviour: mutation row M20 (`or []` replaced by a comprehension that can
+never yield) is caught **only** by that structural case, while row M4 (loop line
+byte-identical, digest rows filtered out) is caught **only** by the behavioural ones.
+
+### Evidence and the blind spots
+
+Suite: `Ran 167 tests … OK` at `594097d3` before the fix, `Ran 175 tests … OK` after on
+CPython 3.9.6, 3.13.15 and 3.15.0 (`logs/suite-python3.log`, `-python3.13.log`,
+`-python3.15.log`). The new cases are not vacuous: run against the pre-fix tool in a
+disposable full-tree copy they report `Ran 175 … FAILED (failures=5)` with zero errors and
+every failure inside the new class (`logs/prefix-tool-with-new-tests.log`).
+
+Mutation battery (`probe/mutation_battery.py`, `logs/mutation-battery-python3.13.log`):
+23 rows, **19 DETECTED / 4 NOT DETECTED**, each row a fresh tree copy and its own exit
+code, with the refusing test names printed. Delete, hollow and observer-block-cut shapes
+are all present. The four that stayed green, named rather than omitted:
+
+| row | mutation | rc | why it stays green |
+| --- | --- | --- | --- |
+| M18 | delete the two static MSI limitations (`MSI installation…`, `MsiFileHash coverage is measured on Windows, not here`) | 0 | pre-existing, and outside this slice: no case asserts those two sentences. Deleting them removes real disclosure, so this is a coverage gap in the suite, not a sign the lines are unimportant. |
+| T1 | delete the whole `DigestMismatchEnforcementTests` class | 0 (`Ran 167`) | a suite cannot see its own observers. The count moves and nothing else notices, which is exactly why the production-side rows above matter and why these cases are the enforcement evidence for the next reader. |
+| T2 | delete the per-field battery inside `test_no_comparison_may_fail_under_a_pass_report` | 0 | the scenarios list in the same case already contains an MSI digest-mismatch shape, so no regression becomes invisible. What the block uniquely buys is *attribution* -- it names which comparison field went unconsumed -- not extra coverage. |
+| T3 | double: enforcement class deleted **and** the zip leg's digest term dropped | 0 (`Ran 167`) | the pre-existing repo never tested digest enforcement on either leg. This row is the measured size of the hole #155 §5 case 2 was written to fill. |
+
+Registered, deliberately not changed: `command_audit --compare` prints
+`comparison %s: only-in-left=%d only-in-right=%d size-mismatch=%d`
+(`Tools/windows-payload.py:1229-1231`) with no digest column, so an audit whose only
+difference is a content clash prints `FAIL` with three zero counts. The audit tier turns
+no comparison field into a violation and no CI needle matches its line, so this is a
+legible-output defect in a development entry point, not a gate that can pass over a
+failure -- which is why it is recorded here instead of edited in this slice.
+
+Nothing here ran PowerShell or .NET: `pwsh` on this host is a Linux binary
+(`exec format error`) and `dotnet` is absent, so every statement above is local Python and
+the hosted MSI shape is reasoned from `read_manifest_file`'s documented third column plus
+the keyed-census cases, and will only be *observed* by this PR's own Windows leg.
