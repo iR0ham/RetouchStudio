@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -110,6 +111,10 @@ internal static class Program
             // local model named in the environment the section prints its skip
             // lines and performs zero checks, so the default verdict keeps its
             // exact count.
+            // Full-activation (2026-12-26): the app-side provisioning seam and
+            // the offline export-sheet truth, headless, on fixture bytes with
+            // the store root pinned to a temp directory.
+            AiProvisioning(root);
             AiAppIntegration(root);
         }
         catch (Exception error)
@@ -5084,6 +5089,252 @@ internal static class Program
             MaxTile = Math.Max(MaxTile, value.Done);
             OnReport?.Invoke(value);
         }
+    }
+
+    /// <summary>
+    /// Default-run checks for the Windows upscale provisioning seam
+    /// (full-activation, 2026-12-26): the fail-closed reads (empty store,
+    /// verified install, tampered bytes, inactive version, wrong platform,
+    /// missing row), launch-option precedence, and the offline export-sheet
+    /// truth — checkbox unusable, honest status text, refusal by type. These
+    /// are the headless equivalents of the UiTests export.aiUpscale
+    /// assertions; no window opens. All fixtures are tiny synthetic bytes in a
+    /// temp store root: RETOUCH_AI_MODELS is pinned for the whole section and
+    /// every AI environment channel is restored afterwards, so neither this
+    /// machine's production store nor a downloaded model is ever required.
+    /// </summary>
+    private static void AiProvisioning(string root)
+    {
+        Console.WriteLine("[provision] Windows upscale provisioning seam");
+        var run = Path.Combine(root, "provisioning");
+        Directory.CreateDirectory(run);
+        var modelsRoot = Path.Combine(run, "models");
+        Directory.CreateDirectory(modelsRoot);
+
+        var saved = new (string Name, string? Value)[]
+        {
+            ("RETOUCH_AI_UPSCALE_MODEL",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL")),
+            ("RETOUCH_AI_UPSCALE_MODEL_SHA256",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256")),
+            ("RETOUCH_AI_UPSCALE_SCRATCH",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH")),
+            ("RETOUCH_AI_WORKER",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER")),
+            ("RETOUCH_AI_MODELS",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_MODELS")),
+        };
+        try
+        {
+            foreach (var (name, _) in saved)
+            {
+                Environment.SetEnvironmentVariable(name, null);
+            }
+            Environment.SetEnvironmentVariable("RETOUCH_AI_MODELS", modelsRoot);
+
+            var payload = Encoding.UTF8.GetBytes("provisioning-fixture-bytes");
+            var fileSha = ProvisionSha256(payload);
+            var aggregate = ProvisionDigest(
+                ("onnx/model.onnx", payload.LongLength, fileSha));
+            var store = new AI.Models.ModelStore(modelsRoot,
+                AI.Models.ModelCatalog.LoadJson(ProvisionCatalog(
+                    fileSha, payload.LongLength, aggregate, "[\"windows-x64\"]")));
+
+            Check("an empty store root provisions nothing",
+                  App.UpscaleProvisioning.Resolve(store) is null);
+
+            ProvisionInstall(modelsRoot, fileSha, aggregate, payload);
+            var located = App.UpscaleProvisioning.Resolve(store);
+            Check("an installed, activated, re-verified artifact resolves",
+                  located is not null
+                  && located.Sha256 == fileSha
+                  && File.Exists(located.Path)
+                  && located.Path.EndsWith(
+                      Path.Combine("swin2sr-x4-onnx", "onnx-1.0.0", "onnx",
+                                   "model.onnx"),
+                      StringComparison.Ordinal),
+                  located?.Path ?? "(null)");
+
+            var artifactPath = Path.Combine(modelsRoot, "swin2sr-x4-onnx",
+                "onnx-1.0.0", "onnx", "model.onnx");
+            File.WriteAllBytes(artifactPath,
+                Encoding.UTF8.GetBytes("tampered-fixture-bytes!!"));
+            Check("a tampered artifact fails the full re-hash and provisions nothing",
+                  App.UpscaleProvisioning.Resolve(store) is null);
+            ProvisionInstall(modelsRoot, fileSha, aggregate, payload);
+            Check("verification is per read, not a cached yes",
+                  App.UpscaleProvisioning.Resolve(store) is not null);
+
+            File.Delete(Path.Combine(modelsRoot, "swin2sr-x4-onnx", "active.json"));
+            Check("an installed but inactive version provisions nothing",
+                  App.UpscaleProvisioning.Resolve(store) is null);
+            ProvisionInstall(modelsRoot, fileSha, aggregate, payload);
+
+            var macStore = new AI.Models.ModelStore(modelsRoot,
+                AI.Models.ModelCatalog.LoadJson(ProvisionCatalog(
+                    fileSha, payload.LongLength, aggregate, "[\"macos-arm64\"]")));
+            Check("the windows row refuses a macOS-only platform list",
+                  App.UpscaleProvisioning.Resolve(macStore) is null);
+
+            var bareStore = new AI.Models.ModelStore(modelsRoot,
+                AI.Models.ModelCatalog.LoadJson(
+                    "{\"schema\":\"retouchstudio.model-catalog/1\","
+                    + "\"catalogVersion\":\"provision-fixture\",\"entries\":[]}"));
+            Check("a catalogue without the row provisions nothing",
+                  App.UpscaleProvisioning.Resolve(bareStore) is null);
+
+            // The shipped construction path: no catalogue copy beside this test
+            // binary, so the production store resolves nothing and the launch
+            // options stay exactly the environment defaults.
+            var quiet = EditorViewModel.BuildAiOptions();
+            Check("with no model anywhere the shipped path stays unconfigured",
+                  quiet.ModelPath is null && quiet.ModelSha256 is null);
+
+            var envModel = Path.Combine(run, "env-model.onnx");
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", envModel);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256",
+                new string('a', 64));
+            var fromEnv = EditorViewModel.BuildAiOptions();
+            Check("an explicit environment model is passed through untouched",
+                  fromEnv.ModelPath == envModel
+                  && fromEnv.ModelSha256 == new string('a', 64));
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", null);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256", null);
+
+            // Offline export-sheet truth (the headless stand-in for the
+            // UiTests' enabled/disabled assertions): unprovisioned reads say
+            // no, honestly, and never promise a download.
+            var viewModel = new EditorViewModel();
+            try
+            {
+                Check("an unprovisioned editor reports the upscale unusable",
+                      !viewModel.CanUseAiUpscale);
+                viewModel.RefreshAiUpscaleAsync().GetAwaiter().GetResult();
+                Check("the offline status line names the missing model, not a download",
+                      viewModel.AiUpscaleStatus.Contains("not available",
+                          StringComparison.OrdinalIgnoreCase)
+                      && viewModel.AiUpscaleStatus.Contains("not installed",
+                          StringComparison.OrdinalIgnoreCase)
+                      && !viewModel.AiUpscaleStatus.Contains("download",
+                          StringComparison.OrdinalIgnoreCase),
+                      viewModel.AiUpscaleStatus);
+                viewModel.AiUpscaleRequested = true;
+                viewModel.RefreshAiUpscaleAsync().GetAwaiter().GetResult();
+                Check("requesting the upscale offline keeps it unusable",
+                      !viewModel.CanUseAiUpscale);
+            }
+            finally
+            {
+                viewModel.DisposeAiAsync().AsTask().GetAwaiter().GetResult();
+            }
+
+            var source = Path.Combine(RepoRoot(), "Tests/Corpus/Fixtures",
+                                      "F01_portrait_srgb_8.png");
+            var refusalTarget = Path.Combine(run, "refused.jpg");
+            Exception? refusalError;
+            var offlineService = new AiRuntimeService(new AiRuntimeService.Options());
+            using (var session = ProjectSession.Create(source))
+            {
+                refusalError = ErrorOf(() => ExportRunner.ExportAsync(
+                    session, new WindowsImageCodec(), refusalTarget, "jpeg", 0.92,
+                    2048, aiUpscale: true, upscaler: offlineService)
+                    .GetAwaiter().GetResult());
+            }
+            offlineService.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            Check("an offline AI export refuses by type and writes nothing",
+                  refusalError is AiUpscaleUnavailableException
+                  && !File.Exists(refusalTarget),
+                  refusalError?.GetType().Name ?? "no error");
+            Check("the offline service started no worker",
+                  offlineService.WorkerProcessId is null);
+
+            // Machine truth, printed not checked (counts stay stable across
+            // machines): what the shipped app resolves against its own store,
+            // so the fixture root is un-pinned first.
+            Environment.SetEnvironmentVariable("RETOUCH_AI_MODELS", saved[4].Value);
+            var live = App.UpscaleProvisioning.Resolve();
+            Console.WriteLine(live is null
+                ? "  note [provision]: production store has no verified ONNX "
+                  + "install here; the shipped path stays offline"
+                : $"  note [provision]: production store resolves {live.Path}");
+        }
+        finally
+        {
+            foreach (var (name, value) in saved)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+    }
+
+    private static string ProvisionSha256(byte[] bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    /// <summary>
+    /// The same aggregate derivation the shipped rows use: sorted
+    /// <c>path\nsize\nsha256\n</c> lines, SHA-256 over the UTF-8 bytes.
+    /// </summary>
+    private static string ProvisionDigest(
+        params (string Path, long Size, string Sha)[] files)
+    {
+        var text = string.Concat(files
+            .OrderBy(f => f.Path, StringComparer.Ordinal)
+            .Select(f => f.Path + "\n" + f.Size + "\n" + f.Sha + "\n"));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))
+            .ToLowerInvariant();
+    }
+
+    private static string ProvisionCatalog(string fileSha, long fileSize,
+        string aggregate, string platforms) =>
+        "{"
+        + "\"schema\":\"retouchstudio.model-catalog/1\","
+        + "\"catalogVersion\":\"provision-fixture\","
+        + "\"entries\":[{"
+        + "\"id\":\"swin2sr-x4-onnx\",\"name\":\"Provisioning Fixture\","
+        + "\"capabilities\":[\"upscale.4x\"],"
+        + "\"version\":\"onnx-1.0.0\",\"format\":\"onnx\","
+        + "\"files\":[{\"path\":\"onnx/model.onnx\""
+        + $",\"sizeBytes\":{fileSize},\"sha256\":\"{fileSha}\""
+        + ",\"sourceUrl\":\"https://example.invalid/models/model.onnx\"}],"
+        + $"\"sizeBytes\":{fileSize},\"sha256\":\"{aggregate}\","
+        + "\"sourceUrl\":\"https://example.invalid/models/model.onnx\","
+        + "\"codeLicense\":\"Apache-2.0\",\"weightsLicense\":\"Apache-2.0\","
+        + "\"licenseEvidenceUrl\":\"https://example.invalid/models/model.onnx\","
+        + $"\"platforms\":{platforms},"
+        + "\"requiredProvider\":\"windows-onnxruntime\","
+        + "\"minimumContractVersion\":\"1\","
+        + "\"preprocess\":{\"id\":\"swin2sr-tile-rgb8\",\"version\":\"1\"},"
+        + "\"deterministic\":true,\"notes\":\"fixture row\""
+        + "}]}";
+
+    /// <summary>
+    /// Stages one verified install by hand — the exact bytes a completed
+    /// InstallAsync leaves behind: version directory, manifest pinning the
+    /// catalog aggregate, and an active pointer.
+    /// </summary>
+    private static void ProvisionInstall(string modelsRoot, string fileSha,
+        string aggregate, byte[] payload)
+    {
+        var versionDir = Path.Combine(modelsRoot, "swin2sr-x4-onnx", "onnx-1.0.0");
+        Directory.CreateDirectory(Path.Combine(versionDir, "onnx"));
+        File.WriteAllBytes(Path.Combine(versionDir, "onnx", "model.onnx"), payload);
+        File.WriteAllText(Path.Combine(versionDir, "manifest.json"),
+            "{"
+            + "\"schema\":\"retouchstudio.model-manifest/1\","
+            + "\"modelId\":\"swin2sr-x4-onnx\",\"version\":\"onnx-1.0.0\","
+            + "\"catalogVersion\":\"provision-fixture\","
+            + $"\"manifestSha256\":\"{aggregate}\","
+            + "\"files\":[{\"path\":\"onnx/model.onnx\""
+            + $",\"sizeBytes\":{payload.LongLength},\"sha256\":\"{fileSha}\"}}],"
+            + "\"installedAt\":1766700000"
+            + "}");
+        File.WriteAllText(Path.Combine(modelsRoot, "swin2sr-x4-onnx", "active.json"),
+            "{"
+            + "\"schema\":\"retouchstudio.model-active/1\","
+            + "\"modelId\":\"swin2sr-x4-onnx\",\"version\":\"onnx-1.0.0\","
+            + $"\"manifestSha256\":\"{aggregate}\","
+            + "\"activatedAt\":1766700000"
+            + "}");
     }
 
     /// <summary>

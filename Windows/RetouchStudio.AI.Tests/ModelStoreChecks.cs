@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -846,6 +847,61 @@ public static class ModelStoreChecks
         C(catalog.Entries.All(e => e.LicenseEvidenceUrl.StartsWith("https://",
             StringComparison.OrdinalIgnoreCase)),
             "every shipped entry has an HTTPS licence evidence URL");
+
+        // --- Windows provisioning row (full-activation, 2026-12-26) ---------
+        // The shipped app resolves the upscale artifact through exactly this
+        // entry on Windows; these pins keep a catalogue edit from silently
+        // moving the provisioning decision (platform, digest, provider) to
+        // something else.
+        var onnx = catalog.Entry("swin2sr-x4-onnx");
+        C(onnx is not null, "the Windows ONNX provisioning row ships");
+        if (onnx is not null)
+        {
+            C(onnx.Supports("windows-x64"),
+                "the ONNX row is advertised on windows-x64");
+            C(!onnx.Supports("macos-arm64"), "the ONNX row is not advertised on macOS");
+            C(onnx.Capabilities.SequenceEqual(new[] { "upscale.4x" }),
+                "the ONNX row advertises upscale.4x only");
+            C(onnx.Version == "onnx-1.0.0" && onnx.Format == "onnx",
+                "the ONNX row pins the onnx-1.0.0 artifact", $"{onnx.Format}/{onnx.Version}");
+            C(onnx.RequiredProvider == "windows-onnxruntime",
+                "the ONNX row requires the Windows ONNX provider");
+            C(onnx.MinimumContractVersion == "1", "the ONNX row carries contract version 1");
+            C(onnx.Files.Count == 1 && onnx.Files[0].Path == "onnx/model.onnx"
+                && onnx.Files[0].SizeBytes == 53_827_735L
+                && onnx.Files[0].Sha256 ==
+                    "987d88b356554161cbb8f67b7a8f4162cad6dc147839c344e3d5142140f25d6f",
+                "the ONNX row pins the Cycle-3 measured artifact bytes");
+            C(onnx.SizeBytes == 53_827_735L,
+                "the ONNX row's aggregate size is its single file size");
+            C(onnx.Sha256 == ManifestDigest(onnx),
+                "the ONNX row's digest matches its file manifest", onnx.Sha256 ?? "(none)");
+        }
+        C(catalog.Entry("swin2sr-x4")?.Supports("windows-x64") == false,
+            "the macOS swin2sr row still refuses windows-x64");
+        var swin = catalog.Entry("swin2sr-x4");
+        C(swin is not null && swin.Sha256 == ManifestDigest(swin),
+            "the macOS swin2sr digest still reproduces from its file manifest");
+        C(catalog.Entries.Count(e => e.Capabilities.Contains("upscale.4x")) == 2,
+            "exactly two rows advertise upscale.4x (macOS torch plus Windows ONNX)");
+    }
+
+    /// <summary>
+    /// Recomputes an entry's aggregate manifest digest: one
+    /// <c>path\nsize\nsha256\n</c> line per pinned file, ordered by path, hashed
+    /// over the UTF-8 bytes. The store itself only ever compares the recorded
+    /// aggregate against the manifest it wrote, so this is the catalogue-side
+    /// integrity pin that catches a re-pinned file list with a stale digest.
+    /// Both shipped swin2sr aggregates were reproduced with this derivation
+    /// against the acquired bytes on 2026-12-26.
+    /// </summary>
+    private static string ManifestDigest(ModelCatalogEntry entry)
+    {
+        var text = string.Concat(entry.Files
+            .OrderBy(f => f.Path, StringComparer.Ordinal)
+            .Select(f => f.Path + "\n" + f.SizeBytes + "\n" + f.Sha256 + "\n"));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))
+            .ToLowerInvariant();
     }
 
     // MARK: Redirect policy (R1)
