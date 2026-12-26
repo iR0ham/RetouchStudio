@@ -17,6 +17,13 @@ public static class Protocol
     // Additive in contract 1: a capability this adapter or platform does not
     // provide. Maps to E_UNSUPPORTED on the host.
     public const int Unsupported = -32020;
+    // Worker-range codes keep the shared numeric meanings from the macOS
+    // protocol: E_MODEL_MISSING, E_CANCELLED, E_INVALID_INPUT (PATH_DENIED
+    // family) and E_MODEL_UNVERIFIED (CHECKSUM_MISMATCH family).
+    public const int ModelMissing = -32011;
+    public const int Cancelled = -32014;
+    public const int PathDenied = -32015;
+    public const int ModelUnverified = -32019;
 
     public static JsonObject Success(JsonNode? id, JsonObject result) => new()
     {

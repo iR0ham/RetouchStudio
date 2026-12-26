@@ -273,6 +273,19 @@ was relaxed. In the `macOS Integration` verdict list the worker pin moved from
 this head exists yet, so the widened gate itself is unverified until CI executes
 it.
 
+**Addendum (2026-12-17, owner order 2026-12-16 — export-touching HOLD modes).** The
+`Windows App` job's UI smoke step now runs six modes by default (recovery, recoveryno,
+guard, compare, zoom, workspace). The other nine (golden, project, batch, crop,
+batchcancel, errors, drop, exportcancel, exportclose) touch exports and are HELD:
+`Tools/build-windows.ps1` invokes them only behind an explicit `-AllowUiHoldModes`
+switch and prints that they are not invoked, and `Windows/RetouchStudio.UiTests/
+Program.cs` refuses a direct HOLD call unless `RETOUCHSTUDIO_UI_ALLOW_HOLD=1` is set —
+which the script does only inside its opt-in region. Neither workflow file names the
+switch or the token, so no CI run can reach the nine modes; the prevention lives in
+non-workflow files and `UiHoldModePrevention` in the host suite pins all three sides.
+The 2026-11-13 to 2026-11-27 runs recorded below predate the split and ran the full
+set; a future `Windows App` run shows six UI verdict lines unless a person opts in.
+
 **2026-11-17, executed.** Run `44145839011` on head `fec5930` ran that widened
 gate: `Windows App` passed in 14m16s with its step
 "Assert every Windows verdict was reported" succeeding, and the job log carries
@@ -4863,7 +4876,7 @@ because they are two attempts of one PR, and the earlier one is the only record 
 | figure | value | source class | exact source |
 |---|---|---|---|
 | Windows host checks | **405** | runner log | `WINDOWS HOST TESTS: PASS (405 checks)` in jobs `140792279297`, `140790230646`, `140699497444`, `140614231722` and `137454625859` (run `45101960656`) |
-| UI-automation passes | **14** | runner log | 14 `UI HOST TESTS: PASS` lines per `Windows App` job, all five runs above |
+| UI-automation passes | **14** | runner log | 14 `UI HOST TESTS: PASS` lines per `Windows App` job, all five runs above; true of those runs — the harness gained its 15th verdict print in commit `9354714` (still 14 at `2ccfd15`; `ba5f638` guarded the print sites without changing their number), and since 2026-12-17 the script's default CI set is the six authorized modes unless `-AllowUiHoldModes` opts in |
 | Windows `StudioCore` checks | **288** | runner log | `StudioCore: 288 checks passed` in jobs `140792279286`, `140790230793`, `140699497164`, `140614231918` |
 | ABI checks | **104** | runner log | `ABI TESTS: PASS (104 checks)`, same four jobs |
 | UPDATE NETWORK checks | **413** | pinned literal + local execution | `.github/workflows/ci.yml:294` needle and this sweep's own run: `UPDATE NETWORK TESTS: PASS (413 checks)`, `UNIT_RC=0` |
