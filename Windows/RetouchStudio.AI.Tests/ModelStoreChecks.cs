@@ -175,6 +175,7 @@ public static class ModelStoreChecks
         Guarded("legacy nested trees [M21]", RunLegacyNested);
         Guarded("legacy adoption depth [M22]", RunLegacyAdoptionDepth);
         Guarded("legacy recovery states [M23]", RunLegacyAdoptionRecovery);
+        Guarded("legacy two flat parents [M24]", RunLegacyTwoSegmentFlat);
         RunProductionCatalog();
         RunRedirects();
         RunRawLocationSeam();
@@ -1282,6 +1283,8 @@ public static class ModelStoreChecks
                 "[M22] the decoy directory is never adopted as a legacy install");
             ExpectCode(() => decoy.MigrateLegacyAsync(decoyEntry).GetAwaiter().GetResult(),
                 "E_MODEL_MISSING", "[M22] the decoy tree refuses adoption", C);
+            C(File.Exists(Path.Combine(decoyOnnx, "notes.txt")),
+                "[M22] the refused decoy tree keeps its unrelated file");
 
             // C2-6: dot directories are skipped; attribute-hidden ones are not.
             var dotted = MakeTrackedNestedStore(server, roots);
@@ -1409,6 +1412,63 @@ public static class ModelStoreChecks
                 "onnx", "payload.bin")),
                 "[M23] the refused adoption left the stray flat files alone");
 
+            // CR N2 (C1 item 7): the mixed install-plus-residue state,
+            // pinned as documented behaviour, plus the reclaim limits: the
+            // residue is invisible to Versions and DiskUsage, survives
+            // DeleteAll, and only becomes adoptable again once every real
+            // version is gone.
+            var mixedRecord = conflict.Records().First(r => r.Id == "fixture-nested");
+            C(mixedRecord.Versions.Count == 2 &&
+              !mixedRecord.Versions.Any(v => v.Version == "onnx"),
+                "[M23] the flat residue beside real versions is not listed as a version",
+                string.Join(",", mixedRecord.Versions.Select(v => v.Version)));
+            C(conflict.DiskUsage() == 1025,
+                "[M23] documented: DiskUsage beside flat residue counts versioned trees only",
+                $"{conflict.DiskUsage()}");
+            conflict.DeleteAll(conflictEntry);
+            C(File.Exists(Path.Combine(conflict.Layout.ModelDirectory("fixture-nested"),
+                "onnx", "payload.bin")) &&
+              File.Exists(Path.Combine(conflict.Layout.ModelDirectory("fixture-nested"),
+                "config.json")),
+                "[M23] documented: DeleteAll cannot reclaim the flat residue");
+            var residueRecord = conflict.Records().First(r => r.Id == "fixture-nested");
+            C(residueRecord.Versions.Count == 0 && residueRecord.ActiveVersion is null,
+                "[M23] DeleteAll removed both versions and the pointer with them",
+                string.Join(",", residueRecord.Versions.Select(v => v.Version)));
+            var residueLegacy = conflict.LegacyBytes(conflictEntry);
+            C(residueLegacy == 26,
+                "[M23] the surviving residue becomes adoptable once versions are gone",
+                $"{residueLegacy}");
+            var reAdopted = NestedAdopt(conflict, conflictEntry,
+                "[M23] the surviving residue can still be adopted after DeleteAll");
+            C(reAdopted && SafeVerify(conflict, conflictEntry, "1.0.0")
+                is { Ok: true, Checked: 2 },
+                "[M23] the re-adopted residue verifies as a normal version");
+
+            // CR N2 (C1 item 7): the true install-over-legacy shape - a real
+            // InstallAsync runs while an eligible flat tree already exists.
+            var over = MakeTrackedNestedStore(server, roots);
+            var overEntry = over.Catalog.Entry("fixture-nested")!;
+            var overFlat = over.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(overFlat, "fixture-one\n");
+            over.InstallAsync(overEntry).GetAwaiter().GetResult();
+            var overRecord = over.Records().First(r => r.Id == "fixture-nested");
+            C(overRecord.Versions.Count == 1 &&
+              overRecord.Versions[0].Version == "1.0.0" &&
+              overRecord.ActiveVersion == "1.0.0",
+                "[M23] installing over a flat legacy tree yields exactly one version",
+                string.Join(",", overRecord.Versions.Select(v => v.Version)));
+            C(File.Exists(Path.Combine(overFlat, "onnx", "payload.bin")) &&
+              File.Exists(Path.Combine(overFlat, "config.json")),
+                "[M23] documented: install-over-legacy leaves the flat tree untouched");
+            C(over.LegacyBytes(overEntry) is null,
+                "[M23] the versioned install over residue blocks adoption");
+            ExpectCode(() => over.MigrateLegacyAsync(overEntry).GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M23] adoption refuses the install-over-legacy store", C);
+            C(over.DiskUsage() == 506,
+                "[M23] documented: install-over-legacy DiskUsage counts the version only",
+                $"{over.DiskUsage()}");
+
             // C2-9: unsupported layout (deeper nesting only) and the
             // observed NTFS case-insensitivity semantics.
             var deep = MakeTrackedNestedStore(server, roots);
@@ -1424,6 +1484,8 @@ public static class ModelStoreChecks
                 "[M23] two-level-only nesting is not a supported flat layout");
             ExpectCode(() => deep.MigrateLegacyAsync(deepEntry).GetAwaiter().GetResult(),
                 "E_MODEL_MISSING", "[M23] the unsupported layout refuses adoption", C);
+            C(File.Exists(Path.Combine(deepOnnx, "sub", "payload.bin")),
+                "[M23] the refused unsupported tree keeps its deeper file");
             var cased = MakeTrackedNestedStore(server, roots);
             var casedEntry = cased.Catalog.Entry("fixture-nested")!;
             var casedFlat = cased.Layout.ModelDirectory("fixture-nested");
@@ -1653,6 +1715,185 @@ public static class ModelStoreChecks
                 "[M23] DeleteAll removes the adopted version tree");
             C(adoptedDisk.LegacyBytes(adoptedDiskEntry) is null && adoptedOk,
                 "[M23] after DeleteAll there is no flat tree left to adopt (bytes moved)");
+        }
+        finally
+        {
+            DeleteRoots(roots);
+        }
+    }
+
+    // MARK: CR N1 two distinct flat parents ([M24])
+
+    /// <summary>
+    /// A catalog whose files live under TWO distinct first path segments
+    /// (onnx/ and vae/) plus one root file. IsLegacyFlatParent must skip
+    /// both segment parents and one MigrateLegacyAsync call must move all
+    /// three byte trees - a shape NestedFixtureJson's single-segment
+    /// catalog cannot express, so this fixture is a new const and
+    /// NestedFixtureJson stays untouched (its dd054126... digest, 26 B
+    /// totals and Checked: 2 expectations are load-bearing). The entry
+    /// sha256 below is fixture identity, self-consistent like the nested
+    /// fixture's, not a hash of the bytes.
+    /// </summary>
+    private const string TwoSegmentFixtureJson = """
+    {
+      "schema": "retouchstudio.model-catalog/1",
+      "catalogVersion": "fixture-two-1",
+      "entries": [
+        {
+          "id": "fixture-two",
+          "name": "fixture-two",
+          "capabilities": ["upscale.4x"],
+          "version": "1.0.0",
+          "format": "fixture",
+          "files": [
+            {
+              "path": "onnx/payload.bin",
+              "sizeBytes": 12,
+              "sha256": "5a15b8070a29a440f6d9ee66b79a1c58affda21d4f48d71758fd4c292d085def",
+              "sourceUrl": "{base}/good/onnx/payload.bin"
+            },
+            {
+              "path": "vae/weights.bin",
+              "sizeBytes": 12,
+              "sha256": "ef6ae5df36b337526ac3920ce78b15856d2df97e4c579105a82c1ffc50c5b31b",
+              "sourceUrl": "{base}/good/vae/weights.bin"
+            },
+            {
+              "path": "config.json",
+              "sizeBytes": 14,
+              "sha256": "db38e05640292505d2b3ee6c3571e1160a38e9a9fbbbc758511066df6bc9a400",
+              "sourceUrl": "{base}/good/config.json"
+            }
+          ],
+          "sizeBytes": 38,
+          "sha256": "722f4ba5f32155a93fb8051fb976293d8ac666b61f7bbe08c673c1361a304109",
+          "sourceUrl": "{base}/good",
+          "codeLicense": "MIT",
+          "weightsLicense": "MIT",
+          "licenseEvidenceUrl": "{base}/good",
+          "platforms": ["macos-arm64", "windows-x64"],
+          "requiredProvider": "cpu",
+          "minimumContractVersion": "1",
+          "preprocess": { "id": "fixture-rgb8", "version": "1" },
+          "deterministic": true,
+          "notes": "Deterministic test fixture; never a product model."
+        }
+      ]
+    }
+    """;
+
+    private static ModelStore MakeTrackedTwoSegmentStore(FixtureServer server,
+        List<string> roots)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"rspr175-{Guid.NewGuid():N}");
+        roots.Add(root);
+        return new ModelStore(root,
+            ModelCatalog.LoadJson(TwoSegmentFixtureJson.Replace("{base}", server.Base),
+                allowLocalHttp: true),
+            "windows-x64", true);
+    }
+
+    private static void WriteTwoSegmentFlat(string modelDirectory)
+    {
+        Directory.CreateDirectory(Path.Combine(modelDirectory, "onnx"));
+        File.WriteAllText(Path.Combine(modelDirectory, "onnx", "payload.bin"),
+            "fixture-one\n");
+        Directory.CreateDirectory(Path.Combine(modelDirectory, "vae"));
+        File.WriteAllText(Path.Combine(modelDirectory, "vae", "weights.bin"),
+            "fixture-vae\n");
+        File.WriteAllText(Path.Combine(modelDirectory, "config.json"),
+            "nested-config\n");
+    }
+
+    private static void RunLegacyTwoSegmentFlat()
+    {
+        Console.WriteLine("[M24] two distinct flat parents: both skipped, both adopted; unrelated dirs still block");
+        var roots = new List<string>();
+        try
+        {
+            using var server = new FixtureServer();
+
+            // CR N1 half 1: an eligible two-segment flat install adopts in
+            // one call; a non-empty dot directory rides alongside untouched.
+            var both = MakeTrackedTwoSegmentStore(server, roots);
+            var bothEntry = both.Catalog.Entry("fixture-two")!;
+            var bothFlat = both.Layout.ModelDirectory("fixture-two");
+            WriteTwoSegmentFlat(bothFlat);
+            var stash = Path.Combine(bothFlat, ".stash");
+            Directory.CreateDirectory(stash);
+            File.WriteAllText(Path.Combine(stash, "keep.dat"), "keep me");
+            var bothRecord = both.Records().First(r => r.Id == "fixture-two");
+            C(bothRecord.Versions.Count == 0,
+                "[M24] every catalog-segment flat parent is skipped, not just the first",
+                string.Join(",", bothRecord.Versions.Select(v => v.Version)));
+            C(both.LegacyBytes(bothEntry) == 38,
+                "[M24] detection sums all flat parents",
+                $"{both.LegacyBytes(bothEntry)}");
+            var requestsBefore = server.Count;
+            var adopted = NestedAdopt(both, bothEntry,
+                "[M24] one adoption call moves every flat parent");
+            C(server.Count == requestsBefore,
+                "[M24] the multi-parent adoption used hashes, not the network");
+            var bothVersion = both.Layout.VersionDirectory("fixture-two", "1.0.0");
+            C(adopted &&
+              File.ReadAllText(Path.Combine(bothVersion, "onnx", "payload.bin"))
+                  == "fixture-one\n" &&
+              File.ReadAllText(Path.Combine(bothVersion, "vae", "weights.bin"))
+                  == "fixture-vae\n" &&
+              File.ReadAllText(Path.Combine(bothVersion, "config.json"))
+                  == "nested-config\n",
+                "[M24] all three files landed in the version tree byte-identical");
+            C(!File.Exists(Path.Combine(bothFlat, "onnx", "payload.bin")) &&
+              !File.Exists(Path.Combine(bothFlat, "vae", "weights.bin")) &&
+              !File.Exists(Path.Combine(bothFlat, "config.json")),
+                "[M24] the flat bytes were moved, not copied");
+            var bothVerify = SafeVerify(both, bothEntry, "1.0.0");
+            C(bothVerify is { Ok: true, Checked: 3 },
+                "[M24] the multi-parent adoption verifies",
+                bothVerify is null ? "no report" : string.Join("/",
+                    bothVerify.Problems.Select(p => p.Reason)));
+            var bothTrees = Directory
+                .EnumerateDirectories(bothFlat)
+                .Select(Path.GetFileName)
+                .Where(name => !string.IsNullOrEmpty(name) && !name!.StartsWith('.'))
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToList();
+            C(string.Join(",", bothTrees) == "1.0.0",
+                "[M24] pruning removed both emptied segment parents",
+                string.Join(",", bothTrees));
+            C(Directory.Exists(stash) &&
+              File.ReadAllText(Path.Combine(stash, "keep.dat")) == "keep me",
+                "[M24] adoption leaves a non-empty dot directory untouched");
+            ExpectCode(() => both.MigrateLegacyAsync(bothEntry).GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M24] the adopted two-parent store refuses a second adoption", C);
+
+            // CR N1 half 2: an unrelated manifest-less directory beside the
+            // two segment parents still blocks detection and adoption - the
+            // conservative rule composes with multi-parent classification.
+            var blocked = MakeTrackedTwoSegmentStore(server, roots);
+            var blockedEntry = blocked.Catalog.Entry("fixture-two")!;
+            var blockedFlat = blocked.Layout.ModelDirectory("fixture-two");
+            WriteTwoSegmentFlat(blockedFlat);
+            var junkDir = Path.Combine(blockedFlat, "junk");
+            Directory.CreateDirectory(junkDir);
+            File.WriteAllText(Path.Combine(junkDir, "other.dat"), "other");
+            var blockedRecord = blocked.Records().First(r => r.Id == "fixture-two");
+            C(blockedRecord.Versions.Count == 1 &&
+              blockedRecord.Versions[0].Version == "junk" &&
+              !blockedRecord.Versions[0].ManifestOk,
+                "[M24] beside two flat parents only the unrelated directory is listed",
+                string.Join(",", blockedRecord.Versions.Select(v => v.Version)));
+            C(blocked.LegacyBytes(blockedEntry) is null,
+                "[M24] the unrelated manifest-less directory still blocks two-parent detection");
+            ExpectCode(() => blocked.MigrateLegacyAsync(blockedEntry)
+                    .GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M24] the blocked two-parent store refuses adoption", C);
+            C(File.Exists(Path.Combine(blockedFlat, "onnx", "payload.bin")) &&
+              File.Exists(Path.Combine(blockedFlat, "vae", "weights.bin")) &&
+              File.Exists(Path.Combine(blockedFlat, "config.json")) &&
+              File.Exists(Path.Combine(junkDir, "other.dat")),
+                "[M24] the refusal left all four files exactly where they were");
         }
         finally
         {
