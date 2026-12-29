@@ -384,6 +384,8 @@ public sealed class ModelStore
             ModelManifest? manifest = null;
             try { manifest = ReadManifest(directory); }
             catch (ModelStoreError) { }
+            if (manifest is null && IsLegacyFlatParent(entry, modelDirectory, name))
+                continue;
             result.Add(new ModelVersionState
             {
                 Version = name,
@@ -399,6 +401,39 @@ public sealed class ModelStore
         return result
             .OrderByDescending(v => v.Version, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    /// <summary>
+    /// True when <c>name</c> is only the parent directory of an old-CLI flat
+    /// install, not a version. The pre-versioning CLI wrote each catalog file
+    /// under <c>models/&lt;id&gt;/&lt;file.path&gt;</c>, so an entry whose
+    /// paths contain a separator (the swin2sr ONNX tree's
+    /// <c>onnx/model.onnx</c>) leaves a real directory such as <c>onnx</c>
+    /// inside the model directory. Counting it as a version hid the install
+    /// from <see cref="LegacyBytes"/>, which made the flat tree unadoptable,
+    /// double-counted disk usage and let <c>DeleteAll</c> quarantine a file
+    /// tree no version manifest owns. A directory is treated as flat layout
+    /// only when it carries no manifest, its name is exactly the first path
+    /// segment of some catalog file (a strict sub-path), and that file's full
+    /// path exists beneath it. Manifest-backed directories always count as
+    /// versions, so a versioned store still blocks adoption even beside stray
+    /// flat files, and unrelated manifest-less directories still count too.
+    /// </summary>
+    private static bool IsLegacyFlatParent(
+        ModelCatalogEntry entry, string modelDirectory, string name)
+    {
+        foreach (var file in entry.Files)
+        {
+            var normalized = file.Path.Replace('\\', '/');
+            var slash = normalized.IndexOf('/');
+            if (slash <= 0 || slash == normalized.Length - 1) continue;
+            if (!string.Equals(normalized[..slash], name,
+                    StringComparison.OrdinalIgnoreCase)) continue;
+            var flat = System.IO.Path.Combine(
+                modelDirectory, normalized.Replace('/', System.IO.Path.DirectorySeparatorChar));
+            if (File.Exists(flat)) return true;
+        }
+        return false;
     }
 
     public ModelActivePointer? ActivePointer(string id)

@@ -172,6 +172,7 @@ public static class ModelStoreChecks
         RunPointers();
         RunLegacy();
         RunLegacyLeases();
+        RunLegacyNested();
         RunProductionCatalog();
         RunRedirects();
         RunRawLocationSeam();
@@ -827,6 +828,147 @@ public static class ModelStoreChecks
         second.MigrateLegacyAsync(secondEntry).GetAwaiter().GetResult();
         C(second.ActivePointer("fixture-good")?.Version == "1.0.0",
             "adoption succeeds after the worker exits");
+    }
+
+    private const string NestedFixtureJson = """
+    {
+      "schema": "retouchstudio.model-catalog/1",
+      "catalogVersion": "fixture-nested-1",
+      "entries": [
+        {
+          "id": "fixture-nested",
+          "name": "fixture-nested",
+          "capabilities": ["upscale.4x"],
+          "version": "1.0.0",
+          "format": "fixture",
+          "files": [
+            {
+              "path": "onnx/payload.bin",
+              "sizeBytes": 12,
+              "sha256": "5a15b8070a29a440f6d9ee66b79a1c58affda21d4f48d71758fd4c292d085def",
+              "sourceUrl": "{base}/good/onnx/payload.bin"
+            },
+            {
+              "path": "config.json",
+              "sizeBytes": 14,
+              "sha256": "db38e05640292505d2b3ee6c3571e1160a38e9a9fbbbc758511066df6bc9a400",
+              "sourceUrl": "{base}/good/config.json"
+            }
+          ],
+          "sizeBytes": 26,
+          "sha256": "dd054126cce3eb81aba8aef5f2247fc607a5f5769818ef4e6d08b0cc41e53a28",
+          "sourceUrl": "{base}/good",
+          "codeLicense": "MIT",
+          "weightsLicense": "MIT",
+          "licenseEvidenceUrl": "{base}/good",
+          "platforms": ["macos-arm64", "windows-x64"],
+          "requiredProvider": "cpu",
+          "minimumContractVersion": "1",
+          "preprocess": { "id": "fixture-rgb8", "version": "1" },
+          "deterministic": true,
+          "notes": "Deterministic test fixture; never a product model."
+        }
+      ]
+    }
+    """;
+
+    private static ModelStore MakeNestedStore(FixtureServer server) =>
+        new(Path.Combine(Path.GetTempPath(), $"rsstore-{Guid.NewGuid():N}"),
+            ModelCatalog.LoadJson(NestedFixtureJson.Replace("{base}", server.Base),
+                allowLocalHttp: true),
+            "windows-x64", true);
+
+    private static void WriteNestedFlat(string modelDirectory, string onnxBytes)
+    {
+        Directory.CreateDirectory(Path.Combine(modelDirectory, "onnx"));
+        File.WriteAllText(Path.Combine(modelDirectory, "onnx", "payload.bin"), onnxBytes);
+        File.WriteAllText(Path.Combine(modelDirectory, "config.json"), "nested-config\n");
+    }
+
+    private static void RunLegacyNested()
+    {
+        // The pre-versioning CLI wrote models/<id>/<file.path> and kept the
+        // catalog's relative layout, so an entry like swin2sr-x4-onnx
+        // (onnx/model.onnx) puts a real directory named "onnx" inside the
+        // model directory. InstalledVersions counted every subdirectory as a
+        // version, so LegacyBytes bailed on its "already versioned" guard:
+        // adoption was structurally unreachable for every sub-path entry, the
+        // Model Manager showed a phantom version row instead of the Adopt
+        // affordance, and DeleteAll walked the flat tree as if it were a
+        // version - quarantining models/<id>/onnx under a lock the worker
+        // never takes. [M16] only covered a single flat file, so this stayed
+        // invisible.
+        Console.WriteLine("[M21] sub-path flat trees (legacy onnx layout) are adoptable");
+        using var server = new FixtureServer();
+        server.Serve("/good/onnx/payload.bin", "fixture-one\n");
+        server.Serve("/good/config.json", "nested-config\n");
+        var store = MakeNestedStore(server);
+        var entry = store.Catalog.Entry("fixture-nested")!;
+        var flat = store.Layout.ModelDirectory("fixture-nested");
+        WriteNestedFlat(flat, "fixture-one\n");
+
+        var record = store.Records().First(r => r.Id == "fixture-nested");
+        C(record.Versions.Count == 0, "the flat tree's onnx directory is not a version",
+            string.Join(",", record.Versions.Select(v => v.Version)));
+        C(store.LegacyBytes(entry) == 26, "the nested flat tree is detected for adoption");
+        C(server.Count == 0, "nested detection made no request");
+        store.MigrateLegacyAsync(entry).GetAwaiter().GetResult();
+        C(server.Count == 0, "nested adoption used hashes, not the network");
+        C(!File.Exists(Path.Combine(flat, "onnx", "payload.bin")),
+            "the adopted nested file left the flat tree");
+        C(File.Exists(Path.Combine(store.Layout.VersionDirectory("fixture-nested", "1.0.0"),
+            "onnx", "payload.bin")), "the version tree preserved the catalog sub-path");
+        C(store.ActivePointer("fixture-nested")?.Version == "1.0.0",
+            "the adopted nested install is active");
+        C(store.Verify(entry, "1.0.0", true).Ok, "the adopted nested tree verifies");
+
+        // Integrity is untouched by the classification fix: a same-size,
+        // wrong-bytes flat file is still refused by the catalog SHA-256 and
+        // stays exactly where it was; a wrong-size file is refused too.
+        var tampered = MakeNestedStore(server);
+        var tamperedEntry = tampered.Catalog.Entry("fixture-nested")!;
+        var tamperedFlat = tampered.Layout.ModelDirectory("fixture-nested");
+        WriteNestedFlat(tamperedFlat, "fixture-two\n");
+        C(tampered.LegacyBytes(tamperedEntry) == 26,
+            "a tampered nested tree is still detected as a legacy install");
+        ExpectCode(() => tampered.MigrateLegacyAsync(tamperedEntry)
+                .GetAwaiter().GetResult(),
+            "E_MODEL_UNVERIFIED", "the tampered nested file is refused adoption", C);
+        C(File.Exists(Path.Combine(tamperedFlat, "onnx", "payload.bin")),
+            "the refused tampered file stayed where it was");
+        var sized = MakeNestedStore(server);
+        var sizedEntry = sized.Catalog.Entry("fixture-nested")!;
+        WriteNestedFlat(sized.Layout.ModelDirectory("fixture-nested"),
+            "fixture-one\nfixture-one\n");
+        ExpectCode(() => sized.MigrateLegacyAsync(sizedEntry).GetAwaiter().GetResult(),
+            "E_MODEL_UNVERIFIED", "the size-mismatched nested file is refused adoption", C);
+
+        // The versioned guard keeps its teeth: a manifest-backed version next
+        // to a stray flat sub-path directory must still block adoption.
+        var both = MakeNestedStore(server);
+        var bothEntry = both.Catalog.Entry("fixture-nested")!;
+        both.InstallAsync(bothEntry).GetAwaiter().GetResult();
+        Directory.CreateDirectory(Path.Combine(
+            both.Layout.ModelDirectory("fixture-nested"), "onnx"));
+        File.WriteAllText(Path.Combine(both.Layout.ModelDirectory("fixture-nested"),
+            "onnx", "payload.bin"), "fixture-one\n");
+        C(both.LegacyBytes(bothEntry) is null,
+            "a manifest-backed version still blocks legacy detection");
+        C(both.Records().First(r => r.Id == "fixture-nested").Versions
+            .Any(v => v.Version == "1.0.0"), "the real version is still listed");
+
+        // DeleteAll must not eat the flat tree on its way past nothing.
+        var guarded = MakeNestedStore(server);
+        var guardedEntry = guarded.Catalog.Entry("fixture-nested")!;
+        var guardedFlat = guarded.Layout.ModelDirectory("fixture-nested");
+        WriteNestedFlat(guardedFlat, "fixture-one\n");
+        guarded.DeleteAll(guardedEntry);
+        C(File.Exists(Path.Combine(guardedFlat, "onnx", "payload.bin")),
+            "DeleteAll no longer quarantines the flat tree's sub-path directory");
+        C(File.Exists(Path.Combine(guardedFlat, "config.json")),
+            "DeleteAll leaves the whole flat install for adoption");
+        C(guarded.LegacyBytes(guardedEntry) == 26,
+            "the flat install is still adoptable after DeleteAll");
     }
 
     private static void RunProductionCatalog()
