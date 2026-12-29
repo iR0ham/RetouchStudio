@@ -172,7 +172,9 @@ public static class ModelStoreChecks
         RunPointers();
         RunLegacy();
         RunLegacyLeases();
-        RunLegacyNested();
+        Guarded("legacy nested trees [M21]", RunLegacyNested);
+        Guarded("legacy adoption depth [M22]", RunLegacyAdoptionDepth);
+        Guarded("legacy recovery states [M23]", RunLegacyAdoptionRecovery);
         RunProductionCatalog();
         RunRedirects();
         RunRawLocationSeam();
@@ -969,6 +971,693 @@ public static class ModelStoreChecks
             "DeleteAll leaves the whole flat install for adoption");
         C(guarded.LegacyBytes(guardedEntry) == 26,
             "the flat install is still adoptable after DeleteAll");
+    }
+
+    // MARK: PR #175 finalization matrix ([M22], [M23])
+
+    /// <summary>
+    /// Runs one section so a single unexpected throw is reported as one FAIL
+    /// line instead of aborting the suite. The pre-fix baseline (9bdc564a)
+    /// fails structurally inside [M21]; the guard keeps [M22] and [M23]
+    /// evidence in the same log. Post-fix nothing throws, so the guard is
+    /// invisible there.
+    /// </summary>
+    private static void Guarded(string name, Action body)
+    {
+        try
+        {
+            body();
+        }
+        catch (Exception error)
+        {
+            C(false, $"{name} survived every sub-case",
+                $"{error.GetType().Name}: {error.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Adoptions that a corrected build must complete go through this: the
+    /// error becomes an assertion FAIL instead of a fatal exception, so one
+    /// run against the pre-fix store reports every scenario.
+    /// </summary>
+    private static (ModelVersionState? State, Exception? Error) Adopt(ModelStore store,
+        ModelCatalogEntry entry)
+    {
+        try
+        {
+            return (store.MigrateLegacyAsync(entry).GetAwaiter().GetResult(), null);
+        }
+        catch (Exception error)
+        {
+            return (null, error);
+        }
+    }
+
+    private static string CodeOf(Exception? error) => error switch
+    {
+        null => "OK",
+        ModelStoreError storeError => storeError.Code,
+        _ => error.GetType().Name,
+    };
+
+    /// <summary>True only when the full verification passes; a missing tree
+    /// reports null instead of throwing, so dependents stay assertion-safe.</summary>
+    private static ModelVerifyReport? SafeVerify(ModelStore store, ModelCatalogEntry entry,
+        string version)
+    {
+        try
+        {
+            return store.Verify(entry, version, true);
+        }
+        catch (ModelStoreError)
+        {
+            return null;
+        }
+    }
+
+    private static bool NestedAdopt(ModelStore store, ModelCatalogEntry entry, string label)
+    {
+        var (state, error) = Adopt(store, entry);
+        C(error is null && state?.Version == entry.Version, label, CodeOf(error));
+        return error is null;
+    }
+
+    /// <summary>
+    /// A disposable nested store whose %TEMP% root is tracked so the section
+    /// deletes it on the way out. The rspr175- prefix keeps this suite's own
+    /// cleanup provable without touching roots older sections left behind.
+    /// </summary>
+    private static ModelStore MakeTrackedNestedStore(FixtureServer server, List<string> roots)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"rspr175-{Guid.NewGuid():N}");
+        roots.Add(root);
+        return new ModelStore(root,
+            ModelCatalog.LoadJson(NestedFixtureJson.Replace("{base}", server.Base),
+                allowLocalHttp: true),
+            "windows-x64", true);
+    }
+
+    private static void DeleteRoots(List<string> roots)
+    {
+        foreach (var root in roots)
+        {
+            try { Directory.Delete(root, true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>Writes a syntactically valid manifest directly, bypassing the
+    /// install pipeline, to construct on-disk states adoption alone cannot.</summary>
+    private static void WriteRawManifest(string versionDirectory, string modelId,
+        string version, string manifestSha256)
+    {
+        Directory.CreateDirectory(versionDirectory);
+        Directory.CreateDirectory(Path.Combine(versionDirectory, "onnx"));
+        File.WriteAllText(Path.Combine(versionDirectory, "manifest.json"), """
+        {"schema":"retouchstudio.model-manifest/1","modelId":"%ID%","version":"%VER%",
+         "catalogVersion":"fixture-nested-1","manifestSha256":"%SHA%",
+         "files":[{"path":"onnx/payload.bin","sizeBytes":12,
+          "sha256":"5a15b8070a29a440f6d9ee66b79a1c58affda21d4f48d71758fd4c292d085def"},
+          {"path":"config.json","sizeBytes":14,
+          "sha256":"db38e05640292505d2b3ee6c3571e1160a38e9a9fbbbc758511066df6bc9a400"}],
+         "installedAt":1770000000.0}
+        """.Replace("%ID%", modelId).Replace("%VER%", version).Replace("%SHA%", manifestSha256));
+    }
+
+    private static void RunLegacyAdoptionDepth()
+    {
+        Console.WriteLine("[M22] legacy adoption depth: byte integrity, idempotence, restart, negative trees");
+        var roots = new List<string>();
+        try
+        {
+            using var server = new FixtureServer();
+            server.Serve("/good/onnx/payload.bin", "fixture-one\n");
+            server.Serve("/good/config.json", "nested-config\n");
+            var payloadBytes = Encoding.UTF8.GetBytes("fixture-one\n");
+            var configBytes = Encoding.UTF8.GetBytes("nested-config\n");
+
+            // C1: full positive pass over the production-shaped nested tree.
+            var store = MakeTrackedNestedStore(server, roots);
+            var entry = store.Catalog.Entry("fixture-nested")!;
+            var flat = store.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(flat, "fixture-one\n");
+            var pre = store.Records().First(r => r.Id == "fixture-nested");
+            C(pre.Availability == ModelAvailability.Ready,
+                "[M22] a flat nested tree is Ready before adoption");
+            C(pre.Versions.Count == 0 && pre.ActiveVersion is null &&
+              pre.InstalledBytes == 0,
+                "[M22] the flat tree lists no version, no pointer, no installed bytes");
+            var requestsBeforeAdoption = server.Count;
+            var adopted = NestedAdopt(store, entry,
+                "[M22] the production-shaped nested flat tree adopts");
+            C(server.Count == requestsBeforeAdoption,
+                "[M22] the full adoption path used zero network requests");
+            var versionDirectory = store.Layout.VersionDirectory("fixture-nested", "1.0.0");
+            var movedPayload = Path.Combine(versionDirectory, "onnx", "payload.bin");
+            var movedConfig = Path.Combine(versionDirectory, "config.json");
+            C(File.Exists(movedPayload) &&
+              File.ReadAllBytes(movedPayload).SequenceEqual(payloadBytes),
+                "[M22] the moved payload is byte-identical to the flat original");
+            C(File.Exists(movedConfig) &&
+              File.ReadAllBytes(movedConfig).SequenceEqual(configBytes),
+                "[M22] the moved config file is byte-identical to the flat original");
+            C(!File.Exists(Path.Combine(flat, "onnx", "payload.bin")) &&
+              !File.Exists(Path.Combine(flat, "config.json")),
+                "[M22] adoption moves the flat files, leaving no half-copy");
+            var post = store.Records().First(r => r.Id == "fixture-nested");
+            C(post.ActiveVersion == "1.0.0" && post.Versions.Count == 1 &&
+              post.Versions[0].ManifestOk && post.Versions[0].Active,
+                "[M22] the adopted install is visible through the normal snapshot API");
+            C(post.InstalledBytes >= 26,
+                "[M22] the adopted version counts toward installed bytes",
+                $"{post.InstalledBytes}");
+            var verify = SafeVerify(store, entry, "1.0.0");
+            C(verify is { Ok: true, Checked: 2 },
+                "[M22] both adopted files pass a full hash verification",
+                verify is null ? "no report" : string.Join("/",
+                    verify.Problems.Select(p => p.Reason)));
+
+            // C1: repeated adoption is refused and the refusal is a no-op.
+            ExpectCode(() => store.MigrateLegacyAsync(entry).GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] a second adoption attempt is refused", C);
+            C(SafeVerify(store, entry, "1.0.0") is { Ok: true },
+                "[M22] the refused second adoption left the install verifiable");
+            var treeNames = Directory
+                .EnumerateDirectories(store.Layout.ModelDirectory("fixture-nested"))
+                .Select(Path.GetFileName)
+                .Where(name => !string.IsNullOrEmpty(name) && !name!.StartsWith('.'))
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToList();
+            C(string.Join(",", treeNames) == "1.0.0",
+                "[M22] the refused second adoption duplicated no trees",
+                string.Join(",", treeNames));
+
+            // C1: restart persistence - a fresh store over the same root.
+            var reopened = new ModelStore(store.Layout.Root, store.Catalog,
+                "windows-x64", true);
+            var reopenedEntry = reopened.Catalog.Entry("fixture-nested")!;
+            var reRecord = reopened.Records().First(r => r.Id == "fixture-nested");
+            C(reRecord.ActiveVersion == "1.0.0" && reRecord.Versions.Count == 1 &&
+              reRecord.Versions[0].ManifestOk,
+                "[M22] a fresh store over the same root still sees the adopted version");
+            C(SafeVerify(reopened, reopenedEntry, "1.0.0") is { Ok: true } &&
+              reopened.LegacyBytes(reopenedEntry) is null,
+                "[M22] the restart re-verifies by hash and offers no re-adoption");
+            C(Directory.Exists(reopened.Layout.Quarantine) &&
+              Directory.EnumerateDirectories(reopened.Layout.Quarantine).Count() == 0 &&
+              Directory.EnumerateDirectories(reopened.Layout.Staging).Count() == 0,
+                "[M22] adoption left no staging or quarantine directories behind");
+
+            // C1: a current versioned install works untouched and never
+            // offers (or needs) adoption.
+            var installed = MakeTrackedNestedStore(server, roots);
+            var installedEntry = installed.Catalog.Entry("fixture-nested")!;
+            installed.InstallAsync(installedEntry).GetAwaiter().GetResult();
+            var installedVersion = installed.Layout.VersionDirectory("fixture-nested", "1.0.0");
+            C(File.Exists(Path.Combine(installedVersion, "onnx", "payload.bin")) &&
+              File.Exists(Path.Combine(installedVersion, "config.json")),
+                "[M22] a normal nested install preserves catalog sub-paths");
+            C(installed.ActivePointer("fixture-nested")?.Version == "1.0.0" &&
+              SafeVerify(installed, installedEntry, "1.0.0") is { Ok: true } &&
+              installed.LegacyBytes(installedEntry) is null,
+                "[M22] the versioned store is active, verified, and never offers adoption");
+            ExpectCode(() => installed.MigrateLegacyAsync(installedEntry)
+                    .GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] adoption refuses a clean versioned store", C);
+            installed.Delete(installedEntry, "1.0.0");
+            C(!Directory.Exists(installedVersion) &&
+              installed.ActivePointer("fixture-nested") is null,
+                "[M22] Delete removes a current nested version and its pointer");
+
+            // C2-1: one of two catalog files missing, in both orientations.
+            var half = MakeTrackedNestedStore(server, roots);
+            var halfEntry = half.Catalog.Entry("fixture-nested")!;
+            var halfFlat = half.Layout.ModelDirectory("fixture-nested");
+            Directory.CreateDirectory(Path.Combine(halfFlat, "onnx"));
+            File.WriteAllText(Path.Combine(halfFlat, "onnx", "payload.bin"),
+                "fixture-one\n");
+            C(half.LegacyBytes(halfEntry) is null,
+                "[M22] a flat tree missing its second catalog file is not detected");
+            ExpectCode(() => half.MigrateLegacyAsync(halfEntry).GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] the incomplete flat tree refuses adoption", C);
+            C(File.Exists(Path.Combine(halfFlat, "onnx", "payload.bin")),
+                "[M22] the refused half-tree keeps its only file");
+            var tail = MakeTrackedNestedStore(server, roots);
+            var tailEntry = tail.Catalog.Entry("fixture-nested")!;
+            var tailFlat = tail.Layout.ModelDirectory("fixture-nested");
+            Directory.CreateDirectory(tailFlat);
+            File.WriteAllText(Path.Combine(tailFlat, "config.json"), "nested-config\n");
+            C(tail.LegacyBytes(tailEntry) is null,
+                "[M22] a lone catalog file without the sub-path tree is not detected");
+            ExpectCode(() => tail.MigrateLegacyAsync(tailEntry).GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] the lone trailing file refuses adoption", C);
+
+            // C2-2: empty legacy directories.
+            var emptyDir = MakeTrackedNestedStore(server, roots);
+            var emptyDirEntry = emptyDir.Catalog.Entry("fixture-nested")!;
+            Directory.CreateDirectory(emptyDir.Layout.ModelDirectory("fixture-nested"));
+            C(emptyDir.LegacyBytes(emptyDirEntry) is null,
+                "[M22] an empty model directory is not a legacy install");
+            ExpectCode(() => emptyDir.MigrateLegacyAsync(emptyDirEntry)
+                    .GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] the empty model directory refuses adoption", C);
+            var emptyOnnx = MakeTrackedNestedStore(server, roots);
+            var emptyOnnxEntry = emptyOnnx.Catalog.Entry("fixture-nested")!;
+            Directory.CreateDirectory(Path.Combine(
+                emptyOnnx.Layout.ModelDirectory("fixture-nested"), "onnx"));
+            C(emptyOnnx.Records().First(r => r.Id == "fixture-nested").Versions
+                .Any(v => v.Version == "onnx" && !v.ManifestOk),
+                "[M22] documented conservatism: an empty onnx directory counts as a version");
+            C(emptyOnnx.LegacyBytes(emptyOnnxEntry) is null,
+                "[M22] the empty onnx directory blocks legacy detection as a version");
+            ExpectCode(() => emptyOnnx.MigrateLegacyAsync(emptyOnnxEntry)
+                    .GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] the empty onnx tree refuses adoption", C);
+
+            // C2-3/4: same-size wrong bytes in the second catalog file -
+            // the per-file checksum must catch it before anything moves.
+            var second = MakeTrackedNestedStore(server, roots);
+            var secondEntry = second.Catalog.Entry("fixture-nested")!;
+            var secondFlat = second.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(secondFlat, "fixture-one\n");
+            File.WriteAllText(Path.Combine(secondFlat, "config.json"), "nestex-config\n");
+            C(second.LegacyBytes(secondEntry) == 26,
+                "[M22] detection is size-based, so a checksum-tampered tree is detected");
+            ExpectCode(() => second.MigrateLegacyAsync(secondEntry)
+                    .GetAwaiter().GetResult(),
+                "E_MODEL_UNVERIFIED",
+                "[M22] the tampered second catalog file is refused adoption", C);
+            C(File.Exists(Path.Combine(secondFlat, "onnx", "payload.bin")) &&
+              File.Exists(Path.Combine(secondFlat, "config.json")),
+                "[M22] the refused tree keeps every file exactly where it was");
+            C(!Directory.Exists(second.Layout.VersionDirectory("fixture-nested", "1.0.0")),
+                "[M22] a refused checksum published no partial version tree");
+
+            // C2-5: unrelated subdirectories, in both shapes.
+            var junk = MakeTrackedNestedStore(server, roots);
+            var junkEntry = junk.Catalog.Entry("fixture-nested")!;
+            var junkFlat = junk.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(junkFlat, "fixture-one\n");
+            var backup = Path.Combine(junkFlat, "backup");
+            Directory.CreateDirectory(backup);
+            File.WriteAllText(Path.Combine(backup, "junk.txt"), "junk");
+            C(junk.LegacyBytes(junkEntry) is null,
+                "[M22] documented conservatism: an unrelated manifest-less directory blocks detection");
+            ExpectCode(() => junk.MigrateLegacyAsync(junkEntry).GetAwaiter().GetResult(),
+                "E_MODEL_MISSING",
+                "[M22] adoption never touches an unrelated backup directory", C);
+            C(File.Exists(Path.Combine(backup, "junk.txt")) &&
+              File.Exists(Path.Combine(junkFlat, "onnx", "payload.bin")),
+                "[M22] the refused store keeps both trees intact");
+            var decoy = MakeTrackedNestedStore(server, roots);
+            var decoyEntry = decoy.Catalog.Entry("fixture-nested")!;
+            var decoyOnnx = Path.Combine(decoy.Layout.ModelDirectory("fixture-nested"), "onnx");
+            Directory.CreateDirectory(decoyOnnx);
+            File.WriteAllText(Path.Combine(decoyOnnx, "notes.txt"), "not a model");
+            C(decoy.Records().First(r => r.Id == "fixture-nested").Versions
+                .Any(v => v.Version == "onnx" && !v.ManifestOk),
+                "[M22] a catalog-named directory without the catalog file stays a version");
+            C(decoy.LegacyBytes(decoyEntry) is null,
+                "[M22] the decoy directory is never adopted as a legacy install");
+            ExpectCode(() => decoy.MigrateLegacyAsync(decoyEntry).GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] the decoy tree refuses adoption", C);
+
+            // C2-6: dot directories are skipped; attribute-hidden ones are not.
+            var dotted = MakeTrackedNestedStore(server, roots);
+            var dottedEntry = dotted.Catalog.Entry("fixture-nested")!;
+            var dottedFlat = dotted.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(dottedFlat, "fixture-one\n");
+            var stray = Path.Combine(dottedFlat, ".stray");
+            Directory.CreateDirectory(stray);
+            File.WriteAllText(Path.Combine(stray, "keep.dat"), "keep me");
+            var pruned = Path.Combine(dottedFlat, ".pruned");
+            Directory.CreateDirectory(pruned);
+            C(dotted.LegacyBytes(dottedEntry) == 26,
+                "[M22] a dot-prefixed directory is skipped by the version walk");
+            var (dottedState, dottedError) = Adopt(dotted, dottedEntry);
+            C(dottedError is null, "[M22] adoption succeeds alongside a dot directory",
+                CodeOf(dottedError));
+            C(Directory.Exists(stray)
+                && File.ReadAllText(Path.Combine(stray, "keep.dat")) == "keep me",
+                "[M22] adoption leaves a non-empty dot directory untouched",
+                Directory.Exists(stray) ? "dir kept" : "dir removed");
+            C(!Directory.Exists(pruned),
+                "[M22] documented: post-adoption pruning removes empty dot directories too",
+                Directory.Exists(pruned) ? "empty dot dir survived" : "pruned");
+            var hidden = MakeTrackedNestedStore(server, roots);
+            var hiddenEntry = hidden.Catalog.Entry("fixture-nested")!;
+            var hiddenFlat = hidden.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(hiddenFlat, "fixture-one\n");
+            var hid = Path.Combine(hiddenFlat, "hid");
+            Directory.CreateDirectory(hid);
+            File.WriteAllText(Path.Combine(hid, "junk.txt"), "junk");
+            File.SetAttributes(hid, FileAttributes.Hidden);
+            C(hidden.LegacyBytes(hiddenEntry) is null,
+                "[M22] documented: a hidden non-dot directory counts as a version");
+            ExpectCode(() => hidden.MigrateLegacyAsync(hiddenEntry)
+                    .GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] the hidden-directory store refuses adoption", C);
+
+            // C2-7: incomplete metadata - garbage manifests, wrong identity,
+            // and malformed pointers must not crash or mislabel anything.
+            var garbage = MakeTrackedNestedStore(server, roots);
+            var garbageEntry = garbage.Catalog.Entry("fixture-nested")!;
+            var garbageVersion = garbage.Layout.VersionDirectory("fixture-nested", "1.0.0");
+            Directory.CreateDirectory(garbageVersion);
+            File.WriteAllText(Path.Combine(garbageVersion, "manifest.json"), "{ not json");
+            C(garbage.Records().First(r => r.Id == "fixture-nested").Versions
+                .Any(v => v.Version == "1.0.0" && !v.ManifestOk),
+                "[M22] a garbage manifest keeps the directory a version but unverified");
+            C(SafeVerify(garbage, garbageEntry, "1.0.0") is not { Ok: true },
+                "[M22] the garbage-manifest tree never verifies");
+            C(garbage.LegacyBytes(garbageEntry) is null,
+                "[M22] the garbage-manifest version still blocks adoption");
+            ExpectCode(() => garbage.MigrateLegacyAsync(garbageEntry)
+                    .GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M22] adoption refuses beside a garbage manifest", C);
+            var mislabelled = MakeTrackedNestedStore(server, roots);
+            var misEntry = mislabelled.Catalog.Entry("fixture-nested")!;
+            var misVersion = mislabelled.Layout.VersionDirectory("fixture-nested", "1.0.0");
+            WriteRawManifest(misVersion, "someone-else", "1.0.0", "0" + misEntry.Sha256);
+            File.WriteAllText(Path.Combine(misVersion, "onnx", "payload.bin"),
+                "fixture-one\n");
+            File.WriteAllText(Path.Combine(misVersion, "config.json"), "nested-config\n");
+            C(mislabelled.Records().First(r => r.Id == "fixture-nested").Versions
+                .Any(v => v.Version == "1.0.0" && !v.ManifestOk),
+                "[M22] a manifest with the wrong model id fails the identity check");
+            ExpectCode(() => mislabelled.Activate(misEntry, "1.0.0"),
+                "E_MODEL_UNVERIFIED", "[M22] the mislabelled tree cannot be activated", C);
+            var brokenPointer = MakeTrackedNestedStore(server, roots);
+            Directory.CreateDirectory(brokenPointer.Layout.ModelDirectory("fixture-nested"));
+            File.WriteAllText(brokenPointer.Layout.ActivePath("fixture-nested"), "{oops");
+            C(brokenPointer.Records().First(r => r.Id == "fixture-nested")
+                .ActiveVersion is null,
+                "[M22] a malformed active pointer is tolerated by the snapshot, not active");
+            ExpectCode(() => brokenPointer.ActivePointer("fixture-nested"),
+                "E_MODEL_UNVERIFIED", "[M22] a malformed pointer reports E_MODEL_UNVERIFIED", C);
+            File.WriteAllText(brokenPointer.Layout.ActivePath("fixture-nested"),
+                JsonSerializer.Serialize(new ModelActivePointer
+                {
+                    Schema = ModelActivePointer.SchemaName, ModelId = "someone-else",
+                    Version = "1.0.0", ManifestSha256 = "", ActivatedAt = 0,
+                }));
+            C(brokenPointer.Records().First(r => r.Id == "fixture-nested")
+                .ActiveVersion is null,
+                "[M22] a pointer naming another model never activates this one");
+        }
+        finally
+        {
+            DeleteRoots(roots);
+        }
+    }
+
+    private static void RunLegacyAdoptionRecovery()
+    {
+        Console.WriteLine("[M23] legacy adoption recovery: conflicts, interruptions, integrity gate");
+        var roots = new List<string>();
+        try
+        {
+            using var server = new FixtureServer();
+            server.Serve("/good/onnx/payload.bin", "fixture-one\n");
+            server.Serve("/good/config.json", "nested-config\n");
+
+            // C2-8: conflicting versions - a real version, a fabricated
+            // second manifest version, and a stray flat tree at once.
+            var conflict = MakeTrackedNestedStore(server, roots);
+            var conflictEntry = conflict.Catalog.Entry("fixture-nested")!;
+            conflict.InstallAsync(conflictEntry).GetAwaiter().GetResult();
+            var otherVersion = conflict.Layout.VersionDirectory("fixture-nested", "0.9.0");
+            WriteRawManifest(otherVersion, "fixture-nested", "0.9.0", conflictEntry.Sha256!);
+            File.WriteAllText(Path.Combine(otherVersion, "onnx", "payload.bin"),
+                "fixture-one\n");
+            File.WriteAllText(Path.Combine(otherVersion, "config.json"), "nested-config\n");
+            WriteNestedFlat(conflict.Layout.ModelDirectory("fixture-nested"),
+                "fixture-one\n");
+            var conflictRecord = conflict.Records().First(r => r.Id == "fixture-nested");
+            C(conflictRecord.Versions.Count(v => v.ManifestOk) == 2,
+                "[M23] both manifest-backed versions are listed side by side",
+                string.Join(",", conflictRecord.Versions.Select(v => v.Version)));
+            C(conflictRecord.ActiveVersion == "1.0.0",
+                "[M23] the pointer selects exactly one active version under conflict");
+            C(conflict.LegacyBytes(conflictEntry) is null,
+                "[M23] stray flat bytes beside real versions never re-enter adoption");
+            ExpectCode(() => conflict.MigrateLegacyAsync(conflictEntry)
+                    .GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M23] adoption refuses a conflicted store", C);
+            C(File.Exists(Path.Combine(conflict.Layout.ModelDirectory("fixture-nested"),
+                "onnx", "payload.bin")),
+                "[M23] the refused adoption left the stray flat files alone");
+
+            // C2-9: unsupported layout (deeper nesting only) and the
+            // observed NTFS case-insensitivity semantics.
+            var deep = MakeTrackedNestedStore(server, roots);
+            var deepEntry = deep.Catalog.Entry("fixture-nested")!;
+            var deepOnnx = Path.Combine(deep.Layout.ModelDirectory("fixture-nested"), "onnx");
+            Directory.CreateDirectory(Path.Combine(deepOnnx, "sub"));
+            File.WriteAllText(Path.Combine(deepOnnx, "sub", "payload.bin"),
+                "fixture-one\n");
+            C(deep.Records().First(r => r.Id == "fixture-nested").Versions
+                .Any(v => v.Version == "onnx" && !v.ManifestOk),
+                "[M23] a deeper-only nested tree counts as a manifest-less version");
+            C(deep.LegacyBytes(deepEntry) is null,
+                "[M23] two-level-only nesting is not a supported flat layout");
+            ExpectCode(() => deep.MigrateLegacyAsync(deepEntry).GetAwaiter().GetResult(),
+                "E_MODEL_MISSING", "[M23] the unsupported layout refuses adoption", C);
+            var cased = MakeTrackedNestedStore(server, roots);
+            var casedEntry = cased.Catalog.Entry("fixture-nested")!;
+            var casedFlat = cased.Layout.ModelDirectory("fixture-nested");
+            Directory.CreateDirectory(Path.Combine(casedFlat, "ONNX"));
+            File.WriteAllText(Path.Combine(casedFlat, "ONNX", "payload.bin"),
+                "fixture-one\n");
+            File.WriteAllText(Path.Combine(casedFlat, "config.json"), "nested-config\n");
+            C(cased.LegacyBytes(casedEntry) == 26,
+                "[M23] observed on NTFS: flat detection is case-insensitive (ONNX matches onnx)");
+            var casedAdopted = NestedAdopt(cased, casedEntry,
+                "[M23] the case-shifted flat tree adopts");
+            var casedVersion = cased.Layout.VersionDirectory("fixture-nested", "1.0.0");
+            C(File.Exists(Path.Combine(casedVersion, "onnx", "payload.bin")) &&
+              new FileInfo(Path.Combine(casedVersion, "onnx", "payload.bin")).Length == 12,
+                "[M23] the version tree keeps the catalog's own path casing");
+            C(SafeVerify(cased, casedEntry, "1.0.0") is { Ok: true } || !casedAdopted,
+                "[M23] the case-shifted adoption verifies against the catalog hashes");
+
+            // C2-9/10: non-catalog files beside the flat tree survive; the
+            // empty-after-move parent is what RemoveEmptyDirectories removes.
+            var extra = MakeTrackedNestedStore(server, roots);
+            var extraEntry = extra.Catalog.Entry("fixture-nested")!;
+            var extraFlat = extra.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(extraFlat, "fixture-one\n");
+            File.WriteAllText(Path.Combine(extraFlat, "onnx", "notes.txt"), "keep me");
+            var (extraState, extraError) = Adopt(extra, extraEntry);
+            C(extraError is null, "[M23] adoption succeeds beside non-catalog files",
+                CodeOf(extraError));
+            C(File.Exists(Path.Combine(extraFlat, "onnx", "notes.txt")),
+                "[M23] non-catalog files are neither adopted nor deleted");
+            C(!File.Exists(Path.Combine(extraFlat, "config.json")) &&
+              !File.Exists(Path.Combine(extraFlat, "onnx", "payload.bin")),
+                "[M23] the catalog files still moved out from around their neighbours");
+            C(SafeVerify(extra, extraEntry, "1.0.0") is { Ok: true } || extraError is not null,
+                "[M23] the adopted tree verifies despite its neighbours");
+            C(extra.Records().First(r => r.Id == "fixture-nested").ActiveVersion == "1.0.0" ||
+              extraError is not null,
+                "[M23] the leftover onnx parent never steals activation from the real version");
+            var clean = MakeTrackedNestedStore(server, roots);
+            var cleanEntry = clean.Catalog.Entry("fixture-nested")!;
+            var cleanFlat = clean.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(cleanFlat, "fixture-one\n");
+            var cleanAdopted = NestedAdopt(clean, cleanEntry,
+                "[M23] a clean flat tree adopts");
+            C(!Directory.Exists(Path.Combine(cleanFlat, "onnx")),
+                "[M23] RemoveEmptyDirectories drops the emptied onnx parent after adoption");
+            C(Directory.Exists(cleanFlat) && cleanAdopted,
+                "[M23] the model directory itself survives with its version tree");
+
+            // C2-11: interrupted adoption, constructed deterministically.
+            // (a) moved and published, but the pointer write never happened.
+            var published = MakeTrackedNestedStore(server, roots);
+            var publishedEntry = published.Catalog.Entry("fixture-nested")!;
+            WriteNestedFlat(published.Layout.ModelDirectory("fixture-nested"),
+                "fixture-one\n");
+            if (NestedAdopt(published, publishedEntry,
+                    "[M23] pre-amble adoption for the pointer-loss case"))
+            {
+                File.Delete(published.Layout.ActivePath("fixture-nested"));
+                var publishedRecord = published.Records().First(r => r.Id == "fixture-nested");
+                C(publishedRecord.ActiveVersion is null && publishedRecord.Versions
+                    .Any(v => v.Version == "1.0.0" && v.ManifestOk),
+                    "[M23] a published tree without a pointer lists the version, inactive");
+                var requestsBeforeRepair = server.Count;
+                published.InstallAsync(publishedEntry).GetAwaiter().GetResult();
+                C(published.ActivePointer("fixture-nested")?.Version == "1.0.0" &&
+                  server.Count == requestsBeforeRepair,
+                    "[M23] the next install repairs the pointer from local bytes, no download");
+            }
+            // (b) cancellation before any disk change.
+            var cancelled = MakeTrackedNestedStore(server, roots);
+            var cancelledEntry = cancelled.Catalog.Entry("fixture-nested")!;
+            var cancelledFlat = cancelled.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(cancelledFlat, "fixture-one\n");
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var cancelError = Capture(() => cancelled.MigrateLegacyAsync(cancelledEntry,
+                null, cts.Token).GetAwaiter().GetResult());
+            C(cancelError is OperationCanceledException,
+                "[M23] a pre-cancelled token aborts adoption with cancellation",
+                CodeOf(cancelError));
+            C(File.Exists(Path.Combine(cancelledFlat, "onnx", "payload.bin")) &&
+              File.Exists(Path.Combine(cancelledFlat, "config.json")) &&
+              !Directory.Exists(cancelled.Layout.VersionDirectory("fixture-nested", "1.0.0")),
+                "[M23] the cancelled adoption moved nothing and published nothing");
+            C(!File.Exists(cancelled.Layout.ActivePath("fixture-nested")),
+                "[M23] the cancelled adoption wrote no pointer");
+            var (retryState, retryError) = Adopt(cancelled, cancelledEntry);
+            C(retryError is null, "[M23] adoption retries cleanly after cancellation",
+                CodeOf(retryError));
+
+            // C2-12: existing pointer with invalid backing files.
+            var ghost = MakeTrackedNestedStore(server, roots);
+            var ghostEntry = ghost.Catalog.Entry("fixture-nested")!;
+            WriteNestedFlat(ghost.Layout.ModelDirectory("fixture-nested"), "fixture-one\n");
+            if (NestedAdopt(ghost, ghostEntry, "[M23] pre-amble adoption for the rot case"))
+            {
+                var ghostVersion = ghost.Layout.VersionDirectory("fixture-nested", "1.0.0");
+                File.WriteAllText(Path.Combine(ghostVersion, "onnx", "payload.bin"),
+                    "fixture-two\n");
+                var rotReport = SafeVerify(ghost, ghostEntry, "1.0.0");
+                C(rotReport is { Ok: false } && rotReport.Problems
+                    .Any(p => p.File == "onnx/payload.bin" && p.Reason == "checksum"),
+                    "[M23] a same-size in-place rewrite of an adopted file fails verification",
+                    rotReport is null ? "no report"
+                        : string.Join("/", rotReport.Problems.Select(p => p.Reason)));
+                C(ghost.LegacyBytes(ghostEntry) is null,
+                    "[M23] no silent fallback: rot inside a version never reopens adoption");
+                ExpectCode(() => ghost.MigrateLegacyAsync(ghostEntry)
+                        .GetAwaiter().GetResult(),
+                    "E_MODEL_MISSING",
+                    "[M23] adoption cannot paper over the corrupted version", C);
+                ExpectCode(() => ghost.Activate(ghostEntry, "1.0.0"),
+                    "E_MODEL_UNVERIFIED", "[M23] a corrupted backing file blocks activation", C);
+            }
+            var vanished = MakeTrackedNestedStore(server, roots);
+            var vanishedEntry = vanished.Catalog.Entry("fixture-nested")!;
+            WriteNestedFlat(vanished.Layout.ModelDirectory("fixture-nested"),
+                "fixture-one\n");
+            if (NestedAdopt(vanished, vanishedEntry,
+                    "[M23] pre-amble adoption for the vanish case"))
+            {
+                File.Delete(Path.Combine(
+                    vanished.Layout.VersionDirectory("fixture-nested", "1.0.0"),
+                    "onnx", "payload.bin"));
+                var vanishReport = SafeVerify(vanished, vanishedEntry, "1.0.0");
+                C(vanishReport is { Ok: false } && vanishReport.Problems
+                    .Any(p => p.Reason == "missing"),
+                    "[M23] a missing backing file is reported as missing, not ignored");
+                ExpectCode(() => vanished.Activate(vanishedEntry, "1.0.0"),
+                    "E_MODEL_UNVERIFIED",
+                    "[M23] activation refuses a version whose file vanished", C);
+                vanished.Delete(vanishedEntry, "1.0.0");
+                vanished.InstallAsync(vanishedEntry).GetAwaiter().GetResult();
+                C(SafeVerify(vanished, vanishedEntry, "1.0.0") is { Ok: true } &&
+                  vanished.ActivePointer("fixture-nested")?.Version == "1.0.0",
+                    "[M23] Delete plus reinstall recovers from the loopback fixture only");
+            }
+
+            // C3: the Installed/Active gate needs real bytes - a pointer, a
+            // directory name, a manifest entry, or a catalog entry alone is
+            // never enough.
+            var pointerOnly = MakeTrackedNestedStore(server, roots);
+            var pointerOnlyEntry = pointerOnly.Catalog.Entry("fixture-nested")!;
+            Directory.CreateDirectory(pointerOnly.Layout.ModelDirectory("fixture-nested"));
+            File.WriteAllText(pointerOnly.Layout.ActivePath("fixture-nested"),
+                JsonSerializer.Serialize(new ModelActivePointer
+                {
+                    Schema = ModelActivePointer.SchemaName, ModelId = "fixture-nested",
+                    Version = "1.0.0", ManifestSha256 = pointerOnlyEntry.Sha256 ?? "",
+                    ActivatedAt = 0,
+                }));
+            var pointerRecord = pointerOnly.Records().First(r => r.Id == "fixture-nested");
+            C(pointerRecord.ActiveVersion is null && pointerRecord.InstalledBytes == 0 &&
+              pointerRecord.Versions.Count == 0,
+                "[M23] C3: a pointer alone is neither a version nor active bytes");
+            ExpectCode(() => pointerOnly.Verify(pointerOnlyEntry, "1.0.0", true),
+                "E_MODEL_MISSING", "[M23] C3: verifying a pointer-only version throws", C);
+            ExpectCode(() => pointerOnly.Activate(pointerOnlyEntry, "1.0.0"),
+                "E_MODEL_MISSING",
+                "[M23] C3: activation cannot conjure a version from a pointer", C);
+            var dirName = MakeTrackedNestedStore(server, roots);
+            var dirNameEntry = dirName.Catalog.Entry("fixture-nested")!;
+            var dirNameVersion = dirName.Layout.VersionDirectory("fixture-nested", "1.0.0");
+            Directory.CreateDirectory(dirNameVersion);
+            File.WriteAllText(Path.Combine(dirNameVersion, "junk.bin"), "junk");
+            File.WriteAllText(dirName.Layout.ActivePath("fixture-nested"),
+                JsonSerializer.Serialize(new ModelActivePointer
+                {
+                    Schema = ModelActivePointer.SchemaName, ModelId = "fixture-nested",
+                    Version = "1.0.0", ManifestSha256 = "", ActivatedAt = 0,
+                }));
+            var dirRecord = dirName.Records().First(r => r.Id == "fixture-nested");
+            C(dirRecord.Versions.Count == 1 && dirRecord.Versions[0].ManifestOk == false,
+                "[M23] a directory name lists a version but flags ManifestOk false");
+            C(SafeVerify(dirName, dirNameEntry, "1.0.0") is not { Ok: true },
+                "[M23] C3: a directory with no manifest verifies as nothing");
+            ExpectCode(() => dirName.Activate(dirNameEntry, "1.0.0"),
+                "E_MODEL_UNVERIFIED", "[M23] C3: a directory name alone never passes the gate", C);
+            var manifestOnly = MakeTrackedNestedStore(server, roots);
+            var manifestOnlyEntry = manifestOnly.Catalog.Entry("fixture-nested")!;
+            var manifestOnlyVersion = manifestOnly.Layout.VersionDirectory("fixture-nested", "1.0.0");
+            WriteRawManifest(manifestOnlyVersion, "fixture-nested", "1.0.0",
+                manifestOnlyEntry.Sha256!);
+            File.WriteAllText(Path.Combine(manifestOnlyVersion, "onnx", "payload.bin"),
+                "fixture-one\n");
+            File.WriteAllText(Path.Combine(manifestOnlyVersion, "config.json"), "short\n");
+            var manifestRecord = manifestOnly.Records().First(r => r.Id == "fixture-nested");
+            var manifestReport = SafeVerify(manifestOnly, manifestOnlyEntry, "1.0.0");
+            C(manifestRecord.Versions.Any(v => v.Version == "1.0.0" && v.ManifestOk) &&
+              manifestReport is { Ok: false } && manifestReport.Problems
+                  .Any(p => p.Reason == "size"),
+                "[M23] C3: a well-formed manifest over wrong-size bytes still fails verification");
+            ExpectCode(() => manifestOnly.Activate(manifestOnlyEntry, "1.0.0"),
+                "E_MODEL_UNVERIFIED", "[M23] C3: a manifest entry alone never passes the gate", C);
+            var catalogOnly = MakeTrackedNestedStore(server, roots);
+            var catalogOnlyEntry = catalogOnly.Catalog.Entry("fixture-nested")!;
+            var catalogRecord = catalogOnly.Records().First(r => r.Id == "fixture-nested");
+            C(catalogRecord.Versions.Count == 0 && catalogRecord.ActiveVersion is null &&
+              catalogRecord.InstalledBytes == 0,
+                "[M23] C3: a catalog entry alone installs nothing");
+            C(catalogOnly.LegacyBytes(catalogOnlyEntry) is null,
+                "[M23] C3: nothing on disk offers no adoption either");
+
+            // Suite-4 deletion and disk semantics on both layouts.
+            var disk = MakeTrackedNestedStore(server, roots);
+            var diskEntry = disk.Catalog.Entry("fixture-nested")!;
+            var diskFlat = disk.Layout.ModelDirectory("fixture-nested");
+            WriteNestedFlat(diskFlat, "fixture-one\n");
+            C(disk.DiskUsage() == 0,
+                "[M23] documented: DiskUsage excludes the unadopted flat tree");
+            ExpectCode(() => disk.Delete(diskEntry, "1.0.0"),
+                "E_MODEL_MISSING", "[M23] Delete of an uninstalled version refuses cleanly", C);
+            C(File.Exists(Path.Combine(diskFlat, "onnx", "payload.bin")),
+                "[M23] the refused Delete left the flat install on disk");
+            var adoptedDisk = MakeTrackedNestedStore(server, roots);
+            var adoptedDiskEntry = adoptedDisk.Catalog.Entry("fixture-nested")!;
+            WriteNestedFlat(adoptedDisk.Layout.ModelDirectory("fixture-nested"),
+                "fixture-one\n");
+            var adoptedOk = NestedAdopt(adoptedDisk, adoptedDiskEntry,
+                "[M23] pre-amble adoption for the disk accounting case");
+            C(adoptedDisk.DiskUsage() >= 26, "[M23] the adopted version counts in DiskUsage",
+                $"{adoptedDisk.DiskUsage()}");
+            adoptedDisk.DeleteAll(adoptedDiskEntry);
+            C(!Directory.Exists(adoptedDisk.Layout.VersionDirectory("fixture-nested", "1.0.0")) &&
+              adoptedDisk.Records().First(r => r.Id == "fixture-nested").Versions.Count == 0,
+                "[M23] DeleteAll removes the adopted version tree");
+            C(adoptedDisk.LegacyBytes(adoptedDiskEntry) is null && adoptedOk,
+                "[M23] after DeleteAll there is no flat tree left to adopt (bytes moved)");
+        }
+        finally
+        {
+            DeleteRoots(roots);
+        }
     }
 
     private static void RunProductionCatalog()
