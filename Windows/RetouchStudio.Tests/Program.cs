@@ -116,6 +116,13 @@ internal static class Program
             // the store root pinned to a temp directory.
             AiProvisioning(root);
             AiAppIntegration(root);
+            // W4 F-1 residual (packaged live acceptance §6.3, six deterministic
+            // ~40.1 s closes): a Model-Manager rebind fired on the dispatcher
+            // strands its capability-fetch continuation when OnClosed parks that
+            // dispatcher, so the start gate never releases and neither the close
+            // dispose nor the exit net ever enters. Headless stand-in with the
+            // staged worker only — no real model, no store, no GUI.
+            AiRebindCloseRace(root);
         }
         catch (Exception error)
         {
@@ -6052,6 +6059,284 @@ internal static class Program
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// W4 F-1 residual (packaged live acceptance §6.3/§6.4 P12-P13): with a
+    /// model installed, closing the window within seconds of the Model Manager
+    /// closed deterministically burned ~40.1 s (the close join's 10 s plus the
+    /// exit net's 30 s), never logged dispose-enter or start-abort, and left
+    /// the owned temp root behind (F-4). Mechanism: MainWindow.ShowModelManager
+    /// fires RebindAiRuntimeAsync on the dispatcher; the chain runs synchronously
+    /// there until the capability fetch, whose continuation captured the
+    /// dispatcher context (CapabilityAdapter.FetchAsync awaited the RPC without
+    /// ConfigureAwait(false)); OnClosed then blocks that same dispatcher while
+    /// joining the dispose, whose target — the start gate — is held by the
+    /// stranded fetch. This section reproduces the exact shape headlessly: a
+    /// thread whose SynchronizationContext accepts posts and never runs them
+    /// stands in for the blocked-then-abandoned dispatcher, and the real staged
+    /// worker plus a synthetic (hash-matched, non-model) file stand in for the
+    /// installed model. It asserts the close-path contract: the bounded join
+    /// completes, the rebound runtime is disposed, its temp root and worker are
+    /// reclaimed, the exit-net registry no longer holds it, a start attempted
+    /// after the shutdown refuses promptly (CR-2-01 condition (a)), and a
+    /// post-close rebind never resurrects a live service.
+    /// </summary>
+    private static void AiRebindCloseRace(string root)
+    {
+        Console.WriteLine("[ai-rebind] the Model Manager rebind racing a parked-dispatcher close");
+        var workerPath = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
+        if (string.IsNullOrWhiteSpace(workerPath))
+        {
+            foreach (var candidate in new[]
+            {
+                Path.Combine(RepoRoot(), "build", "windows", "ai",
+                    "RetouchStudio.AI.Worker.exe"),
+                Path.Combine(RepoRoot(), "Windows/RetouchStudio.AI.Worker", "bin",
+                    "Debug", "net10.0", "RetouchStudio.AI.Worker.exe"),
+                Path.Combine(RepoRoot(), "Windows/RetouchStudio.AI.Worker", "bin",
+                    "Release", "net10.0", "RetouchStudio.AI.Worker.exe"),
+            })
+            {
+                if (File.Exists(candidate))
+                {
+                    workerPath = candidate;
+                    break;
+                }
+            }
+        }
+        if (string.IsNullOrWhiteSpace(workerPath) || !File.Exists(workerPath))
+        {
+            Console.WriteLine("  skip [ai-rebind]: no worker found; set RETOUCH_AI_WORKER "
+                + "or stage it as Tools/build-windows.ps1 does (build/windows/ai)");
+            return;
+        }
+
+        var run = Path.Combine(root, "ai-rebind");
+        Directory.CreateDirectory(run);
+        // Synthetic bytes with their own true digest: the host verifies path and
+        // SHA-256, then spawns; whether the worker supports the capability is
+        // irrelevant — every handshake outcome must release the start gate.
+        // Nothing real is installed and the model store is never consulted.
+        var modelFile = Path.Combine(run, "synthetic-upscale.bin");
+        File.WriteAllBytes(modelFile, new byte[] { 0x52, 0x53, 0x59, 0x4E, 0x54 });
+        var modelSha = Sha256(modelFile);
+
+        var previousModel = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL");
+        var previousSha =
+            Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256");
+        var previousWorker = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
+        var previousScratch = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH");
+        var previousRecovery = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
+        Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
+            Path.Combine(run, "recovery"));
+        var tempRoot = Path.GetTempPath();
+        var scratchBefore = new HashSet<string>(Directory.EnumerateDirectories(
+            tempRoot, "retouchstudio-ai-*"), StringComparer.Ordinal);
+        var workersBefore =
+            Process.GetProcessesByName("RetouchStudio.AI.Worker").Length;
+        EditorViewModel? vm = null;
+        AiRuntimeService? rebound = null;
+        var stranded = new StrandedSyncContext();
+        try
+        {
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", modelFile);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256", modelSha);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_WORKER", workerPath);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH", null);
+
+            vm = new EditorViewModel();
+            var rebindFired = new ManualResetEventSlim(false);
+            var uiThread = new Thread(() =>
+            {
+                SynchronizationContext.SetSynchronizationContext(stranded);
+                // Exactly MainWindow.ShowModelManager L906: fire-and-forget the
+                // rebind; its chain runs synchronously on this thread until the
+                // fetch await captures this context. The thread then parks —
+                // no post is ever run, as on the dispatcher OnClosed blocks and
+                // then abandons.
+                _ = vm.RebindAiRuntimeAsync();
+                rebindFired.Set();
+                Thread.Sleep(Timeout.Infinite);
+            });
+            uiThread.IsBackground = true;
+            uiThread.Start();
+            Check("the rebind fired from a thread whose posts are never run",
+                  rebindFired.Wait(TimeSpan.FromSeconds(10)));
+
+            string[] created = Array.Empty<string>();
+            var appear = Stopwatch.StartNew();
+            while (appear.Elapsed < TimeSpan.FromSeconds(30))
+            {
+                created = Directory.EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                    .Where(dir => !scratchBefore.Contains(dir))
+                    .ToArray();
+                if (created.Length >= 1)
+                {
+                    break;
+                }
+                Thread.Sleep(100);
+            }
+            Check("the rebind's in-flight start owned a temp root before the close",
+                  created.Length == 1,
+                  $"new roots {created.Length} ({appear.Elapsed.TotalSeconds:F1} s)");
+            rebound = typeof(EditorViewModel)
+                .GetField("_aiRuntime", System.Reflection.BindingFlags.NonPublic
+                    | System.Reflection.BindingFlags.Instance)
+                ?.GetValue(vm) as AiRuntimeService;
+            Check("the rebind rebound a live runtime service", rebound is not null);
+
+            // MainWindow.OnClosed L478 mirrored: a bounded blocking join of the
+            // dispose while the rebind's captured context is dead. Pre-fix the
+            // fetch continuation is stranded, the gate never releases, and this
+            // wait times out — the packaged ~40.1 s close in miniature.
+            var dispose = vm.DisposeAiAsync().AsTask();
+            var join = Stopwatch.StartNew();
+            bool completed;
+            try
+            {
+                completed = dispose.Wait(TimeSpan.FromSeconds(25));
+            }
+            catch (AggregateException)
+            {
+                completed = dispose.IsCompleted;
+            }
+            join.Stop();
+            Check("the close disposes the rebound runtime within its bound",
+                  completed,
+                  $"join {join.Elapsed.TotalSeconds:F1} s completed {completed} "
+                  + $"(pre-fix: never, while the start gate is held by the "
+                  + "stranded fetch continuation)");
+
+            var settle = Stopwatch.StartNew();
+            while ((created.Any(Directory.Exists)
+                    || Process.GetProcessesByName("RetouchStudio.AI.Worker").Length
+                        > workersBefore)
+                   && settle.Elapsed < TimeSpan.FromSeconds(20))
+            {
+                Thread.Sleep(250);
+            }
+            var workersAfter =
+                Process.GetProcessesByName("RetouchStudio.AI.Worker").Length;
+            Check("the raced close leaves no temp root and no live worker",
+                  created.Length == 1 && created.All(dir => !Directory.Exists(dir))
+                  && workersAfter <= workersBefore,
+                  $"roots left {created.Count(Directory.Exists)}, workers "
+                  + $"{workersBefore} → {workersAfter} ({settle.Elapsed.TotalSeconds:F1} s settle)");
+
+            var exitNetLive = typeof(AiRuntimeService)
+                .GetField("ExitNetLive", System.Reflection.BindingFlags.NonPublic
+                    | System.Reflection.BindingFlags.Static)
+                ?.GetValue(null) as System.Collections.Concurrent
+                    .ConcurrentDictionary<AiRuntimeService, byte>;
+            Check("the disposed service is out of the exit-net registry",
+                  exitNetLive is not null && rebound is not null
+                  && !exitNetLive.ContainsKey(rebound),
+                  exitNetLive is null ? "no registry seam"
+                  : $"{exitNetLive.Count} live entr(ies) remain");
+
+            // CR-2-01 condition (a): a start attempt after the shutdown is a
+            // prompt refusal, not a queued or armed launch.
+            var lateWatch = Stopwatch.StartNew();
+            Exception? lateError = null;
+            try
+            {
+                rebound?.RefreshAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception error)
+            {
+                lateError = error;
+            }
+            lateWatch.Stop();
+            Check("a refresh attempted on the service after the close refuses as disposed",
+                  lateError is ObjectDisposedException
+                  && lateWatch.Elapsed < TimeSpan.FromSeconds(2),
+                  $"{lateError?.GetType().Name ?? "no error"} "
+                  + $"({lateWatch.Elapsed.TotalMilliseconds:F0} ms)");
+
+            // The deferred rebind path's close half: after the view model is
+            // disposed a further rebind must be a no-op, never a resurrection.
+            vm.RebindAiRuntimeAsync().GetAwaiter().GetResult();
+            var lateRoots = Directory.EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                .Where(dir => !scratchBefore.Contains(dir)).ToArray();
+            Check("a rebind after the close never resurrects a live runtime",
+                  lateRoots.Length == 0
+                  && vm.AiUpscaleStatus.Contains("disposed", StringComparison.Ordinal),
+                  $"new roots {lateRoots.Length}, status '{vm.AiUpscaleStatus}'");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", previousModel);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256",
+                previousSha);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_WORKER", previousWorker);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH", previousScratch);
+            Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previousRecovery);
+            if (vm is not null)
+            {
+                try
+                {
+                    vm.DisposeAiAsync().AsTask().Wait(TimeSpan.FromSeconds(10));
+                }
+                catch (Exception)
+                {
+                }
+            }
+            // On the pre-fix tree the close never completed; clean this
+            // section's own residue so repeated runs stay comparable. The
+            // worker, if alive, holds the root; kill first.
+            try
+            {
+                if (rebound?.WorkerProcessId is int pid && pid > 0)
+                {
+                    try
+                    {
+                        Process.GetProcessById(pid).Kill();
+                    }
+                    catch (Exception error) when (error is ArgumentException
+                        or InvalidOperationException)
+                    {
+                        // Already gone.
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+            foreach (var dir in Directory.EnumerateDirectories(
+                         tempRoot, "retouchstudio-ai-*"))
+            {
+                if (scratchBefore.Contains(dir))
+                {
+                    continue;
+                }
+                try
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A SynchronizationContext that accepts posts and never runs them — the
+    /// shape of the WPF dispatcher thread that MainWindow.OnClosed parks with
+    /// its bounded wait and that window shutdown then abandons. Any await
+    /// continuation captured through it is stranded forever (W4 F-1 residual).
+    /// </summary>
+    private sealed class StrandedSyncContext : SynchronizationContext
+    {
+        private int _posted;
+
+        public int PostedCount => Volatile.Read(ref _posted);
+
+        public override void Post(SendOrPostCallback callback, object? state) =>
+            Interlocked.Increment(ref _posted);
+
+        public override SynchronizationContext CreateCopy() => this;
     }
 
     /// <summary>
