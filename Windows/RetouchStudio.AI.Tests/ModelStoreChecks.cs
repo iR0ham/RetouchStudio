@@ -1422,9 +1422,24 @@ public static class ModelStoreChecks
               !mixedRecord.Versions.Any(v => v.Version == "onnx"),
                 "[M23] the flat residue beside real versions is not listed as a version",
                 string.Join(",", mixedRecord.Versions.Select(v => v.Version)));
-            C(conflict.DiskUsage() == 1025,
+            // F7 (review): DiskUsage totals include each manifest.json, and
+            // InstalledAt is a double whose JSON token length depends on the
+            // wall-clock millisecond value (whole or short fractions render
+            // up to 3 characters shorter), so an absolute byte total over a
+            // manifest-backed tree is timestamp-dependent and flaked in
+            // 2/12 measured runs (1024 and 505 instead of 1025 and 506).
+            // Summing the version trees themselves keeps this pin byte-exact
+            // and stable while still proving the flat residue is excluded
+            // from DiskUsage (residue is not part of any version tree).
+            static long TreeBytes(string directory) =>
+                Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+                    .Sum(path => new FileInfo(path).Length);
+            var mixedVersionBytes =
+                TreeBytes(conflict.Layout.VersionDirectory("fixture-nested", "1.0.0")) +
+                TreeBytes(otherVersion);
+            C(mixedVersionBytes > 0 && conflict.DiskUsage() == mixedVersionBytes,
                 "[M23] documented: DiskUsage beside flat residue counts versioned trees only",
-                $"{conflict.DiskUsage()}");
+                $"{conflict.DiskUsage()} vs {mixedVersionBytes}");
             conflict.DeleteAll(conflictEntry);
             C(File.Exists(Path.Combine(conflict.Layout.ModelDirectory("fixture-nested"),
                 "onnx", "payload.bin")) &&
@@ -1465,9 +1480,11 @@ public static class ModelStoreChecks
                 "[M23] the versioned install over residue blocks adoption");
             ExpectCode(() => over.MigrateLegacyAsync(overEntry).GetAwaiter().GetResult(),
                 "E_MODEL_MISSING", "[M23] adoption refuses the install-over-legacy store", C);
-            C(over.DiskUsage() == 506,
+            var overVersionBytes =
+                TreeBytes(over.Layout.VersionDirectory("fixture-nested", "1.0.0"));
+            C(overVersionBytes > 0 && over.DiskUsage() == overVersionBytes,
                 "[M23] documented: install-over-legacy DiskUsage counts the version only",
-                $"{over.DiskUsage()}");
+                $"{over.DiskUsage()} vs {overVersionBytes}");
 
             // C2-9: unsupported layout (deeper nesting only) and the
             // observed NTFS case-insensitivity semantics.
