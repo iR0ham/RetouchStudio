@@ -2240,6 +2240,23 @@ do {
                     evidenceURL: "https://huggingface.co/caidas/"
                         + "swin2SR-realworld-sr-x4-64-bsrgan-psnr",
                     grantsAll: false),
+        ArtefactPin(model: "swin2sr-x4-onnx", artefact: "code",
+                    verdict: "approved", statedBy: "rights-holder",
+                    evidenceURL: "https://raw.githubusercontent.com/mv-lab/swin2sr/main/LICENSE",
+                    grantsAll: true),
+        ArtefactPin(model: "swin2sr-x4-onnx", artefact: "weights",
+                    verdict: "approved-with-conditions", statedBy: "rights-holder",
+                    evidenceURL: "https://huggingface.co/onnx-community/"
+                        + "swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+                    grantsAll: true,
+                    readOn: "2026-12-17",
+                    conditionCount: 5),
+        ArtefactPin(model: "swin2sr-x4-onnx", artefact: "trainingData",
+                    verdict: "unknown", statedBy: "not-established",
+                    evidenceURL: "https://huggingface.co/onnx-community/"
+                        + "swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+                    grantsAll: false,
+                    readOn: "2026-12-17"),
         ArtefactPin(model: "migan", artefact: "code",
                     verdict: "approved", statedBy: "rights-holder",
                     evidenceURL: "https://raw.githubusercontent.com/Picsart-AI-Research/MI-GAN/main/LICENSE",
@@ -2261,6 +2278,7 @@ do {
         "flux2-klein-4b-q4": false,
         "sam2.1-hiera-tiny": true,
         "swin2sr-x4": true,
+        "swin2sr-x4-onnx": true,
         "migan": true,
     ]
     check(Set(pins.map(\.model)) == shippedIDs,
