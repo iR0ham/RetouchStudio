@@ -230,7 +230,9 @@
     ".wxs": "wix-source",
     ".jsx": "wix-source",
     ".map": "link-map",
-    ".stat": "swift-stats"
+    ".stat": "swift-stats",
+    ".onnx": "model-weights",
+    ".onnx_data": "model-weights-external-data"
   },
   "buildArtifacts": {
     "pruneExtensions": [

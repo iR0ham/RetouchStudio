@@ -60,7 +60,17 @@ public static class CapabilityAdapter
         TimeSpan? timeout = null)
     {
         var client = new WorkerClient(pipeName);
-        var result = await client.CallAsync("capability.list", null, timeout);
+        // ConfigureAwait(false) on purpose. This fetch runs inside the worker
+        // start, which the Model Manager rebind drives synchronously on the UI
+        // dispatcher; MainWindow.OnClosed then parks that same dispatcher while
+        // it waits on the start gate this fetch's completion is what releases.
+        // Resuming here on the captured dispatcher context strands the faulted
+        // continuation forever (the worker is unreachable), the gate never
+        // frees, and the close burns the measured ~40 s exit with the owned
+        // scratch root surviving. The RPC has no caller-context requirement;
+        // WorkerClient.CallAsync configures false for the identical reason.
+        var result = await client.CallAsync("capability.list", null, timeout)
+            .ConfigureAwait(false);
         return CapabilityReport.Parse(result);
     }
 }

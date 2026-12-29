@@ -120,6 +120,9 @@ public sealed class EditorViewModel : INotifyPropertyChanged
     private AiRuntimeService? _aiRuntime;
     private readonly object _aiRuntimeGate = new();
     private bool _aiRuntimeDisposed;
+    // Set when a provisioning change arrives while an export or batch owns the
+    // runtime; flushed the moment the operation releases it (both finallys).
+    private bool _aiRebindPending;
     private string? _aiUpscaleActivity;
     private string _cropLabel = "Original";
     private bool _isCropping;
@@ -556,9 +559,115 @@ public sealed class EditorViewModel : INotifyPropertyChanged
             // would reclaim.
             lock (_aiRuntimeGate)
             {
-                return _aiRuntime ??= new AiRuntimeService();
+                return _aiRuntime ??= CreateAiRuntime();
             }
         }
+    }
+
+    /// <summary>
+    /// The one runtime construction site for a live view model: launch options
+    /// come from <see cref="BuildAiOptions"/>, so an installed, hash-verified
+    /// catalog artifact arms the model, and everything else keeps the service
+    /// on its default "not installed" behaviour. Constructing the service
+    /// starts nothing.
+    /// </summary>
+    private static AiRuntimeService CreateAiRuntime() =>
+        new(BuildAiOptions());
+
+    /// <summary>
+    /// Launch options for the AI runtime, in precedence order: an explicit
+    /// RETOUCH_AI_UPSCALE_MODEL environment override always wins (the
+    /// documented configuration channel, unchanged), and only when no model is
+    /// configured does the app resolve the catalog's windows-x64 artifact
+    /// through <see cref="UpscaleProvisioning"/> — installed, active and fully
+    /// re-verified, or nothing. The scratch and worker settings keep their
+    /// environment defaults either way. Public as the headless seam for the
+    /// wiring tests; the UI path reaches it through the lazy runtime.
+    /// </summary>
+    public static AiRuntimeService.Options BuildAiOptions()
+    {
+        var options = AiRuntimeService.Options.FromEnvironment();
+        if (string.IsNullOrWhiteSpace(options.ModelPath))
+        {
+            var located = UpscaleProvisioning.Resolve();
+            if (located is not null)
+            {
+                options = options with
+                {
+                    ModelPath = located.Path,
+                    ModelSha256 = located.Sha256,
+                };
+            }
+        }
+        return options;
+    }
+
+    /// <summary>
+    /// Re-evaluate AI provisioning after the model set changed (an install or
+    /// removal through the Model Manager). Drops the lazily-built runtime so
+    /// the next read constructs one against the current store state, disposes
+    /// the previous instance's worker if it had started one, and refreshes the
+    /// panel. Deferred while an export or batch is running (the in-flight job
+    /// owns the current runtime) and flushed when it finishes. Never throws
+    /// into the UI: this runs fire-and-forget from the manager dialog.
+    /// </summary>
+    public async Task RebindAiRuntimeAsync()
+    {
+        try
+        {
+            if (Volatile.Read(ref _aiRuntimeDisposed))
+            {
+                return;
+            }
+            if (IsExportRunning || IsBatchRunning)
+            {
+                _aiRebindPending = true;
+                return;
+            }
+            AiRuntimeService? stale;
+            lock (_aiRuntimeGate)
+            {
+                if (Volatile.Read(ref _aiRuntimeDisposed))
+                {
+                    return;
+                }
+                stale = _aiRuntime;
+                _aiRuntime = null;
+            }
+            if (stale is not null)
+            {
+                // Reclaim the old instance's worker and scratch outside the
+                // lock; a failed teardown of a replaced runtime must not stop
+                // the new one from being constructed on the next read.
+                try
+                {
+                    await stale.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                }
+            }
+            await RefreshAiUpscaleAsync();
+        }
+        catch (Exception)
+        {
+            // Provisioning is advisory: worst case the panel keeps the last
+            // honest answer until the next refresh.
+        }
+    }
+
+    /// <summary>
+    /// Flush a rebind deferred by a running export or batch. Called from both
+    /// operation finallys, after the busy flag has already dropped.
+    /// </summary>
+    private void FlushAiRebindIfNeeded()
+    {
+        if (!_aiRebindPending)
+        {
+            return;
+        }
+        _aiRebindPending = false;
+        _ = RebindAiRuntimeAsync();
     }
 
     /// <summary>
@@ -831,6 +940,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
         {
             IsExportRunning = false;
             _exportCancellation = null;
+            FlushAiRebindIfNeeded();
         }
     }
 
@@ -924,6 +1034,7 @@ public sealed class EditorViewModel : INotifyPropertyChanged
             {
                 SetAiUpscaleActivity(null);
             }
+            FlushAiRebindIfNeeded();
         }
     }
 
