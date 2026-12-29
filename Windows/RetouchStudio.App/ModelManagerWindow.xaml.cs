@@ -16,6 +16,12 @@ public partial class ModelManagerWindow : Window
     private CancellationTokenSource? _installCancel;
     private long _transferGeneration;
     private long _activeTransferGeneration;
+    private long _refreshGeneration;
+    // W3 F-2: per-entry integrity of the ACTIVE version, re-evaluated on every
+    // refresh. A row is absent here until a snapshot with an active version is
+    // probed; the presenter treats absent like Checking, so readiness is never
+    // shown on the strength of the passive pointer alone.
+    private readonly Dictionary<string, ModelIntegrity> _integrity = new();
     private bool _busy;
 
     public ModelManagerWindow()
@@ -36,20 +42,50 @@ public partial class ModelManagerWindow : Window
     private async Task RefreshAsync()
     {
         if (_store is null) return;
+        var generation = ++_refreshGeneration;
         try
         {
             var records = await Task.Run(() => _store.Records());
             var used = await Task.Run(() => _store.DiskUsage());
             var free = _store.AvailableBytes();
+            if (generation != _refreshGeneration) return;
             DiskText.Text = $"On disk: {Bytes(used)} · Free: {Bytes(free)}";
-            RowsPanel.Children.Clear();
-            foreach (var record in records) RowsPanel.Children.Add(BuildRecord(record));
-            RowsPanel.IsEnabled = !_busy;
+            // W3 F-2: Records() is passive by design — pointers and manifests,
+            // never model bytes — so it alone must not claim a model is ready.
+            // Every active row first paints as "Checking…", then a full
+            // SHA-256 re-verification on a pool thread (the same store.Verify
+            // the manual chip runs; hundreds of ms for 50 MB, never on the UI
+            // thread) replaces the state. A superseded refresh stops here, so
+            // a slow probe can never overwrite the newer snapshot's rows.
+            _integrity.Clear();
+            foreach (var record in records)
+                if (record.ActiveVersion is not null)
+                    _integrity[record.Id] = new ModelIntegrity(ModelIntegrityState.Checking);
+            RenderRows(records);
+            var store = _store;
+            var probes = await Task.Run(() =>
+            {
+                var map = new Dictionary<string, ModelIntegrity>();
+                foreach (var record in records)
+                    if (record.ActiveVersion is not null)
+                        map[record.Id] = ModelIntegrityProbe.Evaluate(store, record);
+                return map;
+            });
+            if (generation != _refreshGeneration) return;
+            foreach (var (id, probe) in probes) _integrity[id] = probe;
+            RenderRows(records);
         }
         catch (Exception error)
         {
             NoticeText.Text = Describe(error);
         }
+    }
+
+    private void RenderRows(List<ModelRecord> records)
+    {
+        RowsPanel.Children.Clear();
+        foreach (var record in records) RowsPanel.Children.Add(BuildRecord(record));
+        RowsPanel.IsEnabled = !_busy;
     }
 
     private Border BuildRecord(ModelRecord record)
@@ -65,25 +101,26 @@ public partial class ModelManagerWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
         header.Children.Add(name);
+        // W3 F-2: the chip speaks only after the byte-level truth. Absent (a
+        // row that never ran a probe) renders like Checking, never like ready.
+        var integrity = _integrity.TryGetValue(record.Id, out var cached) ? cached : null;
+        var accent = ModelStatusPresenter.HeaderAccent(record, integrity);
         var status = new Border
         {
-            Background = record.ActiveVersion is null
-                ? (Brush)FindResource("PanelBrush")
-                : (Brush)FindResource("AccentBrush"),
+            Background = accent
+                ? (Brush)FindResource("AccentBrush")
+                : (Brush)FindResource("PanelBrush"),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(7, 2, 7, 2),
             Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
-                Text = record.ActiveVersion is not null ? "Installed"
-                    : record.Availability == ModelAvailability.Unverifiable ? "Unverifiable"
-                    : record.Availability == ModelAvailability.UnsupportedPlatform
-                        ? "Unavailable" : "Not installed",
+                Text = ModelStatusPresenter.HeaderChipText(record, integrity),
                 FontSize = 10,
-                Foreground = record.ActiveVersion is null
-                    ? (Brush)FindResource("MutedBrush")
-                    : new SolidColorBrush(Color.FromRgb(16, 18, 20)),
+                Foreground = accent
+                    ? new SolidColorBrush(Color.FromRgb(16, 18, 20))
+                    : (Brush)FindResource("MutedBrush"),
             },
         };
         header.Children.Add(status);
@@ -118,6 +155,9 @@ public partial class ModelManagerWindow : Window
                 "SkyBrush", 10.5));
         else if (record.Availability == ModelAvailability.UnsupportedPlatform)
             panel.Children.Add(Line("Not available on this platform", "SkyBrush", 10.5));
+        var note = ModelStatusPresenter.IntegrityNote(record, integrity);
+        if (note is not null)
+            panel.Children.Add(Line(note, "SkyBrush", 10.5));
 
         foreach (var version in record.Versions)
             panel.Children.Add(BuildVersion(record, version));
@@ -163,7 +203,12 @@ public partial class ModelManagerWindow : Window
                 : (Brush)FindResource("MutedBrush"),
         };
         row.Children.Add(label);
-        if (version.Active)
+        // W3 F-2: the pointer naming this version is truthful, readiness is not.
+        // The "Active" badge only shows while the record's active version is
+        // byte-verified, so a checksum-failing install never reads as ready on
+        // the version row either.
+        var integrity = _integrity.TryGetValue(record.Id, out var cached) ? cached : null;
+        if (ModelStatusPresenter.ShowsActiveBadge(version, integrity))
         {
             var active = new TextBlock
             {

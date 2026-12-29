@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -110,7 +111,18 @@ internal static class Program
             // local model named in the environment the section prints its skip
             // lines and performs zero checks, so the default verdict keeps its
             // exact count.
+            // Full-activation (2026-12-26): the app-side provisioning seam and
+            // the offline export-sheet truth, headless, on fixture bytes with
+            // the store root pinned to a temp directory.
+            AiProvisioning(root);
             AiAppIntegration(root);
+            // W4 F-1 residual (packaged live acceptance §6.3, six deterministic
+            // ~40.1 s closes): a Model-Manager rebind fired on the dispatcher
+            // strands its capability-fetch continuation when OnClosed parks that
+            // dispatcher, so the start gate never releases and neither the close
+            // dispose nor the exit net ever enters. Headless stand-in with the
+            // staged worker only — no real model, no store, no GUI.
+            AiRebindCloseRace(root);
         }
         catch (Exception error)
         {
@@ -5087,6 +5099,317 @@ internal static class Program
     }
 
     /// <summary>
+    /// Default-run checks for the Windows upscale provisioning seam
+    /// (full-activation, 2026-12-26): the fail-closed reads (empty store,
+    /// verified install, tampered bytes, inactive version, wrong platform,
+    /// missing row), launch-option precedence, and the offline export-sheet
+    /// truth — checkbox unusable, honest status text, refusal by type. These
+    /// are the headless equivalents of the UiTests export.aiUpscale
+    /// assertions; no window opens. All fixtures are tiny synthetic bytes in a
+    /// temp store root: RETOUCH_AI_MODELS is pinned for the whole section and
+    /// every AI environment channel is restored afterwards, so neither this
+    /// machine's production store nor a downloaded model is ever required.
+    /// </summary>
+    private static void AiProvisioning(string root)
+    {
+        Console.WriteLine("[provision] Windows upscale provisioning seam");
+        var run = Path.Combine(root, "provisioning");
+        Directory.CreateDirectory(run);
+        var modelsRoot = Path.Combine(run, "models");
+        Directory.CreateDirectory(modelsRoot);
+
+        var saved = new (string Name, string? Value)[]
+        {
+            ("RETOUCH_AI_UPSCALE_MODEL",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL")),
+            ("RETOUCH_AI_UPSCALE_MODEL_SHA256",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256")),
+            ("RETOUCH_AI_UPSCALE_SCRATCH",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH")),
+            ("RETOUCH_AI_WORKER",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER")),
+            ("RETOUCH_AI_MODELS",
+             Environment.GetEnvironmentVariable("RETOUCH_AI_MODELS")),
+        };
+        try
+        {
+            foreach (var (name, _) in saved)
+            {
+                Environment.SetEnvironmentVariable(name, null);
+            }
+            Environment.SetEnvironmentVariable("RETOUCH_AI_MODELS", modelsRoot);
+
+            var payload = Encoding.UTF8.GetBytes("provisioning-fixture-bytes");
+            var fileSha = ProvisionSha256(payload);
+            var aggregate = ProvisionDigest(
+                ("onnx/model.onnx", payload.LongLength, fileSha));
+            var store = new AI.Models.ModelStore(modelsRoot,
+                AI.Models.ModelCatalog.LoadJson(ProvisionCatalog(
+                    fileSha, payload.LongLength, aggregate, "[\"windows-x64\"]")));
+
+            Check("an empty store root provisions nothing",
+                  App.UpscaleProvisioning.Resolve(store) is null);
+
+            ProvisionInstall(modelsRoot, fileSha, aggregate, payload);
+            var located = App.UpscaleProvisioning.Resolve(store);
+            Check("an installed, activated, re-verified artifact resolves",
+                  located is not null
+                  && located.Sha256 == fileSha
+                  && File.Exists(located.Path)
+                  && located.Path.EndsWith(
+                      Path.Combine("swin2sr-x4-onnx", "onnx-1.0.0", "onnx",
+                                   "model.onnx"),
+                      StringComparison.Ordinal),
+                  located?.Path ?? "(null)");
+
+            var artifactPath = Path.Combine(modelsRoot, "swin2sr-x4-onnx",
+                "onnx-1.0.0", "onnx", "model.onnx");
+            File.WriteAllBytes(artifactPath,
+                Encoding.UTF8.GetBytes("tampered-fixture-bytes!!"));
+            Check("a tampered artifact fails the full re-hash and provisions nothing",
+                  App.UpscaleProvisioning.Resolve(store) is null);
+            ProvisionInstall(modelsRoot, fileSha, aggregate, payload);
+            Check("verification is per read, not a cached yes",
+                  App.UpscaleProvisioning.Resolve(store) is not null);
+
+            // W3 F-2: the manager's display model. Records() is passive by
+            // design (pointers and manifests, never bytes), so the window must
+            // probe before it calls a row ready. These checks pin the whole
+            // seam the manager renders — probe, chip, accent, badge, note —
+            // next to the gate's own refusal, so a tampered model is never
+            // shown Installed/Active anywhere while the gate still blocks it.
+            // Before the fix there was no probe: the accent chip and the
+            // "Active" badge keyed on version.Active alone.
+            var igRecord = store.Records().Single(r => r.Id == "swin2sr-x4-onnx");
+            Check("the honest install reports its active version to the presenter",
+                  igRecord.ActiveVersion == "onnx-1.0.0");
+            var igVerified = App.ModelIntegrityProbe.Evaluate(store, igRecord);
+            Check("a byte-exact active install probes as Verified",
+                  igVerified.State == App.ModelIntegrityState.Verified,
+                  igVerified.State + (igVerified.Detail is null
+                      ? "" : " :: " + igVerified.Detail));
+            Check("the verified install is the only case showing Installed with accent",
+                  App.ModelStatusPresenter.HeaderChipText(igRecord, igVerified) == "Installed"
+                  && App.ModelStatusPresenter.HeaderAccent(igRecord, igVerified)
+                  && App.ModelStatusPresenter.IntegrityNote(igRecord, igVerified) is null);
+            File.WriteAllBytes(artifactPath,
+                Encoding.UTF8.GetBytes("tampered-fixture-bytes!!"));
+            var igTampered = store.Records()
+                .Single(r => r.Id == "swin2sr-x4-onnx");
+            var igFailed = App.ModelIntegrityProbe.Evaluate(store, igTampered);
+            var igActive = igTampered.Versions.Single(v => v.Active);
+            Check("the passive store still names the tampered version active",
+                  igTampered.ActiveVersion == "onnx-1.0.0" && igActive.Active,
+                  "the pointer is truthful; readiness must not ride on it");
+            Check("the tampered install probes as Failed naming the damaged file",
+                  igFailed.State == App.ModelIntegrityState.Failed
+                  && (igFailed.Detail ?? "").Contains("model.onnx",
+                      StringComparison.Ordinal),
+                  igFailed.State + " :: " + (igFailed.Detail ?? "(no detail)"));
+            Check("the tampered install never shows ready: chip is Needs repair",
+                  App.ModelStatusPresenter.HeaderChipText(igTampered, igFailed)
+                      == "Needs repair"
+                  && !App.ModelStatusPresenter.HeaderAccent(igTampered, igFailed));
+            Check("the tampered active version shows no Active badge",
+                  !App.ModelStatusPresenter.ShowsActiveBadge(igActive, igFailed));
+            Check("the tampered row states the checksum mismatch to the owner",
+                  (App.ModelStatusPresenter.IntegrityNote(igTampered, igFailed) ?? "")
+                      .Contains("Checksum mismatch", StringComparison.Ordinal),
+                  App.ModelStatusPresenter.IntegrityNote(igTampered, igFailed)
+                      ?? "(no note)");
+            Check("a not-yet-probed active row paints Checking, never Installed",
+                  App.ModelStatusPresenter.HeaderChipText(igTampered, null)
+                      == "Checking…"
+                  && !App.ModelStatusPresenter.HeaderAccent(igTampered, null)
+                  && !App.ModelStatusPresenter.ShowsActiveBadge(igActive, null));
+            Check("the gate still refuses the tampered bytes the display rejects",
+                  App.UpscaleProvisioning.Resolve(store) is null);
+            ProvisionInstall(modelsRoot, fileSha, aggregate, payload);
+            var igRecovered = store.Records()
+                .Single(r => r.Id == "swin2sr-x4-onnx");
+            var igRecoveredProbe = App.ModelIntegrityProbe.Evaluate(
+                store, igRecovered);
+            Check("honest bytes reinstalled recover chip and badge",
+                  igRecoveredProbe.State == App.ModelIntegrityState.Verified
+                  && App.ModelStatusPresenter.HeaderChipText(
+                      igRecovered, igRecoveredProbe) == "Installed"
+                  && App.ModelStatusPresenter.ShowsActiveBadge(
+                      igRecovered.Versions.Single(v => v.Active),
+                      igRecoveredProbe));
+
+            File.Delete(Path.Combine(modelsRoot, "swin2sr-x4-onnx", "active.json"));
+            Check("an installed but inactive version provisions nothing",
+                  App.UpscaleProvisioning.Resolve(store) is null);
+            ProvisionInstall(modelsRoot, fileSha, aggregate, payload);
+
+            var macStore = new AI.Models.ModelStore(modelsRoot,
+                AI.Models.ModelCatalog.LoadJson(ProvisionCatalog(
+                    fileSha, payload.LongLength, aggregate, "[\"macos-arm64\"]")));
+            Check("the windows row refuses a macOS-only platform list",
+                  App.UpscaleProvisioning.Resolve(macStore) is null);
+
+            var bareStore = new AI.Models.ModelStore(modelsRoot,
+                AI.Models.ModelCatalog.LoadJson(
+                    "{\"schema\":\"retouchstudio.model-catalog/1\","
+                    + "\"catalogVersion\":\"provision-fixture\",\"entries\":[]}"));
+            Check("a catalogue without the row provisions nothing",
+                  App.UpscaleProvisioning.Resolve(bareStore) is null);
+
+            // The shipped construction path: no catalogue copy beside this test
+            // binary, so the production store resolves nothing and the launch
+            // options stay exactly the environment defaults.
+            var quiet = EditorViewModel.BuildAiOptions();
+            Check("with no model anywhere the shipped path stays unconfigured",
+                  quiet.ModelPath is null && quiet.ModelSha256 is null);
+
+            var envModel = Path.Combine(run, "env-model.onnx");
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", envModel);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256",
+                new string('a', 64));
+            var fromEnv = EditorViewModel.BuildAiOptions();
+            Check("an explicit environment model is passed through untouched",
+                  fromEnv.ModelPath == envModel
+                  && fromEnv.ModelSha256 == new string('a', 64));
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", null);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256", null);
+
+            // Offline export-sheet truth (the headless stand-in for the
+            // UiTests' enabled/disabled assertions): unprovisioned reads say
+            // no, honestly, and never promise a download.
+            var viewModel = new EditorViewModel();
+            try
+            {
+                Check("an unprovisioned editor reports the upscale unusable",
+                      !viewModel.CanUseAiUpscale);
+                viewModel.RefreshAiUpscaleAsync().GetAwaiter().GetResult();
+                Check("the offline status line names the missing model, not a download",
+                      viewModel.AiUpscaleStatus.Contains("not available",
+                          StringComparison.OrdinalIgnoreCase)
+                      && viewModel.AiUpscaleStatus.Contains("not installed",
+                          StringComparison.OrdinalIgnoreCase)
+                      && !viewModel.AiUpscaleStatus.Contains("download",
+                          StringComparison.OrdinalIgnoreCase),
+                      viewModel.AiUpscaleStatus);
+                viewModel.AiUpscaleRequested = true;
+                viewModel.RefreshAiUpscaleAsync().GetAwaiter().GetResult();
+                Check("requesting the upscale offline keeps it unusable",
+                      !viewModel.CanUseAiUpscale);
+            }
+            finally
+            {
+                viewModel.DisposeAiAsync().AsTask().GetAwaiter().GetResult();
+            }
+
+            var source = Path.Combine(RepoRoot(), "Tests/Corpus/Fixtures",
+                                      "F01_portrait_srgb_8.png");
+            var refusalTarget = Path.Combine(run, "refused.jpg");
+            Exception? refusalError;
+            var offlineService = new AiRuntimeService(new AiRuntimeService.Options());
+            using (var session = ProjectSession.Create(source))
+            {
+                refusalError = ErrorOf(() => ExportRunner.ExportAsync(
+                    session, new WindowsImageCodec(), refusalTarget, "jpeg", 0.92,
+                    2048, aiUpscale: true, upscaler: offlineService)
+                    .GetAwaiter().GetResult());
+            }
+            offlineService.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            Check("an offline AI export refuses by type and writes nothing",
+                  refusalError is AiUpscaleUnavailableException
+                  && !File.Exists(refusalTarget),
+                  refusalError?.GetType().Name ?? "no error");
+            Check("the offline service started no worker",
+                  offlineService.WorkerProcessId is null);
+
+            // Machine truth, printed not checked (counts stay stable across
+            // machines): what the shipped app resolves against its own store,
+            // so the fixture root is un-pinned first.
+            Environment.SetEnvironmentVariable("RETOUCH_AI_MODELS", saved[4].Value);
+            var live = App.UpscaleProvisioning.Resolve();
+            Console.WriteLine(live is null
+                ? "  note [provision]: production store has no verified ONNX "
+                  + "install here; the shipped path stays offline"
+                : $"  note [provision]: production store resolves {live.Path}");
+        }
+        finally
+        {
+            foreach (var (name, value) in saved)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+    }
+
+    private static string ProvisionSha256(byte[] bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    /// <summary>
+    /// The same aggregate derivation the shipped rows use: sorted
+    /// <c>path\nsize\nsha256\n</c> lines, SHA-256 over the UTF-8 bytes.
+    /// </summary>
+    private static string ProvisionDigest(
+        params (string Path, long Size, string Sha)[] files)
+    {
+        var text = string.Concat(files
+            .OrderBy(f => f.Path, StringComparer.Ordinal)
+            .Select(f => f.Path + "\n" + f.Size + "\n" + f.Sha + "\n"));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))
+            .ToLowerInvariant();
+    }
+
+    private static string ProvisionCatalog(string fileSha, long fileSize,
+        string aggregate, string platforms) =>
+        "{"
+        + "\"schema\":\"retouchstudio.model-catalog/1\","
+        + "\"catalogVersion\":\"provision-fixture\","
+        + "\"entries\":[{"
+        + "\"id\":\"swin2sr-x4-onnx\",\"name\":\"Provisioning Fixture\","
+        + "\"capabilities\":[\"upscale.4x\"],"
+        + "\"version\":\"onnx-1.0.0\",\"format\":\"onnx\","
+        + "\"files\":[{\"path\":\"onnx/model.onnx\""
+        + $",\"sizeBytes\":{fileSize},\"sha256\":\"{fileSha}\""
+        + ",\"sourceUrl\":\"https://example.invalid/models/model.onnx\"}],"
+        + $"\"sizeBytes\":{fileSize},\"sha256\":\"{aggregate}\","
+        + "\"sourceUrl\":\"https://example.invalid/models/model.onnx\","
+        + "\"codeLicense\":\"Apache-2.0\",\"weightsLicense\":\"Apache-2.0\","
+        + "\"licenseEvidenceUrl\":\"https://example.invalid/models/model.onnx\","
+        + $"\"platforms\":{platforms},"
+        + "\"requiredProvider\":\"windows-onnxruntime\","
+        + "\"minimumContractVersion\":\"1\","
+        + "\"preprocess\":{\"id\":\"swin2sr-tile-rgb8\",\"version\":\"1\"},"
+        + "\"deterministic\":true,\"notes\":\"fixture row\""
+        + "}]}";
+
+    /// <summary>
+    /// Stages one verified install by hand — the exact bytes a completed
+    /// InstallAsync leaves behind: version directory, manifest pinning the
+    /// catalog aggregate, and an active pointer.
+    /// </summary>
+    private static void ProvisionInstall(string modelsRoot, string fileSha,
+        string aggregate, byte[] payload)
+    {
+        var versionDir = Path.Combine(modelsRoot, "swin2sr-x4-onnx", "onnx-1.0.0");
+        Directory.CreateDirectory(Path.Combine(versionDir, "onnx"));
+        File.WriteAllBytes(Path.Combine(versionDir, "onnx", "model.onnx"), payload);
+        File.WriteAllText(Path.Combine(versionDir, "manifest.json"),
+            "{"
+            + "\"schema\":\"retouchstudio.model-manifest/1\","
+            + "\"modelId\":\"swin2sr-x4-onnx\",\"version\":\"onnx-1.0.0\","
+            + "\"catalogVersion\":\"provision-fixture\","
+            + $"\"manifestSha256\":\"{aggregate}\","
+            + "\"files\":[{\"path\":\"onnx/model.onnx\""
+            + $",\"sizeBytes\":{payload.LongLength},\"sha256\":\"{fileSha}\"}}],"
+            + "\"installedAt\":1766700000"
+            + "}");
+        File.WriteAllText(Path.Combine(modelsRoot, "swin2sr-x4-onnx", "active.json"),
+            "{"
+            + "\"schema\":\"retouchstudio.model-active/1\","
+            + "\"modelId\":\"swin2sr-x4-onnx\",\"version\":\"onnx-1.0.0\","
+            + $"\"manifestSha256\":\"{aggregate}\","
+            + "\"activatedAt\":1766700000"
+            + "}");
+    }
+
+    /// <summary>
     /// Cycle 3 stage B2: the whole application path, headless. The App assembly's
     /// <see cref="AiRuntimeService"/> resolves the configuration, starts the real
     /// <c>RetouchStudio.AI.Worker.exe</c> as a contained child, reads the live
@@ -5736,6 +6059,284 @@ internal static class Program
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// W4 F-1 residual (packaged live acceptance §6.3/§6.4 P12-P13): with a
+    /// model installed, closing the window within seconds of the Model Manager
+    /// closed deterministically burned ~40.1 s (the close join's 10 s plus the
+    /// exit net's 30 s), never logged dispose-enter or start-abort, and left
+    /// the owned temp root behind (F-4). Mechanism: MainWindow.ShowModelManager
+    /// fires RebindAiRuntimeAsync on the dispatcher; the chain runs synchronously
+    /// there until the capability fetch, whose continuation captured the
+    /// dispatcher context (CapabilityAdapter.FetchAsync awaited the RPC without
+    /// ConfigureAwait(false)); OnClosed then blocks that same dispatcher while
+    /// joining the dispose, whose target — the start gate — is held by the
+    /// stranded fetch. This section reproduces the exact shape headlessly: a
+    /// thread whose SynchronizationContext accepts posts and never runs them
+    /// stands in for the blocked-then-abandoned dispatcher, and the real staged
+    /// worker plus a synthetic (hash-matched, non-model) file stand in for the
+    /// installed model. It asserts the close-path contract: the bounded join
+    /// completes, the rebound runtime is disposed, its temp root and worker are
+    /// reclaimed, the exit-net registry no longer holds it, a start attempted
+    /// after the shutdown refuses promptly (CR-2-01 condition (a)), and a
+    /// post-close rebind never resurrects a live service.
+    /// </summary>
+    private static void AiRebindCloseRace(string root)
+    {
+        Console.WriteLine("[ai-rebind] the Model Manager rebind racing a parked-dispatcher close");
+        var workerPath = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
+        if (string.IsNullOrWhiteSpace(workerPath))
+        {
+            foreach (var candidate in new[]
+            {
+                Path.Combine(RepoRoot(), "build", "windows", "ai",
+                    "RetouchStudio.AI.Worker.exe"),
+                Path.Combine(RepoRoot(), "Windows/RetouchStudio.AI.Worker", "bin",
+                    "Debug", "net10.0", "RetouchStudio.AI.Worker.exe"),
+                Path.Combine(RepoRoot(), "Windows/RetouchStudio.AI.Worker", "bin",
+                    "Release", "net10.0", "RetouchStudio.AI.Worker.exe"),
+            })
+            {
+                if (File.Exists(candidate))
+                {
+                    workerPath = candidate;
+                    break;
+                }
+            }
+        }
+        if (string.IsNullOrWhiteSpace(workerPath) || !File.Exists(workerPath))
+        {
+            Console.WriteLine("  skip [ai-rebind]: no worker found; set RETOUCH_AI_WORKER "
+                + "or stage it as Tools/build-windows.ps1 does (build/windows/ai)");
+            return;
+        }
+
+        var run = Path.Combine(root, "ai-rebind");
+        Directory.CreateDirectory(run);
+        // Synthetic bytes with their own true digest: the host verifies path and
+        // SHA-256, then spawns; whether the worker supports the capability is
+        // irrelevant — every handshake outcome must release the start gate.
+        // Nothing real is installed and the model store is never consulted.
+        var modelFile = Path.Combine(run, "synthetic-upscale.bin");
+        File.WriteAllBytes(modelFile, new byte[] { 0x52, 0x53, 0x59, 0x4E, 0x54 });
+        var modelSha = Sha256(modelFile);
+
+        var previousModel = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL");
+        var previousSha =
+            Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256");
+        var previousWorker = Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER");
+        var previousScratch = Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH");
+        var previousRecovery = Environment.GetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY");
+        Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY",
+            Path.Combine(run, "recovery"));
+        var tempRoot = Path.GetTempPath();
+        var scratchBefore = new HashSet<string>(Directory.EnumerateDirectories(
+            tempRoot, "retouchstudio-ai-*"), StringComparer.Ordinal);
+        var workersBefore =
+            Process.GetProcessesByName("RetouchStudio.AI.Worker").Length;
+        EditorViewModel? vm = null;
+        AiRuntimeService? rebound = null;
+        var stranded = new StrandedSyncContext();
+        try
+        {
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", modelFile);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256", modelSha);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_WORKER", workerPath);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH", null);
+
+            vm = new EditorViewModel();
+            var rebindFired = new ManualResetEventSlim(false);
+            var uiThread = new Thread(() =>
+            {
+                SynchronizationContext.SetSynchronizationContext(stranded);
+                // Exactly MainWindow.ShowModelManager L906: fire-and-forget the
+                // rebind; its chain runs synchronously on this thread until the
+                // fetch await captures this context. The thread then parks —
+                // no post is ever run, as on the dispatcher OnClosed blocks and
+                // then abandons.
+                _ = vm.RebindAiRuntimeAsync();
+                rebindFired.Set();
+                Thread.Sleep(Timeout.Infinite);
+            });
+            uiThread.IsBackground = true;
+            uiThread.Start();
+            Check("the rebind fired from a thread whose posts are never run",
+                  rebindFired.Wait(TimeSpan.FromSeconds(10)));
+
+            string[] created = Array.Empty<string>();
+            var appear = Stopwatch.StartNew();
+            while (appear.Elapsed < TimeSpan.FromSeconds(30))
+            {
+                created = Directory.EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                    .Where(dir => !scratchBefore.Contains(dir))
+                    .ToArray();
+                if (created.Length >= 1)
+                {
+                    break;
+                }
+                Thread.Sleep(100);
+            }
+            Check("the rebind's in-flight start owned a temp root before the close",
+                  created.Length == 1,
+                  $"new roots {created.Length} ({appear.Elapsed.TotalSeconds:F1} s)");
+            rebound = typeof(EditorViewModel)
+                .GetField("_aiRuntime", System.Reflection.BindingFlags.NonPublic
+                    | System.Reflection.BindingFlags.Instance)
+                ?.GetValue(vm) as AiRuntimeService;
+            Check("the rebind rebound a live runtime service", rebound is not null);
+
+            // MainWindow.OnClosed L478 mirrored: a bounded blocking join of the
+            // dispose while the rebind's captured context is dead. Pre-fix the
+            // fetch continuation is stranded, the gate never releases, and this
+            // wait times out — the packaged ~40.1 s close in miniature.
+            var dispose = vm.DisposeAiAsync().AsTask();
+            var join = Stopwatch.StartNew();
+            bool completed;
+            try
+            {
+                completed = dispose.Wait(TimeSpan.FromSeconds(25));
+            }
+            catch (AggregateException)
+            {
+                completed = dispose.IsCompleted;
+            }
+            join.Stop();
+            Check("the close disposes the rebound runtime within its bound",
+                  completed,
+                  $"join {join.Elapsed.TotalSeconds:F1} s completed {completed} "
+                  + $"(pre-fix: never, while the start gate is held by the "
+                  + "stranded fetch continuation)");
+
+            var settle = Stopwatch.StartNew();
+            while ((created.Any(Directory.Exists)
+                    || Process.GetProcessesByName("RetouchStudio.AI.Worker").Length
+                        > workersBefore)
+                   && settle.Elapsed < TimeSpan.FromSeconds(20))
+            {
+                Thread.Sleep(250);
+            }
+            var workersAfter =
+                Process.GetProcessesByName("RetouchStudio.AI.Worker").Length;
+            Check("the raced close leaves no temp root and no live worker",
+                  created.Length == 1 && created.All(dir => !Directory.Exists(dir))
+                  && workersAfter <= workersBefore,
+                  $"roots left {created.Count(Directory.Exists)}, workers "
+                  + $"{workersBefore} → {workersAfter} ({settle.Elapsed.TotalSeconds:F1} s settle)");
+
+            var exitNetLive = typeof(AiRuntimeService)
+                .GetField("ExitNetLive", System.Reflection.BindingFlags.NonPublic
+                    | System.Reflection.BindingFlags.Static)
+                ?.GetValue(null) as System.Collections.Concurrent
+                    .ConcurrentDictionary<AiRuntimeService, byte>;
+            Check("the disposed service is out of the exit-net registry",
+                  exitNetLive is not null && rebound is not null
+                  && !exitNetLive.ContainsKey(rebound),
+                  exitNetLive is null ? "no registry seam"
+                  : $"{exitNetLive.Count} live entr(ies) remain");
+
+            // CR-2-01 condition (a): a start attempt after the shutdown is a
+            // prompt refusal, not a queued or armed launch.
+            var lateWatch = Stopwatch.StartNew();
+            Exception? lateError = null;
+            try
+            {
+                rebound?.RefreshAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception error)
+            {
+                lateError = error;
+            }
+            lateWatch.Stop();
+            Check("a refresh attempted on the service after the close refuses as disposed",
+                  lateError is ObjectDisposedException
+                  && lateWatch.Elapsed < TimeSpan.FromSeconds(2),
+                  $"{lateError?.GetType().Name ?? "no error"} "
+                  + $"({lateWatch.Elapsed.TotalMilliseconds:F0} ms)");
+
+            // The deferred rebind path's close half: after the view model is
+            // disposed a further rebind must be a no-op, never a resurrection.
+            vm.RebindAiRuntimeAsync().GetAwaiter().GetResult();
+            var lateRoots = Directory.EnumerateDirectories(tempRoot, "retouchstudio-ai-*")
+                .Where(dir => !scratchBefore.Contains(dir)).ToArray();
+            Check("a rebind after the close never resurrects a live runtime",
+                  lateRoots.Length == 0
+                  && vm.AiUpscaleStatus.Contains("disposed", StringComparison.Ordinal),
+                  $"new roots {lateRoots.Length}, status '{vm.AiUpscaleStatus}'");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL", previousModel);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256",
+                previousSha);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_WORKER", previousWorker);
+            Environment.SetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH", previousScratch);
+            Environment.SetEnvironmentVariable("RETOUCHSTUDIO_RECOVERY", previousRecovery);
+            if (vm is not null)
+            {
+                try
+                {
+                    vm.DisposeAiAsync().AsTask().Wait(TimeSpan.FromSeconds(10));
+                }
+                catch (Exception)
+                {
+                }
+            }
+            // On the pre-fix tree the close never completed; clean this
+            // section's own residue so repeated runs stay comparable. The
+            // worker, if alive, holds the root; kill first.
+            try
+            {
+                if (rebound?.WorkerProcessId is int pid && pid > 0)
+                {
+                    try
+                    {
+                        Process.GetProcessById(pid).Kill();
+                    }
+                    catch (Exception error) when (error is ArgumentException
+                        or InvalidOperationException)
+                    {
+                        // Already gone.
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+            foreach (var dir in Directory.EnumerateDirectories(
+                         tempRoot, "retouchstudio-ai-*"))
+            {
+                if (scratchBefore.Contains(dir))
+                {
+                    continue;
+                }
+                try
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A SynchronizationContext that accepts posts and never runs them — the
+    /// shape of the WPF dispatcher thread that MainWindow.OnClosed parks with
+    /// its bounded wait and that window shutdown then abandons. Any await
+    /// continuation captured through it is stranded forever (W4 F-1 residual).
+    /// </summary>
+    private sealed class StrandedSyncContext : SynchronizationContext
+    {
+        private int _posted;
+
+        public int PostedCount => Volatile.Read(ref _posted);
+
+        public override void Post(SendOrPostCallback callback, object? state) =>
+            Interlocked.Increment(ref _posted);
+
+        public override SynchronizationContext CreateCopy() => this;
     }
 
     /// <summary>

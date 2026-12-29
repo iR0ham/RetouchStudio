@@ -62,6 +62,12 @@ MODEL_ROOT = Path(os.environ.get(
 _HF_FLUX = "https://huggingface.co/mflux-community/flux2-klein-4b-mflux-q4/resolve/main/"
 _HF_SWIN2SR = ("https://huggingface.co/caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr/"
                "resolve/main/")
+# The Windows ONNX artifact is served at an exact revision, not at `main`: the
+# Cycle-3 acquisition pinned the commit so the blob oid (which IS the SHA-256)
+# names one immutable file. See evidence-windows/windows-local-ai-cycle3-report.md.
+_HF_SWIN2SR_ONNX = ("https://huggingface.co/onnx-community/"
+                    "swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX/resolve/"
+                    "9b3baf051f6708d0b697580489e4415b64c7378e/")
 
 # The one use class this product needs. Every recorded term must state it, so a
 # grant for a different use (commercial resale, for example) cannot be read as
@@ -874,6 +880,121 @@ CATALOG: tuple[ModelEntry, ...] = (
         ),
         notes="Apache-2.0 model card (weights included). 12.05 M params; "
               "6.2 s per 256² tile on MPS (measured, M3 16 GB).",
+    ),
+    ModelEntry(
+        # The Windows activation twin of `swin2sr-x4`: the same checkpoint's
+        # weights in ONNX serialisation, served by onnx-community at a pinned
+        # revision. It is a distinct table row because it is a distinct set of
+        # bytes with its own provenance record; the macOS row above is
+        # unchanged. The Windows runtime evidence for exactly these bytes is
+        # recorded in Windows/RetouchStudio.AI/capability-evidence.windows.json.
+        id="swin2sr-x4-onnx",
+        name="Swin2SR x4 (real-world, ONNX)",
+        task="upscaling",
+        license_id="Apache-2.0",
+        permitted_use=PermittedUse(
+            code=_approved(
+                "https://raw.githubusercontent.com/mv-lab/swin2sr/main/LICENSE",
+                note="Apache-2.0 LICENSE, SwinIR Authors 2021 (dossier Appendix A "
+                     "A27). The ONNX file holds the same architecture's weights in "
+                     "another serialisation, so the code record is the swin2sr-x4 "
+                     "one, re-read for the Cycle-3 selection on 2026-12-16."),
+            weights=_terms(
+                verdict=APPROVED_WITH_CONDITIONS,
+                stated_by=STATED_BY_RIGHTS_HOLDER,
+                evidence_url="https://huggingface.co/onnx-community/"
+                             "swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+                can_acquire=True,
+                can_redistribute=True,
+                can_use=True,
+                conditions=(
+                    UseCondition(
+                        text="The exact bytes are identified by their source: the "
+                             "file is the one the onnx-community repository serves "
+                             "at revision 9b3baf051f6708d0b697580489e4415b64c7378e "
+                             "(metadata read 2026-12-17), 53,827,735 bytes at the "
+                             "digest pinned on this entry's file record; a "
+                             "Hugging Face blob oid IS the file's SHA-256, and the "
+                             "locally held copy was re-hashed 2026-12-26 to an "
+                             "exact match.",
+                        met=True),
+                    UseCondition(
+                        text="The weights grant is the rights holder's own, carried "
+                             "from the swin2sr-x4 record: the verified organisation "
+                             "`caidas` — the paper's own lab — released this "
+                             "checkpoint under Apache-2.0 "
+                             "(https://huggingface.co/caidas/"
+                             "swin2SR-realworld-sr-x4-64-bsrgan-psnr, read "
+                             "2026-11-22, re-read 2026-11-23), and an Apache-2.0 "
+                             "grant reaches derivative works by its own terms, so "
+                             "a conversion of those weights inherits it.",
+                        met=True),
+                    UseCondition(
+                        text="The conversion's identity to the checkpoint it derives "
+                             "from was measured, not assumed: Cycle-3 Stage A "
+                             "compared this exact file against the pinned official "
+                             "torch checkpoint and recorded identical inference "
+                             "outputs (137.1 dB PSNR, 1.31e-6 max abs diff on CPU; "
+                             "evidence-windows/windows-local-ai-cycle3-report.md), "
+                             "so the grant relied on covers the weights this file "
+                             "actually holds.",
+                        met=True),
+                    UseCondition(
+                        text="The publisher's own statement at this URL is the "
+                             "repository metadata tag `license: apache-2.0` "
+                             "(read 2026-12-17); the card carries no separate "
+                             "per-artifact licence sentence, and that gap is "
+                             "recorded here as the open question it is — the "
+                             "position rests on the rights-holder grant above, "
+                             "which needs no further sentence from the publisher "
+                             "to cover the derivative.",
+                        met=True),
+                    UseCondition(
+                        text="The artefact stays download-only at activation — no "
+                             "bytes are mirrored into the repository and none ship "
+                             "in the package payload (measured 2026-12-26) — and "
+                             "the Apache-2.0 notice below is preserved wherever "
+                             "the file is redistributed; putting it inside an "
+                             "installer would add §4 duties to the payload and is "
+                             "a separate owner decision.",
+                        met=True),
+                ),
+                notice="Apache-2.0. Redistributing or mirroring model.onnx requires "
+                       "a copy of the Apache-2.0 licence, the retained copyright "
+                       "notices, a statement of changes, and any NOTICE text; the "
+                       "upstream code licence carries “Copyright [2021] "
+                       "[SwinIR Authors]”.",
+                note="Admitted 2026-12-26 for the Windows ONNX runtime under the "
+                     "owner-approved activation scope and the download-on-consent "
+                     "provisioning route, on the swin2sr-x4 rights-holder chain "
+                     "(Docs/MODEL_LICENCES.md §11) plus the Cycle-3 provenance and "
+                     "equivalence measurements. What this row does not claim: a "
+                     "per-artifact licence sentence from the publisher (the card "
+                     "states the licence at repository level only, read "
+                     "2026-12-17), and the training-data mix beyond DIV2K/Flickr2K, "
+                     "which stays on the trainingData record.",
+                read_on="2026-12-17"),
+            training_data=_not_established(
+                "https://huggingface.co/onnx-community/"
+                "swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+                note="The conversion adds no training data: the corpora are the "
+                     "swin2sr-x4 ones — the upstream README states “We use mainly "
+                     "the DIV2K Dataset and Flickr2K datasets for training” "
+                     "(https://github.com/mv-lab/swin2sr, read 2026-11-22), DIV2K "
+                     "is made available for academic research purposes only, and "
+                     "the per-checkpoint mix stays NOT VERIFIED, so this record "
+                     "stays unknown exactly where the checkpoint's does.",
+                read_on="2026-12-17"),
+        ),
+        source="hf:onnx-community/swin2SR-realworld-sr-x4-64-bsrgan-psnr-ONNX",
+        files=(ModelFile(
+            "onnx/model.onnx",
+            "987d88b356554161cbb8f67b7a8f4162cad6dc147839c344e3d5142140f25d6f",
+            53_827_735,
+            _HF_SWIN2SR_ONNX + "onnx/model.onnx"),),
+        notes="fp32 ONNX of the swin2SR-realworld checkpoint, served at a pinned "
+              "revision; 53,827,735 bytes. Windows download-on-consent only — no "
+              "model bytes in the repository or the installer payload.",
     ),
     ModelEntry(
         id="migan",

@@ -323,6 +323,58 @@ Console.WriteLine("[G] a stopped worker fails fast");
     }
 }
 
+Console.WriteLine("[G2] a fetch never resumes on the caller's captured context");
+{
+    // W4 F-1 residual (packaged live acceptance, §6.3): the Model-Manager
+    // rebind chain runs synchronously on the WPF dispatcher until the
+    // capability fetch, and OnClosed then blocks that same dispatcher while
+    // waiting on the start gate whose holder is the fetch. FetchAsync's await
+    // of WorkerClient.CallAsync captured the dispatcher context, so the
+    // continuation was posted to a thread the close parks — the fetch never
+    // completed, the gate never released, and the close burned 10 s plus the
+    // exit net's 30 s with the owned temp root surviving. WorkerClient is
+    // ConfigureAwait(false) on purpose; the adapter hop has to be too.
+    // Headless stand-in for the blocked dispatcher: a context that accepts
+    // posts and never runs them. No worker, no pipe, no model — strictly
+    // deterministic: the pre-fix fetch stays pending for the whole bound.
+    var previous = SynchronizationContext.Current;
+    var stranded = new StrandedSyncContext();
+    try
+    {
+        SynchronizationContext.SetSynchronizationContext(stranded);
+        var pending = CapabilityAdapter.FetchAsync(
+            $"retouch-ai-{Guid.NewGuid():N}", TimeSpan.FromMilliseconds(400));
+        var done = false;
+        AggregateException? fault = null;
+        try
+        {
+            done = pending.Wait(TimeSpan.FromSeconds(5));
+        }
+        catch (AggregateException error)
+        {
+            done = true;
+            fault = error;
+        }
+        Check(done,
+            "the fetch completes while the caller's context never runs posts",
+            done ? "completed" : "still pending after 5 s — the completion "
+                 + "was posted to the caller's captured context");
+        var inner = fault?.Flatten().InnerExceptions.FirstOrDefault();
+        Check(inner is AIWorkerException missing
+              && missing.TypedCode == "E_WORKER_MISSING",
+            "the fetch reports the missing worker even off the caller's context",
+            inner is null && !done ? "not completed"
+            : inner?.GetType().Name ?? "completed without error");
+        Check(stranded.PostedCount == 0,
+            "the adapter posts nothing to the caller's context",
+            $"{stranded.PostedCount} post(s) captured");
+    }
+    finally
+    {
+        SynchronizationContext.SetSynchronizationContext(previous);
+    }
+}
+
 Console.WriteLine("[H] the catalog defect is not an install");
 {
     // The macOS host was measured to fall through -32021 to E_INTERNAL while
@@ -1110,4 +1162,23 @@ sealed class ProcessIdentityPlaceholder
     }
 
     public JsonObject Json { get; }
+}
+
+/// <summary>
+/// A SynchronizationContext that accepts posts and never runs them — the
+/// exact shape of a WPF dispatcher whose thread is blocked in a bounded
+/// wait and then shut down. Any await that captures this context is
+/// stranded forever, which is what held the start gate during the
+/// packaged 40.1 s close (W4 F-1 residual).
+/// </summary>
+sealed class StrandedSyncContext : SynchronizationContext
+{
+    private int _posted;
+
+    public int PostedCount => Volatile.Read(ref _posted);
+
+    public override void Post(SendOrPostCallback callback, object? state) =>
+        Interlocked.Increment(ref _posted);
+
+    public override SynchronizationContext CreateCopy() => this;
 }
