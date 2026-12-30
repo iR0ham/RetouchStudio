@@ -1,0 +1,712 @@
+[A] the shared contract fixture
+  OK the protocol-2 fixture is readable
+  OK the fixture lists the handshake methods
+[B] ONNX Runtime CPU initialises without a model
+  OK the CPU execution provider loaded
+  OK only the CPU provider is advertised
+[C] a real worker completes the protocol-2 handshake
+  OK the worker executable is built beside the tests
+  OK the helper publishes a ready registry record
+  OK the record state is ready
+  OK readiness names the started process
+  OK the host's parent identity survives the worker's write
+  OK health reports protocol_version 2
+  OK health echoes contractVersion 1
+  OK health echoes the generation
+  OK health echoes the launch nonce
+  OK health reports an initialised CPU provider
+  OK fixture method hello answers
+  OK fixture method health answers
+  OK fixture method ping answers
+  OK fixture method provider.list answers
+  OK health replies with every field the shared fixture requires
+  OK provider.list echoes contractVersion and a provider
+  OK provider.list matches the shared fixture shape
+  OK ping answers pong
+  OK hello names the worker pid
+  OK capability.list reports the frozen vocabulary
+  OK capability.list names the Windows platform
+  OK capability.list names the Windows provider
+  OK capability.list covers every frozen id
+  OK the adapter claims no support
+  OK every non-supported capability carries a reason
+  OK job.submit refuses an unsupported capability
+  OK the refusal carries the recorded state
+  OK an unknown capability is an invalid parameter
+  OK a kind-only job submission is refused
+  OK a foreign contract version is refused
+  OK shutdown is acknowledged
+  OK the worker exits after shutdown
+[D] the Job Object contains the worker
+  OK the contained worker started
+  OK closing the job terminates the worker
+[E] an unsupported protocol version is refused
+  OK the worker exits promptly
+  OK the worker rejects protocol 1
+[F] the host capability adapter
+  OK the adapter validates the vocabulary
+  OK the adapter reads the Windows provider
+  OK the parsed report keeps every capability
+  OK the adapter rejects unsupported records without a reason
+  OK the 4x upscale stays blocked without an approved artifact
+  OK inpaint.spot stays blocked on a worker with no MI-GAN artifact configured
+  OK an unsupported job maps to E_UNSUPPORTED
+  OK the typed error keeps the worker's reason
+[G] a stopped worker fails fast
+  OK a missing worker is E_WORKER_MISSING
+  OK the missing worker fails inside its probe timeout
+[G2] a fetch never resumes on the caller's captured context
+  OK the fetch completes while the caller's context never runs posts
+  OK the fetch reports the missing worker even off the caller's context
+  OK the adapter posts nothing to the caller's context
+[H] the catalog defect is not an install
+  OK the catalog code is kept for diagnostics
+  OK a catalog defect is the unverified class, not E_INTERNAL
+  OK it is not the installable class, so no download is offered for it
+  OK the model the defect belongs to survives the mapping
+  OK damaged weights and an unusable catalog pin share the honest label
+[M1] shared catalog: mandatory metadata, DR-5, source rules
+  OK installable fixture catalog decodes
+  OK complete entry is verifiable
+  OK null size/hash is unverifiable (DR-5)
+  OK full fixture lists the rejected cases
+  OK a catalog with an insecure entry is rejected as a whole
+  OK fixture-http is rejected at catalog load
+  OK fixture-offhost is rejected at catalog load
+  OK fixture-traversal is rejected at catalog load
+  OK fixture-file-port is rejected at catalog load
+  OK fixture-file-scheme is rejected at catalog load
+  OK fixture-file-userinfo is rejected at catalog load
+  OK fixture-file-fragment is rejected at catalog load
+  OK a non-default file port is refused in production
+  OK production refuses the loopback HTTP test source
+  OK the explicit test opt-in accepts loopback HTTP
+  OK a default-port HTTPS source loads in production
+[M2] snapshot/verify/cleanup never touch the network
+  OK verify reports E_MODEL_MISSING
+  OK zero HTTP requests outside an approved install
+[M3] staged install, manifest, atomic pointer, retry
+  OK install succeeds
+  OK pointer names the installed version
+  OK manifest exists
+  OK staging is empty after success
+  OK exactly the catalog file was fetched
+  OK progress was reported
+  OK full verify passes
+  OK snapshot shows one active version
+  OK verified reinstall downloads nothing
+  OK reinstall does not duplicate
+[M4] SHA mismatch, size mismatch, unverifiable metadata
+  OK SHA mismatch is refused
+  OK no version from a SHA mismatch
+  OK size mismatch is refused
+  OK unverifiable entry is refused before any byte
+  OK unverifiable entry made no request
+  OK failed downloads left no staging tree
+  OK a corrupt manifest fails verification
+  OK a corrupt manifest cannot be activated
+[M5] interruption and safe retry
+  OK a dropped connection is a typed failure
+  OK no version after interruption
+  OK staging is cleaned after interruption
+  OK retry after the network returns succeeds
+[M6] cancellation leaves nothing installed
+  OK cancellation is E_CANCELLED
+  OK cancellation installed no version
+  OK cancellation cleaned staging
+  OK cancellation wrote no pointer
+[M6b] cancelled progress cannot reach a retry (source contract)
+  OK install and adoption both report through the cancellation-aware transfer boundary
+  OK the store does not publish a callback after its transfer is cancelled
+  OK each retry receives a new active UI generation
+  OK a queued callback is rejected before it can touch the retry's progress UI
+  OK a completed transfer stops accepting queued callbacks
+[M7] insufficient disk is refused before any request
+  OK disk check refuses an impossible size
+  OK disk refusal made no request
+[M8] production refuses loopback HTTP; junctions are refused
+  OK store without local-HTTP opt-in refuses the test source
+  OK a junction was created for the escape test
+  OK a junctioned .staging is refused
+  OK nothing was written through the junction
+[M9] leases: shared reader, exclusive delete/install, death release
+  OK child holds a real shared handle
+  OK delete refuses while a job holds a shared lease
+  OK install refuses while a reader holds the version
+  OK verify works under a shared lease
+  OK death released the lease; delete proceeds
+  OK child holds a real exclusive handle
+  OK verify needs a shared lease and is refused
+[M10] delete removes the pointer and the version
+  OK delete refuses while a download holds the version
+  OK killed download installed nothing
+  OK version directory is gone
+  OK active pointer is gone
+  OK quarantine was emptied
+  OK deleting a missing version is typed
+[M11] update beside a leased old version; rollback switches the pointer
+  OK a job holds the old version
+  OK update kept both versions
+  OK update switched the pointer
+  OK the running job's files were not moved
+  OK delete of a version in use is refused
+  OK a job holds the new version
+  OK rollback works while a job holds another version
+  OK rollback downloaded nothing
+  OK the running job's version stayed intact
+  OK rollback refuses a corrupt target
+  OK failed rollback left the pointer on the good version
+[M12] two child processes installing the same version
+  OK one installed and the other was refused as leased
+  OK the winning install is complete
+  OK no staging debris from the losing process
+[M13] crash after verification, rename, pointer removal and during download
+  OK child died after verification
+  OK no version before the rename
+  OK the verified staging tree survived the crash
+  OK restart installed and activated
+  OK aged crash staging is reclaimed
+  OK cleanup left the installed version
+  OK child died after the rename
+  OK version directory survived
+  OK pointer was not written
+  OK snapshot shows the inactive version
+  OK restart used verified files, not the network
+  OK delete child died after removing the pointer
+  OK pointer is gone
+  OK files survived the delete crash
+  OK a repeated delete completes the interrupted one
+  OK killed download installed nothing
+  OK identity-less stale staging is reclaimed
+  OK a fresh install succeeds after the killed one
+[M14] cleanup: grace, live lease, unidentifiable trees
+  OK cleanup test holds a real lease
+  OK young staging is kept
+  OK stale identified staging is removed
+  OK stale identity-less staging is removed
+  OK stale staging under a live lease is kept
+  OK stale staging whose lock file is no longer held is removed
+  OK older identified quarantine is removed
+  OK quarantine without identity is kept
+  OK a live-lease decision is recorded
+[M15] atomic pointer replacement and dangling pointers
+  OK concurrent writes leave one valid pointer
+  OK atomic writes leave no temporary files
+  OK a dangling pointer is not reported as active
+  OK reinstalling an existing version repairs the pointer
+[M16] verified flat installs are adopted without network
+  OK legacy bytes are detected
+  OK detection made no request
+  OK adoption used hashes, not the network
+  OK flat file was moved
+  OK adopted version is active
+  OK adopted version verifies
+  OK a mismatching flat file is not adopted
+  OK the mismatching file stayed where it was
+[M18] legacy flat lease: adoption vs a live reader
+  OK a child holds the shared flat lease
+  OK adoption refuses while a reader holds the flat lease
+  OK a refused adoption leaves the flat file intact
+  OK a refused adoption publishes no version
+  OK adoption succeeds after the reader dies
+  OK the adopted file left the flat layout
+  OK the worker refuses while adoption holds the flat lease
+  OK the refused worker left the flat file intact
+  OK the worker loads after adoption releases the flat lease
+  OK adoption succeeds after the worker exits
+[M21] sub-path flat trees (legacy onnx layout) are adoptable
+  OK the flat tree's onnx directory is not a version
+  OK the nested flat tree is detected for adoption
+  OK nested detection made no request
+  OK nested adoption used hashes, not the network
+  OK the adopted nested file left the flat tree
+  OK the version tree preserved the catalog sub-path
+  OK the adopted nested install is active
+  OK the adopted nested tree verifies
+  OK a tampered nested tree is still detected as a legacy install
+  OK the tampered nested file is refused adoption
+  OK the refused tampered file stayed where it was
+  OK the size-mismatched nested file is refused adoption
+  OK a manifest-backed version still blocks legacy detection
+  OK the real version is still listed
+  OK DeleteAll no longer quarantines the flat tree's sub-path directory
+  OK DeleteAll leaves the whole flat install for adoption
+  OK the flat install is still adoptable after DeleteAll
+[M22] legacy adoption depth: byte integrity, idempotence, restart, negative trees
+  OK [M22] a flat nested tree is Ready before adoption
+  OK [M22] the flat tree lists no version, no pointer, no installed bytes
+  OK [M22] the production-shaped nested flat tree adopts
+  OK [M22] the full adoption path used zero network requests
+  OK [M22] the moved payload is byte-identical to the flat original
+  OK [M22] the moved config file is byte-identical to the flat original
+  OK [M22] adoption moves the flat files, leaving no half-copy
+  OK [M22] the adopted install is visible through the normal snapshot API
+  OK [M22] the adopted version counts toward installed bytes
+  OK [M22] both adopted files pass a full hash verification
+  OK [M22] a second adoption attempt is refused
+  OK [M22] the refused second adoption left the install verifiable
+  OK [M22] the refused second adoption duplicated no trees
+  OK [M22] a fresh store over the same root still sees the adopted version
+  OK [M22] the restart re-verifies by hash and offers no re-adoption
+  OK [M22] adoption left no staging or quarantine directories behind
+  OK [M22] a normal nested install preserves catalog sub-paths
+  OK [M22] the versioned store is active, verified, and never offers adoption
+  OK [M22] adoption refuses a clean versioned store
+  OK [M22] Delete removes a current nested version and its pointer
+  OK [M22] a flat tree missing its second catalog file is not detected
+  OK [M22] the incomplete flat tree refuses adoption
+  OK [M22] the refused half-tree keeps its only file
+  OK [M22] a lone catalog file without the sub-path tree is not detected
+  OK [M22] the lone trailing file refuses adoption
+  OK [M22] an empty model directory is not a legacy install
+  OK [M22] the empty model directory refuses adoption
+  OK [M22] documented conservatism: an empty onnx directory counts as a version
+  OK [M22] the empty onnx directory blocks legacy detection as a version
+  OK [M22] the empty onnx tree refuses adoption
+  OK [M22] detection is size-based, so a checksum-tampered tree is detected
+  OK [M22] the tampered second catalog file is refused adoption
+  OK [M22] the refused tree keeps every file exactly where it was
+  OK [M22] a refused checksum published no partial version tree
+  OK [M22] documented conservatism: an unrelated manifest-less directory blocks detection
+  OK [M22] adoption never touches an unrelated backup directory
+  OK [M22] the refused store keeps both trees intact
+  OK [M22] a catalog-named directory without the catalog file stays a version
+  OK [M22] the decoy directory is never adopted as a legacy install
+  OK [M22] the decoy tree refuses adoption
+  OK [M22] the refused decoy tree keeps its unrelated file
+  OK [M22] a dot-prefixed directory is skipped by the version walk
+  OK [M22] adoption succeeds alongside a dot directory
+  OK [M22] adoption leaves a non-empty dot directory untouched
+  OK [M22] documented: post-adoption pruning removes empty dot directories too
+  OK [M22] documented: a hidden non-dot directory counts as a version
+  OK [M22] the hidden-directory store refuses adoption
+  OK [M22] a garbage manifest keeps the directory a version but unverified
+  OK [M22] the garbage-manifest tree never verifies
+  OK [M22] the garbage-manifest version still blocks adoption
+  OK [M22] adoption refuses beside a garbage manifest
+  OK [M22] a manifest with the wrong model id fails the identity check
+  OK [M22] the mislabelled tree cannot be activated
+  OK [M22] a malformed active pointer is tolerated by the snapshot, not active
+  OK [M22] a malformed pointer reports E_MODEL_UNVERIFIED
+  OK [M22] a pointer naming another model never activates this one
+[M23] legacy adoption recovery: conflicts, interruptions, integrity gate
+  OK [M23] both manifest-backed versions are listed side by side
+  OK [M23] the pointer selects exactly one active version under conflict
+  OK [M23] stray flat bytes beside real versions never re-enter adoption
+  OK [M23] adoption refuses a conflicted store
+  OK [M23] the refused adoption left the stray flat files alone
+  OK [M23] the flat residue beside real versions is not listed as a version
+  OK [M23] documented: DiskUsage beside flat residue counts versioned trees only
+  OK [M23] documented: DeleteAll cannot reclaim the flat residue
+  OK [M23] DeleteAll removed both versions and the pointer with them
+  OK [M23] the surviving residue becomes adoptable once versions are gone
+  OK [M23] the surviving residue can still be adopted after DeleteAll
+  OK [M23] the re-adopted residue verifies as a normal version
+  OK [M23] installing over a flat legacy tree yields exactly one version
+  OK [M23] documented: install-over-legacy leaves the flat tree untouched
+  OK [M23] the versioned install over residue blocks adoption
+  OK [M23] adoption refuses the install-over-legacy store
+  OK [M23] documented: install-over-legacy DiskUsage counts the version only
+  OK [M23] a deeper-only nested tree counts as a manifest-less version
+  OK [M23] two-level-only nesting is not a supported flat layout
+  OK [M23] the unsupported layout refuses adoption
+  OK [M23] the refused unsupported tree keeps its deeper file
+  OK [M23] observed on NTFS: flat detection is case-insensitive (ONNX matches onnx)
+  OK [M23] the case-shifted flat tree adopts
+  OK [M23] the version tree keeps the catalog's own path casing
+  OK [M23] the case-shifted adoption verifies against the catalog hashes
+  OK [M23] adoption succeeds beside non-catalog files
+  OK [M23] non-catalog files are neither adopted nor deleted
+  OK [M23] the catalog files still moved out from around their neighbours
+  OK [M23] the adopted tree verifies despite its neighbours
+  OK [M23] the leftover onnx parent never steals activation from the real version
+  OK [M23] a clean flat tree adopts
+  OK [M23] RemoveEmptyDirectories drops the emptied onnx parent after adoption
+  OK [M23] the model directory itself survives with its version tree
+  OK [M23] pre-amble adoption for the pointer-loss case
+  OK [M23] a published tree without a pointer lists the version, inactive
+  OK [M23] the next install repairs the pointer from local bytes, no download
+  OK [M23] a pre-cancelled token aborts adoption with cancellation
+  OK [M23] the cancelled adoption moved nothing and published nothing
+  OK [M23] the cancelled adoption wrote no pointer
+  OK [M23] adoption retries cleanly after cancellation
+  OK [M23] pre-amble adoption for the rot case
+  OK [M23] a same-size in-place rewrite of an adopted file fails verification
+  OK [M23] no silent fallback: rot inside a version never reopens adoption
+  OK [M23] adoption cannot paper over the corrupted version
+  OK [M23] a corrupted backing file blocks activation
+  OK [M23] pre-amble adoption for the vanish case
+  OK [M23] a missing backing file is reported as missing, not ignored
+  OK [M23] activation refuses a version whose file vanished
+  OK [M23] Delete plus reinstall recovers from the loopback fixture only
+  OK [M23] C3: a pointer alone is neither a version nor active bytes
+  OK [M23] C3: verifying a pointer-only version throws
+  OK [M23] C3: activation cannot conjure a version from a pointer
+  OK [M23] a directory name lists a version but flags ManifestOk false
+  OK [M23] C3: a directory with no manifest verifies as nothing
+  OK [M23] C3: a directory name alone never passes the gate
+  OK [M23] C3: a well-formed manifest over wrong-size bytes still fails verification
+  OK [M23] C3: a manifest entry alone never passes the gate
+  OK [M23] C3: a catalog entry alone installs nothing
+  OK [M23] C3: nothing on disk offers no adoption either
+  OK [M23] documented: DiskUsage excludes the unadopted flat tree
+  OK [M23] Delete of an uninstalled version refuses cleanly
+  OK [M23] the refused Delete left the flat install on disk
+  OK [M23] pre-amble adoption for the disk accounting case
+  OK [M23] the adopted version counts in DiskUsage
+  OK [M23] DeleteAll removes the adopted version tree
+  OK [M23] after DeleteAll there is no flat tree left to adopt (bytes moved)
+[M24] two distinct flat parents: both skipped, both adopted; unrelated dirs still block
+  OK [M24] every catalog-segment flat parent is skipped, not just the first
+  OK [M24] detection sums all flat parents
+  OK [M24] one adoption call moves every flat parent
+  OK [M24] the multi-parent adoption used hashes, not the network
+  OK [M24] all three files landed in the version tree byte-identical
+  OK [M24] the flat bytes were moved, not copied
+  OK [M24] the multi-parent adoption verifies
+  OK [M24] pruning removed both emptied segment parents
+  OK [M24] adoption leaves a non-empty dot directory untouched
+  OK [M24] the adopted two-parent store refuses a second adoption
+  OK [M24] beside two flat parents only the unrelated directory is listed
+  OK [M24] the unrelated manifest-less directory still blocks two-parent detection
+  OK [M24] the blocked two-parent store refuses adoption
+  OK [M24] the refusal left all four files exactly where they were
+[M17] shipped catalog: DR-5, capability and platform facts
+  OK shipped catalog loads
+  OK SAM 2.1 is listed but unverifiable
+  OK Swin2SR is not advertised on Windows
+  OK MI-GAN is not advertised on Windows
+  OK MI-GAN is advertised for spot healing only
+  OK every shipped entry has an HTTPS licence evidence URL
+  OK the Windows ONNX provisioning row ships
+  OK the ONNX row is advertised on windows-x64
+  OK the ONNX row is not advertised on macOS
+  OK the ONNX row advertises upscale.4x only
+  OK the ONNX row pins the onnx-1.0.0 artifact
+  OK the ONNX row requires the Windows ONNX provider
+  OK the ONNX row carries contract version 1
+  OK the ONNX row pins the Cycle-3 measured artifact bytes
+  OK the ONNX row's aggregate size is its single file size
+  OK the ONNX row's digest matches its file manifest
+  OK the macOS swin2sr row still refuses windows-x64
+  OK the macOS swin2sr digest still reproduces from its file manifest
+  OK exactly two rows advertise upscale.4x (macOS torch plus Windows ONNX)
+  OK the Windows MI-GAN ONNX provisioning row ships
+  OK the MI-GAN ONNX row is advertised on windows-x64
+  OK the MI-GAN ONNX row is not advertised on macOS
+  OK the MI-GAN ONNX row advertises inpaint.spot only
+  OK the MI-GAN ONNX row pins the 1.0.0 onnx artifact
+  OK the MI-GAN ONNX row requires the Windows ONNX provider
+  OK the MI-GAN ONNX row carries contract version 1
+  OK the MI-GAN ONNX row pins the acquired artifact bytes
+  OK the MI-GAN ONNX row's aggregate size is its single file size
+  OK the MI-GAN ONNX row's digest matches its file manifest
+  OK the macOS migan row still refuses windows-x64
+  OK the macOS migan digest still reproduces from its file manifest
+  OK exactly two rows advertise inpaint.spot (macOS torch plus Windows ONNX)
+[M19] redirects follow the catalog's host-and-path-class allow-list only
+  OK an allowed 302 downloads the redirected body
+  OK the hop list records origin then destination
+  OK the origin carries no status and the hop carries the redirect status
+  OK no recorded hop carries the signed query
+  OK the client followed the redirect to the second route
+  OK install reaches a version through a redirect
+  OK the redirect-installed version verifies
+  OK the redirect-installed version is active
+  OK InstallAsync forwards the hop recorder it documents
+  OK and the install trail leaks nothing
+  OK a redirect install leaves no staging tree
+  OK a relative 307 that changes path class is followed
+  OK the relative Location resolved against the request URL
+  OK neither the etag nor the signed query survives into the trail
+  OK an admitted destination may carry an at sign in its query
+  OK a parent-relative dot segment is refused before normalization
+  OK the normalized parent destination is never requested
+  OK a refused relative hop never reaches the audit trail
+  OK a listed host with an unlisted path class is refused
+  OK the path-class refusal carries no query
+  OK the refusal names the destination, not the origin
+  OK an unsafe redirect path is refused: /allowed-dest/../unlisted/payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/../unlisted/payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/../unlisted/payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/../unlisted/payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/a/../payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/a/../payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/a/../payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/a/../payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/%2e%2e/unlisted/payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/%2e%2e/unlisted/payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/%2e%2e/unlisted/payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/%2e%2e/unlisted/payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/.%2e/unlisted/payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/.%2e/unlisted/payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/.%2e/unlisted/payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/.%2e/unlisted/payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/%2e./unlisted/payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/%2e./unlisted/payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/%2e./unlisted/payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/%2e./unlisted/payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/%252e%252e/unlisted/payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/%252e%252e/unlisted/payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/%252e%252e/unlisted/payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/%252e%252e/unlisted/payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/a%2f..%2funlisted/payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/a%2f..%2funlisted/payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/a%2f..%2funlisted/payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/a%2f..%2funlisted/payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/a%5c..%5cunlisted/payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/a%5c..%5cunlisted/payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/a%5c..%5cunlisted/payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/a%5c..%5cunlisted/payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/./payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/./payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/./payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/./payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/a/b/../../../payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/a/b/../../../payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/a/b/../../../payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/a/b/../../../payload.bin
+  OK an unsafe redirect path is refused: /allowed-dest/..%2funlisted/payload.bin
+  OK the unsafe destination is never requested: /allowed-dest/..%2funlisted/payload.bin
+  OK the unsafe-path refusal carries no signed query: /allowed-dest/..%2funlisted/payload.bin
+  OK the refused unsafe path leaves only the origin in the trail: /allowed-dest/..%2funlisted/payload.bin
+  OK a dot-segment-free relative Location is still admitted: sibling.bin?sig=xet-signed-token-must-not-appear
+  OK the admitted relative hop is audited by path only: sibling.bin?sig=xet-signed-token-must-not-appear
+  OK a dot-segment-free relative Location is still admitted: a/b.bin?sig=xet-signed-token-must-not-appear
+  OK the admitted relative hop is audited by path only: a/b.bin?sig=xet-signed-token-must-not-appear
+  OK the fixture catalog with no rules has an empty allow-list
+  OK with no rules at all a redirect is refused by host and path
+  OK the disallowed body was never requested
+  OK the same redirect succeeds once the catalog lists it
+  OK an absolute Location to an unlisted host is refused by host
+  OK the Location was not treated as a path on the origin
+  OK an off-host refusal names the destination, not the origin
+  OK the budget is three hops on both platforms
+  OK a chain longer than three redirects is refused
+  OK and the over-budget refusal carries no query
+  OK the redirect budget is checked before a fourth Location is parsed
+  OK exactly three redirects are followed
+  OK the trail holds the origin plus the three admitted hops
+  OK a second hop to an unlisted path is refused
+  OK and the refusal of the laundered hop leaks no signed query
+  OK the admitted first hop was recorded before the second was refused
+  OK the refused hop never asked for the unlisted body
+  OK a file: Location is refused and writes nothing
+  OK the refusal still names the destination path
+  OK a refused hop is audited as the origin only
+  OK an ftp: Location is refused and names only host and path
+  OK and it wrote nothing
+  OK a Location with credentials is refused
+  OK and its credentials are not quoted
+  OK and it wrote nothing
+  OK an unreadable Location is a typed policy refusal and never echoes credentials
+  OK and it wrote nothing
+  OK the unreadable Location records only the origin
+  OK the unreadable Location caused no destination request
+  OK a valid-host empty userinfo is refused before canonicalization
+  OK the empty-userinfo refusal wrote nothing
+  OK the empty-userinfo refusal records only the origin
+  OK the empty-userinfo destination was never requested
+  OK no earlier refused hop reached the audit trail
+  OK a redirect with no usable Location is refused
+  OK the 302 body was never treated as the payload
+  OK a Location-less redirect records only the origin
+  OK the refusal names the destination host and path
+  OK and never the query string
+  OK a redirect refused outside its path class leaks nothing to the trail either
+  OK a redirect ending in a non-200 is refused
+  OK the refused chain installed no version
+  OK the refused chain left no staging tree
+  OK HTTP 301 is admitted over the real transport
+  OK HTTP 303 is admitted over the real transport
+  OK HTTP 308 is admitted over the real transport
+  OK HTTP 300 is refused as a non-200 answer
+  OK HTTP 300 wrote no destination file
+  OK HTTP 300 caused no redirect follow or admitted hop
+  OK HTTP 304 is refused as a non-200 answer
+  OK HTTP 304 wrote no destination file
+  OK HTTP 304 caused no redirect follow or admitted hop
+  OK a missing Location is a typed policy refusal
+  OK the missing-Location response wrote no destination
+  OK the missing-Location refusal audited only the origin
+  OK a empty Location is a typed policy refusal
+  OK the empty-Location response wrote no destination
+  OK the empty-Location refusal audited only the origin
+  OK an empty redirect fragment is a typed policy refusal
+  OK the empty-fragment refusal wrote nothing
+  OK the empty-fragment destination was never requested or audited
+  OK a stable %25 reaches the wire and the redacted audit unchanged
+  OK repeated Location headers are a typed policy refusal and echo no query
+  OK the duplicate-Location response wrote nothing
+  OK the duplicate-Location response made no destination request
+  OK the transport seam received the complete signed source URL
+  OK a transport exception becomes a typed download failure
+  OK a transport failure never echoes the complete signed source URL
+  OK the transport failure wrote no destination file
+  OK a redirect to mismatched bytes fails the pinned SHA-256
+  OK no version from a redirect with a SHA mismatch
+  OK a redirect to a different length fails the declared size
+  OK an integrity failure leaves no staging tree
+  OK an empty final 200 fails the declared size
+  OK an empty final 200 installed no version
+  OK an empty final 200 left no staging tree
+  OK the internal handler seam rejects an auto-redirecting sockets handler
+  OK the internal handler seam rejects an auto-redirecting legacy handler
+  OK no public constructor accepts an arbitrary HttpClient
+  OK a relative Location resolves against response.RequestMessage.RequestUri
+  OK the response-base redirect reaches the real payload bytes
+  OK the response-base destination is audited without its query
+  OK the host comparison is case-insensitive
+  OK a suffix of an allowed host is not the allowed host
+  OK a prefix of an allowed host is not the allowed host
+  OK a label-suffixed lookalike host is refused
+  OK an allowed host with an unlisted path class is refused
+  OK the prefix must actually cover the path
+  OK an empty allow-list admits nothing
+  OK an encoded slash cannot smuggle another class into an admitted one
+  OK a redirect path with traversal or an encoded separator is refused: /xet-bridge-us/../private/x
+  OK a redirect path with traversal or an encoded separator is refused: /xet-bridge-us/%2e%2e/x
+  OK a redirect path with traversal or an encoded separator is refused: /xet-bridge-us/.%2e/x
+  OK a redirect path with traversal or an encoded separator is refused: /xet-bridge-us/%2e./x
+  OK a redirect path with traversal or an encoded separator is refused: /xet-bridge-us/%252e%252e/x
+  OK a redirect path with traversal or an encoded separator is refused: /xet-bridge-us/a%2f..%2fprivate/x
+  OK a redirect path with traversal or an encoded separator is refused: /xet-bridge-us/a%5c..%5cprivate/x
+  OK a redirect path with traversal or an encoded separator is refused: /xet-bridge-us/%2fprivate/x
+  OK an ordinary path inside the admitted class still matches
+  OK a stable encoded percent sign remains an ordinary path
+  OK raw absolute Location paths preserve stable percent escapes
+  OK a raw parent-relative Location is unsafe before URI normalization
+  OK a raw absolute Location cannot hide traversal behind normalization
+  OK a raw empty userinfo is refused before URI canonicalization
+  OK a raw at sign in the query is not authority userinfo
+  OK an HTTPS default-port target has an allowed shape
+  OK plain HTTP is refused outside the test opt-in
+  OK a non-default port is refused
+  OK userinfo is refused
+  OK an empty userinfo authority is refused
+  OK even an empty fragment is refused
+  OK an at sign in the path or query is not userinfo
+  OK a file: target has no allowed shape
+  OK an ftp: target has no allowed shape
+  OK the loopback-HTTP test allowance is unchanged, nothing more
+  OK the loopback test opt-in does not widen HTTPS ports
+  OK the test opt-in never widens beyond loopback
+  OK the recorded-source gate still accepts the recorded host
+  OK an allow-listed redirect host never becomes a recorded source
+  OK a malformed empty userinfo cannot become a recorded source
+  OK the catalog refuses a wildcard host
+  OK the catalog refuses a host with a scheme
+  OK the catalog refuses a host with a port
+  OK the catalog refuses an uppercase host
+  OK the catalog refuses a path-less prefix
+  OK the catalog refuses a query in the prefix
+  OK the catalog refuses a fragment in the prefix
+  OK the catalog refuses a traversal in the prefix
+  OK the catalog refuses a backslash in the prefix
+  OK the catalog refuses whitespace in the prefix
+  OK the catalog refuses an empty prefix
+  OK the catalog refuses an empty host
+  OK an absent redirectAllowList decodes to no rules - the safe default
+  OK the fixture really dropped the key
+  OK the shipped catalog lists the two measured hosts
+  OK and their measured path classes
+  OK no unmeasured host was added on assumption
+[M19b] the Location gate reads the wire text, not a canonicalised copy
+  OK the raw Location refuses traversal before resolution: http://127.0.0.1:8080/allowed-dest/a/../payload.bin?sig=xet-signed-token-must-not-appear
+  OK an already-parsed Location still refuses traversal: http://127.0.0.1:8080/allowed-dest/a/../payload.bin?sig=xet-signed-token-must-not-appear
+  OK the raw Location refuses traversal before resolution: http://127.0.0.1:8080/allowed-dest/./payload.bin?sig=xet-signed-token-must-not-appear
+  OK an already-parsed Location still refuses traversal: http://127.0.0.1:8080/allowed-dest/./payload.bin?sig=xet-signed-token-must-not-appear
+  OK the raw Location refuses traversal before resolution: http://127.0.0.1:8080/allowed-dest/a/b/../../../payload.bin?sig=xet-signed-token-must-not-appear
+  OK an already-parsed Location still refuses traversal: http://127.0.0.1:8080/allowed-dest/a/b/../../../payload.bin?sig=xet-signed-token-must-not-appear
+  OK the raw Location refuses traversal before resolution: http://127.0.0.1:8080/allowed-dest/%2e%2e/unlisted/payload.bin?sig=xet-signed-token-must-not-appear
+  OK an already-parsed Location still refuses traversal: http://127.0.0.1:8080/allowed-dest/%2e%2e/unlisted/payload.bin?sig=xet-signed-token-must-not-appear
+  OK the raw Location refuses traversal before resolution: http://127.0.0.1:8080/allowed-dest/..%2funlisted/payload.bin?sig=xet-signed-token-must-not-appear
+  OK an already-parsed Location still refuses traversal: http://127.0.0.1:8080/allowed-dest/..%2funlisted/payload.bin?sig=xet-signed-token-must-not-appear
+  OK the raw Location refuses traversal before resolution: http://127.0.0.1:8080/allowed-dest/%252e%252e/unlisted/payload.bin?sig=xet-signed-token-must-not-appear
+  OK an already-parsed Location still refuses traversal: http://127.0.0.1:8080/allowed-dest/%252e%252e/unlisted/payload.bin?sig=xet-signed-token-must-not-appear
+  OK a raw separator, dot segment or parent walk is refused: http://127.0.0.1:8080/allowed-dest/a\..\unlisted\payload.bin?sig=xet-signed-token-must-not-appear
+  OK a raw separator, dot segment or parent walk is refused: http://127.0.0.1:8080/allowed-dest/../payload.bin
+  OK a raw separator, dot segment or parent walk is refused: ../allowed-dest/payload.bin
+  OK a raw separator, dot segment or parent walk is refused: a/../../x
+  OK an absolute Location with no dot segment resolves to its wire path
+  OK a dot-free relative Location resolves against the request URL
+  OK a nested dot-free relative Location resolves against the request URL
+  OK an at sign in a raw query is not authority userinfo
+  OK the parsed view admits the same dot-free destination
+  OK an empty or whitespace-only Location is not a destination
+  OK a parsed Uri erases the dot segment its original text still carries
+  OK the parsing header view is the canonical form, so it cannot be the gate
+  OK the redirect seam reads the unparsed Location view, never the parsing view
+MODEL STORE CHECKS: PASS
+[H2] the executor pads up with the engine floor-mod rule
+  OK the pad equals Python's (-span) % 8 for the known spans
+  OK every span from 2 to 2048 pads up into a multiple of eight
+[H3] the inflater is bounded before it expands (MINOR-1)
+  OK a bomb inflating far past the declared size is refused without expanding
+  OK hostile dimensions are refused as invalid data, never an overflow
+  OK a valid encode decodes back byte-identically
+  OK the F01 fixture decodes to its known shape, byte-stable across decodes
+[H4] the provider-unavailable flag is structured and additive (NIT-1)
+  OK the unavailable-provider flag serialises and round-trips through Parse
+  OK a record without the flag keeps the exact legacy shape
+[I] the real inference path (opt-in)
+  SKIP [I] real inference is opt-in: set RETOUCH_AI_INFERENCE_MODEL and RETOUCH_AI_INFERENCE_INPUT to run it
+  SKIP [I] RETOUCH_AI_INFERENCE_OUTPUT (a PNG copy of the first run) is optional; RETOUCH_AI_INFERENCE_MODEL_SHA256 is not: the opt-in run fails its own check when the digest is blank
+[N] the inpaint.spot path refuses cleanly without real weights
+  OK [N] a malformed digest is refused before anything loads
+  OK [N] a missing model file is refused
+  OK [N] an existing output is never overwritten
+  OK [N] bytes that fail the recorded digest are refused before load
+  OK [N] an unreadable input image is refused
+  OK [N] an empty mask is refused
+  OK [N] a mask above the fraction gate is refused with its fraction
+  OK [N] every pre-load refusal wrote no artifact
+  OK [N] a cancelled run is refused with the typed cancellation code
+  OK [N] a worker without a scratch root refuses an inpaint job
+  OK [N] the inpaint store rejects a non-inpaint capability
+  OK [N] an image outside the scratch root is refused
+  OK [N] a missing scratch input is refused
+  OK [N] a non-integer dilate is refused
+  OK [N] an unverified inpaint config keeps inpaint.spot blocked
+  OK [N] verified inpaint bytes flip inpaint.spot to supported in-process
+  OK [N] a valid submission against an unverified model fails at once
+  OK [N] the failed job carries -32011
+  OK [N] the store recognises only its own job ids
+[J] the real inpaint.spot inference path (opt-in)
+  OK [J] the MI-GAN artifact exists
+  OK [J] the expected digest is 64 hex characters
+  OK [J] the input image is readable
+  OK [J] the mask image is readable
+  OK [J] the artifact bytes match the expected digest
+  [J] progress 0/1
+  [J] progress 1/1
+  OK [J] the output keeps the input frame size
+  OK [J] the published PNG matches the reported size
+  OK [J] the output carries real structure
+  OK [J] every pixel outside the mask region is byte-identical to the source
+  OK [J] the masked region actually changed
+  OK [J] the mask fraction is inside the gate
+  OK [J] the result names the CPU provider and the verified bytes
+  [J] timing init=0.406s inference=1.125s total=1.556s threads=12 bbox=[212,156,301,245] box=[208,152,305,249] changed=6371
+  [J] run1 sha256 9200b15a9f9eb37432816bc40966f158807975260e1e585b98fcd08b0930caa7
+  OK [J] repeat runs are byte-identical
+  OK [J] a corrupted copy is refused by the integrity gate before load
+[J] the worker runs inpaint.spot over its pipe
+  OK [J] a verified MI-GAN artifact flips inpaint.spot to supported
+  OK [J] the supported record names the model identity
+  OK [J] the supported record carries the recorded evidence
+  OK [J] the evidence equals the windows ledger inpaint.spot row
+  OK [J] an inpaint-only worker leaves upscale.4x blocked (independent activation)
+  OK [J] the worker accepts the inpaint job
+  OK [J] the inpaint job reached succeeded
+  OK [J] the result names the published artifact
+  OK [J] the artifact has the input frame size
+  OK [J] the worker job output is byte-identical to the in-process run
+  OK [J] a path outside the scratch root is refused
+  OK [J] the cancel is acknowledged (a single whole-frame pass can finish first)
+  OK [J] the job settles cleanly after cancellation
+  OK [J] a cancelled job leaves no artifact
+  OK [J] the model worker answers shutdown
+  OK [J] the model worker exits
+
+AI RUNTIME TESTS: PASS

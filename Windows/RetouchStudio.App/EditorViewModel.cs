@@ -599,6 +599,24 @@ public sealed class EditorViewModel : INotifyPropertyChanged
                 };
             }
         }
+        // The inpaint (MI-GAN) artifact follows the same precedence: an explicit
+        // RETOUCH_AI_INPAINT_MODEL environment override already loaded above wins,
+        // and only when no inpaint model is configured does the app resolve the
+        // catalog's windows-x64 migan-onnx artifact through InpaintProvisioning
+        // — installed, active and fully re-verified, or nothing. It never gates
+        // the launch; it rides on the same worker when the upscale model arms it.
+        if (string.IsNullOrWhiteSpace(options.InpaintModelPath))
+        {
+            var inpaint = InpaintProvisioning.Resolve();
+            if (inpaint is not null)
+            {
+                options = options with
+                {
+                    InpaintModelPath = inpaint.Path,
+                    InpaintModelSha256 = inpaint.Sha256,
+                };
+            }
+        }
         return options;
     }
 

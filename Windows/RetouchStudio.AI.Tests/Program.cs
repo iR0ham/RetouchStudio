@@ -281,6 +281,9 @@ if (File.Exists(worker))
             "the adapter rejects unsupported records without a reason");
         Check(report.Find("upscale.4x")?.State == Capabilities.Blocked,
             "the 4× upscale stays blocked without an approved artifact");
+        Check(report.Find("inpaint.spot")?.State == Capabilities.Blocked,
+            "inpaint.spot stays blocked on a worker with no MI-GAN artifact "
+            + "configured");
     }
     catch (AIWorkerException error)
     {
@@ -887,6 +890,421 @@ else
             catch (Exception)
             {
                 Console.WriteLine($"  [I] scratch left for inspection: {runDirectory}");
+            }
+        }
+    }
+}
+
+Console.WriteLine("[N] the inpaint.spot path refuses cleanly without real weights");
+{
+    // No MI-GAN bytes are needed here: every executor check that matters fires
+    // before the runtime loads, so a dummy file carrying its own digest drives
+    // the whole validation order, and the job store fails an unverified model at
+    // submit. This keeps the default (no-weights) environment a real test.
+    var ndir = Path.Combine(Path.GetTempPath(),
+        "rsai-inpaint-n-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(ndir);
+    const int N = 32;
+    var img = new byte[N * N * 3];
+    for (var i = 0; i < img.Length; i++) img[i] = (byte)(i % 251);
+    var imgPath = Path.Combine(ndir, "img.png");
+    PngCodec.EncodeRgbFile(imgPath, N, N, img);
+    string GrayMask(string name, Func<int, int, bool> hole)
+    {
+        var px = new byte[N * N * 3];
+        for (var y = 0; y < N; y++)
+            for (var x = 0; x < N; x++)
+            {
+                var v = hole(x, y) ? (byte)255 : (byte)0;
+                var at = (y * N + x) * 3;
+                px[at] = v; px[at + 1] = v; px[at + 2] = v;
+            }
+        var path = Path.Combine(ndir, name);
+        PngCodec.EncodeRgbFile(path, N, N, px);
+        return path;
+    }
+    var emptyMask = GrayMask("empty.png", (x, y) => false);
+    var fullMask = GrayMask("full.png", (x, y) => true);
+    var patchMask = GrayMask("patch.png", (x, y) => x >= 10 && x < 16 && y >= 10 && y < 16);
+    var fakeModel = Path.Combine(ndir, "migan-fake.onnx");
+    File.WriteAllBytes(fakeModel,
+        new byte[] { 0x08, 0x00, 0x00, 0x00, 0x12, 0x04, 0x66, 0x61, 0x6B, 0x65 });
+    var fakeSha = InpaintModel.Sha256File(fakeModel);
+
+    InpaintJobException? TryRun(string modelPath, string? sha, string imagePath,
+        string maskPath, string outPath)
+    {
+        try { InpaintExecutor.Run(modelPath, sha, imagePath, maskPath, outPath); return null; }
+        catch (InpaintJobException e) { return e; }
+    }
+
+    var noDigest = TryRun(fakeModel, "not-hex", imgPath, patchMask, Path.Combine(ndir, "o1.png"));
+    Check(noDigest is { Code: -32019 } &&
+          noDigest.Data?["reason"]?.GetValue<string>() == "missing-digest",
+        "[N] a malformed digest is refused before anything loads",
+        noDigest?.Code.ToString());
+    var noFile = TryRun(Path.Combine(ndir, "ghost.onnx"), fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "o2.png"));
+    Check(noFile is { Code: -32011 } &&
+          noFile.Data?["reason"]?.GetValue<string>() == "missing-file",
+        "[N] a missing model file is refused", noFile?.Code.ToString());
+    var dupOut = Path.Combine(ndir, "exists.png");
+    File.WriteAllText(dupOut, "x");
+    var outTaken = TryRun(fakeModel, fakeSha, imgPath, patchMask, dupOut);
+    Check(outTaken is { Code: -32602 }, "[N] an existing output is never overwritten",
+        outTaken?.Code.ToString());
+    var badSum = TryRun(fakeModel, new string('0', 64), imgPath, patchMask,
+        Path.Combine(ndir, "o3.png"));
+    Check(badSum is { Code: -32019 } &&
+          badSum.Data?["reason"]?.GetValue<string>() == "checksum-mismatch",
+        "[N] bytes that fail the recorded digest are refused before load",
+        badSum?.Code.ToString());
+    var imgGone = TryRun(fakeModel, fakeSha, Path.Combine(ndir, "noimg.png"), patchMask,
+        Path.Combine(ndir, "o4.png"));
+    Check(imgGone is { Code: -32015 }, "[N] an unreadable input image is refused",
+        imgGone?.Code.ToString());
+    var maskEmpty = TryRun(fakeModel, fakeSha, imgPath, emptyMask, Path.Combine(ndir, "o5.png"));
+    Check(maskEmpty is { Code: -32602 } && maskEmpty.Message == "mask is empty",
+        "[N] an empty mask is refused", maskEmpty?.Message);
+    var maskBig = TryRun(fakeModel, fakeSha, imgPath, fullMask, Path.Combine(ndir, "o6.png"));
+    Check(maskBig is { Code: -32602 } && maskBig.Message.Contains("too large") &&
+          maskBig.Data?["limit"] is not null,
+        "[N] a mask above the fraction gate is refused with its fraction",
+        maskBig?.Message);
+    Check(!File.Exists(Path.Combine(ndir, "o3.png")) &&
+          !File.Exists(Path.Combine(ndir, "o5.png")) &&
+          !File.Exists(Path.Combine(ndir, "o6.png")),
+        "[N] every pre-load refusal wrote no artifact");
+
+    // Deterministic cancellation: the token is checked before the digest or the
+    // runtime, so a pre-cancelled run returns the typed cancellation code with
+    // no artifact and no session load — the same -32014 a pipe cancel surfaces.
+    var cancelCode = 0;
+    var cancelMsg = "";
+    try
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        _ = InpaintExecutor.Run(fakeModel, fakeSha, imgPath, patchMask,
+            Path.Combine(ndir, "cancelled.png"), cancel: cts.Token);
+    }
+    catch (InpaintJobException e) { cancelCode = e.Code; cancelMsg = e.Message; }
+    Check(cancelCode == -32014 && !File.Exists(Path.Combine(ndir, "cancelled.png")),
+        "[N] a cancelled run is refused with the typed cancellation code", cancelMsg);
+
+    var jobs = new InpaintJobs(ndir);
+    var noScratch = new InpaintJobs(null).Submit(0, new JsonObject
+    {
+        ["capabilityId"] = "inpaint.spot",
+    });
+    Check(noScratch?["error"]?["code"]?.GetValue<int>() == -32602,
+        "[N] a worker without a scratch root refuses an inpaint job",
+        noScratch?.ToJsonString());
+    var wrongCap = jobs.Submit(1, new JsonObject { ["capabilityId"] = "upscale.4x" });
+    Check(wrongCap?["error"]?["code"]?.GetValue<int>() == -32602,
+        "[N] the inpaint store rejects a non-inpaint capability", wrongCap?.ToJsonString());
+    var outside = jobs.Submit(2, new JsonObject
+    {
+        ["capabilityId"] = "inpaint.spot",
+        ["image"] = Path.Combine(Path.GetTempPath(), "elsewhere.png"),
+        ["mask"] = "patch.png",
+        ["output"] = "o.png",
+    });
+    Check(outside?["error"]?["code"]?.GetValue<int>() == -32015,
+        "[N] an image outside the scratch root is refused", outside?.ToJsonString());
+    var missIn = jobs.Submit(3, new JsonObject
+    {
+        ["capabilityId"] = "inpaint.spot",
+        ["image"] = "ghost.png",
+        ["mask"] = "patch.png",
+        ["output"] = "o.png",
+    });
+    Check(missIn?["error"]?["code"]?.GetValue<int>() == -32015,
+        "[N] a missing scratch input is refused", missIn?.ToJsonString());
+    var badInt = jobs.Submit(4, new JsonObject
+    {
+        ["capabilityId"] = "inpaint.spot",
+        ["image"] = "img.png",
+        ["mask"] = "patch.png",
+        ["output"] = "o.png",
+        ["dilate"] = "four",
+    });
+    Check(badInt?["error"]?["code"]?.GetValue<int>() == -32602,
+        "[N] a non-integer dilate is refused", badInt?.ToJsonString());
+
+    InpaintModel.Configure(Path.Combine(ndir, "absent.onnx"), fakeSha);
+    var unverifiedRec = Capabilities.Find("inpaint.spot");
+    Check(unverifiedRec?.State == Capabilities.Blocked,
+        "[N] an unverified inpaint config keeps inpaint.spot blocked",
+        unverifiedRec?.State);
+    InpaintModel.Configure(fakeModel, fakeSha);
+    var flipRec = Capabilities.Find("inpaint.spot");
+    Check(flipRec?.State == Capabilities.Supported &&
+          flipRec?.ModelId == InpaintModel.ModelId &&
+          flipRec?.ModelVersion == InpaintModel.ModelVersion,
+        "[N] verified inpaint bytes flip inpaint.spot to supported in-process",
+        flipRec?.State);
+
+    // With no verified model at submit the job fails synchronously, typed -32011.
+    InpaintModel.Configure(Path.Combine(ndir, "absent.onnx"), fakeSha);
+    var accepted = jobs.Submit(5, new JsonObject
+    {
+        ["capabilityId"] = "inpaint.spot",
+        ["image"] = "img.png",
+        ["mask"] = "patch.png",
+        ["output"] = "out.png",
+    });
+    var jid = accepted?["result"]?["job_id"]?.GetValue<string>();
+    Check(jid is not null && accepted?["result"]?["state"]?.GetValue<string>() == "failed",
+        "[N] a valid submission against an unverified model fails at once",
+        accepted?.ToJsonString());
+    var failedResult = jobs.Result(6, new JsonObject { ["job_id"] = jid });
+    Check(failedResult?["result"]?["error"]?["code"]?.GetValue<int>() == -32011,
+        "[N] the failed job carries -32011", failedResult?.ToJsonString());
+    Check(jid is not null && jobs.Contains(jid) && !jobs.Contains("nope"),
+        "[N] the store recognises only its own job ids");
+    jobs.CancelAll();
+    InpaintModel.Configure(null, null);
+    try { Directory.Delete(ndir, recursive: true); }
+    catch (IOException) { }
+}
+
+Console.WriteLine("[J] the real inpaint.spot inference path (opt-in)");
+{
+    // Test-only opt-in names (mirroring RETOUCH_AI_INFERENCE_* for upscale):
+    // these are deliberately NOT the worker's own RETOUCH_AI_INPAINT_MODEL env,
+    // so setting them here can never leak into the ambient workers that [C]/[F]
+    // launch to assert a clean "no artifact" state. [J] passes the artifact to
+    // its own workers as explicit --inpaint-model arguments instead.
+    var jModel = Environment.GetEnvironmentVariable("RETOUCH_AI_INPAINT_INFERENCE_MODEL");
+    var jSha = Environment.GetEnvironmentVariable("RETOUCH_AI_INPAINT_INFERENCE_MODEL_SHA256");
+    var jInput = Environment.GetEnvironmentVariable("RETOUCH_AI_INPAINT_INFERENCE_INPUT");
+    var jMaskEnv = Environment.GetEnvironmentVariable("RETOUCH_AI_INPAINT_INFERENCE_MASK");
+    if (string.IsNullOrWhiteSpace(jModel) || string.IsNullOrWhiteSpace(jInput)
+        || string.IsNullOrWhiteSpace(jMaskEnv))
+    {
+        Console.WriteLine("  SKIP [J] real inpaint inference is opt-in: set "
+            + "RETOUCH_AI_INPAINT_INFERENCE_MODEL, RETOUCH_AI_INPAINT_INFERENCE_INPUT "
+            + "and RETOUCH_AI_INPAINT_INFERENCE_MASK to run it");
+        Console.WriteLine("  SKIP [J] RETOUCH_AI_INPAINT_INFERENCE_MODEL_SHA256 is "
+            + "required: the opt-in run fails its own check when the digest is blank");
+    }
+    else
+    {
+        var jArtifact = Path.GetFullPath(jModel!);
+        Check(File.Exists(jArtifact), "[J] the MI-GAN artifact exists", jArtifact);
+        var jExpected = InpaintModel.NormaliseSha(jSha);
+        Check(jExpected is not null, "[J] the expected digest is 64 hex characters", jSha);
+        string? jInputPath = Path.IsPathRooted(jInput!) ? jInput
+            : FindRepoFile(jInput!) ?? Path.GetFullPath(jInput!);
+        string? jMaskPath = Path.IsPathRooted(jMaskEnv!) ? jMaskEnv
+            : FindRepoFile(jMaskEnv!) ?? Path.GetFullPath(jMaskEnv!);
+        Check(jInputPath is not null && File.Exists(jInputPath),
+            "[J] the input image is readable", jInputPath);
+        Check(jMaskPath is not null && File.Exists(jMaskPath),
+            "[J] the mask image is readable", jMaskPath);
+        if (File.Exists(jArtifact) && jExpected is not null &&
+            jInputPath is not null && File.Exists(jInputPath) &&
+            jMaskPath is not null && File.Exists(jMaskPath))
+        {
+            var jActual = InpaintModel.Sha256File(jArtifact);
+            Check(jActual == jExpected, "[J] the artifact bytes match the expected digest",
+                jActual);
+            var jSource = PngCodec.DecodeFile(jInputPath!);
+            var jdir = Path.Combine(Path.GetTempPath(),
+                "rsai-inpaint-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(jdir);
+            var jRun1 = Path.Combine(jdir, "run1.png");
+            var jRun2 = Path.Combine(jdir, "run2.png");
+            try
+            {
+                var jFirst = InpaintExecutor.Run(jArtifact, jExpected, jInputPath!,
+                    jMaskPath!, jRun1, onProgress: (done, tiles) =>
+                        Console.WriteLine($"  [J] progress {done}/{tiles}"));
+                Check(jFirst.Width == jSource.Width && jFirst.Height == jSource.Height,
+                    "[J] the output keeps the input frame size",
+                    $"{jFirst.Width}x{jFirst.Height}");
+                var jOutImg = PngCodec.DecodeFile(jRun1);
+                Check(jOutImg.Width == jSource.Width && jOutImg.Height == jSource.Height,
+                    "[J] the published PNG matches the reported size");
+                byte jMin = 255, jMax = 0;
+                foreach (var v in jOutImg.Rgb) { if (v < jMin) jMin = v; if (v > jMax) jMax = v; }
+                Check(jMax > jMin, "[J] the output carries real structure",
+                    $"min={jMin} max={jMax}");
+                Check(jFirst.OutsidePixelsIdentical,
+                    "[J] every pixel outside the mask region is byte-identical to the source");
+                Check(jFirst.ChangedPixels > 0, "[J] the masked region actually changed",
+                    jFirst.ChangedPixels.ToString());
+                Check(jFirst.MaskFraction > 0 &&
+                      jFirst.MaskFraction <= InpaintExecutor.MaxMaskFraction,
+                    "[J] the mask fraction is inside the gate",
+                    jFirst.MaskFraction.ToString("F4"));
+                Check(jFirst.ProviderId == Providers.Id && jFirst.ModelSha256 == jExpected,
+                    "[J] the result names the CPU provider and the verified bytes");
+                Console.WriteLine($"  [J] timing init={jFirst.InitSeconds:F3}s "
+                    + $"inference={jFirst.InferenceSeconds:F3}s total={jFirst.TotalSeconds:F3}s "
+                    + $"threads={jFirst.IntraOpNumThreads} bbox=[{string.Join(",", jFirst.BBox)}] "
+                    + $"box=[{string.Join(",", jFirst.Box)}] changed={jFirst.ChangedPixels}");
+
+                _ = InpaintExecutor.Run(jArtifact, jExpected, jInputPath!, jMaskPath!, jRun2);
+                var jHash1 = InpaintModel.Sha256File(jRun1);
+                var jHash2 = InpaintModel.Sha256File(jRun2);
+                Console.WriteLine($"  [J] run1 sha256 {jHash1}");
+                Check(jHash1 == jHash2, "[J] repeat runs are byte-identical");
+
+                var jCorrupt = Path.Combine(jdir, "corrupt.onnx");
+                var jBytes = File.ReadAllBytes(jArtifact);
+                jBytes[^1] ^= 0xFF;
+                File.WriteAllBytes(jCorrupt, jBytes);
+                var jCorruptOut = Path.Combine(jdir, "corrupt-out.png");
+                var jCorruptCode = 0;
+                try
+                {
+                    InpaintExecutor.Run(jCorrupt, jExpected, jInputPath!, jMaskPath!,
+                        jCorruptOut);
+                }
+                catch (InpaintJobException e) { jCorruptCode = e.Code; }
+                Check(jCorruptCode == -32019 && !File.Exists(jCorruptOut),
+                    "[J] a corrupted copy is refused by the integrity gate before load",
+                    jCorruptCode.ToString());
+
+                Console.WriteLine("[J] the worker runs inpaint.spot over its pipe");
+                var jScratch = Path.Combine(jdir, "scratch");
+                Directory.CreateDirectory(jScratch);
+                File.Copy(jInputPath!, Path.Combine(jScratch, "in.png"));
+                File.Copy(jMaskPath!, Path.Combine(jScratch, "mask.png"));
+                var jWorkerDir = Path.Combine(jdir, "worker");
+                Directory.CreateDirectory(jWorkerDir);
+                var jPipe = $"retouch-ai-{Guid.NewGuid():N}";
+                using var jWorker = ContainedWorker.Start(worker, new[]
+                {
+                    "--pipe", jPipe,
+                    "--protocol-version", "2",
+                    "--registry", Path.Combine(jWorkerDir, WorkerRegistry.FileName),
+                    "--inpaint-model", jArtifact,
+                    "--inpaint-model-sha256", jExpected,
+                    "--scratch-root", jScratch,
+                }, jWorkerDir, Path.Combine(jWorkerDir, "worker.log"));
+                var jReport = await CapabilityAdapter.FetchAsync(jPipe,
+                    TimeSpan.FromSeconds(60));
+                var iRecord = jReport.Find("inpaint.spot");
+                Check(iRecord?.State == Capabilities.Supported,
+                    "[J] a verified MI-GAN artifact flips inpaint.spot to supported",
+                    iRecord?.State);
+                Check(iRecord?.ModelId == InpaintModel.ModelId &&
+                      iRecord?.ModelVersion == InpaintModel.ModelVersion,
+                    "[J] the supported record names the model identity");
+                Check(iRecord?.Evidence == InpaintModel.Evidence &&
+                      !string.IsNullOrWhiteSpace(iRecord?.Evidence),
+                    "[J] the supported record carries the recorded evidence");
+                var jLedger = FindRepoFile(
+                    "Windows/RetouchStudio.AI/capability-evidence.windows.json");
+                var jLedgerEvidence = jLedger is null ? null
+                    : JsonNode.Parse(File.ReadAllText(jLedger))?.AsObject()?["entries"]
+                        ?.AsArray()?.FirstOrDefault(node =>
+                            node?.AsObject()?["capabilityId"]?.GetValue<string>()
+                            == "inpaint.spot")?
+                        .AsObject()?["evidence"]?.GetValue<string>();
+                Check(!string.IsNullOrWhiteSpace(jLedgerEvidence) &&
+                      iRecord?.Evidence == jLedgerEvidence,
+                    "[J] the evidence equals the windows ledger inpaint.spot row", jLedger);
+                Check(jReport.Find("upscale.4x")?.State == Capabilities.Blocked,
+                    "[J] an inpaint-only worker leaves upscale.4x blocked (independent activation)");
+
+                using var jClient = new PipeClient(jPipe);
+                jClient.Connect(TimeSpan.FromSeconds(30));
+                var jSubmit = jClient.Call("job.submit", null, new JsonObject
+                {
+                    ["capabilityId"] = "inpaint.spot",
+                    ["image"] = "in.png",
+                    ["mask"] = "mask.png",
+                    ["output"] = "out.png",
+                });
+                var jJobId = jSubmit?["result"]?["job_id"]?.GetValue<string>();
+                Check(jJobId is not null, "[J] the worker accepts the inpaint job",
+                    jSubmit?.ToJsonString());
+                var jState = "queued";
+                var jPoll = DateTime.UtcNow + TimeSpan.FromSeconds(600);
+                while (DateTime.UtcNow < jPoll)
+                {
+                    var st = jClient.Call("job.status", null,
+                        new JsonObject { ["job_id"] = jJobId });
+                    jState = st?["result"]?["state"]?.GetValue<string>() ?? "?";
+                    if (jState is "succeeded" or "failed" or "cancelled") break;
+                    Thread.Sleep(400);
+                }
+                Check(jState == "succeeded", "[J] the inpaint job reached succeeded", jState);
+                var jResult = jClient.Call("job.result", null,
+                    new JsonObject { ["job_id"] = jJobId });
+                var jOutPath = jResult?["result"]?["result"]?["output"]?.GetValue<string>();
+                Check(jOutPath is not null && File.Exists(jOutPath),
+                    "[J] the result names the published artifact", jOutPath);
+                if (jOutPath is not null && File.Exists(jOutPath))
+                {
+                    var jW = PngCodec.DecodeFile(jOutPath);
+                    Check(jW.Width == jSource.Width && jW.Height == jSource.Height,
+                        "[J] the artifact has the input frame size");
+                    Check(InpaintModel.Sha256File(jOutPath) == jHash1,
+                        "[J] the worker job output is byte-identical to the in-process run");
+                }
+
+                var jEscape = jClient.Call("job.submit", null, new JsonObject
+                {
+                    ["capabilityId"] = "inpaint.spot",
+                    ["image"] = Path.Combine(jWorkerDir, "..", "..", "escape.png"),
+                    ["mask"] = "mask.png",
+                    ["output"] = "out-escape.png",
+                });
+                Check(jEscape?["error"]?["code"]?.GetValue<int>() == -32015,
+                    "[J] a path outside the scratch root is refused", jEscape?.ToJsonString());
+
+                var jCancelSub = jClient.Call("job.submit", null, new JsonObject
+                {
+                    ["capabilityId"] = "inpaint.spot",
+                    ["image"] = "in.png",
+                    ["mask"] = "mask.png",
+                    ["output"] = "out2.png",
+                });
+                var jCancelId = jCancelSub?["result"]?["job_id"]?.GetValue<string>();
+                var jCancelAck = jClient.Call("job.cancel", null,
+                    new JsonObject { ["job_id"] = jCancelId });
+                Check(jCancelAck?["result"]?["cancel_requested"]?.GetValue<bool>() == true ||
+                      jCancelAck?["result"]?["state"]?.GetValue<string>() == "succeeded",
+                    "[J] the cancel is acknowledged (a single whole-frame pass can "
+                    + "finish first)", jCancelAck?.ToJsonString());
+                var jCancelState = "queued";
+                var jCancelPoll = DateTime.UtcNow + TimeSpan.FromSeconds(300);
+                while (DateTime.UtcNow < jCancelPoll)
+                {
+                    var st = jClient.Call("job.status", null,
+                        new JsonObject { ["job_id"] = jCancelId });
+                    jCancelState = st?["result"]?["state"]?.GetValue<string>() ?? "?";
+                    if (jCancelState is "succeeded" or "failed" or "cancelled") break;
+                    Thread.Sleep(200);
+                }
+                Check(jCancelState is "cancelled" or "succeeded",
+                    "[J] the job settles cleanly after cancellation", jCancelState);
+                if (jCancelState == "cancelled")
+                    Check(!File.Exists(Path.Combine(jScratch, "out2.png")),
+                        "[J] a cancelled job leaves no artifact");
+
+                var jStop = jClient.Call("shutdown");
+                Check(jStop?["result"]?["stopping"]?.GetValue<bool>() == true,
+                    "[J] the model worker answers shutdown");
+                Check(jWorker.WaitForExit(TimeSpan.FromSeconds(15)), "[J] the model worker exits",
+                    ReadTail(Path.Combine(jWorkerDir, "worker.log")));
+            }
+            catch (Exception error)
+            {
+                Check(false, "[J] the real inpaint run completed", error.ToString());
+            }
+            finally
+            {
+                try { Directory.Delete(jdir, recursive: true); }
+                catch (Exception)
+                {
+                    Console.WriteLine($"  [J] scratch left for inspection: {jdir}");
+                }
             }
         }
     }

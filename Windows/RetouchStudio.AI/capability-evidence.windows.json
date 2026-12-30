@@ -8,6 +8,14 @@
       "modelId": "swin2sr-x4",
       "modelVersion": "onnx-1.0.0",
       "evidence": "Cycle 3 stage B1 run 2026-12-17: the production Windows executor upscaled Tests/Corpus/Fixtures/F01_portrait_srgb_8.png (512x512 RGB) to a 2048x2048 RGB PNG with ONNX Runtime 1.32.0 CPUExecutionProvider (windows-onnxruntime), 9 tiles at tile=256 overlap 16, SHA-256 of the swin2sr-realworld-sr-x4-64-bsrgan-psnr fp32 ONNX artifact 987d88b356554161cbb8f67b7a8f4162cad6dc147839c344e3d5142140f25d6f verified before load, repeat runs byte-identical; measurements in evidence-windows/fse-c3-b1-runtime-inference-20261217.log"
+    },
+    {
+      "capabilityId": "inpaint.spot",
+      "platform": "windows-x64",
+      "provider": "windows-onnxruntime",
+      "modelId": "migan",
+      "modelVersion": "1.0.0",
+      "evidence": "Windows x64 run 2026-12-30: the production Windows executor inpainted a 512x512 synthetic RGB fixture with a 0.0232 circular mask through MI-GAN ONNX (migan_pipeline_v2.onnx, SHA-256 6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b) on ONNX Runtime CPU (windows-onnxruntime); the result kept 512x512, every outside-mask pixel byte-identical to the source, 6371 masked pixels changed, bbox [212,156,301,245], init 0.435s inference 1.166s total 1.628s at 12 intra-op threads, repeat runs byte-identical (result SHA-256 9200b15a9f9eb37432816bc40966f158807975260e1e585b98fcd08b0930caa7) and the worker pipe job matched the in-process run byte-for-byte; a corrupted copy is refused by the digest gate (-32019) before load; measurements in evidence-windows/master-mission-logs/fse-ai-inpaint/phase4-inpaint-run.log"
     }
   ]
 }

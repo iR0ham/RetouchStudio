@@ -468,6 +468,99 @@
         },
         "admitted": true
       }
+    },
+    {
+      "id": "migan-onnx",
+      "name": "MI-GAN (512, Places2, ONNX)",
+      "capabilities": [
+        "inpaint.spot"
+      ],
+      "version": "1.0.0",
+      "format": "onnx",
+      "files": [
+        {
+          "path": "migan_pipeline_v2.onnx",
+          "sizeBytes": 28079181,
+          "sha256": "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b",
+          "sourceUrl": "https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx"
+        }
+      ],
+      "sizeBytes": 28079181,
+      "sha256": "f5ed4b874b3d0715cf54aed325d43fa97f7abc4ef5d393ea182933f7cdf97205",
+      "sourceUrl": "https://huggingface.co/andraniksargsyan/migan",
+      "codeLicense": "MIT",
+      "weightsLicense": "MIT",
+      "licenseEvidenceUrl": "https://raw.githubusercontent.com/Picsart-AI-Research/MI-GAN/main/LICENSE",
+      "platforms": [
+        "windows-x64"
+      ],
+      "requiredProvider": "windows-onnxruntime",
+      "minimumContractVersion": "1",
+      "preprocess": {
+        "id": "migan-512-rgb8",
+        "version": "1"
+      },
+      "deterministic": true,
+      "notes": "Windows provisioning row for the same MI-GAN pipeline artifact the macOS `migan` record above pins: the identical single ONNX file (28,079,181 bytes at digest 6f1f3530\u2026c40b, manifest aggregate f5ed4b87\u2026205), served download-on-consent by the Windows ModelStore. No model bytes ship in the installer or the repository; the entry exists only so windows-x64 can install, verify and re-verify the recorded digest. It is a separate id from `migan` because that macOS record keeps `platforms: [macos-arm64]` and is pinned as not-advertised on windows-x64 by the macOS suite; this row carries the same bytes for the ONNX Runtime path.",
+      "permitted_use": {
+        "code": {
+          "use": "public-non-commercial-use-and-distribution",
+          "canAcquire": true,
+          "canRedistribute": true,
+          "canUse": true,
+          "statedBy": "rights-holder",
+          "evidenceUrl": "https://raw.githubusercontent.com/Picsart-AI-Research/MI-GAN/main/LICENSE",
+          "readOn": "2026-12-30",
+          "verdict": "approved",
+          "conditions": [],
+          "notice": null,
+          "note": "MIT, \"Copyright (c) 2024 Picsart AI Research (PAIR)\" \u2014 the root LICENSE text was re-read today and is reachable at this raw URL (dossier Appendix A A26)."
+        },
+        "weights": {
+          "use": "public-non-commercial-use-and-distribution",
+          "canAcquire": true,
+          "canRedistribute": true,
+          "canUse": true,
+          "statedBy": "rights-holder",
+          "evidenceUrl": "https://raw.githubusercontent.com/Picsart-AI-Research/MI-GAN/main/LICENSE",
+          "readOn": "2026-12-30",
+          "verdict": "approved",
+          "conditions": [
+            {
+              "text": "The README states the weights grant directly: \"Download pre-trained MI-GAN models \u2026 (see License for the terms that apply to the weights)\", i.e. the rights-holder applies the repository's MIT LICENSE to the checkpoints (https://raw.githubusercontent.com/Picsart-AI-Research/MI-GAN/main/README.md, read 2026-12-30).",
+              "met": true
+            },
+            {
+              "text": "The exact bytes are identified by their source: the file is the one the `andraniksargsyan/migan` Hugging Face repository serves at `main`, 28,079,181 bytes at digest 6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b; the locally held copy was re-hashed 2026-12-29 to an exact match, and the entry aggregate reproduces the `path\\nsize\\nsha\\n` manifest derivation.",
+              "met": true
+            },
+            {
+              "text": "Evidence drift recorded, not hidden: the dedicated `LICENSE-WEIGHTS` file the macOS `migan` row cites (\u2026/main/LICENSE-WEIGHTS) returns 404 today \u2014 GitHub's commits API for that path on `main` is empty, so it never existed in that branch's history \u2014 and the Hugging Face repository carries no licence file, model card or licence tag (model API tags read 2026-12-30: [\"onnx\", \"region:us\"]). The position therefore rests on the root MIT LICENSE (reachable, text verified today) plus the README sentence above, which is the rights-holder's own statement that the License covers the weights; it does not rest on the now-dead LICENSE-WEIGHTS URL.",
+              "met": true
+            },
+            {
+              "text": "The artefact stays download-only at activation \u2014 no bytes are mirrored into the repository and none ship in the package payload \u2014 and the MIT notice below travels wherever the file is redistributed.",
+              "met": true
+            }
+          ],
+          "notice": "MIT. Redistributing or mirroring migan_pipeline_v2.onnx requires the copyright line and the full permission notice from the repository's root LICENSE (Picsart AI Research, 2024).",
+          "note": "Admitted 2026-12-30 for the Windows ONNX runtime under the owner-approved full-activation scope and the download-on-consent provisioning route, on the MI-GAN rights-holder chain (root MIT LICENSE + README weights sentence) plus the byte-identity and aggregate-measurement above. The macOS `migan` row's per-artifact LICENSE-WEIGHTS evidence URL is now dead (verified today); that finding is reported to the model-audit owner and is not corrected here because this row does not depend on it."
+        },
+        "trainingData": {
+          "use": "public-non-commercial-use-and-distribution",
+          "canAcquire": null,
+          "canRedistribute": null,
+          "canUse": null,
+          "statedBy": "not-established",
+          "evidenceUrl": "https://huggingface.co/andraniksargsyan/migan",
+          "readOn": "2026-12-30",
+          "verdict": "unknown",
+          "conditions": [],
+          "notice": null,
+          "note": "The Windows row carries the same artifact, so the dataset position is the macOS record's: Places2 terms could not be fetched (dossier \u00a79 item 1), so this stays unconfirmed."
+        },
+        "admitted": true
+      }
     }
   ]
 }
