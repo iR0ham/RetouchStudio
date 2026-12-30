@@ -50,6 +50,7 @@ internal static class Program
             Export(root);
             Corpus(root);
             BitDepth(root);
+            AiExportChannelOrder(root);
             SixteenBitPreview(root);
             SixteenBitGeometry(root);
             BatchExport(root);
@@ -962,6 +963,118 @@ internal static class Program
                   jpegPlan.FlattensAlpha && jpegPlan.BitsPerChannel == 8
                   && corner.A == 255 && corner.R >= 245 && corner.G >= 245
                   && corner.B >= 245);
+        }
+    }
+
+    /// <summary>
+    /// The 16-bit AI export path. The export runner hands the worker an 8-bit
+    /// BGRA frame and widens the result into the 16-bit RGBA buffer the encoder
+    /// writes; a widen that copied bytes straight across exchanged red and blue
+    /// and shipped a 16-bit AI export with its channels swapped. The upscaler
+    /// here is a deterministic stand-in that returns a solid 4x colour, so the
+    /// check needs no model or worker and still reads the samples back from the
+    /// written PNG and TIFF.
+    /// </summary>
+    private static void AiExportChannelOrder(string root)
+    {
+        var codec = new WindowsImageCodec();
+        var source = new PixelBuffer(32, 24);
+        for (var y = 0; y < 24; y++)
+        {
+            for (var x = 0; x < 32; x++)
+            {
+                Put(source, x, y, r: 200, g: 100, b: 50);
+            }
+        }
+        var sourcePath = Path.Combine(root, "ai-order-source.png");
+        codec.EncodeAsync(source, sourcePath, "png", 1.0).GetAwaiter().GetResult();
+        var upscaler = new SolidUpscaler(codec, r: 200, g: 100, b: 50);
+        using var session = ProjectSession.Create(sourcePath);
+        foreach (var format in new[] { "png", "tiff" })
+        {
+            var destination = Path.Combine(root, "ai-order-export." + format);
+            var plan = ExportRunner.ExportAsync(session, codec, destination, format, 1.0, 128,
+                                                aiUpscale: true, upscaler: upscaler)
+                                   .GetAwaiter().GetResult();
+            Check($"the AI {format} export upscales 32x24 to 128x96 at 16 bits",
+                  plan.Upscales && plan.BitsPerChannel == 16
+                  && plan.Width == 128 && plan.Height == 96,
+                  $"upscales={plan.Upscales} bits={plan.BitsPerChannel} {plan.Width}x{plan.Height}");
+            Check($"the AI {format} export handed the upscaler an 8-bit 32x24 PNG",
+                  upscaler.SeenInputWidth == 32 && upscaler.SeenInputHeight == 24,
+                  $"{upscaler.SeenInputWidth}x{upscaler.SeenInputHeight}");
+            var bytes = File.ReadAllBytes(destination);
+            var stored16 = format == "png"
+                ? TryPngDepth(bytes, out var pngDepth) && pngDepth == 16
+                : TryTiffDepth(bytes, out var tiffDepth) && tiffDepth == 16;
+            Check($"the AI {format} export stores 16 bits per sample", stored16);
+            var back = codec.Decode16Async(destination).GetAwaiter().GetResult();
+            var worst = new int[4];
+            for (var i = 0; i < back.Pixels.Length; i += 4)
+            {
+                worst[0] = Math.Max(worst[0], Math.Abs(back.Pixels[i] - 200 * 257));
+                worst[1] = Math.Max(worst[1], Math.Abs(back.Pixels[i + 1] - 100 * 257));
+                worst[2] = Math.Max(worst[2], Math.Abs(back.Pixels[i + 2] - 50 * 257));
+                worst[3] = Math.Max(worst[3], Math.Abs(back.Pixels[i + 3] - 65535));
+            }
+            Check($"an AI {format} export keeps red, green and blue in their channels",
+                  back.Width == 128 && back.Height == 96
+                  && worst[0] <= 257 && worst[1] <= 257 && worst[2] <= 257 && worst[3] <= 257,
+                  $"worst sample delta R={worst[0]} G={worst[1]} B={worst[2]} A={worst[3]}"
+                  + " (a red/blue swap leaves R and B off by 38550)");
+            Check($"the AI {format} export leaves no worker hand-off PNG behind",
+                  upscaler.LastOutputPath is { Length: > 0 } handed && !File.Exists(handed),
+                  upscaler.LastOutputPath ?? "no output path seen");
+        }
+    }
+
+    /// <summary>
+    /// A deterministic stand-in for the local upscaler: it reads the hand-off
+    /// PNG's size and writes a solid 4x PNG of the fixed colour, so the export
+    /// path can be tested end to end without a model or a worker process.
+    /// </summary>
+    private sealed class SolidUpscaler : IAiUpscaler
+    {
+        private readonly IImageCodec _codec;
+        private readonly byte _r;
+        private readonly byte _g;
+        private readonly byte _b;
+
+        public SolidUpscaler(IImageCodec codec, byte r, byte g, byte b)
+        {
+            _codec = codec;
+            _r = r;
+            _g = g;
+            _b = b;
+        }
+
+        public bool IsAvailable => true;
+        public string? UnavailableReason => null;
+        public int SeenInputWidth { get; private set; }
+        public int SeenInputHeight { get; private set; }
+        public string? LastOutputPath { get; private set; }
+
+        public Task UpscaleAsync(string inputPath, string outputPath,
+                                 IProgress<AiUpscaleProgress>? progress = null,
+                                 CancellationToken cancellationToken = default)
+        {
+            var input = _codec.DecodeAsync(inputPath).GetAwaiter().GetResult();
+            SeenInputWidth = input.Width;
+            SeenInputHeight = input.Height;
+            LastOutputPath = outputPath;
+            var wide = new PixelBuffer(input.Width * AiUpscaleRules.Factor,
+                                       input.Height * AiUpscaleRules.Factor);
+            for (var i = 0; i < wide.Pixels.Length; i += 4)
+            {
+                wide.Pixels[i] = _b;
+                wide.Pixels[i + 1] = _g;
+                wide.Pixels[i + 2] = _r;
+                wide.Pixels[i + 3] = 255;
+            }
+            _codec.EncodeAsync(wide, outputPath, "png", 1.0, metadata: null,
+                               stripPrivacyMetadata: true).GetAwaiter().GetResult();
+            progress?.Report(new AiUpscaleProgress(1, 1));
+            return Task.CompletedTask;
         }
     }
 

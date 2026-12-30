@@ -312,16 +312,23 @@ public static class ExportRunner
     }
 
     /// <summary>
-    /// 8-bit RGBA to 16-bit RGBA. Multiplying by 257 maps 0..255 onto the full
-    /// 16-bit range with 255 → 65535 exactly, so a widened white stays white.
+    /// 8-bit BGRA to 16-bit RGBA. <see cref="Imaging.PixelBuffer"/> is BGRA and
+    /// <see cref="Imaging.PixelBuffer16"/> is RGBA (WIC's Rgba16 order), so red
+    /// and blue swap places here; widening without the swap wrote a 16-bit AI
+    /// export with its red and blue channels exchanged. Multiplying by 257 maps
+    /// 0..255 onto the full 16-bit range with 255 → 65535 exactly, so a widened
+    /// white stays white.
     /// </summary>
     private static Imaging.PixelBuffer16 Widen16(Imaging.PixelBuffer source)
     {
         var pixels = source.Pixels;
         var wide = new ushort[pixels.Length];
-        for (var i = 0; i < pixels.Length; i++)
+        for (var i = 0; i < pixels.Length; i += 4)
         {
-            wide[i] = (ushort)(pixels[i] * 257);
+            wide[i] = (ushort)(pixels[i + 2] * 257);
+            wide[i + 1] = (ushort)(pixels[i + 1] * 257);
+            wide[i + 2] = (ushort)(pixels[i] * 257);
+            wide[i + 3] = (ushort)(pixels[i + 3] * 257);
         }
         return new Imaging.PixelBuffer16(source.Width, source.Height, wide);
     }
