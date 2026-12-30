@@ -16,6 +16,7 @@ public sealed class WorkerServer
     private readonly string? _generation;
     private readonly string? _nonce;
     private readonly UpscaleJobs _jobs;
+    private readonly InpaintJobs _inpaintJobs;
 
     public WorkerServer(string pipeName, string? generation, string? nonce,
         string? scratchRoot = null)
@@ -24,6 +25,7 @@ public sealed class WorkerServer
         _generation = generation;
         _nonce = nonce;
         _jobs = new UpscaleJobs(scratchRoot);
+        _inpaintJobs = new InpaintJobs(scratchRoot);
     }
 
     public async Task RunAsync(Action listening, CancellationToken cancellationToken)
@@ -172,31 +174,53 @@ public sealed class WorkerServer
             case "capability.list":
                 return Protocol.Success(id, Capabilities.Result());
             case "job.submit":
-                // Exactly one capability can run, and only while its verified
-                // model is actually present. Everything else keeps the frozen
-                // typed refusal, unchanged.
+                // Two capabilities can run, each only while its verified model
+                // is actually present. Everything else keeps the frozen typed
+                // refusal, unchanged.
                 if (String(parameters?["capabilityId"]) == UpscaleModel.CapabilityId &&
                     Capabilities.Find(UpscaleModel.CapabilityId)?.State ==
                         Capabilities.Supported)
                     return _jobs.Submit(id, parameters);
+                if (String(parameters?["capabilityId"]) == InpaintModel.CapabilityId &&
+                    Capabilities.Find(InpaintModel.CapabilityId)?.State ==
+                        Capabilities.Supported)
+                    return _inpaintJobs.Submit(id, parameters);
                 return RefuseJob(id, parameters);
             case "job.status":
-                return _jobs.Status(id, parameters);
+                return Route(id, parameters, jobs => jobs.Status(id, parameters),
+                    jobs => jobs.Status(id, parameters));
             case "job.result":
-                return _jobs.Result(id, parameters);
+                return Route(id, parameters, jobs => jobs.Result(id, parameters),
+                    jobs => jobs.Result(id, parameters));
             case "job.cancel":
-                return _jobs.Cancel(id, parameters);
+                return Route(id, parameters, jobs => jobs.Cancel(id, parameters),
+                    jobs => jobs.Cancel(id, parameters));
             case "ping":
                 return Protocol.Success(id, new JsonObject { ["pong"] = true });
             case "shutdown":
                 // Live jobs are asked to stop at their next safe point; the
                 // acknowledgement and exit semantics are unchanged.
                 _jobs.CancelAll();
+                _inpaintJobs.CancelAll();
                 return Protocol.Success(id, new JsonObject { ["stopping"] = true });
             default:
                 return Protocol.Failure(id, Protocol.MethodNotFound,
                     $"unknown method: {method}");
         }
+    }
+
+    /// <summary>
+    /// Sends a job.status/result/cancel to whichever store owns the job id.
+    /// An id the inpaint store recognises goes there; anything else (an upscale
+    /// id or an unknown one) falls through to the upscale store, so an unknown
+    /// job still answers with the single consistent "unknown job" error.
+    /// </summary>
+    private JsonObject Route(JsonNode? id, JsonObject? parameters,
+        Func<UpscaleJobs, JsonObject> onUpscale, Func<InpaintJobs, JsonObject> onInpaint)
+    {
+        var jobId = String(parameters?["job_id"]);
+        if (jobId is not null && _inpaintJobs.Contains(jobId)) return onInpaint(_inpaintJobs);
+        return onUpscale(_jobs);
     }
 
     /// <summary>

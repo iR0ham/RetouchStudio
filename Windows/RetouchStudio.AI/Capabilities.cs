@@ -44,8 +44,9 @@ public static class Capabilities
                 "no promptable-mask model is approved for Windows (follow-on S2)"),
             ["matte.fine"] = (Blocked,
                 "no fine-matte model with cleared commercial rights is adopted (S2)"),
-            ["inpaint.spot"] = (Unsupported,
-                "the CPU-only Windows baseline has no approved inpaint engine (follow-on H1)"),
+            ["inpaint.spot"] = (Blocked,
+                "the Windows MI-GAN ONNX artifact is adopted but must be provisioned "
+                + "and its bytes verified at launch; an unconfigured worker claims no support"),
             ["inpaint.object"] = (Unsupported,
                 "the CPU-only Windows baseline has no approved object-removal engine (H1)"),
             ["generative.edit"] = (Unsupported,
@@ -123,14 +124,15 @@ public static class Capabilities
     /// <summary>
     /// One record per frozen capability. A provider that did not initialise
     /// blocks every capability before any other reason is considered. Only
-    /// `upscale.4x` can become `supported`, and only while the launch
-    /// configuration names a model whose bytes verify against the recorded
-    /// SHA-256; every other id keeps its fixed answer.
+    /// `upscale.4x` and `inpaint.spot` can become `supported`, and only while
+    /// the launch configuration names a model whose bytes verify against the
+    /// recorded SHA-256; every other id keeps its fixed answer.
     /// </summary>
     public static IReadOnlyList<CapabilityRecord> Report()
     {
         var (provider, available, error) = ProviderState();
         var model = UpscaleModel.Probe();
+        var inpaint = InpaintModel.Probe();
         return VocabularyIds.Select(id =>
         {
             var (state, reason) = Fixed[id];
@@ -147,6 +149,12 @@ public static class Capabilities
                 return new CapabilityRecord(id, Supported, provider,
                     UpscaleModel.ModelId, UpscaleModel.ModelVersion,
                     UpscaleModel.Evidence, null);
+            }
+            if (id == InpaintModel.CapabilityId && inpaint.Verified)
+            {
+                return new CapabilityRecord(id, Supported, provider,
+                    InpaintModel.ModelId, InpaintModel.ModelVersion,
+                    InpaintModel.Evidence, null);
             }
             return new CapabilityRecord(id, state, provider, null, null, null, reason);
         }).ToArray();

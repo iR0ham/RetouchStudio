@@ -69,7 +69,12 @@ public enum AiJobPhase
 /// (<see cref="UpscaleProvisioning"/>) resolves the installed, hash-verified
 /// catalogue artifact into those explicit options, with the environment still
 /// taking precedence when set. A missing or unverified artifact is reported
-/// as Model not installed, honestly, and no worker is launched for it.
+/// as Model not installed, honestly, and no worker is launched for it. The
+/// optional inpaint pair (<see cref="InpaintProvisioning"/>, resolved by the
+/// caller into <c>InpaintModelPath</c>/<c>InpaintModelSha256</c>) never decides
+/// whether a worker starts — the upscale model does — but when it is configured
+/// and verified it rides on the same launch so inpaint.spot can report
+/// supported too, and an unverified one leaves that capability blocked.
 ///
 /// Files reach the worker only as names inside its scratch root: the input is
 /// copied in, the output is moved back out, and worker errors are relayed
@@ -77,18 +82,28 @@ public enum AiJobPhase
 /// </summary>
 public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
 {
-    /// <summary>Launch configuration. Null fields fall back to the environment.</summary>
+    /// <summary>
+    /// Launch configuration. Null fields fall back to the environment. The
+    /// inpaint pair is optional and independent: when present and verified it
+    /// is handed to the same worker so inpaint.spot can also report supported;
+    /// when absent or unverified the worker simply keeps that capability blocked,
+    /// and the upscale launch decision is unchanged.
+    /// </summary>
     public sealed record Options(
         string? ModelPath = null,
         string? ModelSha256 = null,
         string? ScratchRoot = null,
-        string? WorkerPath = null)
+        string? WorkerPath = null,
+        string? InpaintModelPath = null,
+        string? InpaintModelSha256 = null)
     {
         public static Options FromEnvironment() => new(
             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL"),
             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_MODEL_SHA256"),
             Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH"),
-            Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER"));
+            Environment.GetEnvironmentVariable("RETOUCH_AI_WORKER"),
+            Environment.GetEnvironmentVariable("RETOUCH_AI_INPAINT_MODEL"),
+            Environment.GetEnvironmentVariable("RETOUCH_AI_INPAINT_MODEL_SHA256"));
     }
 
     private readonly Options _options;
@@ -681,6 +696,33 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             return;
         }
 
+        // The inpaint (MI-GAN) artifact is optional and never gates this launch —
+        // the upscale model above is what decides whether a worker starts at
+        // all. But when the app configured one that exists and re-hashes to its
+        // recorded digest, we hand it to the same worker so inpaint.spot also
+        // reports supported. An absent, unreadable, or mismatched inpaint
+        // artifact is simply not passed on: the worker then keeps inpaint.spot
+        // blocked, exactly the honest "not installed" story, and the upscale
+        // path is untouched. The worker re-verifies the bytes again before use.
+        var inpaintPath = _options.InpaintModelPath?.Trim();
+        var inpaintSha = InpaintModel.NormaliseSha(_options.InpaintModelSha256);
+        if (string.IsNullOrWhiteSpace(inpaintPath) || inpaintSha is null ||
+            !File.Exists(inpaintPath))
+        {
+            inpaintPath = null;
+            inpaintSha = null;
+        }
+        else
+        {
+            abortToken.ThrowIfCancellationRequested();
+            if (!string.Equals(Sha256File(inpaintPath), inpaintSha,
+                StringComparison.Ordinal))
+            {
+                inpaintPath = null;
+                inpaintSha = null;
+            }
+        }
+
         // The worker executable: the explicit/dev override first (the suites
         // use it), then the published layout — build-windows.ps1 drops the
         // worker into AI/ under the app directory and the payload rules ship
@@ -718,15 +760,26 @@ public sealed class AiRuntimeService : IAiUpscaler, IAsyncDisposable
             RegisterForExitNet(this);
             var pipe = $"retouch-studio-ai-{Guid.NewGuid():N}";
             _pipeName = pipe;
-            var arguments = new[]
+            var arguments = new List<string>
             {
                 "--pipe", pipe,
                 "--protocol-version", "2",
                 "--registry", Path.Combine(scratch, "helper-registry.json"),
                 "--upscale-model", modelPath!,
                 "--upscale-model-sha256", sha!,
-                "--scratch-root", scratch,
             };
+            if (inpaintPath is not null && inpaintSha is not null)
+            {
+                // Only when a verified inpaint artifact was resolved above. The
+                // worker's own parser reads this pair exactly as it does the
+                // upscale pair; absent means inpaint.spot stays blocked.
+                arguments.Add("--inpaint-model");
+                arguments.Add(inpaintPath);
+                arguments.Add("--inpaint-model-sha256");
+                arguments.Add(inpaintSha);
+            }
+            arguments.Add("--scratch-root");
+            arguments.Add(scratch);
             ContainedWorker worker;
             try
             {

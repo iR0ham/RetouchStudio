@@ -1956,6 +1956,51 @@ public static class ModelStoreChecks
             "the macOS swin2sr digest still reproduces from its file manifest");
         C(catalog.Entries.Count(e => e.Capabilities.Contains("upscale.4x")) == 2,
             "exactly two rows advertise upscale.4x (macOS torch plus Windows ONNX)");
+
+        // --- Windows inpaint.spot provisioning row (full-activation) ---------
+        // The shipped app resolves the MI-GAN artifact through exactly this
+        // entry on windows-x64; these pins keep a catalogue edit from silently
+        // moving the provisioning decision (platform, digest, provider) or from
+        // re-advertising the macOS migan record on Windows.
+        var miganOnnx = catalog.Entry("migan-onnx");
+        C(miganOnnx is not null, "the Windows MI-GAN ONNX provisioning row ships");
+        if (miganOnnx is not null)
+        {
+            C(miganOnnx.Supports("windows-x64"),
+                "the MI-GAN ONNX row is advertised on windows-x64");
+            C(!miganOnnx.Supports("macos-arm64"),
+                "the MI-GAN ONNX row is not advertised on macOS");
+            C(miganOnnx.Capabilities.SequenceEqual(new[] { "inpaint.spot" }),
+                "the MI-GAN ONNX row advertises inpaint.spot only");
+            C(miganOnnx.Version == "1.0.0" && miganOnnx.Format == "onnx",
+                "the MI-GAN ONNX row pins the 1.0.0 onnx artifact",
+                $"{miganOnnx.Format}/{miganOnnx.Version}");
+            C(miganOnnx.RequiredProvider == "windows-onnxruntime",
+                "the MI-GAN ONNX row requires the Windows ONNX provider");
+            C(miganOnnx.MinimumContractVersion == "1",
+                "the MI-GAN ONNX row carries contract version 1");
+            C(miganOnnx.Files.Count == 1
+                && miganOnnx.Files[0].Path == "migan_pipeline_v2.onnx"
+                && miganOnnx.Files[0].SizeBytes == 28_079_181L
+                && miganOnnx.Files[0].Sha256 ==
+                    "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b",
+                "the MI-GAN ONNX row pins the acquired artifact bytes");
+            C(miganOnnx.SizeBytes == 28_079_181L,
+                "the MI-GAN ONNX row's aggregate size is its single file size");
+            C(miganOnnx.Sha256 == ManifestDigest(miganOnnx),
+                "the MI-GAN ONNX row's digest matches its file manifest",
+                miganOnnx.Sha256 ?? "(none)");
+        }
+        // The macOS migan record must remain exactly as it was: same bytes, but
+        // still not advertised on Windows, so this Windows row is the only one
+        // that activates MI-GAN here.
+        C(catalog.Entry("migan")?.Supports("windows-x64") == false,
+            "the macOS migan row still refuses windows-x64");
+        var miganMac = catalog.Entry("migan");
+        C(miganMac is not null && miganMac.Sha256 == ManifestDigest(miganMac),
+            "the macOS migan digest still reproduces from its file manifest");
+        C(catalog.Entries.Count(e => e.Capabilities.Contains("inpaint.spot")) == 2,
+            "exactly two rows advertise inpaint.spot (macOS torch plus Windows ONNX)");
     }
 
     /// <summary>

@@ -83,6 +83,19 @@ static Options? Parse(string[] arguments)
     var scratch = values.GetValueOrDefault("--scratch-root")
         ?? Environment.GetEnvironmentVariable("RETOUCH_AI_UPSCALE_SCRATCH");
     UpscaleModel.Configure(model, modelSha);
+
+    // Launch contract for the second runnable capability (inpaint.spot /
+    // MI-GAN): the host names the artifact and its expected digest, exactly as
+    // for upscale. Absent means no model, which keeps inpaint.spot blocked and
+    // its job submissions refused as before.
+    var inpaintModel = values.GetValueOrDefault("--inpaint-model")
+        ?? Environment.GetEnvironmentVariable("RETOUCH_AI_INPAINT_MODEL");
+    var inpaintModelSha = values.GetValueOrDefault("--inpaint-model-sha256")
+        ?? Environment.GetEnvironmentVariable("RETOUCH_AI_INPAINT_MODEL_SHA256");
+    if (!string.IsNullOrWhiteSpace(inpaintModelSha) &&
+        InpaintModel.NormaliseSha(inpaintModelSha) is null)
+        return Missing("--inpaint-model-sha256 must be 64 hexadecimal characters");
+    InpaintModel.Configure(inpaintModel, inpaintModelSha);
     return new Options(pipe, registry, version, generation, nonce,
         string.IsNullOrWhiteSpace(model) ? null : model.Trim(),
         string.IsNullOrWhiteSpace(scratch) ? null : scratch.Trim());

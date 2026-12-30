@@ -1,0 +1,65 @@
+PR #177 review remediation - run sampling table.
+All runs are on branch feat/windows-ai-inpaint-spot-migan in worktree
+dev-windows/wt-ai-inpaint (machine: 24 logical CPUs, ONNX Runtime CPU, so the
+recorded intra-op thread count is 12 = Clamp(24/2, 2, 16)).
+Times are UTC, taken from each log's own "# date:" header. Counts are the
+harness's own result lines:
+  AI suites:   "  OK|FAIL|SKIP <label>"       (Program.cs)
+  Host suite:  "  ok| x <name>"               (Windows/RetouchStudio.Tests)
+
+FILE                   TIME        SUITE                     OK  FAIL SKIP  VERDICT
+ai-default-final.log   03:07:54Z   AI default, HEAD state    647     0    4  PASS
+ai-inpaint-run.log     02:57:18Z   AI opt-in [J]  (CITED)    677     0    2  PASS
+ai-inpaint-verify.log  03:08:21Z   AI opt-in [J], HEAD       677     0    2  PASS
+host-run.log           03:08:43Z   Windows host             1017     0    -  PASS
+payload-run.log        03:08:04Z   packaging/payload rules   260     0    -  OK
+evidence-check.txt     -           verify_evidence.py          -     -    -  PASS
+
+FLAKE SAMPLES (pre-existing [M23] DiskUsage byte pins - see m23-diskusage-flake.md)
+flake-default-1.log    (no hdr)    AI default              646     1    4  FAIL(1)
+flake-default-2.log    02:54:51Z   AI default              646     1    4  FAIL(1)
+flake-default-3.log    02:55:00Z   AI default              646     1    4  FAIL(1)
+flake-inpaint-1.log    02:50:51Z   AI opt-in [J]           675     2    2  FAIL(2)
+flake-inpaint-2.log    03:00:15Z   AI opt-in [J]           676     1    2  FAIL(1)
+
+Tree state per capture
+  * The last source change in this remediation was a documentation-comment edit to
+    InpaintExecutor.cs (the intra-op-thread remark, lines 137-144). ai-default-final,
+    ai-inpaint-verify, host-run and payload-run were all captured after it, on the
+    exact committed tree.
+  * ai-inpaint-run.log - the log the ledger row cites - is from 02:57:18Z, i.e. the
+    same tree apart from that comment. Nothing executable differs, and the run that
+    followed on the committed tree (ai-inpaint-verify.log) reproduces the identical
+    result SHA-256 c4c80a19c40dd3979b8be3c8b76661f922f2d33c69fe8ffc1517a5e0d07f8e76,
+    which is what the row's "repeat runs byte-identical" clause asserts. Its wall
+    clock moved (init 0.222s inference 0.443s total 0.688s against the cited
+    0.218/0.440/0.676; an earlier third capture showed 0.247/0.432/0.698), so the row
+    quotes the cited log's numbers and names that log, not a machine-independent one.
+
+Reading notes, so a grep over these files cannot mislead:
+  * flake-default-2.log, flake-default-3.log and flake-inpaint-1.log were written by
+    an intermediate revision of the runner that appended its own summary block to the
+    end of the log, repeating the FAIL lines: a raw "grep -c '^  FAIL '" there returns
+    one more per failure than there were failing checks (646/2 -> 1 failure, 675/4 ->
+    2 failures). OK and SKIP counts are unaffected. The committed runners write a
+    provenance header into the log and print their summary to the console only.
+  * flake-default-1.log has no header at all (it predates the header) - its counts are
+    exact as written.
+  * Every failure in every sample is one of two absolute-byte pins: "documented:
+    DiskUsage beside flat residue counts versioned trees only" (observed 1024, pinned
+    1025) and "documented: install-over-legacy DiskUsage counts the version only"
+    (observed 505, pinned 506). No other label failed in any capture, both labels pass
+    in the retained green runs of the same binary, and the pins were NOT edited.
+  * Intermediate default-suite captures ai-default-run2..6.log (all green at 647/0/4,
+    taken 02:21-02:24Z on the same test set) were deleted after this table recorded
+    their counts; ai-default-final.log is the retained green for that state.
+
+Check-count reconciliation against the pre-review branch head (632 default / 662
+opt-in, README section 4): +15 weight-free checks were added by this remediation -
+2 in [C] (a real worker with no MI-GAN artifact refusing job.submit for inpaint.spot
+with -32020 and a recorded state, Program.cs:182-201) and 13 in [N] (dilate/feather
+bounds, negative and above-max refusals, int.MaxValue refused without allocating,
+boundary radii accepted, no artifact written on any refusal, mask pixel-budget gate;
+[N] went 19 -> 32 checks) - giving 647 default and 647 + 30 [J] = 677 opt-in. Host
+(1017) and payload (260) are unchanged from the baseline, which is the expected
+result: this remediation changes no host code and no packaging rule.

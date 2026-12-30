@@ -1,0 +1,60 @@
+PR #177 remediation - disposable-artifact cleanup proof (2026-12-30T03:09:35Z)
+
+before:
+  /c/Users/roham/AppData/Local/Temp/rs-pr177-flake-probe
+  /c/Users/roham/AppData/Local/Temp/rs-pr177-remediation-fixture
+  /c/Users/roham/AppData/Local/Temp/rs-pr177-remediation-weights
+  total 27424
+  -rw-r--r-- 1 roham 197609 28079181 Dec 30 06:12 migan_pipeline_v2.onnx
+
+deleting (only dirs created by this remediation):
+  rm -rf ok
+
+after - dir presence:
+  rs-pr177-remediation-weights     gone
+  rs-pr177-remediation-fixture     gone
+  rs-pr177-flake-probe             gone
+
+sweep 1 - any *.onnx anywhere under %TEMP%:
+  /c/Users/roham/AppData/Local/Temp/rs-w3-te/backup/model.onnx 53827735 B
+  /c/Users/roham/AppData/Local/Temp/rs-w4-te/backup/model.pre-tamper.onnx 53827735 B
+  /c/Users/roham/AppData/Local/Temp/rs-w4-te/dl/model.onnx 53827735 B
+  migan matches: 16
+  onnx matches : 3
+
+sweep 2 - *.onnx inside the worktree (repo + build + evidence):
+  count: 0
+
+sweep 3 - this evidence dir contains no weight, image or model bytes:
+0
+  file inventory:
+  ai-default-final.log
+  ai-inpaint-run.log
+  ai-inpaint-verify.log
+  cleanup-proof.txt
+  evidence-check.txt
+  flake-default-1.log
+  flake-default-2.log
+  flake-default-3.log
+  flake-inpaint-1.log
+  flake-inpaint-2.log
+  host-run.log
+  m23-diskusage-flake.md
+  payload-run.log
+  runs-summary.txt
+  scripts/make_fixture.py
+  scripts/run-J.sh
+  scripts/run-default.sh
+  scripts/run-host.sh
+  scripts/verify_evidence.py
+
+interpretation of the sweep (added 03:10Z):
+  * sweep 1's three *.onnx hits are NOT this remediation's: they sit in
+    rs-w3-te/ and rs-w4-te/ (other members' Test-Engineer scratch, 53,827,735 B
+    each - the upscale artifact). They were not created here and were left alone.
+  * the 16 *migan* hits are model-store test scratch entries (empty dirs under
+    tmp*/migan and zero-byte .locks/migan-1.0.0 files) that no longer contain a
+    single byte: non-empty matches = 0.
+  * MI-GAN weight bytes remaining on this machine after cleanup:
+    0 copies of migan_pipeline_v2.onnx
+    and 0 *.onnx file anywhere under the worktree (repo, build, evidence).
