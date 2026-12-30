@@ -55,7 +55,8 @@ Added:
     (byte-for-byte; verified, §5).
 - Test coverage:
   - `Windows/RetouchStudio.AI.Tests/Program.cs`: weight-free `[N]` refusal group
-    (~18 checks, all pre-load) and opt-in real-inference `[J]` group.
+    (32 checks, all pre-load; 19 as first shipped, 13 added by the §8 review
+    remediation) and opt-in real-inference `[J]` group (30 checks).
   - `Windows/RetouchStudio.AI.Tests/ModelStoreChecks.cs`: additive MI-GAN ONNX
     catalogue pins (45 lines, appended after the existing upscale pins in the
     catalogue-pinning method; **no existing assertion altered**).
@@ -122,7 +123,25 @@ the `[N]`+`[J]` additions and MI-GAN catalogue pins bring the default run to 632
 (+33) and the opt-in run to 662. Host 1017 and payload 260 are exact baseline
 matches (unchanged behavior).
 
+> **Counts above are this mission's original capture and are now superseded for
+> the branch head.** After the independent code review, the remediation added 15
+> weight-free checks (2 in `[C]`, 13 in `[N]`) and re-captured the inference run,
+> so the branch state reports **647 OK / 0 FAIL / 4 SKIP** on the default AI suite
+> and **677 OK / 0 FAIL / 2 SKIP** on the opt-in `[J]` suite. Those logs, the new
+> evidence row and the `+15` reconciliation live in
+> `../fse-pr177-remediation/` and are summarised in §8 below.
+
 ### 4a. Real-inference validation (opt-in `[J]`, from `phase4-inpaint-run.log`)
+
+> This subsection records the **first** (Phase-4) capture and stays as published:
+> its own numbers are `init=0.406s inference=1.125s total=1.556s`,
+> `changed=6371`, result SHA `9200b15a…`. It is **no longer the run the ledger row
+> cites** — the review found the row quoted `0.435 / 1.166 / 1.628`, which no
+> retained log records, and the fixture this run used was not reproducible from the
+> repo. The authoritative capture is now
+> `../fse-pr177-remediation/ai-inpaint-run.log` (`init=0.218s inference=0.440s
+> total=0.676s`, `changed=6308`, result SHA `c4c80a19…`) against the committed
+> generator `../fse-pr177-remediation/scripts/make_fixture.py`; see §8.
 
 - In-process `InpaintExecutor.Run` on a 512×512 synthetic RGB fixture with a
   circular mask (fraction ~0.0232, inside the gate):
@@ -161,23 +180,36 @@ becomes dotnet.exe):
 cd <worktree>/Windows/RetouchStudio.AI.Tests/bin/Release/net10.0
 unset all RETOUCH_AI_*          # clean default run
 export RETOUCH_TESTS_ROOT="<worktree>"                 # repo ROOT, not Tests
-export RETOUCH_AI_WORKER="<worktree>/Windows/RetouchStudio.AI.Worker/bin/Release/net10.0/win-x64/RetouchStudio.AI.Worker.exe"
-./RetouchStudio.AI.Tests.exe    # -> 632/0/4 PASS
+export RETOUCH_AI_WORKER="<worktree>/build/windows/ai/RetouchStudio.AI.Worker.exe"
+./RetouchStudio.AI.Tests.exe    # -> 632/0/4 PASS at this commit (647 after §8)
 
 # opt-in real inference adds:
 export RETOUCH_AI_INPAINT_INFERENCE_MODEL="<temp>/rs-ai-inpaint-weights-1/migan_pipeline_v2.onnx"
 export RETOUCH_AI_INPAINT_INFERENCE_MODEL_SHA256="6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b"
 export RETOUCH_AI_INPAINT_INFERENCE_INPUT="<temp>/rs-ai-inpaint-fixture-1/image.png"
 export RETOUCH_AI_INPAINT_INFERENCE_MASK="<temp>/rs-ai-inpaint-fixture-1/mask.png"
-./RetouchStudio.AI.Tests.exe    # -> 662/0/2 PASS
+./RetouchStudio.AI.Tests.exe    # -> 662/0/2 PASS at this commit (677 after §8)
 ```
+
+`RETOUCH_AI_WORKER` is the framework-dependent publish that
+`Tools/build-windows.ps1` writes to `build/windows/ai` (step "publishing the AI
+worker for the runtime tests"); pointing it at the project's own
+`bin/Release/net10.0/win-x64` output also works as long as the ONNX Runtime
+native DLLs sit beside it. The exact commands used for the remediation captures
+are committed as `../fse-pr177-remediation/scripts/run-default.sh`, `run-J.sh` and
+`run-host.sh`.
 
 Host regression (needs the Swift-built native core; see §6c):
 
 ```
-cd <worktree>/Windows/RetouchStudio.Tests/bin/Release/net10.0-windows10.0.19041.0
-# stage studioscore_core.dll + Swift runtime DLLs here, then:
+cd <worktree>
+dotnet build Windows/RetouchStudio.Tests/RetouchStudio.Tests.csproj -c Release
+cd Windows/RetouchStudio.Tests/bin/Release/net10.0-windows10.0.19041.0
+# stage studioscore_core.dll + the 21 Swift runtime DLLs here (the loader probes
+# the application base directory; editing PATH from a POSIX shell does not reach
+# the Windows loader), then:
 RETOUCH_TESTS_ROOT="<worktree>" RETOUCH_AI_WORKER="<worker exe>" ./RetouchStudio.Tests.exe   # 1017 PASS
+# delete every staged dll again afterwards (§6c)
 ```
 
 Packaging / payload rules:
@@ -187,17 +219,20 @@ cd <worktree>
 python -I Tools/test-windows-payload.py    # 260 tests OK
 ```
 
-Evidence-string equality (const == JSON ledger row):
+Evidence-string equality (const == JSON ledger row), committed as
+`../fse-pr177-remediation/scripts/verify_evidence.py`:
 
 ```
-python -I <scripts>/verify_evidence.py \
-  <worktree>/Windows/RetouchStudio.AI/InpaintModel.cs \
-  <worktree>/Windows/RetouchStudio.AI/capability-evidence.windows.json
-# -> segments 12, C# len 824, JSON len 824, EQUAL: True
+python -I <worktree>/evidence-windows/master-mission-logs/fse-pr177-remediation/scripts/verify_evidence.py "<worktree>"
+# -> "InpaintModel.Evidence equals the ledger inpaint.spot row" OK, VERDICT: PASS
+#    (it also re-checks every number the row cites against the retained log)
 ```
 
-The synthetic fixture was produced by a dependency-free pure-zlib PNG writer
-(`make_fixture.py`, kept in the disposable scripts dir, never in the repo).
+The synthetic fixture is produced by a dependency-free pure-zlib PNG writer. For
+the original Phase-4 capture it lived only in a disposable `%TEMP%` dir; the
+remediation commit keeps it as
+`../fse-pr177-remediation/scripts/make_fixture.py` so the run the ledger row cites
+can be reproduced byte-for-byte. It still writes no weight and no real image.
 
 ## 6. Findings and honest notes
 
@@ -215,10 +250,18 @@ a. **`[M23] DiskUsage` absolute-byte pin is pre-existing flaky (NOT this PR).**
    baseline. Left as-is (out of scope; not silently "fixed" by editing the pin).
    The authoritative captured log is a clean PASS run.
 
-b. **Offline during inference — proven.** A content search of the entire
-   `Windows/RetouchStudio.AI` library shows no network client usage in the AI
-   runtime path; inference runs entirely against the local ONNX file via ORT CPU.
-   No image bytes leave the machine.
+b. **Offline on the inference and job path — proven, and deliberately scoped to
+   that path.** A content search of every file that reads a request, runs a job or
+   writes an outcome (`InpaintExecutor.cs`, `InpaintJobs.cs`, `UpscaleExecutor.cs`,
+   `UpscaleJobs.cs`, `WorkerServer.cs`, `Protocol.cs`, `PngCodec.cs`,
+   `Providers.cs`) finds no `HttpClient`, `System.Net` or socket usage: inference
+   reads the local ONNX file through ORT CPU and the only inter-process channel is
+   the local named pipe, so no image byte ever leaves the machine. The claim is
+   **not** made about the whole `Windows/RetouchStudio.AI` library, because that
+   would be false: `Models/ModelStore.cs` (using-lines 2-3, `_http` at 283 and
+   `CreateHttpClient` at 311-327) legitimately owns the consented, digest-gated
+   HTTPS **download of model weights**. Provisioning fetches a model artifact; it
+   never carries user or product image data, and it happens before a job exists.
 
 c. **Host native staging (temporary, removed after).** This PR changes no native
    core source (`git diff 28f856fb HEAD -- Sources/StudioCore Sources/StudioCoreABI
@@ -247,3 +290,79 @@ d. **macOS artifacts not reproduced here.** `patch.png` / `alpha.png` macOS-styl
 
 Weights, fixture, and helper scripts live only in disposable `%TEMP%` dirs and are
 deleted after this mission; no weight bytes are in the repo, payload, or evidence.
+
+## 8. Review remediation (PR #177, independent code review conditions)
+
+An independent code review of `fafdb9af` returned APPROVE WITH CONDITIONS (F-1 and
+F-2 blocking; F-4 and F-5 strongly recommended; F-3, F-6, F-7, F-8 follow-ups) and an
+independent test verification reproduced the suites. The corrective commit closes
+them; its full closure map is `evidence-windows/pr177-review-remediation-report.md`
+and its logs live in `../fse-pr177-remediation/` (run commands in
+`../fse-pr177-remediation/scripts/`, per-run counts in
+`../fse-pr177-remediation/runs-summary.txt`).
+
+**C1 (F-1) — bounded morphology radii.** `InpaintExecutor.MaxDilate = 16` and
+`MaxFeather = 32` (`Windows/RetouchStudio.AI/InpaintExecutor.cs:135-136`), derived in
+the comment at 103-134 from the worst case they allow against the 40 M-pixel frame
+envelope (ellipse dilation ≈ (2d+1)² taps per support pixel → 33² × 4×10⁷ = 4.4×10¹⁰
+reads; separable Gaussian → 2 × 257 × 4×10⁷ = 2.1×10¹⁰ reads; the same bound keeps
+`(h+2d)(w+2d)` under `int.MaxValue`). Out-of-range values are **refused, never
+clamped**: `-32602` with `reason: parameter-out-of-range` both where the request is
+read (`InpaintJobs.cs:90-102`, before the job is registered) and at the top of
+`Run` (`InpaintExecutor.cs:172-183`, before any allocation or morphology). All
+extent/kernel arithmetic is `long` and every morphology allocation goes through
+`Morph.Allocation(long, string)` (`InpaintExecutor.cs:615-622`), so `(2r+1)²` cannot
+wrap even for a direct caller. The mask gets the same envelope before expansion
+(F-3, `InpaintExecutor.cs:249-257`). Windows-only by design: the macOS worker has no
+pixel gate and no radius cap, which is now stated in the class remarks (F-8,
+`InpaintExecutor.cs:86-94`).
+
+**C2 (F-2) — the evidence row cites a retained log.** `InpaintModel.Evidence` and
+the `inpaint.spot` row of `capability-evidence.windows.json` were rewritten to quote
+`../fse-pr177-remediation/ai-inpaint-run.log` — a fresh opt-in `[J]` capture on this
+branch against a re-downloaded, size- and SHA-256-verified MI-GAN artifact — so every
+number in the row (`init 0.218s`, `inference 0.440s`, `total 0.676s`, 12 threads,
+`bbox [212,156,301,245]`, `6308` changed pixels, mask fraction `0.0232`, result
+SHA-256 `c4c80a19…`, artifact `28079181 B` / `6f1f3530…`) appears verbatim in the log,
+including the `[J] artifact` and `[J] fixture` identity lines the harness now prints.
+The fixture is reproducible from the committed generator
+`../fse-pr177-remediation/scripts/make_fixture.py`, and
+`../fse-pr177-remediation/scripts/verify_evidence.py` fails if the const and the
+ledger row ever drift apart or if a cited value stops existing in the retained log.
+The Phase-4 numbers stay in §4a as published history with a supersession note.
+
+**C3 (F-5) — pipe-level gate proof.** `[C]` now submits `inpaint.spot` to a real
+worker that has no MI-GAN artifact, with deliberately out-of-range radii
+(`Windows/RetouchStudio.AI.Tests/Program.cs:182-201`), and asserts `-32020` plus a
+recorded state. Because the parameters are invalid *and* the capability is blocked,
+the check fails if the dispatch order in `WorkerServer.cs:176-188` were ever reversed
+— the reply would then be the `-32602` refusal instead.
+
+**C4 (F-4) — test hygiene.** The `[N]` group mutates process-global `InpaintModel`
+state and now restores it (`jobs.CancelAll()` + `InpaintModel.Configure(null, null)`)
+inside `finally` (`Program.cs:1201-1205`), so an exception in the group cannot leak
+supported-model state into the later groups.
+
+**Follow-ups.** F-6: the `[I]` ledger read selects the entry by `capabilityId`
+(`Program.cs:774-782`) instead of taking the first array element, which would have
+compared upscale evidence against whichever row happened to lead. F-7: §6b above is
+the narrowed offline claim, and the intra-op-thread comment in
+`InpaintExecutor.cs:137-144` no longer claims the Windows run reproduces the macOS
+thread pin — it records the measured per-machine value (12 on 24 logical CPUs) and
+cites `worker/retouch_ai_worker/engine.py:953` for the macOS `intra_op_num_threads = 4`.
+
+**Counts after the remediation** (final tree, all captured in
+`../fse-pr177-remediation/`): default AI suite **647 OK / 0 FAIL / 4 SKIP → PASS**
+(was 632; +13 `[N]`, +2 `[C]`), opt-in `[J]` **677 OK / 0 FAIL / 2 SKIP → PASS**
+(was 662, same +15), Windows host **1017 OK / 0 FAIL → PASS**, payload rules
+**Ran 260 tests … OK**. `[M23]`'s two absolute-byte DiskUsage pins flake
+independently of this change — five of eight default runs were green and three red on
+the same binary; mechanism, probe and retained samples are in
+`../fse-pr177-remediation/m23-diskusage-flake.md`, and the pins were left untouched.
+
+**Weights.** The artifact used for the `[J]` captures was downloaded again from the
+catalog `sourceUrl` into `%TEMP%\rs-pr177-remediation-weights`, verified at
+**28,079,181 B / `6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b`**
+before use (the pre-use hash is echoed in the log header), and the directory was
+deleted afterwards; no `.onnx` byte is in the repo, the payload, or this evidence
+tree.

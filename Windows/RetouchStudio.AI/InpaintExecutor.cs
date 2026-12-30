@@ -83,6 +83,14 @@ public sealed record InpaintOutcome(
 /// probed, so unlike macOS (which LANCZOS-resizes a mismatched output back) this
 /// path refuses an unexpected frame size with -32603; the macOS safety net never
 /// fires for these bytes, and a size change here means a different artifact.
+///
+/// Two limits here exist only on Windows and are deliberate divergences, not
+/// parity gaps to "fix": the frame envelope <see cref="MaxImagePixels"/>
+/// (40 M pixels, applied to the image and to the mask, refused with -32602
+/// before any model work) and the morphology radius bounds
+/// <see cref="MaxDilate"/> / <see cref="MaxFeather"/>. The macOS worker has no
+/// inpaint pixel gate at all (its 40 M constant is the upscale output budget)
+/// and no radius cap; it lets PIL and the runtime absorb both.
 /// </summary>
 public static class InpaintExecutor
 {
@@ -93,10 +101,48 @@ public static class InpaintExecutor
     public const long MaxImagePixels = 40_000_000;
 
     /// <summary>
+    /// Upper bounds for the two morphology radii, enforced where the request is
+    /// read (<see cref="InpaintJobs.Submit"/>) and again at <see cref="Run"/>,
+    /// always as a typed -32602 refusal: an out-of-range value is never silently
+    /// clamped and a negative is never quietly treated as zero.
+    ///
+    /// The numbers come out of the worst case they allow. Only the composite
+    /// stage scales with the radii: an ellipse dilation reads up to (2·d+1)²
+    /// taps per support pixel and a separable Gaussian touches 2·(8·f+1) per
+    /// support pixel, and the support is bounded by the frame envelope
+    /// <see cref="MaxImagePixels"/> = 4×10⁷ pixels. Both bounds fit one budget
+    /// of ~5×10¹⁰ array reads, which is the same order as the ONNX pass that
+    /// envelope already permits, so post-processing can never be what turns a
+    /// maximum-size job into an unbounded one:
+    ///   dilate 16  → 33² × 4×10⁷ = 4.4×10¹⁰ reads
+    ///   feather 32 → 2 × 257 × 4×10⁷ = 2.1×10¹⁰ reads
+    /// The same bound keeps the extent arithmetic honest: the padded buffer
+    /// <see cref="Morph.DilateBinary"/> allocates is (h + 2d)(w + 2d) ≤
+    /// 4×10⁷ + 32·(4×10⁷ + 1) + 1024 < int.MaxValue for every allowed frame, so
+    /// no size product can wrap into a bogus allocation length. A larger radius
+    /// loses both properties: dilate 64 is 6.7×10¹¹ reads, and on a
+    /// 1 × 40,000,000 frame it pads to 129 × 40,000,128 = 5.2×10⁹, past
+    /// int.MaxValue — the wrapped length is exactly what used to reach the
+    /// allocator as a giant kernel.
+    ///
+    /// macOS has no equivalent cap; `morphology.py` raises only on a negative
+    /// radius, so a wide radius there is bounded by memory and patience alone.
+    /// This is a deliberate, documented Windows-side safety divergence (the
+    /// platform also owns the frame envelope; see the class remarks). The
+    /// defaults 4 and 2 — what the reference run and any plausible spot brush
+    /// use — sit an order of magnitude inside both bounds.
+    /// </summary>
+    public const int MaxDilate = 16;
+    public const int MaxFeather = 32;
+
+    /// <summary>
     /// ORT's auto setting would take every logical CPU; the worker keeps half
-    /// for the UI thread and deterministic sizing (same choice as upscale, and
-    /// recorded per outcome). macOS pins intra to 4; the clamp here reproduces
-    /// 4 on the reference machine and stays CPU-safe otherwise.
+    /// for the UI thread and deterministic sizing. Recorded per outcome.
+    /// The measured Windows runs report 12 threads here (24 logical CPUs →
+    /// Clamp(24/2, 2, 16)), so the value is per-machine and is always recorded
+    /// with the result rather than asserted; the macOS worker pins
+    /// intra_op_num_threads = 4 (worker/retouch_ai_worker/engine.py:953), which
+    /// is a different machine's setting and is not reproduced on Windows.
     /// </summary>
     public static int DefaultIntraOpThreads =>
         Math.Clamp(Environment.ProcessorCount / 2, 2, 16);
@@ -104,9 +150,11 @@ public static class InpaintExecutor
     /// <summary>
     /// Runs one whole-frame inpaint. Throws InpaintJobException with the shared
     /// typed worker codes: -32011 missing model, -32019 unverified bytes,
-    /// -32015 unreadable input, -32602 rejected request shape, -32014 cancelled,
-    /// -32603 runtime failure. Every refusal lands before the session loads, so
-    /// an unconfigured or corrupt artifact never reaches the runtime.
+    /// -32015 unreadable input, -32602 rejected request shape (an out-of-range
+    /// or oversized parameter, including dilate/feather outside
+    /// [0, MaxDilate] / [0, MaxFeather]), -32014 cancelled, -32603 runtime
+    /// failure. Every refusal lands before the session loads, so an
+    /// unconfigured or corrupt artifact never reaches the runtime.
     /// </summary>
     public static InpaintOutcome Run(string modelPath, string? expectedSha256,
         string imagePath, string maskPath, string outputPath,
@@ -116,6 +164,25 @@ public static class InpaintExecutor
     {
         var total = Stopwatch.StartNew();
         Refuse(cancel);
+
+        // The radii gate the whole morphology stage, so it is checked here —
+        // before any digest pass, decode, allocation or model work — as a typed
+        // refusal rather than a clamp. InpaintJobs.Submit applies the same bound
+        // to pipe submissions; this copy also covers in-process callers, so a
+        // direct Run with dilate 100000 is a -32602 refusal and never reaches
+        // the kernel math below.
+        if (dilate < 0 || dilate > MaxDilate || feather < 0 || feather > MaxFeather)
+            throw new InpaintJobException(Protocol.InvalidParams,
+                $"dilate must be an integer in [0, {MaxDilate}] and feather in " +
+                $"[0, {MaxFeather}]",
+                new JsonObject
+                {
+                    ["reason"] = "parameter-out-of-range",
+                    ["dilate"] = dilate,
+                    ["feather"] = feather,
+                    ["maxDilate"] = MaxDilate,
+                    ["maxFeather"] = MaxFeather,
+                });
 
         var sha = InpaintModel.NormaliseSha(expectedSha256);
         if (sha is null)
@@ -178,6 +245,17 @@ public static class InpaintExecutor
             throw new InpaintJobException(-32015,
                 "the mask image file could not be read");
         }
+
+        // F-3: the same envelope the image gets, applied to the mask before it
+        // is expanded. PngCodec already refuses a mask past its own 128 MiB
+        // decode cap, but a mask just inside that cap is still larger than the
+        // frame budget this capability promises, and every step below (luma, the
+        // NEAREST fit, the binary plane) allocates per mask pixel.
+        var maskPixels = (long)maskImage.Width * maskImage.Height;
+        if (maskPixels > MaxImagePixels)
+            throw new InpaintJobException(Protocol.InvalidParams,
+                "the requested inpaint mask exceeds the pixel budget",
+                new JsonObject { ["maskPixels"] = maskPixels, ["limit"] = MaxImagePixels });
 
         // engine.py: mask.convert("L") then NEAREST-resize to (W,H) on mismatch.
         var mask = ToLuma(maskImage);
@@ -454,7 +532,7 @@ public static class InpaintExecutor
     internal static float[] RegionAlpha(byte[] binary, int width, int height,
         int dilate, int feather)
     {
-        var alpha = new float[width * height];
+        var alpha = new float[Morph.Allocation((long)width * height, "alpha plane")];
         int minY = height, maxY = -1, minX = width, maxX = -1;
         var any = false;
         for (var y = 0; y < height; y++)
@@ -474,15 +552,18 @@ public static class InpaintExecutor
 
         byte[]? kernel = dilate > 0 ? Morph.EllipseKernel(dilate) : null;
         var reach = feather > 0 ? Morph.GaussianKernel(feather).Length / 2 : 0;
-        var margin = Math.Max(dilate, 0) + reach;
-        var y0 = Math.Max(0, minY - margin);
-        var y1 = Math.Min(height, maxY + margin + 1);
-        var x0 = Math.Max(0, minX - margin);
-        var x1 = Math.Min(width, maxX + margin + 1);
+        // long: margin is added to and subtracted from pixel extents, and an
+        // ungated dilate/feather pair could wrap that arithmetic (see the bounds
+        // on MaxDilate/MaxFeather for why a real job cannot).
+        var margin = Math.Max((long)dilate, 0L) + reach;
+        var y0 = (int)Math.Max(0L, minY - margin);
+        var y1 = (int)Math.Min((long)height, maxY + margin + 1);
+        var x0 = (int)Math.Max(0L, minX - margin);
+        var x1 = (int)Math.Min((long)width, maxX + margin + 1);
         var cropWidth = x1 - x0;
         var cropHeight = y1 - y0;
 
-        var crop = new byte[cropHeight * cropWidth];
+        var crop = new byte[Morph.Allocation((long)cropHeight * cropWidth, "mask crop")];
         for (var y = 0; y < cropHeight; y++)
             Array.Copy(binary, (y0 + y) * width + x0, crop, y * cropWidth, cropWidth);
 
@@ -526,25 +607,46 @@ public static class InpaintExecutor
     internal static class Morph
     {
         /// <summary>
+        /// One place that turns an extent product into an array length, so no
+        /// morphology allocation can wrap silently: as ints, 2 * r + 1, size * size
+        /// and (h + 2d)(w + 2d) all roll over for a hostile argument, and a wrapped
+        /// count buys a tiny kernel or a short row stride instead of an honest
+        /// failure. Run() gates dilate and feather before any of this is reachable;
+        /// these guards are the second line of defence for direct callers.
+        /// </summary>
+        internal static int Allocation(long cells, string what)
+        {
+            if (cells < 0 || cells > Array.MaxLength)
+                throw new ArgumentException($"the {what} is too large to allocate");
+            return (int)cells;
+        }
+
+        /// <summary>
         /// cv2.getStructuringElement(MORPH_ELLIPSE, (2r+1, 2r+1)): row y is
         /// filled r-half .. r+half with half = rint(r * sqrt((r²-y²)/r²)).
         /// r == 0 gives a single 1x1 cell. Kernel is (2r+1)x(2r+1) row-major 0/1.
         /// </summary>
         public static byte[] EllipseKernel(int radius)
         {
-            var r = radius;
-            var size = 2 * r + 1;
-            var kernel = new byte[size * size];
-            if (r == 0)
+            if (radius < 0) throw new ArgumentOutOfRangeException(nameof(radius));
+            var r = (long)radius;
+            var kernel = new byte[Allocation((2 * r + 1) * (2 * r + 1),
+                "dilation structuring element")];
+            if (radius == 0)
             {
                 kernel[0] = 1;
                 return kernel;
             }
+            // Double, not int: r * r as an int overflows once r passes ~46340, and
+            // the value feeds a sqrt whose argument must stay non-negative.
+            var rd = (double)radius;
+            var rr = rd * rd;
+            var size = radius * 2 + 1;
             for (var i = 0; i < size; i++)
             {
-                var y = i - r;
-                var half = (int)RoundHalfToEven(r * Math.Sqrt((r * r - y * y) / (double)(r * r)));
-                for (var x = r - half; x <= r + half; x++) kernel[i * size + x] = 1;
+                var y = (double)(i - radius);
+                var half = (int)RoundHalfToEven(rd * Math.Sqrt((rr - y * y) / rr));
+                for (var x = radius - half; x <= radius + half; x++) kernel[i * size + x] = 1;
             }
             return kernel;
         }
@@ -556,7 +658,14 @@ public static class InpaintExecutor
         /// </summary>
         public static byte[] DilateBinary(byte[] binary, int width, int height, byte[] kernel)
         {
+            var planeLength = Allocation((long)width * height, "binary plane");
+            if (binary.Length != planeLength)
+                throw new ArgumentException("the binary plane does not match its extent",
+                    nameof(binary));
             var kSize = (int)Math.Sqrt(kernel.Length);
+            if (kSize * kSize != kernel.Length)
+                throw new ArgumentException("the structuring element is not square",
+                    nameof(kernel));
             var ky = kSize / 2;
             var kx = kSize / 2;
             int minY = height, maxY = -1, minX = width, maxX = -1;
@@ -569,19 +678,20 @@ public static class InpaintExecutor
                         if (x < minX) minX = x;
                         if (x > maxX) maxX = x;
                     }
-            if (maxY < 0) return new byte[width * height];
+            if (maxY < 0) return new byte[planeLength];
             var y0 = Math.Max(0, minY - ky);
             var y1 = Math.Min(height, maxY + ky + 1);
             var x0 = Math.Max(0, minX - kx);
             var x1 = Math.Min(width, maxX + kx + 1);
             var regionHeight = y1 - y0;
             var regionWidth = x1 - x0;
-            var outBytes = new byte[regionHeight * regionWidth];
+            var outBytes = new byte[Allocation((long)regionHeight * regionWidth,
+                "dilation region")];
 
             // padded[regionHeight + 2*ky, regionWidth + 2*kx] of zeros.
-            var padHeight = regionHeight + 2 * ky;
-            var padWidth = regionWidth + 2 * kx;
-            var padded = new byte[padHeight * padWidth];
+            var padHeight = (long)regionHeight + 2L * ky;
+            var padWidth = Allocation((long)regionWidth + 2L * kx, "padded dilation width");
+            var padded = new byte[Allocation(padHeight * padWidth, "padded dilation plane")];
             for (var y = 0; y < regionHeight; y++)
                 Array.Copy(binary, (y0 + y) * width + x0, padded, (y + ky) * padWidth + kx, regionWidth);
 
@@ -603,7 +713,7 @@ public static class InpaintExecutor
                     }
                 }
 
-            var result = new byte[width * height];
+            var result = new byte[planeLength];
             for (var y = 0; y < regionHeight; y++)
                 Array.Copy(outBytes, y * regionWidth, result, (y0 + y) * width + x0, regionWidth);
             return result;
@@ -617,7 +727,16 @@ public static class InpaintExecutor
         public static float[] GaussianKernel(double sigma)
         {
             if (!(sigma > 0)) throw new ArgumentOutOfRangeException(nameof(sigma));
-            var size = (int)RoundHalfToEven(sigma * 8 + 1) | 1;
+            // long, and range-checked before it becomes an array length: an
+            // unchecked (int) of a huge sigma rounds to an unspecified value and
+            // `| 1` can even make it negative, which allocates a nonsense kernel
+            // instead of failing. Run() caps feather at MaxFeather before this is
+            // reached with a real job.
+            var cells = (long)RoundHalfToEven(sigma * 8 + 1) | 1L;
+            if (cells < 1 || cells > Array.MaxLength)
+                throw new ArgumentOutOfRangeException(nameof(sigma),
+                    "the requested feather radius is too large to allocate");
+            var size = (int)cells;
             var half = (size - 1) / 2.0;
             var weights = new double[size];
             double sum = 0;
@@ -645,7 +764,7 @@ public static class InpaintExecutor
             var length = axis == 0 ? height : width;
             var pad = kernel.Length / 2;
             var index = Reflect101Index(length, pad);
-            var outPlane = new float[width * height];
+            var outPlane = new float[Allocation((long)width * height, "blur plane")];
             var other = axis == 0 ? width : height;
             // padded position p corresponds to plane[index[p]] along `axis`.
             for (var t = 0; t < kernel.Length; t++)
@@ -673,7 +792,7 @@ public static class InpaintExecutor
         /// </summary>
         private static int[] Reflect101Index(int length, int pad)
         {
-            var size = length + 2 * pad;
+            var size = Allocation((long)length + 2L * pad, "reflection index");
             var index = new int[size];
             if (length == 1) return index;
             for (var i = 0; i < size; i++)

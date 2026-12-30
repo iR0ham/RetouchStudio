@@ -1,0 +1,30 @@
+PR #177 remediation evidence digests. Generated 2026-12-30T03:12:06Z.
+digests.txt itself is excluded. Columns:
+  worktree_sha256  committed_sha256  bytes(worktree)  path
+committed_sha256 is the git blob hash of the staged file, i.e. what a checkout
+of the commit reproduces. The repo policy .gitattributes line 1 is
+'* text=auto eol=lf', so the harness logs that were written with CRLF line
+endings are stored LF-normalized: for those files the two digests differ and
+the byte count drops by exactly the number of CR bytes. Files whose digests
+match in both columns are stored verbatim (LF already), including the log the
+ledger row cites (ai-inpaint-run.log).
+
+ba526fef52583d91ac23576cf73855010b680433ce747bb0604652c9c109d50c  e2c1f1d21db0577df6a340e567d25177b19d1eb2fbf82a47ade8d7578f4f6e68     44693  ai-default-final.log
+c6ead66ba372ef5f51e397a9490243b826d801941ce12f06cf5a7bb72028eed2  c6ead66ba372ef5f51e397a9490243b826d801941ce12f06cf5a7bb72028eed2     46945  ai-inpaint-run.log
+56dcf7c310b4faf6934906d043442eab2c23c5c3984098a3c0d098d42425013c  56dcf7c310b4faf6934906d043442eab2c23c5c3984098a3c0d098d42425013c     46945  ai-inpaint-verify.log
+4d6b4fcd1518381b09282ed6343816dc5e08c823e396c4025b582a31cbfebbbc  4d6b4fcd1518381b09282ed6343816dc5e08c823e396c4025b582a31cbfebbbc      2122  cleanup-proof.txt
+3b6dd7112ce6c309b958ef4dcf5c30eef33e632aa1e03cbcb9056e9126a7a57c  38c0a624a582b3276c077f922c2136d48cbe886c9e6e445fb0d65b0813640223      1483  evidence-check.txt
+938adf18413d48bbe8a1d45de8ad9819ab5af4fc94b7d3c043b985326b9c85d0  9b5ef9f8ea4c01819861cf4c8af280832ec2cf6d205c25f864f18d2a720e1757     44235  flake-default-1.log
+055cf3dc730a8625569fe174f68a272c6b9d2d134ebf3d6db1bffa244396f3e5  9c9c45ba70de2c6de7a0a82516da91c0cc7247af3bbf564fa51a739b81912333     44955  flake-default-2.log
+a31e5cc2e1e27facd21b8a3fba7cffc9f2de47ca07d05ef0f7fac87d5db642ab  3355d7537e2a170357c551be63ab99a194a79d31a7e1d40fc742ef63d6f36ea7     44955  flake-default-3.log
+d5c1c8e563dd7f45f51bdd95567c63ff1310dd3e7ea7da6963e73ec8b2122919  d5c1c8e563dd7f45f51bdd95567c63ff1310dd3e7ea7da6963e73ec8b2122919     47387  flake-inpaint-1.log
+c70316b34daf40b2bc5f5bf5d5cb1f2a82abd8ca7c088f62843f9b196c176dea  c70316b34daf40b2bc5f5bf5d5cb1f2a82abd8ca7c088f62843f9b196c176dea     47038  flake-inpaint-2.log
+d1b6ecdce50a596a843cf6646eaa63df1233ce51ad029755e190ed2da2b2426d  bca7322454a1836a0c22b552b0d64f142f2ce160cc4dfb7585320b139d65b782     67146  host-run.log
+f61dae2ce51b8cd1c04fc35f1938ec3b5dcefa47acaa70488c3b21bc30d76d98  f61dae2ce51b8cd1c04fc35f1938ec3b5dcefa47acaa70488c3b21bc30d76d98      3221  m23-diskusage-flake.md
+b989775c7b93b2b8de52d1d00ea0a267e54ade25d136b753b1caaecf8ff763d9  05463d705e5ec219c7971cac52159b2bfd298da9bdb45e4472bc4b51f08130f9     37458  payload-run.log
+fc7ab77ea0671c18b80caedf95cfeb9ec46bc9655148bbf490b22d215c2bfa32  fc7ab77ea0671c18b80caedf95cfeb9ec46bc9655148bbf490b22d215c2bfa32      4610  runs-summary.txt
+78660431dcca9c4babc748392e5746cfbccca9d6943e52f088e33c439cec4fa6  78660431dcca9c4babc748392e5746cfbccca9d6943e52f088e33c439cec4fa6      2748  scripts/make_fixture.py
+55f7d485816edb6e107de012c2d887c70934870ceeb73e4999ddf78661aed88f  55f7d485816edb6e107de012c2d887c70934870ceeb73e4999ddf78661aed88f      2582  scripts/run-J.sh
+47d79e5a1d5c35a8d1e25de3f7ee0e19dfda6d6f41182e4ed29c66634547a06d  47d79e5a1d5c35a8d1e25de3f7ee0e19dfda6d6f41182e4ed29c66634547a06d      1616  scripts/run-default.sh
+39ce50a3fb5f00bce20e8f8eb2b4697c0c91d5f94bf83332660f8359d83815e5  39ce50a3fb5f00bce20e8f8eb2b4697c0c91d5f94bf83332660f8359d83815e5      2860  scripts/run-host.sh
+fc6f7c648db4b79c4ff83ffb027eba33a8382584a6c6429cd83110f700107538  fc6f7c648db4b79c4ff83ffb027eba33a8382584a6c6429cd83110f700107538      6144  scripts/verify_evidence.py

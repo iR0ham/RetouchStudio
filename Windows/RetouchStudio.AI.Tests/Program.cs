@@ -179,6 +179,28 @@ if (File.Exists(worker))
             Check(unsupportedJob?["error"]?["data"]?["state"]?.GetValue<string>() is
                     Capabilities.Blocked or Capabilities.Unsupported,
                 "the refusal carries the recorded state");
+            // The inpaint capability is gated the same way, and the gate has to come
+            // first: a worker with no MI-GAN artifact must refuse inpaint.spot before
+            // InpaintJobs.Submit ever sees the parameters, so it never registers a job,
+            // probes a model or allocates. The deliberately out-of-range dilate is what
+            // proves the order — were the dispatch reordered to submit first, the reply
+            // here would be the -32602 parameter refusal instead of this -32020 one.
+            var blockedInpaint = client.Call("job.submit",
+                parameters: new JsonObject
+                {
+                    ["capabilityId"] = "inpaint.spot",
+                    ["image"] = "image.png",
+                    ["mask"] = "mask.png",
+                    ["output"] = "result.png",
+                    ["dilate"] = 100000,
+                    ["feather"] = 100000,
+                });
+            Check(blockedInpaint?["error"]?["code"]?.GetValue<int>() == -32020,
+                "job.submit refuses inpaint.spot on a worker with no artifact",
+                blockedInpaint?.ToJsonString());
+            Check(blockedInpaint?["error"]?["data"]?["state"]?.GetValue<string>() is
+                    Capabilities.Blocked or Capabilities.Unsupported,
+                "the inpaint refusal carries the recorded state");
             var unknownJob = client.Call("job.submit",
                 parameters: new JsonObject { ["capabilityId"] = "not.a.capability" });
             Check(unknownJob?["error"]?["code"]?.GetValue<int>() == -32602,
@@ -748,9 +770,14 @@ else
                 "[I] the supported record names the model identity");
             var ledgerFile = FindRepoFile(
                 "Windows/RetouchStudio.AI/capability-evidence.windows.json");
+            // Selected by capability id, not by position: the ledger now carries an
+            // inpaint.spot row, and a positional read would silently compare the
+            // upscale evidence against whichever entry happens to be first.
             var ledger = ledgerFile is null ? null
                 : JsonNode.Parse(File.ReadAllText(ledgerFile))?.AsObject()
-                    ?["entries"]?.AsArray()?.FirstOrDefault()?
+                    ?["entries"]?.AsArray()?.FirstOrDefault(node =>
+                        node?.AsObject()?["capabilityId"]?.GetValue<string>()
+                        == UpscaleModel.CapabilityId)?
                     .AsObject()?["evidence"]?.GetValue<string>();
             Check(!string.IsNullOrWhiteSpace(upscaleRecord?.Evidence) &&
                   upscaleRecord?.Evidence == ledger,
@@ -932,9 +959,15 @@ Console.WriteLine("[N] the inpaint.spot path refuses cleanly without real weight
     var fakeSha = InpaintModel.Sha256File(fakeModel);
 
     InpaintJobException? TryRun(string modelPath, string? sha, string imagePath,
-        string maskPath, string outPath)
+        string maskPath, string outPath, int? dilate = null, int? feather = null)
     {
-        try { InpaintExecutor.Run(modelPath, sha, imagePath, maskPath, outPath); return null; }
+        try
+        {
+            InpaintExecutor.Run(modelPath, sha, imagePath, maskPath, outPath,
+                dilate: dilate ?? InpaintExecutor.DefaultDilate,
+                feather: feather ?? InpaintExecutor.DefaultFeather);
+            return null;
+        }
         catch (InpaintJobException e) { return e; }
     }
 
@@ -975,6 +1008,74 @@ Console.WriteLine("[N] the inpaint.spot path refuses cleanly without real weight
           !File.Exists(Path.Combine(ndir, "o5.png")) &&
           !File.Exists(Path.Combine(ndir, "o6.png")),
         "[N] every pre-load refusal wrote no artifact");
+
+    // The morphology radii are bounded before anything is decoded, allocated or
+    // loaded, so the bounds need no MI-GAN bytes: the gate sits ahead of the digest
+    // pass. Out-of-range radii used to reach the kernel maths, where the extent
+    // products wrapped and the allocator was asked for a giant (or nonsense) buffer
+    // — an OOM that crossed the wire as -32603. They are now a -32602 refusal whose
+    // payload names the bound, and nothing is written.
+    string RefusalReason(InpaintJobException? e) =>
+        e?.Data?["reason"]?.GetValue<string>() ?? "";
+    var negDilate = TryRun(fakeModel, fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "r1.png"), dilate: -1);
+    Check(negDilate is { Code: -32602 } &&
+          RefusalReason(negDilate) == "parameter-out-of-range",
+        "[N] a negative dilate is refused as an invalid parameter", negDilate?.Code.ToString());
+    var negFeather = TryRun(fakeModel, fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "r2.png"), feather: -1);
+    Check(negFeather is { Code: -32602 } &&
+          RefusalReason(negFeather) == "parameter-out-of-range",
+        "[N] a negative feather is refused as an invalid parameter",
+        negFeather?.Code.ToString());
+    var wideDilate = TryRun(fakeModel, fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "r3.png"), dilate: 100000);
+    Check(wideDilate is { Code: -32602 } &&
+          RefusalReason(wideDilate) == "parameter-out-of-range" &&
+          wideDilate.Data?["maxDilate"]?.GetValue<int>() == InpaintExecutor.MaxDilate,
+        "[N] an enormous dilate is refused with its bound, not an internal error",
+        wideDilate?.Code.ToString());
+    var wideFeather = TryRun(fakeModel, fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "r4.png"), feather: 100000);
+    Check(wideFeather is { Code: -32602 } &&
+          RefusalReason(wideFeather) == "parameter-out-of-range",
+        "[N] an enormous feather is refused with its bound", wideFeather?.Code.ToString());
+    var maxInt = TryRun(fakeModel, fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "r5.png"), dilate: int.MaxValue, feather: int.MaxValue);
+    Check(maxInt is { Code: -32602 } && RefusalReason(maxInt) == "parameter-out-of-range" &&
+          maxInt.Data?["dilate"]?.GetValue<int>() == int.MaxValue,
+        "[N] int.MaxValue radii are refused without allocating", maxInt?.Code.ToString());
+    var overByOne = TryRun(fakeModel, fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "r7.png"), dilate: InpaintExecutor.MaxDilate + 1);
+    Check(overByOne is { Code: -32602 } &&
+          RefusalReason(overByOne) == "parameter-out-of-range",
+        "[N] one step past the dilation bound is refused", overByOne?.Code.ToString());
+    Check(!File.Exists(Path.Combine(ndir, "r1.png")) &&
+          !File.Exists(Path.Combine(ndir, "r2.png")) &&
+          !File.Exists(Path.Combine(ndir, "r3.png")) &&
+          !File.Exists(Path.Combine(ndir, "r4.png")) &&
+          !File.Exists(Path.Combine(ndir, "r5.png")) &&
+          !File.Exists(Path.Combine(ndir, "r7.png")),
+        "[N] no radius refusal wrote an artifact");
+    // The bounds are inclusive, and the only way to show the gate accepted rather
+    // than quietly refused them is to watch the run fail somewhere else: with the
+    // dummy artifact the next refusal is the runtime load (-32603), which proves the
+    // request shape passed validation. Zero radii are the other legal edge.
+    var boundaryRadii = TryRun(fakeModel, fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "r6.png"),
+        dilate: InpaintExecutor.MaxDilate, feather: InpaintExecutor.MaxFeather);
+    Check(boundaryRadii is { Code: -32603 } &&
+          boundaryRadii.Message == "the inpaint model could not be loaded",
+        "[N] the boundary radii are accepted and fail later at the runtime",
+        boundaryRadii?.Code.ToString());
+    var zeroRadii = TryRun(fakeModel, fakeSha, imgPath, patchMask,
+        Path.Combine(ndir, "r8.png"), dilate: 0, feather: 0);
+    Check(zeroRadii is { Code: -32603 },
+        "[N] zero radii are accepted and fail later at the runtime",
+        zeroRadii?.Code.ToString());
+    Check(!File.Exists(Path.Combine(ndir, "r6.png")) &&
+          !File.Exists(Path.Combine(ndir, "r8.png")),
+        "[N] a refusal at the runtime wrote no artifact");
 
     // Deterministic cancellation: the token is checked before the digest or the
     // runtime, so a pre-cancelled run returns the typed cancellation code with
@@ -1031,42 +1132,85 @@ Console.WriteLine("[N] the inpaint.spot path refuses cleanly without real weight
     });
     Check(badInt?["error"]?["code"]?.GetValue<int>() == -32602,
         "[N] a non-integer dilate is refused", badInt?.ToJsonString());
-
-    InpaintModel.Configure(Path.Combine(ndir, "absent.onnx"), fakeSha);
-    var unverifiedRec = Capabilities.Find("inpaint.spot");
-    Check(unverifiedRec?.State == Capabilities.Blocked,
-        "[N] an unverified inpaint config keeps inpaint.spot blocked",
-        unverifiedRec?.State);
-    InpaintModel.Configure(fakeModel, fakeSha);
-    var flipRec = Capabilities.Find("inpaint.spot");
-    Check(flipRec?.State == Capabilities.Supported &&
-          flipRec?.ModelId == InpaintModel.ModelId &&
-          flipRec?.ModelVersion == InpaintModel.ModelVersion,
-        "[N] verified inpaint bytes flip inpaint.spot to supported in-process",
-        flipRec?.State);
-
-    // With no verified model at submit the job fails synchronously, typed -32011.
-    InpaintModel.Configure(Path.Combine(ndir, "absent.onnx"), fakeSha);
-    var accepted = jobs.Submit(5, new JsonObject
+    var wideSubmit = jobs.Submit(7, new JsonObject
     {
         ["capabilityId"] = "inpaint.spot",
         ["image"] = "img.png",
         ["mask"] = "patch.png",
-        ["output"] = "out.png",
+        ["output"] = "o.png",
+        ["dilate"] = 100000,
     });
-    var jid = accepted?["result"]?["job_id"]?.GetValue<string>();
-    Check(jid is not null && accepted?["result"]?["state"]?.GetValue<string>() == "failed",
-        "[N] a valid submission against an unverified model fails at once",
-        accepted?.ToJsonString());
-    var failedResult = jobs.Result(6, new JsonObject { ["job_id"] = jid });
-    Check(failedResult?["result"]?["error"]?["code"]?.GetValue<int>() == -32011,
-        "[N] the failed job carries -32011", failedResult?.ToJsonString());
-    Check(jid is not null && jobs.Contains(jid) && !jobs.Contains("nope"),
-        "[N] the store recognises only its own job ids");
-    jobs.CancelAll();
-    InpaintModel.Configure(null, null);
-    try { Directory.Delete(ndir, recursive: true); }
-    catch (IOException) { }
+    Check(wideSubmit?["error"]?["code"]?.GetValue<int>() == -32602 &&
+          wideSubmit?["error"]?["data"]?["reason"]?.GetValue<string>() ==
+              "parameter-out-of-range" &&
+          wideSubmit?["result"] is null,
+        "[N] the store refuses an out-of-range dilate before it registers a job",
+        wideSubmit?.ToJsonString());
+    var negSubmit = jobs.Submit(8, new JsonObject
+    {
+        ["capabilityId"] = "inpaint.spot",
+        ["image"] = "img.png",
+        ["mask"] = "patch.png",
+        ["output"] = "o.png",
+        ["feather"] = -5,
+    });
+    Check(negSubmit?["error"]?["code"]?.GetValue<int>() == -32602 &&
+          negSubmit?["result"] is null,
+        "[N] the store refuses a negative feather", negSubmit?.ToJsonString());
+    Check(!File.Exists(Path.Combine(ndir, "o.png")),
+        "[N] a refused inpaint submission wrote no artifact");
+
+    // InpaintModel.Configure writes process-global capability state, so the restore
+    // belongs in a finally: a check that throws between these calls — or one added
+    // later — must not leave inpaint.spot reporting "supported" against a dummy
+    // artifact for the rest of the process and poison every group after this one.
+    try
+    {
+        InpaintModel.Configure(Path.Combine(ndir, "absent.onnx"), fakeSha);
+        var unverifiedRec = Capabilities.Find("inpaint.spot");
+        Check(unverifiedRec?.State == Capabilities.Blocked,
+            "[N] an unverified inpaint config keeps inpaint.spot blocked",
+            unverifiedRec?.State);
+        InpaintModel.Configure(fakeModel, fakeSha);
+        var flipRec = Capabilities.Find("inpaint.spot");
+        Check(flipRec?.State == Capabilities.Supported &&
+              flipRec?.ModelId == InpaintModel.ModelId &&
+              flipRec?.ModelVersion == InpaintModel.ModelVersion,
+            "[N] verified inpaint bytes flip inpaint.spot to supported in-process",
+            flipRec?.State);
+
+        // With no verified model at submit the job fails synchronously, typed -32011.
+        InpaintModel.Configure(Path.Combine(ndir, "absent.onnx"), fakeSha);
+        var accepted = jobs.Submit(5, new JsonObject
+        {
+            ["capabilityId"] = "inpaint.spot",
+            ["image"] = "img.png",
+            ["mask"] = "patch.png",
+            ["output"] = "out.png",
+        });
+        var jid = accepted?["result"]?["job_id"]?.GetValue<string>();
+        Check(jid is not null && accepted?["result"]?["state"]?.GetValue<string>() == "failed",
+            "[N] a valid submission against an unverified model fails at once",
+            accepted?.ToJsonString());
+        var failedResult = jobs.Result(6, new JsonObject { ["job_id"] = jid });
+        Check(failedResult?["result"]?["error"]?["code"]?.GetValue<int>() == -32011,
+            "[N] the failed job carries -32011", failedResult?.ToJsonString());
+        Check(jid is not null && jobs.Contains(jid) && !jobs.Contains("nope"),
+            "[N] the store recognises only its own job ids");
+    }
+    finally
+    {
+        jobs.CancelAll();
+        InpaintModel.Configure(null, null);
+    }
+    try
+    {
+        Directory.Delete(ndir, recursive: true);
+    }
+    catch (Exception)
+    {
+        Console.WriteLine($"  [N] scratch left for inspection: {ndir}");
+    }
 }
 
 Console.WriteLine("[J] the real inpaint.spot inference path (opt-in)");
@@ -1110,7 +1254,14 @@ Console.WriteLine("[J] the real inpaint.spot inference path (opt-in)");
             var jActual = InpaintModel.Sha256File(jArtifact);
             Check(jActual == jExpected, "[J] the artifact bytes match the expected digest",
                 jActual);
+            // Recorded, not asserted: the ledger evidence string quotes the exact
+            // bytes this run measured, so the log has to carry the artifact
+            // identity alongside the result it describes.
+            Console.WriteLine($"  [J] artifact {Path.GetFileName(jArtifact)} " +
+                $"{new FileInfo(jArtifact).Length} B sha256 {jActual}");
             var jSource = PngCodec.DecodeFile(jInputPath!);
+            Console.WriteLine($"  [J] fixture input {jSource.Width}x{jSource.Height} " +
+                $"sha256 {InpaintModel.Sha256File(jInputPath!)}");
             var jdir = Path.Combine(Path.GetTempPath(),
                 "rsai-inpaint-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(jdir);
@@ -1144,7 +1295,8 @@ Console.WriteLine("[J] the real inpaint.spot inference path (opt-in)");
                 Console.WriteLine($"  [J] timing init={jFirst.InitSeconds:F3}s "
                     + $"inference={jFirst.InferenceSeconds:F3}s total={jFirst.TotalSeconds:F3}s "
                     + $"threads={jFirst.IntraOpNumThreads} bbox=[{string.Join(",", jFirst.BBox)}] "
-                    + $"box=[{string.Join(",", jFirst.Box)}] changed={jFirst.ChangedPixels}");
+                    + $"box=[{string.Join(",", jFirst.Box)}] changed={jFirst.ChangedPixels} "
+                    + $"mask={jFirst.MaskFraction:F4}");
 
                 _ = InpaintExecutor.Run(jArtifact, jExpected, jInputPath!, jMaskPath!, jRun2);
                 var jHash1 = InpaintModel.Sha256File(jRun1);

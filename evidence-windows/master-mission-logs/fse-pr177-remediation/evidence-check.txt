@@ -1,0 +1,22 @@
+OK   the C# Evidence const was parsed
+OK   the ledger has an inpaint.spot row
+OK   InpaintModel.Evidence equals the ledger inpaint.spot row
+     length 945 chars
+OK   no superseded Phase-4 measurement survives in either copy
+OK   the row points at a retained log inside the branch
+OK   the upscale row is untouched by this change
+OK   the log records the MI-GAN artifact identity — [J] artifact migan_pipeline_v2.onnx 28079181 B sha256 6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b
+OK   the log records the timing line — [J] timing init=0.218s inference=0.440s total=0.676s threads=12 bbox=[212,156,301,245] box=[208,152,305,249] changed=6308 mask=0.0232
+OK   the log records the fixture — [J] fixture input 512x512 sha256 8bdd50b0086cd1961a88788d3280350629ee103439b4e9ebbdf6133c2
+OK   the cited init value 0.218 is in the timing record
+OK   the cited inference value 0.44 is in the timing record
+OK   the cited total value 0.676 is in the timing record
+OK   the cited threads value 12 is in the timing record
+OK   the cited bbox value 212,156,301,245 is in the timing record
+OK   the cited changed value 6308 is in the timing record
+OK   the cited mask value 0.0232 is in the timing record
+OK   the cited result SHA-256 is the log's run1 hash — [J] run1 sha256 c4c80a19c40dd3979b8be3c8b76661f922f2d33c69fe8ffc1517a5e0d07f8e76
+OK   the log carries the [J] ledger-equality check
+OK   the [J] run in the cited log was green
+VERDICT: PASS
+EXIT=0

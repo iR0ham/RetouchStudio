@@ -81,6 +81,25 @@ public sealed class InpaintJobs
             !TryInt(parameters, "feather", InpaintExecutor.DefaultFeather, out var feather))
             return Protocol.Failure(id, Protocol.InvalidParams,
                 "dilate and feather must be integers");
+        // The radii bound the whole morphology stage, so the range is refused here —
+        // before a job is registered, before the model probe, and long before any
+        // decode, kernel or padded-plane allocation. An out-of-range radius is a
+        // rejected request shape (-32602), not an internal failure (-32603), and the
+        // job never exists, so nothing is written and nothing is cancellable.
+        // InpaintExecutor.Run applies the same bound for in-process callers.
+        if (dilate < 0 || dilate > InpaintExecutor.MaxDilate ||
+            feather < 0 || feather > InpaintExecutor.MaxFeather)
+            return Protocol.Failure(id, Protocol.InvalidParams,
+                $"dilate must be an integer in [0, {InpaintExecutor.MaxDilate}] and " +
+                $"feather in [0, {InpaintExecutor.MaxFeather}]",
+                new JsonObject
+                {
+                    ["reason"] = "parameter-out-of-range",
+                    ["dilate"] = dilate,
+                    ["feather"] = feather,
+                    ["maxDilate"] = InpaintExecutor.MaxDilate,
+                    ["maxFeather"] = InpaintExecutor.MaxFeather,
+                });
 
         Job job;
         lock (_gate)

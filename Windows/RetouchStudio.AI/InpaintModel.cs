@@ -40,23 +40,29 @@ public static class InpaintModel
     /// The support claim's recorded run, mirrored into the Windows capability
     /// ledger in Windows/RetouchStudio.AI/capability-evidence.windows.json; this
     /// string is what capability.list carries. It is filled from the actual
-    /// measured run (Phase 4), never asserted in advance — an unrun pipeline is
-    /// not evidence, so until the real inference is recorded this capability
-    /// reports `blocked`, not `supported`.
+    /// measured run (never asserted in advance — an unrun pipeline is not
+    /// evidence, so until the real inference is recorded this capability reports
+    /// `blocked`, not `supported`). The run quoted here is the PR #177 remediation
+    /// capture: freshly downloaded, digest-verified weights against the synthetic
+    /// fixture whose generator is committed beside the log. The original Phase-4
+    /// numbers remain in fse-ai-inpaint/phase4-inpaint-run.log as the first
+    /// measurement and are no longer cited by this row.
     /// </summary>
     public const string Evidence =
         "Windows x64 run 2026-12-30: the production Windows executor inpainted a "
-        + "512x512 synthetic RGB fixture with a 0.0232 circular mask through MI-GAN ONNX "
-        + "(migan_pipeline_v2.onnx, SHA-256 "
+        + "512x512 synthetic RGB fixture with a 0.0232 circular mask (disc r=44 at "
+        + "(256,200)) through MI-GAN ONNX (migan_pipeline_v2.onnx, SHA-256 "
         + "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b) on ONNX "
         + "Runtime CPU (windows-onnxruntime); the result kept 512x512, every outside-mask "
-        + "pixel byte-identical to the source, 6371 masked pixels changed, bbox "
-        + "[212,156,301,245], init 0.435s inference 1.166s total 1.628s at 12 intra-op "
+        + "pixel byte-identical to the source, 6308 masked pixels changed, bbox "
+        + "[212,156,301,245], init 0.218s inference 0.440s total 0.676s at 12 intra-op "
         + "threads, repeat runs byte-identical (result SHA-256 "
-        + "9200b15a9f9eb37432816bc40966f158807975260e1e585b98fcd08b0930caa7) and the "
+        + "c4c80a19c40dd3979b8be3c8b76661f922f2d33c69fe8ffc1517a5e0d07f8e76) and the "
         + "worker pipe job matched the in-process run byte-for-byte; a corrupted copy is "
         + "refused by the digest gate (-32019) before load; measurements in "
-        + "evidence-windows/master-mission-logs/fse-ai-inpaint/phase4-inpaint-run.log";
+        + "evidence-windows/master-mission-logs/fse-pr177-remediation/ai-inpaint-run.log "
+        + "(the [J] artifact, fixture and timing records; generator: scripts/make_fixture.py "
+        + "beside it)";
 
     public sealed record ModelStatus(bool Verified, string? Path, string? Sha256,
         string? Reason);
