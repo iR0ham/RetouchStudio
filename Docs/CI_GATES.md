@@ -2797,7 +2797,7 @@ is labelled `APPLY-FAIL` and never counted as a rejection — both legs ran with
 * Live app, packaged update acceptance, signing, notarisation, Windows and the Swift suites: untouched by
   this round and out of scope.
 * `sec-hygiene-remed-r9` is **unpushed, un-PR'd, unmerged, untagged, unpublished**; the owner's checkout
-  `/Users/roham/RetouchStudio` was never written to (no stage, reset, clean, stash, commit, switch or
+  was never written to (no stage, reset, clean, stash, commit, switch or
   delete there), no keychain, credential helper, token or SecurityAgent state was touched, no GUI app was
   launched, and nothing was downloaded. The 2.0.0 release-readiness statement in `Docs/RELEASING.md`
   §6.1 is unchanged by this round.
@@ -3315,7 +3315,7 @@ ephemeral by design; a maintainer who needs the tables again re-runs the driver 
 Drivers: `/private/tmp/rs-256-bin/r10-{inventory,invmut,holes,contrmut,sidecarmut,ladder,launder,nopy}.py` and
 `r10-shaprobe.sh`. Every battery copies the harness inputs into its own scratch directory under
 `/private/tmp/rs-256-bat/`, runs the harness there, and re-checks `git status --porcelain` in the source
-afterwards; the re-run above left this checkout's status byte-identical, and `/Users/roham/RetouchStudio` was
+afterwards; the re-run above left this checkout's status byte-identical, and the owner's personal checkout was
 never written to.
 
 ## Release-gate self-protection (SEC-HYGIENE round 11) — dated addendum, 2026-11-29
@@ -4129,7 +4129,7 @@ effect-verifying: they run the script and read its exit code and output.
 The #265a pack was re-run in copies against this round's working tree (anchor
 `a43c0fa738826e2a7213aa7e979715c9d9d8e374336438137e8740dd98e68dab`) at both trust tiers. 18 cases x 2 tiers = 36
 simulated jobs, plus 4 head-control cases x 2 tiers as the instrument check. Full per-step tables are in
-`/Users/roham/Documents/RetouchStudio-221-evidence/r14-263-closure.md` §4; this is the verdict-level summary.
+`r14-263-closure.md` §4 (owner's private evidence directory, not in this repo); this is the verdict-level summary.
 
 | case | #265a at `d8dbe91` | this tree | movement |
 | --- | --- | --- | --- |
@@ -4501,7 +4501,7 @@ open item.
 harness's option-reading block and its `release gate fixtures: PASS` printf escaped every read that block
 performs (the three shapes R17-D1's own battery measured as `post/late-pipefail-verdict`,
 `post/late-nounset-verdict` and `post/late-errexit-verdict`: `rc=0 GREEN_LITERAL` at
-`/Users/roham/Documents/RetouchStudio-221-evidence/r17-exec-20261201/work/r17-d1-gate/mut/battery.summary:14-16`,
+`r17-exec-20261201/work/r17-d1-gate/mut/battery.summary:14-16` (owner's private evidence directory, not in this repo),
 i.e. the harness printed its PASS literal while the option it
 claimed to hold was off). Position cannot be closed in tree -- the
 block that reads can always be moved -- so this batch closes the **spelling**.
