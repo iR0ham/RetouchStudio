@@ -71,9 +71,14 @@ references) rather than the writer. The C ABI exposes the same enum value.
 
 ## Not covered
 
-- **TIFF on Windows is untagged.** The policy is sRGB, but the WIC TIFF encoder
-  writes no profile; a strict reader falls back to convention. macOS TIFF
-  exports embed sRGB. Closing this needs a TIFF writer, not a policy change.
+- **TIFF on Windows is tagged by a splice, not by the encoder.** The policy is
+  sRGB, and the WIC TIFF encoder still writes no profile; the writer in
+  `MetadataCarry.cs` appends the same generated profile after the image data and
+  declares it as tag 34675, so the export is not left to convention
+  (`Docs/WINDOWS_FORMAT_AUDIT.md`, "Colour"). Apple's TIFF carries its own
+  3,144-byte sRGB v2.16 profile, so the two hosts declare the same colour space
+  with different bytes. A TIFF larger than the 4,259,840-byte head window this
+  host reads back is written tagged but decodes as an untagged file would.
 - **Preview, print and PDF paths** are not covered by this policy and are
   **NOT VERIFIED** for wide-gamut sources.
 - **HEIC output** follows the same sRGB plan where the encoder exists; the

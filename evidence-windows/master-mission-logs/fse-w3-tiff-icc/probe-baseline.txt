@@ -1,0 +1,68 @@
+tiff8-strip: C:/Users/roham/AppData/Local/Temp/rs-w3-fse/probe/out\probe8.tiff size=356 endian=II magic=42 sha=0624703c2ee2a0d6
+  ifd0@134 entries=16
+    0x00FE(254) type=4 n=1 val/off=0 (inline)
+    0x0100(256) type=4 n=1 val/off=16 (inline)
+    0x0101(257) type=4 n=1 val/off=12 (inline)
+    0x0102(258) type=3 n=4 val/off=332 (@332)
+    0x0103(259) type=3 n=1 val/off=5 (inline)
+    0x0106(262) type=3 n=1 val/off=2 (inline)
+    0x0111(273) type=4 n=1 val/off=8 (inline)
+    0x0115(277) type=3 n=1 val/off=4 (inline)
+    0x0116(278) type=4 n=1 val/off=12 (inline)
+    0x0117(279) type=4 n=1 val/off=126 (inline)
+    0x011A(282) type=5 n=1 val/off=340 (@340)
+    0x011B(283) type=5 n=1 val/off=348 (@348)
+    0x011C(284) type=3 n=1 val/off=1 (inline)
+    0x0128(296) type=3 n=1 val/off=2 (inline)
+    0x013D(317) type=3 n=1 val/off=2 (inline)
+    0x0152(338) type=3 n=1 val/off=2 (inline)
+  nextIFD@328 = 0
+  has34675(ICC)=False has34665(ExifIFD)=False has34853(GPS)=False has273(StripOffsets)=True has279(StripBytes)=True has277(RowsPerStrip)=True has258(Bits)=True has259(Compression)=True has332(InkList)=False
+  fileEnd=356
+tiff8-keep: C:/Users/roham/AppData/Local/Temp/rs-w3-fse/probe/out\probe8keep.tiff size=378 endian=II magic=42 sha=14e96575da82fe8c
+  ifd0@134 entries=17
+    0x00FE(254) type=4 n=1 val/off=0 (inline)
+    0x0100(256) type=4 n=1 val/off=16 (inline)
+    0x0101(257) type=4 n=1 val/off=12 (inline)
+    0x0102(258) type=3 n=4 val/off=344 (@344)
+    0x0103(259) type=3 n=1 val/off=5 (inline)
+    0x0106(262) type=3 n=1 val/off=2 (inline)
+    0x0110(272) type=2 n=9 val/off=352 (@352)
+    0x0111(273) type=4 n=1 val/off=8 (inline)
+    0x0115(277) type=3 n=1 val/off=4 (inline)
+    0x0116(278) type=4 n=1 val/off=12 (inline)
+    0x0117(279) type=4 n=1 val/off=126 (inline)
+    0x011A(282) type=5 n=1 val/off=362 (@362)
+    0x011B(283) type=5 n=1 val/off=370 (@370)
+    0x011C(284) type=3 n=1 val/off=1 (inline)
+    0x0128(296) type=3 n=1 val/off=2 (inline)
+    0x013D(317) type=3 n=1 val/off=2 (inline)
+    0x0152(338) type=3 n=1 val/off=2 (inline)
+  nextIFD@340 = 0
+  has34675(ICC)=False has34665(ExifIFD)=False has34853(GPS)=False has273(StripOffsets)=True has279(StripBytes)=True has277(RowsPerStrip)=True has258(Bits)=True has259(Compression)=True has332(InkList)=False
+  fileEnd=378
+tiff16-strip: C:/Users/roham/AppData/Local/Temp/rs-w3-fse/probe/out\probe16.tiff size=742 endian=II magic=42 sha=d53c9a3e80d9ca1a
+  ifd0@520 entries=16
+    0x00FE(254) type=4 n=1 val/off=0 (inline)
+    0x0100(256) type=4 n=1 val/off=16 (inline)
+    0x0101(257) type=4 n=1 val/off=12 (inline)
+    0x0102(258) type=3 n=4 val/off=718 (@718)
+    0x0103(259) type=3 n=1 val/off=5 (inline)
+    0x0106(262) type=3 n=1 val/off=2 (inline)
+    0x0111(273) type=4 n=1 val/off=8 (inline)
+    0x0115(277) type=3 n=1 val/off=4 (inline)
+    0x0116(278) type=4 n=1 val/off=12 (inline)
+    0x0117(279) type=4 n=1 val/off=512 (inline)
+    0x011A(282) type=5 n=1 val/off=726 (@726)
+    0x011B(283) type=5 n=1 val/off=734 (@734)
+    0x011C(284) type=3 n=1 val/off=1 (inline)
+    0x0128(296) type=3 n=1 val/off=2 (inline)
+    0x013D(317) type=3 n=1 val/off=1 (inline)
+    0x0152(338) type=3 n=1 val/off=2 (inline)
+  nextIFD@714 = 0
+  has34675(ICC)=False has34665(ExifIFD)=False has34853(GPS)=False has273(StripOffsets)=True has279(StripBytes)=True has277(RowsPerStrip)=True has258(Bits)=True has259(Compression)=True has332(InkList)=False
+  fileEnd=742
+jpeg size=7359 sha=d2a245d67a1c835c
+png  size=2530 sha=26ea8cab42979aa0
+tiff8 decode: 16x12 pixelsSha=24377f3404989313
+tiff16 decode: 16x12 pixelsSha=5e209fa6a89edfdb

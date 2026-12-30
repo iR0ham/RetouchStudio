@@ -857,12 +857,6 @@ internal static class Program
     }
 
     /// <summary>
-    /// The metadata policy: a photograph keeps its camera keys when the caller
-    /// turns stripping off, keeps only the resolution when it is on, and PNG
-    /// carries no EXIF on this host because the Windows metadata API does not
-    /// map EXIF onto PNG chunks.
-    /// </summary>
-    /// <summary>
     /// The shared corpus on the load path: orientation is baked upright, a
     /// no-op export is pixel-identical, alpha survives a PNG export and is
     /// flattened onto white for a JPEG. The luma line is evidence for the
@@ -2567,10 +2561,14 @@ internal static class Program
     /// <summary>
     /// Every pixel on this host is converted to sRGB at decode, so an export
     /// that declares nothing is read back as sRGB by convention rather than by
-    /// contract. The shipping writer now embeds a generated sRGB profile in
-    /// JPEG and PNG; each container is read back and the profile bytes must be
-    /// identical in both. TIFF stays untagged until a TIFF writer exists and is
-    /// printed, not asserted, so the gap is visible in the log.
+    /// contract. The shipping writer embeds a generated sRGB profile in every
+    /// container: JPEG as an APP2 segment, PNG as an iCCP chunk, and a finished
+    /// TIFF as the ICC Profile tag appended after its image data. Each is read
+    /// back here, and the profile bytes must be identical across all three
+    /// because all three describe the same sRGB pixels. The TIFF is read back a
+    /// second way: through <see cref="MetadataCarry.TryReadIcc"/>, the call the
+    /// decoder makes before it chooses a colour mode, together with the untagged
+    /// and re-splice cases that branch answers for.
     /// </summary>
     private static void Colour(string root)
     {
@@ -2616,7 +2614,63 @@ internal static class Program
               && pngProfile.SequenceEqual(jpegProfile));
         Check("stripping the source identity keeps the colour profile",
               ColourProfileBytes(stripped) is not null);
-        Console.WriteLine($"  colour TIFF (documented gap): {DescribeColourProfile(tiff)}");
+        var tiffProfile = ColourProfileBytes(tiff);
+        Check("an exported TIFF declares the same profile bytes",
+              tiffProfile is not null && jpegProfile is not null
+              && tiffProfile.SequenceEqual(jpegProfile));
+        Check("the TIFF profile carries the generated description",
+              tiffProfile is not null && IccDescription(tiffProfile) == SrgbProfile.Description);
+        var keptTiff = Path.Combine(root, "colour-export-kept.tiff");
+        ExportRunner.ExportAsync(session, codec, keptTiff, "tiff", 1.0, 0,
+                                 stripPrivacyMetadata: false).GetAwaiter().GetResult();
+        Check("a kept-metadata TIFF still declares the colour profile",
+              ColourProfileBytes(keptTiff) is { } keptProfile
+              && jpegProfile is not null && keptProfile.SequenceEqual(jpegProfile));
+        Check("the tagged TIFF decodes to the same pixels as the PNG export",
+              codec.DecodeAsync(tiff).GetAwaiter().GetResult().Pixels
+                  .SequenceEqual(codec.DecodeAsync(png).GetAwaiter().GetResult().Pixels));
+
+        // The decision path itself, not a re-implementation of it. ColourModeFor
+        // asks MetadataCarry.TryReadIcc whether a file declares the profile this
+        // host generates, and skips the redundant conversion only when the bytes
+        // match. The checks above read the containers with this harness's own
+        // walker, so they cannot show that the shipping reader agrees.
+        Check("the shipping reader recognises the exported TIFF profile",
+              MetadataCarry.TryReadIcc(tiff, out var liveProfile)
+              && liveProfile.SequenceEqual(SrgbProfile.Bytes));
+        Check("the shipping reader recognises a kept-metadata TIFF",
+              MetadataCarry.TryReadIcc(keptTiff, out var liveKeptProfile)
+              && liveKeptProfile.SequenceEqual(SrgbProfile.Bytes));
+        var declared = TiffColourProfileEntry(File.ReadAllBytes(tiff));
+        Check("the TIFF declares the profile as an out-of-line UNDEFINED entry",
+              declared.Found && declared.Type == 7
+              && declared.Count == (uint)SrgbProfile.Bytes.Length
+              && declared.Offset > 7 && declared.Ascending,
+              declared.Found
+                  ? $"type {declared.Type}, count {declared.Count}, offset {declared.Offset}, "
+                    + $"ordered {declared.Ascending}"
+                  : "no 34675 entry");
+
+        // Writer and reader back to back with no encoder in between, on a classic
+        // TIFF this harness composed: an untagged file must fall through to the
+        // colour-managed path, the spliced file must be recognised, and running
+        // the splice twice must not grow the file or orphan a second profile.
+        var synthetic = Path.Combine(root, "colour-synthetic.tiff");
+        File.WriteAllBytes(synthetic, SyntheticTiff(16, 12));
+        Check("an untagged TIFF is not recognised by the shipping reader",
+              !MetadataCarry.TryReadIcc(synthetic, out _));
+        MetadataCarry.WriteTiffIcc(synthetic, SrgbProfile.Bytes);
+        Check("the splice is recognised by the reader that consumes it",
+              MetadataCarry.TryReadIcc(synthetic, out var roundTrip)
+              && roundTrip.SequenceEqual(SrgbProfile.Bytes));
+        var splicedLength = new FileInfo(synthetic).Length;
+        var splicedBytes = File.ReadAllBytes(synthetic);
+        MetadataCarry.WriteTiffIcc(synthetic, SrgbProfile.Bytes);
+        Check("re-running the splice leaves a tagged TIFF byte-identical",
+              new FileInfo(synthetic).Length == splicedLength
+              && File.ReadAllBytes(synthetic).SequenceEqual(splicedBytes),
+              $"{splicedLength} bytes then {new FileInfo(synthetic).Length} bytes");
+        Console.WriteLine($"  colour TIFF: {DescribeColourProfile(tiff)}");
     }
 
     private static byte[]? ColourProfileBytes(string path)
@@ -2764,6 +2818,81 @@ internal static class Program
             return bytes[start..(start + length)];
         }
         return null;
+    }
+
+    /// <summary>
+    /// The ICC Profile entry a TIFF directory declares, read from the directory
+    /// rather than from the profile bytes: its declared type, byte count, the
+    /// offset its value points at, and whether the tags are in ascending order.
+    /// `Found` is false when the file has no such entry.
+    /// </summary>
+    private static (bool Found, ushort Type, uint Count, uint Offset, bool Ascending)
+        TiffColourProfileEntry(byte[] bytes)
+    {
+        if (bytes.Length < 8)
+        {
+            return (false, 0, 0, 0, false);
+        }
+        var little = bytes[0] == 0x49;
+        var directory = (int)ColourTiffU32(bytes, 4, little);
+        if (directory < 8 || directory + 2 > bytes.Length)
+        {
+            return (false, 0, 0, 0, false);
+        }
+        var count = ColourTiffU16(bytes, directory, little);
+        var entry = (false, (ushort)0, 0U, 0U, true);
+        ushort previous = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var at = directory + 2 + i * 12;
+            if (at + 12 > bytes.Length)
+            {
+                return (false, 0, 0, 0, false);
+            }
+            var tag = ColourTiffU16(bytes, at, little);
+            if (i > 0 && tag < previous)
+            {
+                entry = (entry.Item1, entry.Item2, entry.Item3, entry.Item4, false);
+            }
+            previous = tag;
+            if (tag == 34675)
+            {
+                entry = (true, ColourTiffU16(bytes, at + 2, little),
+                         ColourTiffU32(bytes, at + 4, little),
+                         ColourTiffU32(bytes, at + 8, little),
+                         entry.Item5);
+            }
+        }
+        return entry;
+    }
+
+    /// <summary>
+    /// A minimal classic little-endian TIFF: header, a short block of pixel
+    /// bytes, and a two-entry directory that declares no profile. MetadataCarry
+    /// accepts it, so the ICC splice and the reader can be tested end to end
+    /// without an encoder in between.
+    /// </summary>
+    private static byte[] SyntheticTiff(int width, int height)
+    {
+        const int pixelBytes = 12;
+        var directory = 8 + pixelBytes;
+        var bytes = new byte[directory + 2 + 2 * 12 + 4];
+        bytes[0] = (byte)'I';
+        bytes[1] = (byte)'I';
+        bytes[2] = 42;
+        WriteTiffU32(bytes, 4, (uint)directory, little: true);
+        WriteTiffU16(bytes, directory, 2, little: true);
+        // 256 ImageWidth and 257 ImageLength, SHORT, count 1, value inline.
+        WriteTiffU16(bytes, directory + 2, 256, little: true);
+        WriteTiffU16(bytes, directory + 4, 3, little: true);
+        WriteTiffU32(bytes, directory + 6, 1, little: true);
+        WriteTiffU32(bytes, directory + 10, (uint)width, little: true);
+        WriteTiffU16(bytes, directory + 14, 257, little: true);
+        WriteTiffU16(bytes, directory + 16, 3, little: true);
+        WriteTiffU32(bytes, directory + 18, 1, little: true);
+        WriteTiffU32(bytes, directory + 22, (uint)height, little: true);
+        WriteTiffU32(bytes, directory + 26, 0, little: true); // no next page
+        return bytes;
     }
 
     private static ushort ColourTiffU16(byte[] bytes, int at, bool little) =>

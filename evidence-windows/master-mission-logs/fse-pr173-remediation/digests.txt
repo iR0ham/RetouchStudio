@@ -1,0 +1,61 @@
+# fse-pr173-remediation evidence digests — PR #173 review-condition remediation (FSE)
+# Generated 2026-12-30 (local UTC+3:30) in evidence-windows/master-mission-logs/fse-pr173-remediation
+# Tree under test: the remediation commit, the only child of c6760561 on
+#   feat/windows-export-metadata-icc (base develop d828eef730c4f5c1b5b2ef6f5c1a8b41da52df67).
+# Results: WINDOWS HOST TESTS: PASS (994 checks) twice (988 before + the six added here),
+#   payload rules Ran 260 tests / OK. AI suite not run: no AI file is in this diff.
+# Format: <size_bytes>  <sha256>  <path>  (this file self-excluded)
+
+## Host-suite captures, as written to disk by the redirect (mixed CRLF)
+
+64668  d9e3a7c9c50797b3c9d07634eb6a20140cc93e4ee5fbaca9cda6a72a346adadd  host-suite-run-1.log
+64668  5a39ec57776bd8da86882f99d3b3a0aa4bde622ec023e07f7964c3bcff8d1d06  host-suite-run-2.log
+37320  851ace9c01716ae4259a5290fc4777269c943bd907abe6ede7ced1462835e7ad  payload-rules.log
+
+## The same three files as committed blobs (git show <commit>:<path> | sha256sum)
+
+`.gitattributes:1` is `* text=auto eol=lf`, so the committed digest of a capture differs
+from the on-disk one by exactly its `0x0D` count (1045, 1045 and 283). The blob is the
+digest to re-check against; the runs themselves are byte-for-byte reproducible apart from
+the timing and temp-path lines that differ between run 1 and run 2.
+
+63623  f17485d027a76638ce80467c92d1ea3dddfc1322c25f5bac6478caa9bbc47263  host-suite-run-1.log
+63623  77c21bb3806398e55b23995c70c0dbc3c82a31ace0dba833eab0e7cd932b9140  host-suite-run-2.log
+37037  667712ed48e3c1665a201ae4f0b2c46062dac6713aec2a343a73ed12dca53856  payload-rules.log
+
+## Other files in the remediation commit (blob digests; each equals its working copy)
+
+42815  dfd1c950b4014275da2ccd468d5fa000e6e9ab4d26d09db0fd2b16c6eb1e57f6  Windows/RetouchStudio.Imaging/MetadataCarry.cs
+291045  3e06905e6a5d7b7097f65aeea515205510af87d46df57a9dacf9a0a89575a507  Windows/RetouchStudio.Tests/Program.cs
+5240  e8e3e22a4ab61e1945311fd8ff26d35d3d13e8471491d4a685a9d87afcd6ee63  Docs/OUTPUT_COLOR_POLICY.md
+9111  42a32cf8935e723b876e9ee3c84a85483ff0a855e1576b2948ac03ae237250bc  Docs/WINDOWS_FORMAT_AUDIT.md
+13347  6bb57a63db7041a28478288ddec2d757702053c797b2f8b1f599943ae34acfe3  Docs/PRODUCT_ACCEPTANCE_MATRIX.md
+31542  8c4fc122a53eabcb17949234235f9f1492dfe6b77954c6303dcc6252d005513d  Docs/PRODUCT_CAPABILITY_MATRIX.md
+22554  4ac88d825517d447191c55d9a94037a64b44b2a9dac9cd806f2c48654720d830  Docs/MASTER_PLAN_REMAINING_WORK.md
+32032  cdfe0bee8068d75ef4870f9de6b01bbf7d9c8f9f616355ac3aa79e0bb6af6920  evidence-windows/w3-tiff-icc-investigation-and-fix-report.md
+
+Unchanged by the remediation and still cited by the report:
+a6b45b632dab8018991c8486c6190f2e1aa5c86d20c572180c7cdc05c7fd72a5  Windows/RetouchStudio.Imaging/WindowsImageCodec.cs
+
+## How these logs were produced
+
+Build: `dotnet build Windows/RetouchStudio.sln -c Release` (0 warnings, 0 errors).
+
+Host suite — the published native payload must be on PATH or the suite aborts with
+`FAIL (2 of 1 checks)` while reporting a nonsense count, so each run started with:
+
+    export PATH="/c/Users/roham/.qoder/bin/git/bin:/c/Users/roham/Documents/Projects/Retouch studio/dev-windows/wt-ui1/build/windows/native:$PATH"
+    dotnet run --project Windows/RetouchStudio.Tests -c Release --no-build > host-suite-run-N.log 2>&1
+
+The native directory is the wt-ui1 build output (28 entries, `studioscore_core.dll`
+559,104 B, sha256 prefix a6741a8168b0b7b0); it is not a repository artifact and nothing from
+it is committed here.
+
+Payload rules: `python -I -X utf8 Tools/test-windows-payload.py` -> `Ran 260 tests`, `OK`.
+That run creates `Tools/__pycache__`; it was removed before staging, so no `.pyc` and no
+binary is in the commit (`git show --numstat` on the commit lists text files only).
+
+Discarded capture: an earlier second run was taken in a shell that had not re-exported PATH
+for the native directory and ended `rc=1 / WINDOWS HOST TESTS: FAIL (2 of 1 checks)`. That
+capture is not committed; `host-suite-run-2.log` is the re-run of the identical command with
+the export present, exit 0, PASS (994 checks).
