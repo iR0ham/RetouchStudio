@@ -50,9 +50,13 @@ wrong 16-bit claim corrupts nothing visible but everything numeric.
   conversion, which keeps a no-op export pixel-identical ("a zero-adjustment
   export is pixel-identical", "a 16-bit no-op export reads back at 8 bits
   unchanged"). Any other profile, or none, still converts.
-- TIFF is written untagged. A TIFF export keeps every 16-bit sample but
-  declares no profile, so a strict reader falls back to convention. This is a
-  documented gap, not a claim of completeness.
+- TIFF is tagged after the encoder runs. WIC emits no profile, so the splice in
+  `MetadataCarry.cs` appends the same profile bytes past the image data and
+  rebuilds the first directory with tag 34675 ("an exported TIFF declares the
+  same profile bytes"); no existing byte moves, so every 16-bit sample is kept.
+  Two limits are gaps rather than claims of completeness: BigTIFF (version 43)
+  is never rewritten, and read-back inspects only the first 4,259,840 bytes, so
+  a TIFF larger than that decodes as though it were untagged.
 
 ## Metadata
 

@@ -19,6 +19,7 @@ executed here**; the macOS column is code-derived, as the mission directs.
 | 7. Gated tests | DONE — 4 new checks (988 total, was 984), full host suite PASS rc=0; AI files untouched |
 | 8. Independent verification | DONE — tifffile + Pillow + littlecms (imagecodecs LZW): tag present, pixels byte-identical to pre-fix, profile byte-identical to the JPEG/PNG profile, littlecms identity round-trip delta 0 |
 | 9. Windows-vs-macOS comparison | DONE — table below; macOS runtime not executed on this host (stated, not claimed) |
+| 10. Review remediation (independent CR, PR #173) | DONE in the commit after `c6760561` — §10 hashes re-recorded from committed blobs, six reader/writer checks added, the "TIFF untagged" statements in five docs corrected, the macOS-parity and sRGB-identity wording qualified, the read-window and growth figures made exact, and the phantom `Probe.cs` reference removed. Run logs: `evidence-windows/master-mission-logs/fse-pr173-remediation/` (+ `digests.txt`); the review-facing summary is delivered as `pr173-remediation-report.md` with the PR evidence |
 
 ## 1. Workspace
 
@@ -42,7 +43,12 @@ Files read in full at the base commit; all line numbers are pre-change.
     Every container not recognised as carrying *our* profile decodes through
     `ColorManageToSRgb` — WIC's default for untagged TIFF is "assume sRGB, convert to
     the working space", so **decoded pixels are sRGB by construction on this host**,
-    in both the 8-bit (`DecodeAsync`) and 16-bit (`Decode16Async`) paths.
+    in both the 8-bit (`DecodeAsync`) and 16-bit (`Decode16Async`) paths. "By
+    construction" describes the colour space, not bit identity: converting a file that
+    declares sRGB into an sRGB working space is a round trip that normally leaves each
+    sample untouched but can move it by one quantisation level, so the suite gates the
+    observable consequence (`the tagged TIFF decodes to the same pixels as the PNG
+    export`) instead of claiming an identity this report cannot prove.
   - `EncodeAsync` (~L286–357) writes via `BitmapEncoder.CreateAsync(TiffEncoderId)`,
     sets BGRA8 + DpiOr96 + the measured WinRT property allowlist (keep mode), flushes,
     then calls `CarryBlocks(full, lower, metadata, strip, w, h)`.
@@ -87,7 +93,11 @@ Files read in full at the base commit; all line numbers are pre-change.
 - Conclusion: macOS TIFFs carry sRGB because the *image* is born in an sRGB color space
   and the container quotes it. Windows TIFFs lost it purely because the post-encode
   splice skipped the container. The pixel spaces agree on both platforms; only the
-  declaration was missing.
+  declaration was missing. **Parity is therefore in colour semantics, not in output
+  bytes**: Apple's ImageIO writes its own system profile (measured 3,144 B, ICC v2.1.6 —
+  `Docs/OUTPUT_COLOR_POLICY.md`), this host writes the repo's generated profile
+  (6,664 B, ICC v2.1.0 header version `2.1.0`). The two TIFFs are not byte-identical and
+  are not claimed to be; both declare sRGB for pixels that are sRGB.
 
 ## 4. Colour-correctness decision (mission's central constraint)
 
@@ -114,7 +124,7 @@ that the JPEG and PNG exports already carry**, not any source profile:
 
 ## 5. Implementation (Tasks 5–7)
 
-`Windows/RetouchStudio.Imaging/MetadataCarry.cs` (+167 lines of substance):
+`Windows/RetouchStudio.Imaging/MetadataCarry.cs` (+162/−5):
 
 - `TagIccProfile = 34675`, `IsTiff` (classic version-42 TIFF only; BigTIFF 43 is
   deliberately never rewritten), `private readonly record struct TiffEntry`.
@@ -123,7 +133,10 @@ that the JPEG and PNG exports already carry**, not any source profile:
   pointer must fit the buffer; false otherwise ("skipped, never guessed").
 - **`WriteTiffIcc(path, icc)`** — append-only splice:
   1. read the finished file; parse IFD0 via the walker (bail untouched on any doubt);
-  2. copy every entry verbatim **except** a pre-existing 34675 (replace, never double);
+  2. bail untouched when that directory already declares exactly these profile bytes
+     out of line, so re-running the splice cannot grow the file and orphan a copy;
+     otherwise copy every entry verbatim **except** a pre-existing 34675 holding a
+     different profile (replace, never double);
   3. append the profile at the next even byte after the old EOF, then a rebuilt IFD
      (entries sorted ascending by tag) with tag `{34675, type 7 UNDEFINED,
      count=len, value=iccAt}` and the original nextIFD pointer;
@@ -133,11 +146,16 @@ that the JPEG and PNG exports already carry**, not any source profile:
   Nothing moves, so every absolute offset WIC wrote (strips at 8, BitsPerSample,
   resolution rationals, keep-mode Model string) stays valid — the pixel data is
   byte-identical by construction, and provably so (§7–8).
-- `TryReadIcc` gained the TIFF branch (`IsTiff ? ReadTiffIcc`) closing gap site 2; the
-  head-window limitation for very large TIFFs is commented honestly (such files simply
-  decode under the same policy as an untagged TIFF — no regression).
+- `TryReadIcc` gained the TIFF branch (`IsTiff ? ReadTiffIcc`) closing gap site 2. Its
+  head window is a fixed `MaxIccBytes + (1 << 16)` = **4,259,840 bytes**, and the TIFF
+  profile sits at the *end* of the file, so a TIFF whose total size exceeds that window
+  is written tagged but is not recognised on re-import and decodes under the same policy
+  as an untagged TIFF. That is a read-performance limit chosen to avoid loading a
+  26-megapixel export twice, not a correctness change: the file on disk is valid for
+  littlecms, Pillow and tifffile either way (§8), and the figure is now stated in the
+  code comment and in `Docs/WINDOWS_FORMAT_AUDIT.md`.
 
-`Windows/RetouchStudio.Imaging/WindowsImageCodec.cs` (+13/−…): `CarryBlocks` now starts
+`Windows/RetouchStudio.Imaging/WindowsImageCodec.cs` (+12/−1): `CarryBlocks` now starts
 with
 
 ```csharp
@@ -152,7 +170,7 @@ so both `EncodeAsync` and `Encode16Async` (and every caller funneling through th
 single, batch, upscaled intermediates) are covered by one wire-in; class doc updated to
 state every export declares sRGB.
 
-`Windows/RetouchStudio.Tests/Program.cs` (+32/−…): see §6. It also removes the stranded
+`Windows/RetouchStudio.Tests/Program.cs` (+21/−11): see §6. It also removes the stranded
 stale `<summary>` above `Corpus` (claimed "PNG carries no EXIF on this host", contradicted
 by the Carry section for months) and replaces the Colour-section line that printed
 `colour TIFF (documented gap)` with the gated checks.
@@ -160,6 +178,16 @@ by the Carry section for months) and replaces the Colour-section line that print
 No other file changed (`git diff --stat`: 3 files, +195/−17). AI projects untouched.
 Full patch: `evidence-windows/master-mission-logs/fse-w3-tiff-icc/change.patch`
 (sha256 `6ec807a34b59b2d36ce6610bb284057da8bd90f90e44350e8c7c1b3e70986d01`).
+
+The review remediation is a separate commit on this branch, the only child of
+`c6760561`, so the figures above stay true for the commit this report was written against
+and `change.patch` remains that commit's patch. Its own source diff is
+`MetadataCarry.cs` +38/−4 (idempotence guard + the window comment),
+`Windows/RetouchStudio.Tests/Program.cs` +120/−1 (six checks and two helpers),
+`WindowsImageCodec.cs` untouched, five `Docs/` files +20/−11, and this report; cumulative
+against `develop` the feature is **3 source files, +348/−17** (`MetadataCarry.cs` +196/−5,
+`WindowsImageCodec.cs` +12/−1, `Program.cs` +140/−11). Still no AI file, no fixture, and no
+binary in either diffstat.
 
 ## 6. Tests and suite runs (Task 6/step 6)
 
@@ -174,6 +202,18 @@ New gated checks (replacing the print-only gap line):
   the same bytes (profile is not privacy metadata).
 - `the tagged TIFF decodes to the same pixels as the PNG export` — pixel-stability
   guard through the app's own decoder.
+
+Six further gated checks came from the independent review, all in the same `Colour`
+section, so the reader branch and the writer's re-entrancy are tested rather than only
+described: `the shipping reader recognises the exported TIFF profile`, `the shipping
+reader recognises a kept-metadata TIFF`, `the TIFF declares the profile as an out-of-line
+UNDEFINED entry`, `an untagged TIFF is not recognised by the shipping reader`, `the splice
+is recognised by the reader that consumes it`, `re-running the splice leaves a tagged TIFF
+byte-identical`. The first two and the fourth go through `MetadataCarry.TryReadIcc`, the
+call `ColourModeFor` makes (§2), rather than the harness's own walker, so they gate the
+product reader; the last two drive `WriteTiffIcc` and `TryReadIcc` against a synthetic
+classic TIFF the test composes, which keeps them independent of WIC and makes the untagged
+and re-splice cases reachable at all.
 
 Existing guards now exercising the splice (all were passing before; unchanged):
 `keeping metadata works for TIFF` (line 225 — keep-mode WIC property survives the
@@ -191,15 +231,28 @@ Runs on this host (exact commands → `host-suite-post-fix.log`):
 | `tiffprobe.exe out post-fix` (encode+dump driver) | rc=0 — see §7 |
 
 988 = 984 at base + 4 new checks; the suite prints the live count (no hardcoded total
-gate exists in `Program.cs`). `RetouchStudio.AI.Tests` files were not modified and were
+gate exists in `Program.cs`). The review remediation adds six more, so the same command at
+the remediation head prints `WINDOWS HOST TESTS: PASS (994 checks)`; both runs are recorded
+(here for `c6760561`, and in `evidence-windows/master-mission-logs/fse-pr173-remediation/`
+for the remediation head). `RetouchStudio.AI.Tests` files were not modified and were
 not run here (they need the published worker per `build-windows.ps1` §AI; nothing in this
 diff touches the AI stack — proven by `git diff --stat`).
 
 ## 7. Empirical layout proof (scratch probe, pre vs post)
 
-Driver: `verify_tiff_icc.py` + `Probe.cs` (kept in the log dir). Baseline copies of the
-three TIFF shapes are stored (`probe8/probe8keep/probe16.tiff`, pre-fix) beside the
-post-fix ones (`post-fix/…`).
+Driver: the Python checker `verify_tiff_icc.py` (committed in the log dir) plus a scratch
+C# dump program that lived outside the repo (its output directory is visible in both dumps
+as `C:/Users/roham/AppData/Local/Temp/rs-w3-fse/probe/out`), which is **not** a
+deliverable and is not committed — what is kept here is its console output
+(`probe-baseline.txt`, `probe-post-fix.txt`), the six TIFF artifacts and the PNG/JPEG
+shas it recorded. An earlier revision of this line named a committed `Probe.cs`; no such
+file exists in the log dir or in the commit. The probes are 16×12-pixel synthetic images
+(`tiff8 decode: 16x12` / `tiff16 decode: 16x12` in both dumps) chosen because only the
+container layout is under test; the colour-engine sample that follows is therefore 192
+pixels, and larger/real-photo coverage comes from the corpus-backed host suite (§6) and
+the acceptance steps (§12), not from these probes. Baseline copies of the three TIFF
+shapes are stored (`probe8/probe8keep/probe16.tiff`, pre-fix) beside the post-fix ones
+(`post-fix/…`).
 
 Pre-fix layout (measured): little-endian `II`, magic 42, single page (nextIFD=0),
 **no tag 34675**, keep-mode camera key inline at tag `0x0110`, Compression=5 (LZW),
@@ -289,12 +342,36 @@ cross-platform evidence referenced in the prior research report (Q3, TIFF gap).
 
 ## 10. Fixtures and artifact hashes (sha256)
 
-Product/test files post-edit:
+Every value in this section is the sha256 of the **committed blob** —
+`git show <commit>:<path> | sha256sum` — not of a working copy. `.gitattributes:1` is
+`* text=auto eol=lf`, so a Windows checkout stores the text logs with CRLF, and hashing
+the file on disk gives a different digest from the same content in git. That was the
+entire cause of the four mismatches the review found: the previously recorded values were
+the on-disk copies, and each disk figure exceeds the blob by exactly the number of `0x0D`
+bytes the capture holds — 1039, 35, 68 and 77. The two `.txt` probes are pure CRLF (68 and
+77 lines, 68 and 77 `0x0D`); the two logs mix CRLF with a few lone-LF lines, which is why
+their counts (1039 and 35) sit below their line counts (1042 and 40). `tr -d '\r'` of each working
+copy hashes to the blob value listed below, so the content is identical. The two CR-free
+artifacts (`verify_tiff_icc.py`, `change.patch`) already matched on disk.
+
+Product/test files at `c6760561` (the commit this report was written against):
 
 ```
 f31fe1ab893f902067fd454d58338ce88650044af082eb51a89f317f1dc68c67  Windows/RetouchStudio.Imaging/MetadataCarry.cs
 a6b45b632dab8018991c8486c6190f2e1aa5c86d20c572180c7cdc05c7fd72a5  Windows/RetouchStudio.Imaging/WindowsImageCodec.cs
 3b4175cd6c7fb78b053b08e4141f595d6ce5ea4df41cf25db4cf1cb9f27e4e76  Windows/RetouchStudio.Tests/Program.cs
+```
+
+Product/test files after the review remediation (re-recorded because the remediation
+commit edits all three; its logs and digests are committed in
+`evidence-windows/master-mission-logs/fse-pr173-remediation/`, its diffstat is in §5 above,
+and `git log --format=%H c6760561..feat/windows-export-metadata-icc` names it — a single
+commit, the only child of `c6760561` on that branch):
+
+```
+dfd1c950b4014275da2ccd468d5fa000e6e9ab4d26d09db0fd2b16c6eb1e57f6  Windows/RetouchStudio.Imaging/MetadataCarry.cs
+a6b45b632dab8018991c8486c6190f2e1aa5c86d20c572180c7cdc05c7fd72a5  Windows/RetouchStudio.Imaging/WindowsImageCodec.cs  (unchanged by the remediation)
+3e06905e6a5d7b7097f65aeea515205510af87d46df57a9dacf9a0a89575a507  Windows/RetouchStudio.Tests/Program.cs
 ```
 
 Corpus fixtures used (existing binaries, unmodified):
@@ -305,18 +382,24 @@ Corpus fixtures used (existing binaries, unmodified):
 9aafb99ff2dcbe14b6c0d2a5e49ea2da6331cb01e057b31661c9343f1cb7b952  Tests/Corpus/Fixtures/F11_p3_16bit.png   (source ICC 0ff6958f98684c61, 536 B — the non-sRGB source)
 ```
 
-Evidence logs (dir `evidence-windows/master-mission-logs/fse-w3-tiff-icc/`):
+Evidence logs (dir `evidence-windows/master-mission-logs/fse-w3-tiff-icc/`). These blobs
+are not touched by the remediation, so the same digests hold at both commits; the first
+four describe the work **as reviewed at `c6760561`** and are kept for that reason.
 
 ```
-653b85c696af13c8843b16e32cebf3b29122be7082e5cc2b5470146e35fbf726  host-suite-post-fix.log
-1c4a11c1a4f716c59c068ef4c0a79ebfa30e1ff00c7c490ad0cd557ba74235ff  independent-tifffile-pillow-littlecms.log
-955a451c39e4f7524f1335945e49531d0fdd306ea5a1da933e0f0268acff9311  probe-baseline.txt
-4b8d77fff01d5cafe4fc01633adc82db832a1f07d875d44885963334ea81f4b0  probe-post-fix.txt
-bf47b376488edea41c7d596546752a6fd7533d75bde96fd48548e05f6b7ee085  verify_tiff_icc.py
-6ec807a34b59b2d36ce6610bb284057da8bd90f90e44350e8c7c1b3e70986d01  change.patch
+9e154df0d28590b9b5a1e81c654f03e9635329658bb820fe7e334166f5ea469a  host-suite-post-fix.log      (63,443 B blob / 64,482 B working copy; 988 checks at c6760561)
+d774fd98a98578ac74f364cc974b07cca124fc1f16fe5a4ead87e2bfe324ac51  independent-tifffile-pillow-littlecms.log  (2,245 B / 2,280 B)
+d7cfb1a4cf9738d4b7a85c85a21f3f2d542427fa744270c971abadd0ce203a5c  probe-baseline.txt          (3,608 B / 3,676 B)
+96dac2e075da3fe93971c5de97794b581a1107393db880cc62def8c1448971a9  probe-post-fix.txt          (4,083 B / 4,160 B)
+bf47b376488edea41c7d596546752a6fd7533d75bde96fd48548e05f6b7ee085  verify_tiff_icc.py          (unchanged, previously correct)
+6ec807a34b59b2d36ce6610bb284057da8bd90f90e44350e8c7c1b3e70986d01  change.patch                (unchanged; the diff of c6760561 against develop, i.e. pre-remediation)
 ```
 
-Probe artifacts — pre-fix baselines / post-fix:
+Post-remediation runs are logged separately under
+`evidence-windows/master-mission-logs/fse-pr173-remediation/` with their own
+`digests.txt`; nothing in this directory was rewritten to match them.
+
+Probe artifacts — pre-fix baselines / post-fix (16×12-pixel synthetic probes, see §7):
 
 ```
 0624703c2ee2a0d6707312f2f5cb14a301c83c604f4557ba89908371e9e55ec4  probe8.tiff        (pre)
@@ -335,16 +418,31 @@ d2a245d67a1c835cf1737da98076357e505858eb1035b3404cce4f6f7a5e284f  post-fix/probe
   comparison is source-derived and should be closed by a macOS acceptance run (suggest:
   `sips -g profile <export.tiff>` or Preview's colour inspector on an export built from
   the same commit).
-- **Very large TIFFs** (> ~4.3 MB head window): `TryReadIcc` won't spot the appended
-  profile on re-import, so such files decode as before the change (`ColorManageToSRgb`,
-  identity for sRGB pixels). The exported *file* is still tagged — only the in-app
-  fast-path recognition has the window limit (commented in code).
+- **TIFFs larger than the read window** (> 4,259,840 bytes, i.e. the `MaxIccBytes` + 64 KiB
+  head `TryReadIcc` reads): the appended profile is past what the reader buffers, so such a
+  file decodes as an untagged one would — through `ColorManageToSRgb`, whose output is sRGB
+  but is a real conversion rather than a skipped one and can move a sample by a
+  quantisation level (§2). The exported *file* is still correctly tagged: littlecms,
+  Pillow and tifffile read it (§8), and the in-app fast-path recognition is the only thing
+  the window limits. The number is now stated in the code comment and in
+  `Docs/WINDOWS_FORMAT_AUDIT.md` instead of only "~4.3 MB".
 - **Byte-level determinism**: a TIFF export's whole-file sha now differs from a
   pre-change build (2 header bytes + appended tail) while its decoded pixels do not;
   anything diffing export bytes (not a pattern in this repo's tests — verified by the
   suite passing) must compare decoded pixels instead.
-- The rebuilt IFD leaves the original directory orphaned (harmless, spec-conformant;
-  classic TIFF imposes no ordering); files grow by 6,666 ± 1 bytes.
+- The rebuilt IFD leaves the original directory orphaned, and each splice appends the
+  profile plus the rebuilt directory: 6,664 bytes of profile + (2 + 12·entries + 4) bytes
+  of directory, measured as **+6,874 / +6,886 / +6,874** for probe8 / probe8keep / probe16
+  (§7) — not "6,666 ± 1", which was an imprecise round of the profile length. Re-running
+  the splice on the same file used to add that much again and orphan the first profile; the
+  remediation made `WriteTiffIcc` recognise its own output, so a second call is now a no-op
+  (gated by `re-running the splice leaves a tagged TIFF byte-identical`).
+- **Whole-file buffering** remains: `WriteTiffIcc` reads the finished TIFF and builds the
+  spliced result in memory, so peak working set is roughly two file sizes for the splice
+  step (it also means the 4,259,840-byte read window above is a *reader* limit only, not a
+  writer limit). Publishing stays atomic because the buffer goes through the existing
+  temp-sibling `Replace()`; switching to an in-place append would remove the double buffer
+  but also the all-or-nothing publish, so it is left to a follow-up with its own test.
 - HEIC remains unsupported on Windows (`NotSupportedException`), unchanged.
 - The 8→16-bit ×257 upscale hand-off limitation and the strip-mode property allowlist
   are pre-existing and untouched.
@@ -353,7 +451,9 @@ d2a245d67a1c835cf1737da98076357e505858eb1035b3404cce4f6f7a5e284f  post-fix/probe
 ## 12. Suggested acceptance (for the Test Engineer)
 
 1. Rebuild `Windows/RetouchStudio.Tests` Release; run per `build-windows.ps1` step 5 →
-   expect `WINDOWS HOST TESTS: PASS (988 checks)`.
+   expect `WINDOWS HOST TESTS: PASS (988 checks)` at `c6760561` and
+   `PASS (994 checks)` at the remediation head (six checks added, §6); both runs twice with
+   rc=0.
 2. Export any photo to TIFF; check with an external tool (`sips`/exiftool/ImageMagick
    `identify -verbose`, or `python -m tifffile --json`) → tag 34675 present, 6,664 bytes.
 3. Compare the TIFF profile bytes to a JPEG export's APP2 from the same project/session
@@ -363,3 +463,9 @@ d2a245d67a1c835cf1737da98076357e505858eb1035b3404cce4f6f7a5e284f  post-fix/probe
 5. Keep-mode export → camera keys AND profile both present.
 6. On macOS: confirm the TIFF profile there is Apple's sRGB *semantically equivalent*
    (expected difference noted in §9).
+7. Re-check the doc claims: `rg -n -i 'TIFF.*untagged|untagged.*TIFF' Docs/` must return
+   only sentences that describe the read window or the encoder before the splice — never a
+   statement that Windows TIFF exports go out untagged.
+8. Re-verify any digest in §10 with `git show <commit>:<path> | sha256sum`. Hashing the
+   Windows working copy is the mistake that made four of the original entries stale:
+   `.gitattributes` normalises the logs to LF on commit.

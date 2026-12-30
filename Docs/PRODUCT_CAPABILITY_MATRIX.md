@@ -163,7 +163,7 @@ bearing dependency for A (layer masks), D (hair/skin/relight) and F (removal/fil
 | Soft proofing | Not Started | none | no · no | — | absent | ICC output choice (C17) | — |
 | Histogram | Implemented | `HistogramView.swift`; Windows `EditorViewModel.cs:191` | yes · yes | AT CI MA | verified | — | RGB/luma only, no readout numerics |
 | RGB and CMYK workflow | Not Started | RGB only | no · no | — | absent | colour model conversion engine, ink limits | proposed for removal — see roadmap P9 |
-| ICC handling across edit/preview/export | In Progress | working space `extendedLinearSRGB` (`ImageProcessor.swift:117`), source profile carried, sRGB output policy (`OUTPUT_COLOR_POLICY.md`), JPEG/PNG declare sRGB | yes (policy, no picker) · partial | AT CI MA | partial (decode→sRGB; TIFF untagged) | profile picker + render-policy change; currently `RenderPolicy.swift:146-149` forces `.sRGB` on every export | wide-gamut colours clip; docs/UI must not promise profile preservation (PM decision D1: truthfulness before pixels) |
+| ICC handling across edit/preview/export | In Progress | working space `extendedLinearSRGB` (`ImageProcessor.swift:117`), source profile carried, sRGB output policy (`OUTPUT_COLOR_POLICY.md`), JPEG/PNG declare sRGB | yes (policy, no picker) · partial | AT CI MA | partial (decode→sRGB; TIFF tagged by a post-encode splice) | profile picker + render-policy change; currently `RenderPolicy.swift:146-149` forces `.sRGB` on every export | wide-gamut colours clip; docs/UI must not promise profile preservation (PM decision D1: truthfulness before pixels) |
 
 ## D. Advanced AI image processing — strategic priority: Critical
 
@@ -261,7 +261,7 @@ weakest reuse of existing infrastructure.
 | Export presets | Not Started | last-used settings persisted (`AppSettings.swift:56-67`) | no · no | — | absent | preset model (edit presets exist as a pattern) | "Looks" are edit presets, not export presets |
 | JPEG | Implemented | `ExportService.writeResult`, `RenderContract.swift:7` | yes · yes | AT CI MA | verified | — | 8-bit only |
 | PNG | Implemented | same | yes · yes | AT CI MA | verified | — | — |
-| TIFF | Implemented | same | yes · yes | AT CI MA | verified | — | profile untagged |
+| TIFF | Implemented | same | yes · yes | AT CI MA | verified | — | profile spliced in after the encode, not by the encoder |
 | WebP | Not Started | no encoder (`ExportFormat` has 4 cases) | no · no | — | absent | encoder dependency + licence review | platform support varies |
 | AVIF | Not Started | no encoder | no · no | — | absent | same, plus HEIF/AV1 licence and platform questions | proposed for deferral (P10) |
 | 8-bit / 16-bit output | Implemented | PNG/TIFF 16-bit I/O (`ImageProcessor.swift:1145-1165`, `bitsPerChannel`) | yes · yes | AT CI MA | verified | — | JPEG stays 8-bit |
