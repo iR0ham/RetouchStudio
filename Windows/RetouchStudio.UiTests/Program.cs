@@ -2374,6 +2374,49 @@ internal static class Program
         OpenPhoto(window, process, photo);
         var windowRect = FitWindowToScreen(window);
 
+        // Zoom and pan leave no UIA evidence, so the captures below compare
+        // screen pixels of the whole window. Two things have to hold for that
+        // comparison to be about the app:
+        //  - the app has to be the window on top before the first frame. On an
+        //    unattended desktop another window can still cover it after the
+        //    open dialog closes, and SetForegroundWindow from this process
+        //    reports success without raising the window (measured on
+        //    10.0.26300.0). Asking the app's own UIA provider for the focus, as
+        //    the drop mode does, does raise it; the ownership check below then
+        //    names the covering window instead of comparing its pixels.
+        //  - the UIA window rect includes the invisible resize border (about
+        //    8 px at 100%), and a capture of that rect shows whatever is
+        //    behind the window down its outer edge columns. On a busy desktop
+        //    that content changes with the z-order while the app's own pixels
+        //    stay put; the visible frame is the part that belongs to the app.
+        var capture = VisibleFrame(mainHandle, windowRect);
+        try
+        {
+            window.SetFocus();
+        }
+        catch (Exception notFocusable)
+        {
+            Console.WriteLine($"  the app's window refused the focus request: " +
+                              $"{notFocusable.GetType().Name}");
+        }
+        Thread.Sleep(300);
+        var foreground = SetForegroundWindow(mainHandle);
+        Thread.Sleep(200);
+        var probe = new NativePoint
+        {
+            X = (int)Math.Round(capture.X + capture.Width / 2),
+            Y = (int)Math.Round(capture.Y + Math.Max(60, capture.Height / 2)),
+        };
+        Console.WriteLine($"  set foreground: {foreground}; " +
+                          $"active window is the app: {GetForegroundWindow() == mainHandle}; " +
+                          $"window over the canvas point: {WindowFromPoint(probe)}");
+        if (!PointBelongsToProcess(probe, process.Id))
+        {
+            throw new InvalidOperationException(
+                $"another window covers the app at {probe.X},{probe.Y}; " +
+                "the zoom capture needs an unobscured app window");
+        }
+
         var zoomIn = FindButton(window, "Zoom in")
             ?? throw new InvalidOperationException("the Zoom in button is missing");
         var zoomOut = FindButton(window, "Zoom out")
@@ -2397,7 +2440,7 @@ internal static class Program
         // The pointer rests in the canvas margin between captures so a hover
         // highlight cannot be mistaken for the gesture's own effect.
         var neutral = new Point(windowRect.X + 20, windowRect.Y + windowRect.Height / 2);
-        var fittedShot = StableSamples(windowRect, neutral);
+        var fittedShot = StableSamples(capture, neutral);
 
         ClickControl(zoomIn, mainHandle);
         var zoomed = WaitFor(() => ZoomLabel(window, zoomOut, zoomIn) != "Fit", TimeSpan.FromSeconds(8));
@@ -2419,7 +2462,7 @@ internal static class Program
         }
         Ok($"Zoom in took the dock to {label} and enabled Zoom out and Fit");
 
-        var zoomedShot = StableSamples(windowRect, neutral);
+        var zoomedShot = StableSamples(capture, neutral);
         if (Difference(zoomedShot, fittedShot) < 0.05)
         {
             throw new InvalidOperationException(
@@ -2433,7 +2476,7 @@ internal static class Program
         var startY = windowRect.Y + (windowRect.Height - 40) / 2;
         Console.WriteLine($"  dragging the zoomed photo at {startX:0},{startY:0}");
         Drag(startX, startY, dx: 0, dy: 70, steps: 20);
-        var pannedShot = StableSamples(windowRect, neutral);
+        var pannedShot = StableSamples(capture, neutral);
         if (Difference(pannedShot, zoomedShot) < 0.01)
         {
             throw new InvalidOperationException(
@@ -2458,7 +2501,7 @@ internal static class Program
             throw new InvalidOperationException(
                 "Zoom out and Fit stay enabled after Fit");
         }
-        var refitShot = StableSamples(windowRect, neutral);
+        var refitShot = StableSamples(capture, neutral);
         // A focus mark or antialiased edge may move a few pixels; the photo
         // and the dock must be back to what they were, which is all of it.
         if (Difference(refitShot, fittedShot) > 0.002)
@@ -4664,6 +4707,25 @@ internal static class Program
     /// a window that only hangs over an edge is moved instead.
     /// Returns the window's rect on screen afterwards.
     /// </summary>
+    /// <summary>
+    /// The on-screen rectangle of the window's visible frame. The UIA window rect
+    /// is the Win32 rect, which includes the invisible resize border; DWM knows
+    /// the bounds a screen capture should read. The inset is a last resort for a
+    /// host where DWM cannot answer.
+    /// </summary>
+    private static Rect VisibleFrame(IntPtr window, Rect windowRect)
+    {
+        if (DwmGetWindowAttribute(window, DwmwaExtendedFrameBounds,
+                                  out var frame, Marshal.SizeOf<NativeRect>()) == 0
+            && frame.Right > frame.Left && frame.Bottom > frame.Top)
+        {
+            return new Rect(frame.Left, frame.Top,
+                            frame.Right - frame.Left, frame.Bottom - frame.Top);
+        }
+        return new Rect(windowRect.X + 8, windowRect.Y + 8,
+                        windowRect.Width - 16, windowRect.Height - 16);
+    }
+
     private static Rect FitWindowToScreen(AutomationElement window)
     {
         var screenWidth = GetSystemMetrics(SmCxScreen);
@@ -4841,6 +4903,21 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern void mouse_event(uint flags, uint dx, uint dy,
                                            uint data, IntPtr extra);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    private const int DwmwaExtendedFrameBounds = 9;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute,
+                                                     out NativeRect value, int size);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
