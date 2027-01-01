@@ -3794,7 +3794,7 @@ do {
     check(!fileManager.fileExists(atPath: flatDir.appendingPathComponent("onnx").path)
             && !fileManager.fileExists(atPath: flatDir.appendingPathComponent("vae").path),
           "adoption pruned the empty flat parent directories")
-    check(flatStore.activePointer(nested.id)?.version == "1.0.0",
+    check((try? flatStore.activePointer(nested.id))?.version == "1.0.0",
           "the adopted version became the active pointer")
     check((try? flatStore.verify(nested, version: "1.0.0", full: true))?.ok == true,
           "the adopted version verifies against the catalog digests")
@@ -3891,7 +3891,7 @@ do {
     check(fileManager.contents(atPath: badShaDir.appendingPathComponent(onnxRel).path)
             == Data(tamperedText.utf8),
           "the refused flat file keeps its original bytes")
-    check(badShaStore.activePointer(nested.id) == nil
+    check((try? badShaStore.activePointer(nested.id)) == nil
             && !fileManager.fileExists(atPath: badShaStore.layout.versionDirectory(
                 model: nested.id, version: "1.0.0").path),
           "a refused adoption writes no version directory and no active pointer")
