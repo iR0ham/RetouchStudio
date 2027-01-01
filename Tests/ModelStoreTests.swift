@@ -3684,6 +3684,301 @@ do {
           "the notice row is presented as one isolated run, like its sibling rows", "")
 }
 
+// MARK: - [22] Legacy flat sub-path installs on the macOS model store (BUG-537-2)
+
+print("\n[22] a manifest-less catalog parent directory is not an installed version")
+do {
+    let fileManager = FileManager.default
+    func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    // Two catalog files under two different first-segment parents: the shape a
+    // pre-versioning flat install of a nested model (swin2sr ONNX `onnx/model.onnx`,
+    // flux2's `text_encoder/…`, `vae/…`) leaves inside `models/<id>/`.
+    let onnxBytes = "nested-onnx\n"
+    let vaeBytes = "vae-weights\n"
+    let onnxSha = digest(onnxBytes)
+    let vaeSha = digest(vaeBytes)
+    let entrySha = String(repeating: "a", count: 64)
+    let json = """
+    {"schema":"retouchstudio.model-catalog/1","catalogVersion":"fixture-nested",
+     "entries":[{"id":"fixture-nested","name":"nested fixture",
+     "capabilities":["upscale.4x"],"version":"1.0.0","format":"fixture",
+     "files":[{"path":"onnx/model.onnx","sizeBytes":12,"sha256":"\(onnxSha)",
+     "sourceUrl":"https://example.com/onnx/model.onnx"},
+     {"path":"vae/decoder.bin","sizeBytes":12,"sha256":"\(vaeSha)",
+     "sourceUrl":"https://example.com/vae/decoder.bin"}],
+     "sizeBytes":24,"sha256":"\(entrySha)","sourceUrl":"https://example.com/fixture-nested",
+     "codeLicense":"MIT","weightsLicense":"MIT",
+     "licenseEvidenceUrl":"https://example.com/fixture-nested",
+     "platforms":["macos-arm64"],"requiredProvider":"cpu",
+     "minimumContractVersion":"1","preprocess":{"id":"fixture","version":"1"},
+     "deterministic":true,"notes":"fixture"}]}
+    """
+    let catalog = try! ModelCatalog.load(data: Data(json.utf8))
+    let nested = catalog.entry(id: "fixture-nested")!
+    let onnxRel = "onnx/model.onnx"
+    let vaeRel = "vae/decoder.bin"
+
+    func freshRoot() -> URL {
+        let root = scratchRoot.appendingPathComponent("nested-\(UUID().uuidString)")
+        try! fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+    func makeNestedStore(_ root: URL) -> ModelStore {
+        ModelStore(root: root, catalog: catalog, platform: fixturePlatform)
+    }
+    func write(_ text: String, to url: URL) {
+        try! fileManager.createDirectory(at: url.deletingLastPathComponent(),
+                                         withIntermediateDirectories: true)
+        try! Data(text.utf8).write(to: url)
+    }
+    func writeVersion(_ store: ModelStore, _ version: String) -> URL {
+        let directory = store.layout.versionDirectory(model: nested.id, version: version)
+        write(onnxBytes, to: directory.appendingPathComponent(onnxRel))
+        write(vaeBytes, to: directory.appendingPathComponent(vaeRel))
+        let manifest = ModelManifest(
+            schema: ModelManifest.schemaName, modelId: nested.id, version: version,
+            catalogVersion: catalog.catalogVersion, manifestSha256: entrySha,
+            files: [ModelManifestFile(path: onnxRel, sizeBytes: 12, sha256: onnxSha),
+                    ModelManifestFile(path: vaeRel, sizeBytes: 12, sha256: vaeSha)],
+            installedAt: Date().timeIntervalSince1970)
+        try! JSONEncoder().encode(manifest)
+            .write(to: directory.appendingPathComponent("manifest.json"))
+        return directory
+    }
+
+    // (1) A valid installed version keeps counting and is never mistaken for a parent.
+    let validStore = makeNestedStore(freshRoot())
+    _ = writeVersion(validStore, "1.0.0")
+    let valid = validStore.installedVersions(of: nested)
+    check(valid.count == 1 && valid[0].version == "1.0.0" && valid[0].manifestOK,
+          "a manifest-backed version directory is still one valid installed version",
+          "\(valid.map { "\($0.version):\($0.manifestOK)" })")
+    check(validStore.legacyBytes(nested) == nil,
+          "a store with an installed version reports no flat legacy install")
+    check((try? validStore.verify(nested, version: "1.0.0", full: true))?.ok == true,
+          "the installed version verifies against the catalog")
+    check(validStore.diskUsage() == valid[0].installedBytes && valid[0].installedBytes > 24,
+          "disk usage counts the version directory exactly once",
+          "diskUsage=\(validStore.diskUsage()) installedBytes=\(valid[0].installedBytes)")
+    let namedStore = makeNestedStore(freshRoot())
+    _ = writeVersion(namedStore, "onnx")
+    let named = namedStore.installedVersions(of: nested)
+    check(named.count == 1 && named[0].version == "onnx" && named[0].manifestOK,
+          "a manifest-backed directory is a version even when named like a catalog parent",
+          "\(named.map(\.version))")
+
+    // (2) A genuine flat sub-path install: onnx/model.onnx + vae/decoder.bin with
+    //     no manifest and no version directory.
+    let flatStore = makeNestedStore(freshRoot())
+    let flatDir = flatStore.layout.modelDirectory(nested.id)
+    write(onnxBytes, to: flatDir.appendingPathComponent(onnxRel))
+    write(vaeBytes, to: flatDir.appendingPathComponent(vaeRel))
+    check(flatStore.installedVersions(of: nested).isEmpty,
+          "the onnx/ and vae/ parents of a flat install are not versions",
+          "\(flatStore.installedVersions(of: nested).map(\.version))")
+    check(flatStore.legacyBytes(nested) == 24, "the flat sub-path install is detected",
+          "\(String(describing: flatStore.legacyBytes(nested)))")
+    check(flatStore.records().first { $0.id == nested.id }?.versions.isEmpty == true,
+          "records() reports no installed version for the flat tree")
+    switch runBlocking { _ = try await flatStore.migrateLegacy(nested) } {
+    case .success: check(true, "the flat sub-path install is adopted")
+    case .failure(let error): check(false, "the flat sub-path install is adopted", "\(error)")
+    }
+    let adoptedDir = flatStore.layout.versionDirectory(model: nested.id, version: "1.0.0")
+    check(fileManager.fileExists(atPath: adoptedDir.appendingPathComponent("manifest.json").path)
+            && fileManager.fileExists(atPath: adoptedDir.appendingPathComponent(onnxRel).path)
+            && fileManager.fileExists(atPath: adoptedDir.appendingPathComponent(vaeRel).path),
+          "adoption moved both files under the version directory with a manifest")
+    check(!fileManager.fileExists(atPath: flatDir.appendingPathComponent("onnx").path)
+            && !fileManager.fileExists(atPath: flatDir.appendingPathComponent("vae").path),
+          "adoption pruned the empty flat parent directories")
+    check((try? flatStore.activePointer(nested.id))?.version == "1.0.0",
+          "the adopted version became the active pointer")
+    check((try? flatStore.verify(nested, version: "1.0.0", full: true))?.ok == true,
+          "the adopted version verifies against the catalog digests")
+    let afterAdoption = flatStore.installedVersions(of: nested)
+    check(afterAdoption.count == 1 && afterAdoption[0].manifestOK
+            && flatStore.legacyBytes(nested) == nil,
+          "after adoption there is one version and no flat legacy install",
+          "\(afterAdoption.map { "\($0.version):\($0.manifestOK)" })")
+
+    // (3) A parent directory with no manifest of its own and no flat file is not a
+    //     version either; an unrelated manifest-less directory keeps its old,
+    //     conservative behaviour (it still lists and still blocks adoption).
+    let emptyStore = makeNestedStore(freshRoot())
+    let emptyModelDir = emptyStore.layout.modelDirectory(nested.id)
+    try! fileManager.createDirectory(at: emptyModelDir.appendingPathComponent("onnx",
+                                                                             isDirectory: true),
+                                     withIntermediateDirectories: true)
+    check(emptyStore.installedVersions(of: nested).isEmpty,
+          "an empty, manifest-less onnx/ parent is not reported as a version",
+          "\(emptyStore.installedVersions(of: nested).map(\.version))")
+    check(emptyStore.legacyBytes(nested) == nil,
+          "an incomplete flat tree is not offered for adoption")
+    expectCode(runBlocking { _ = try await emptyStore.migrateLegacy(nested) },
+               "E_MODEL_MISSING", "an incomplete flat tree cannot be adopted")
+    let junkStore = makeNestedStore(freshRoot())
+    let junkDir = junkStore.layout.modelDirectory(nested.id)
+    write("not-a-version\n", to: junkDir.appendingPathComponent("junk/notes.txt"))
+    let junk = junkStore.installedVersions(of: nested)
+    check(junk.count == 1 && junk[0].version == "junk" && !junk[0].manifestOK,
+          "an unrelated manifest-less directory still counts, conservatively",
+          "\(junk.map { "\($0.version):\($0.manifestOK)" })")
+    check(junkStore.legacyBytes(nested) == nil,
+          "an unrelated manifest-less directory still blocks flat adoption")
+
+    // (4) A version-named directory whose manifest.json is missing keeps listing
+    //     (manifestOK false) and blocks flat adoption, exactly as before.
+    let noManifestStore = makeNestedStore(freshRoot())
+    let noManifestDir = noManifestStore.layout.versionDirectory(model: nested.id, version: "2.0.0")
+    write(onnxBytes, to: noManifestDir.appendingPathComponent(onnxRel))
+    let noManifest = noManifestStore.installedVersions(of: nested)
+    check(noManifest.count == 1 && noManifest[0].version == "2.0.0"
+            && !noManifest[0].manifestOK && noManifest[0].installedAt == nil,
+          "a version directory with no manifest.json is listed but not manifest-valid",
+          "\(noManifest.map { "\($0.version):\($0.manifestOK)" })")
+    check(noManifestStore.legacyBytes(nested) == nil,
+          "a manifest-less version directory still blocks flat adoption")
+
+    // (5) An unreadable manifest, or one naming another model/version, is not a
+    //     valid manifest: the directory still counts with manifestOK false, and an
+    //     unreadable manifest in a catalog parent still leaves that parent out.
+    let invalidStore = makeNestedStore(freshRoot())
+    let invalidDir = invalidStore.layout.versionDirectory(model: nested.id, version: "3.0.0")
+    try! fileManager.createDirectory(at: invalidDir, withIntermediateDirectories: true)
+    try! Data("{ not json".utf8).write(to: invalidDir.appendingPathComponent("manifest.json"))
+    let invalid = invalidStore.installedVersions(of: nested)
+    check(invalid.count == 1 && invalid[0].version == "3.0.0" && !invalid[0].manifestOK,
+          "an unreadable manifest.json leaves the directory listed but not valid",
+          "\(invalid.map { "\($0.version):\($0.manifestOK)" })")
+    let wrongIdentity = invalidStore.layout.versionDirectory(model: nested.id, version: "4.0.0")
+    write(onnxBytes, to: wrongIdentity.appendingPathComponent(onnxRel))
+    try! JSONEncoder().encode(ModelManifest(
+        schema: ModelManifest.schemaName, modelId: "someone-else", version: "4.0.0",
+        catalogVersion: catalog.catalogVersion, manifestSha256: entrySha,
+        files: [], installedAt: Date().timeIntervalSince1970))
+        .write(to: wrongIdentity.appendingPathComponent("manifest.json"))
+    let identity = invalidStore.installedVersions(of: nested)
+    check(identity.contains { $0.version == "4.0.0" && !$0.manifestOK },
+          "a manifest naming another model is listed but not valid",
+          "\(identity.map { "\($0.version):\($0.manifestOK)" })")
+    let badParentStore = makeNestedStore(freshRoot())
+    let badParent = badParentStore.layout.modelDirectory(nested.id)
+        .appendingPathComponent("onnx", isDirectory: true)
+    write(onnxBytes, to: badParent.appendingPathComponent("model.onnx"))
+    try! Data("{ not json".utf8).write(to: badParent.appendingPathComponent("manifest.json"))
+    check(badParentStore.installedVersions(of: nested).isEmpty,
+          "an unreadable manifest in a catalog-parent directory is not a version",
+          "\(badParentStore.installedVersions(of: nested).map(\.version))")
+    check(badParentStore.legacyBytes(nested) == nil,
+          "an unreadable manifest in the parent does not fabricate a flat install")
+
+    // (6) An invalid digest refuses adoption, keeps the original bytes and writes
+    //     no version; the store's digest validation for installed versions is intact.
+    let tamperedText = "tampered-xx\n"
+    let badShaStore = makeNestedStore(freshRoot())
+    let badShaDir = badShaStore.layout.modelDirectory(nested.id)
+    write(tamperedText, to: badShaDir.appendingPathComponent(onnxRel))
+    write(vaeBytes, to: badShaDir.appendingPathComponent(vaeRel))
+    check(badShaStore.installedVersions(of: nested).isEmpty
+            && badShaStore.legacyBytes(nested) == 24,
+          "same-size flat files are detected before hashing",
+          "\(String(describing: badShaStore.legacyBytes(nested)))")
+    expectCode(runBlocking { _ = try await badShaStore.migrateLegacy(nested) },
+               "E_MODEL_UNVERIFIED", "a flat file whose SHA-256 disagrees is not adopted")
+    check(fileManager.contents(atPath: badShaDir.appendingPathComponent(onnxRel).path)
+            == Data(tamperedText.utf8),
+          "the refused flat file keeps its original bytes")
+    check((try? badShaStore.activePointer(nested.id)) == nil
+            && !fileManager.fileExists(atPath: badShaStore.layout.versionDirectory(
+                model: nested.id, version: "1.0.0").path),
+          "a refused adoption writes no version directory and no active pointer")
+    let digestStore = makeNestedStore(freshRoot())
+    let digestDir = writeVersion(digestStore, "1.0.0")
+    let manifestURL = digestDir.appendingPathComponent("manifest.json")
+    let original = try! JSONDecoder().decode(ModelManifest.self,
+                                             from: try! Data(contentsOf: manifestURL))
+    let wrongDigest = ModelManifest(
+        schema: original.schema, modelId: original.modelId, version: original.version,
+        catalogVersion: original.catalogVersion, manifestSha256: String(repeating: "b", count: 64),
+        files: original.files, installedAt: original.installedAt)
+    try! JSONEncoder().encode(wrongDigest).write(to: manifestURL)
+    let catalogDigestReport = try? digestStore.verify(nested, version: "1.0.0", full: true)
+    check(catalogDigestReport?.ok == false
+            && catalogDigestReport?.problems.contains { $0.reason == "catalog digest mismatch" } == true,
+          "manifest digest validation still rejects a catalog digest mismatch",
+          "\(String(describing: catalogDigestReport?.problems))")
+    try! JSONEncoder().encode(original).write(to: manifestURL)
+    write(tamperedText, to: digestDir.appendingPathComponent(onnxRel))
+    let fileDigestReport = try? digestStore.verify(nested, version: "1.0.0", full: true)
+    check(fileDigestReport?.ok == false
+            && fileDigestReport?.problems.contains { $0.reason == "checksum" } == true,
+          "a version whose file bytes drifted fails full verification",
+          "\(String(describing: fileDigestReport?.problems))")
+
+    // (7) Multiple versions coexist; a flat parent left beside them is still not a
+    //     version and its residue is not offered for adoption.
+    let multiStore = makeNestedStore(freshRoot())
+    _ = writeVersion(multiStore, "1.0.0")
+    _ = writeVersion(multiStore, "2.0.0")
+    _ = writeVersion(multiStore, "10.0.0")
+    let multi = multiStore.installedVersions(of: nested)
+    check(multi.map(\.version) == ["10.0.0", "2.0.0", "1.0.0"],
+          "multiple versions are listed once each in numeric-descending order",
+          "\(multi.map(\.version))")
+    check(multi.allSatisfy { $0.manifestOK && !$0.active },
+          "every manifest-backed version is valid and none is active without a pointer")
+    check(multiStore.legacyBytes(nested) == nil,
+          "no legacy flat install is reported beside versions")
+    let mixedStore = makeNestedStore(freshRoot())
+    _ = writeVersion(mixedStore, "1.0.0")
+    let mixedFlat = mixedStore.layout.modelDirectory(nested.id)
+    write(onnxBytes, to: mixedFlat.appendingPathComponent(onnxRel))
+    write(vaeBytes, to: mixedFlat.appendingPathComponent(vaeRel))
+    let mixed = mixedStore.installedVersions(of: nested)
+    check(mixed.map(\.version) == ["1.0.0"],
+          "a flat parent left beside an installed version is still not a version",
+          "\(mixed.map(\.version))")
+    check(mixedStore.legacyBytes(nested) == nil,
+          "a store with an installed version does not offer the flat residue for adoption")
+
+    // (8) Active pointer consistency: only an installed, verified version is active;
+    //     a dangling or unreadable pointer activates nothing and hides no version.
+    let pointerStore = makeNestedStore(freshRoot())
+    _ = writeVersion(pointerStore, "1.0.0")
+    _ = writeVersion(pointerStore, "2.0.0")
+    try! pointerStore.activate(nested, version: "2.0.0")
+    let pointed = pointerStore.installedVersions(of: nested)
+    check(pointed.first { $0.version == "2.0.0" }?.active == true
+            && pointed.first { $0.version == "1.0.0" }?.active == false,
+          "only the pointed version is active",
+          "\(pointed.map { "\($0.version):\($0.active)" })")
+    check(pointerStore.records().first { $0.id == nested.id }?.activeVersion == "2.0.0",
+          "records() reports the pointed version as active")
+    check(!pointed.contains { $0.version == "active.json" },
+          "active.json is never listed as a version")
+    let pointerURL = pointerStore.layout.activeURL(nested.id)
+    let dangling = ModelActivePointer(schema: ModelActivePointer.schemaName,
+                                      modelId: nested.id, version: "9.9.9",
+                                      manifestSha256: entrySha, activatedAt: 0)
+    try! JSONEncoder().encode(dangling).write(to: pointerURL)
+    check(pointerStore.installedVersions(of: nested).allSatisfy { !$0.active }
+            && pointerStore.records().first { $0.id == nested.id }?.activeVersion == nil,
+          "a dangling pointer activates nothing")
+    try! Data("{ not json".utf8).write(to: pointerURL)
+    let corrupt = pointerStore.installedVersions(of: nested)
+    check((try? pointerStore.activePointer(nested.id)) == nil,
+          "an unreadable active.json is not accepted as a pointer")
+    check(corrupt.map(\.version) == ["2.0.0", "1.0.0"]
+            && corrupt.allSatisfy { !$0.active } && corrupt.allSatisfy { $0.manifestOK },
+          "an unreadable pointer neither activates nor hides an installed version",
+          "\(corrupt.map { "\($0.version):\($0.active):\($0.manifestOK)" })")
+    check(pointerStore.legacyBytes(nested) == nil,
+          "an unreadable pointer does not turn installed versions into a legacy install")
+}
+
 print("\n\(failures.isEmpty ? "✓ all model-store checks passed" : "✗ \(failures.count) checks failed")")
 if !failures.isEmpty {
     for failure in failures { print("  ✗ \(failure)") }

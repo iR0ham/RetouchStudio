@@ -293,6 +293,9 @@ final class ModelStore: @unchecked Sendable {
             guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
                   isDirectory.boolValue else { return nil }
             let manifest = try? readManifest(in: directory)
+            if manifest == nil, Self.isCatalogParentSegment(entry: entry, name: name) {
+                return nil
+            }
             let bytes = directorySize(directory)
             return ModelVersionState(
                 version: name,
@@ -302,6 +305,38 @@ final class ModelStore: @unchecked Sendable {
                 installedAt: manifest.map { Date(timeIntervalSince1970: $0.installedAt) })
         }
         .sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }
+    }
+
+    /// True when `name` is only the parent directory of a nested catalog file
+    /// path — `onnx` for `onnx/model.onnx`, `text_encoder` for
+    /// `text_encoder/model.safetensors` — and therefore cannot be a version.
+    ///
+    /// The pre-versioning CLI wrote each catalog file under
+    /// `models/<id>/<file.path>`, so an entry with a strict sub-path leaves a
+    /// real directory such as `onnx/` inside the model directory with no
+    /// `manifest.json` of its own. Counting that directory as an installed
+    /// version hid the flat tree from `legacyBytes(_:)` (which only answers
+    /// when there is no installed version), so `migrateLegacy(_:)` refused a
+    /// genuine flat install, disk usage counted the same bytes twice and
+    /// `deleteAll(_:)` could quarantine a file tree no version manifest owns.
+    /// A manifest-less directory named exactly like the first segment of a
+    /// catalog file is never reported as a version; every directory that does
+    /// carry a readable manifest still counts, so installed versions keep
+    /// working, and directories that are neither (dot directories,
+    /// `active.json`, unrelated names) keep their existing behaviour. This is
+    /// the macOS counterpart of `ModelStore.IsLegacyFlatParent` in
+    /// `Windows/RetouchStudio.AI/Models/ModelStore.cs` (PR #175); it does not
+    /// need the flat file to exist to classify the segment, because the
+    /// directory is not a version either way.
+    private static func isCatalogParentSegment(entry: ModelCatalogEntry, name: String) -> Bool {
+        let lowered = name.lowercased()
+        return entry.files.contains { file in
+            let normalized = file.path.replacingOccurrences(of: "\\", with: "/")
+            guard let slash = normalized.firstIndex(of: "/") else { return false }
+            let parent = String(normalized[..<slash])
+            let remainder = normalized[normalized.index(after: slash)...]
+            return !parent.isEmpty && !remainder.isEmpty && parent.lowercased() == lowered
+        }
     }
 
     func activePointer(_ id: String) throws -> ModelActivePointer? {
